@@ -240,41 +240,57 @@ test("a draft left starting by a stop is reported as failed when the store reope
   assert.match(reopened.reason!, /may or may not have been created/);
 });
 
-/** hapi session summaries, newest last and with fields the screen must not pass on. */
+/**
+ * hapi session summaries, last used last, with fields the screen must not pass on. updatedAt runs the
+ * other way, as when hapi's runner reconnects, so the list must not follow it.
+ */
 function hapiSessions() {
   const sessions: object[] = Array.from({ length: 35 }, (_, index) => ({
-    id: `hapi-session-${index}`, active: index % 2 === 0, updatedAt: 1_000 + index, pendingRequests: [], hasConversationContent: true,
-    metadata: { name: `Session ${index}`, path: `/srv/example/repo-${index}`, flavor: "claude", machineId: "machine-from-settings",
+    id: `hapi-session-${index}`, active: index % 2 === 0, createdAt: 500 + index, lastUserMessageAt: 1_000 + index, updatedAt: 99_000 - index,
+    pendingRequests: [], hasConversationContent: true,
+    metadata: { name: `Session ${index}`, path: `/srv/example/repo-${index % 3}`, flavor: "claude", machineId: "machine-from-settings",
       hapiMcpUrl: "http://127.0.0.1:9/mcp", summary: { text: `Summary ${index}` } },
   }));
   sessions.push(
-    { id: "hapi-archived", active: false, updatedAt: 9_000, metadata: { name: "Archived one", path: "/srv/example/old", flavor: "claude", lifecycleState: "archived" } },
-    { id: "hapi-summary", active: true, updatedAt: 5_000, metadata: { summary: { text: "<script>alert(1)</script> Only a summary" }, path: "/srv/example/notes/", flavor: "codex" } },
-    { id: "hapi-prompt", active: false, updatedAt: 4_000, metadata: { promptTitle: "Only a prompt title", path: "/srv/example/planner", flavor: "cursor" } },
-    { id: "hapi-bare", active: true, updatedAt: 3_000, metadata: null },
+    { id: "hapi-archived", active: false, lastUserMessageAt: 9_000, metadata: { name: "Archived one", path: "/srv/example/old", flavor: "claude", lifecycleState: "archived" } },
+    { id: "hapi-summary", active: true, lastUserMessageAt: 5_000, metadata: { summary: { text: "<script>alert(1)</script> Only a summary" }, path: "/srv/example/notes/", flavor: "codex" } },
+    { id: "hapi-worktree", active: false, lastUserMessageAt: 4_500,
+      metadata: { name: "In a worktree", path: "/srv/example/notes/.claude/worktrees/fix-x", flavor: "claude", worktree: { basePath: "/srv/example/notes", branch: "fix-x" } } },
+    { id: "hapi-prompt", active: false, createdAt: 4_000, metadata: { promptTitle: "Only a prompt title", path: "/srv/example/planner", flavor: "cursor" } },
+    { id: "hapi-bare", active: true, createdAt: 3_000, metadata: null },
   );
   return sessions;
 }
 
-test("the home screen lists recent sessions with only the fields it shows, and the agent never sees them", async (t) => {
+test("the home screen lists recent sessions by project and last use, with only the fields it shows, and the agent never sees them", async (t) => {
   const { hapi, request, call, draft, status, action } = await setup(t);
   hapi.behaviour.sessions = hapiSessions();
   const list = (headers: Record<string, string> = { "Sec-Fetch-Site": "same-origin" }, host = base) =>
     request(host + "/api/sessions", { headers });
   const response = await list();
   assert.equal(response.status, 200);
-  const { sessions } = await response.json();
-  assert.equal(sessions.length, 30);
-  assert.deepEqual(sessions.slice(0, 5), [
-    { sessionId: "hapi-summary", title: "<script>alert(1)</script> Only a summary", folder: "notes", agent: "Codex", active: true, url: "https://hapi.test/sessions/hapi-summary?sidebar=hidden" },
-    { sessionId: "hapi-prompt", title: "Only a prompt title", folder: "planner", agent: "cursor", active: false, url: "https://hapi.test/sessions/hapi-prompt?sidebar=hidden" },
-    { sessionId: "hapi-bare", title: "", folder: "", agent: "", active: true, url: "https://hapi.test/sessions/hapi-bare?sidebar=hidden" },
-    { sessionId: "hapi-session-34", title: "Session 34", folder: "repo-34", agent: "Claude Code", active: true, url: "https://hapi.test/sessions/hapi-session-34?sidebar=hidden" },
-    { sessionId: "hapi-session-33", title: "Session 33", folder: "repo-33", agent: "Claude Code", active: false, url: "https://hapi.test/sessions/hapi-session-33?sidebar=hidden" },
+  const { groups } = await response.json();
+  const url = (id: string) => `https://hapi.test/sessions/${id}?sidebar=hidden`;
+  // Groups follow their most recently used session; a worktree joins its repository's group.
+  assert.deepEqual(groups.map((group: { project: string }) => group.project), ["notes", "planner", "", "repo-1", "repo-0", "repo-2"]);
+  assert.deepEqual(groups.slice(0, 3), [
+    { project: "notes", sessions: [
+      { sessionId: "hapi-summary", title: "<script>alert(1)</script> Only a summary", folder: "notes", agent: "Codex", active: true, lastUsedAt: 5_000, url: url("hapi-summary") },
+      { sessionId: "hapi-worktree", title: "In a worktree", folder: "fix-x", agent: "Claude Code", active: false, lastUsedAt: 4_500, url: url("hapi-worktree") },
+    ] },
+    { project: "planner", sessions: [
+      { sessionId: "hapi-prompt", title: "Only a prompt title", folder: "planner", agent: "cursor", active: false, lastUsedAt: 4_000, url: url("hapi-prompt") },
+    ] },
+    { project: "", sessions: [{ sessionId: "hapi-bare", title: "", folder: "", agent: "", active: true, lastUsedAt: 3_000, url: url("hapi-bare") }] },
   ]);
-  assert.equal(sessions.at(-1).title, "Session 8");
-  assert.ok(!sessions.some((session: { title: string }) => session.title === "Archived one"));
-  assert.deepEqual(hapi.calls.map((c) => c.path), ["/api/auth", "/api/sessions?order=updatedAt&limit=500"]);
+  assert.deepEqual(groups[3].sessions[0],
+    { sessionId: "hapi-session-34", title: "Session 34", folder: "repo-1", agent: "Claude Code", active: true, lastUsedAt: 1_034, url: url("hapi-session-34") });
+  const titles = groups.slice(3).map((group: { sessions: { title: string }[] }) => group.sessions.map((session) => session.title.replace("Session ", "")).join(" "));
+  assert.deepEqual(titles, ["34 31 28 25 22 19 16 13 10", "33 30 27 24 21 18 15 12 9", "32 29 26 23 20 17 14 11"]);
+  const listed = groups.flatMap((group: { sessions: { title: string }[] }) => group.sessions);
+  assert.equal(listed.length, 30);
+  assert.ok(!listed.some((session: { title: string }) => session.title === "Archived one"));
+  assert.deepEqual(hapi.calls.map((c) => c.path), ["/api/auth", "/api/sessions?limit=500"]);
   assert.equal(hapi.calls[1].auth, "Bearer jwt-1");
   await list();
   assert.equal(hapi.calls.filter((c) => c.path === "/api/auth").length, 2);
@@ -304,7 +320,7 @@ test("the home screen lists recent sessions with only the fields it shows, and t
   await action(draftId, "start", { text: "x" });
   agentFacing.push(JSON.stringify(await status(draftId)));
   for (const text of agentFacing)
-    for (const leak of ["hapi.test", "hapi-session", "session-1", "Session 34", "repo-34", "Only a summary", "sessionId"])
+    for (const leak of ["hapi.test", "hapi-session", "session-1", "Session 34", "repo-1", "fix-x", "Only a summary", "sessionId"])
       assert.ok(!text.includes(leak), `agent-facing text includes ${leak}`);
 });
 

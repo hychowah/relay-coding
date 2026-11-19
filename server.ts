@@ -167,10 +167,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // Read-only list for the home screen. No operation or result carries it; the view context carries
   // only the id of a session the user opened.
-  const listed = ({ sessionId, title, folder, agent, active }: ListedSession) => ({ sessionId, title, folder,
-    agent: agentNames[agent as Agent] ?? agent, active, url: sessionUrl(sessionId) });
+  const listed = ({ sessionId, title, folder, agent, active, lastUsedAt }: ListedSession) => ({ sessionId, title, folder,
+    agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, url: sessionUrl(sessionId) });
   app.get("/api/sessions", async (c) => {
-    try { return c.json({ sessions: (await hapi.sessions()).map(listed) }); }
+    try {
+      const groups = (await hapi.sessions()).map(({ project, sessions }) => ({ project, sessions: sessions.map(listed) }));
+      return c.json({ groups });
+    }
     catch (error) { return c.json({ error: `The sessions could not be listed: ${(error as Error).message}.` }, 502); }
   });
   // Builds a session's address without calling hapi, so a restored session view opens even when hapi is down.

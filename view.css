@@ -15,6 +15,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospa
 details { margin-top: 12px; }
 .heading { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
 h2 { margin: 0; font-size: 16px; font-weight: 600; }
+h3 { margin: 16px 0 0; font-size: 14px; font-weight: 600; color: #5f6f68; overflow-wrap: anywhere; }
 .sessions { list-style: none; margin: 8px 0 0; padding: 0; }
 .sessions li + li { margin-top: 6px; }
 button.session { display: block; width: 100%; text-align: left; padding: 8px 12px; background: white; border-color: #d3d9d5; }

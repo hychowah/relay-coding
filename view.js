@@ -25,7 +25,7 @@
     const load = leave();
     const note = el('p', { className: 'meta', textContent: 'Loading sessions…' });
     note.setAttribute('role', 'status');
-    const list = el('ul', { className: 'sessions' });
+    const list = el('div');
     const refresh = el('button', { type: 'button', textContent: 'Refresh' });
     refresh.onclick = home;
     root.replaceChildren(el('p', { className: 'muted', textContent: 'Ask in the conversation to prepare a coding request. It opens here for you to review and start.' }),
@@ -39,15 +39,21 @@
         if (!response.ok) message = body.error || 'The sessions could not be listed.';
         else {
           known.clear();
-          list.replaceChildren(...body.sessions.map((session) => {
-            known.set(session.sessionId, session);
-            const open = el('button', { type: 'button', className: 'session' },
-              el('span', { className: 'name', textContent: session.title || session.folder || 'Untitled session' }),
-              el('span', { className: 'meta', textContent: [session.folder, session.agent, session.active ? 'active' : 'inactive'].filter(Boolean).join(' · ') }));
-            open.onclick = byUser(() => openSession(session));
-            return el('li', {}, open);
-          }));
-          message = body.sessions.length ? '' : 'No sessions.';
+          // One section per project, most recently used first; the server sends them in that order.
+          list.replaceChildren(...body.groups.map((group) => el('section', {},
+            el('h3', { textContent: group.project || 'Other folder' }),
+            el('ul', { className: 'sessions' }, ...group.sessions.map((session) => {
+              known.set(session.sessionId, session);
+              // A worktree's folder differs from its project's name, so it is shown.
+              const folder = session.folder !== group.project ? session.folder : '';
+              const used = session.lastUsedAt ? 'used ' + new Date(session.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+              const open = el('button', { type: 'button', className: 'session' },
+                el('span', { className: 'name', textContent: session.title || session.folder || 'Untitled session' }),
+                el('span', { className: 'meta', textContent: [folder, session.agent, session.active ? 'active' : 'inactive', used].filter(Boolean).join(' · ') }));
+              open.onclick = byUser(() => openSession(session));
+              return el('li', {}, open);
+            })))));
+          message = body.groups.length ? '' : 'No sessions.';
         }
       } catch {
         message = 'The coding app did not answer.';

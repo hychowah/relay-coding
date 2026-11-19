@@ -31,6 +31,14 @@ export interface ListedSession {
   folder: string;
   agent: string;
   active: boolean;
+  /** When the user last sent a message, or when the session was created; milliseconds. */
+  lastUsedAt: number;
+}
+
+/** Sessions of one project folder, most recently used first. `project` is the folder's last name. */
+export interface SessionGroup {
+  project: string;
+  sessions: ListedSession[];
 }
 
 export const LISTED_SESSIONS = 30;
@@ -43,6 +51,7 @@ function explain(accessToken: string, body: any, status?: number) {
 }
 
 const field = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
+const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 
 export class Hapi {
   private readonly url: string;
@@ -107,31 +116,40 @@ export class Hapi {
   }
 
   /**
-   * The most recently updated sessions that are not archived, with only what the screen shows.
-   * Archived sessions are closed (hapi sessionLifecycle.ts) and would crowd out the ones in use.
-   * Throws a phrase safe to show.
+   * The most recently used sessions that are not archived, grouped by project folder, with only what
+   * the screen shows. Archived sessions are closed (hapi sessionLifecycle.ts) and would crowd out the
+   * ones in use. Throws a phrase safe to show.
    */
-  async sessions(): Promise<ListedSession[]> {
+  async sessions(): Promise<SessionGroup[]> {
     const { accessToken, jwt } = await this.signIn();
-    // hapi sorts by updatedAt before applying its limit; 500 is its maximum.
-    // The sort below is a safeguard: real hapi's ordering is verified only from its source.
-    const list = await this.request("GET", "/api/sessions?order=updatedAt&limit=500", undefined, jwt);
+    // 500 is hapi's maximum. hapi's default order (pinned first, then last message) applies before that cap.
+    const list = await this.request("GET", "/api/sessions?limit=500", undefined, jwt);
     if (!list.response.ok || !Array.isArray(list.body?.sessions))
       throw new Error(explain(accessToken, list.body, list.response.status));
-    return list.body.sessions
+    const groups = new Map<string, SessionGroup>();
+    list.body.sessions
       .filter((session: any) => typeof session?.id === "string" && session.id && session.metadata?.lifecycleState !== "archived")
-      .sort((a: any, b: any) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+      // Last use as hapi's own list orders it: updatedAt also moves when hapi's runner reconnects.
+      .map((session: any) => ({ session, lastUsedAt: Number(session.lastUserMessageAt) || Number(session.createdAt) || 0 }))
+      .sort((a: any, b: any) => b.lastUsedAt - a.lastUsedAt)
       .slice(0, LISTED_SESSIONS)
-      .map((session: any): ListedSession => {
+      .forEach(({ session, lastUsedAt }: any) => {
         const meta = session.metadata ?? {};
-        return {
+        const path = field(meta.path, 1000);
+        // A worktree session belongs to its repository's project, as in hapi's own list.
+        const project = (field(meta.worktree?.basePath, 1000) || path).replace(/\/+$/, "");
+        if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
+        groups.get(project)!.sessions.push({
           sessionId: session.id,
           // hapi's own title order: name, then summary, then the prompt title.
           title: field(meta.name, 200) || field(meta.summary?.text, 200) || field(meta.promptTitle, 200),
-          folder: field(meta.path, 1000).split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "",
+          folder: lastName(path),
           agent: field(meta.flavor, 40),
           active: session.active === true,
-        };
+          lastUsedAt,
+        });
       });
+    // Groups keep the order of their most recent session.
+    return [...groups.values()];
   }
 }

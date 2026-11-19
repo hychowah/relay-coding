@@ -51,9 +51,11 @@
                 + new Date(session.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
               const open = el('button', { type: 'button', className: 'session' },
                 el('span', { className: 'name', textContent: session.title || session.folder || 'Untitled session' }),
-                el('span', { className: 'meta', textContent: [folder, session.agent, session.active ? 'active' : 'inactive',
-                  session.outside ? 'outside hapi' : '', used].filter(Boolean).join(' · ') }));
-              open.onclick = session.outside ? () => openOutside(session, open) : byUser(() => openSession(session));
+                el('span', { className: 'meta', textContent: [folder, session.agent, state(session), used].filter(Boolean).join(' · ') }));
+              if (session.unavailable) {
+                open.disabled = true;
+                open.append(el('span', { className: 'meta', textContent: session.unavailable + '.' }));
+              } else open.onclick = session.outside ? () => openOutside(session, open) : byUser(() => openSession(session));
               return el('li', {}, open);
             })))));
           message = [body.groups.length ? '' : 'No sessions.', body.warning || ''].filter(Boolean).join(' ');
@@ -64,6 +66,11 @@
       if (load === listing) note.textContent = message;
     })();
   }
+
+  // hapi knows whether its own sessions are active. Outside hapi it knows only which conversations it can
+  // attach to: a Claude Code conversation running in a terminal is not one of them, so it is not called inactive.
+  const state = (session) => !session.outside && !session.unavailable ? (session.active ? 'active' : 'inactive')
+    : 'outside hapi' + (session.active ? ', can attach' : '');
 
   // hapi gives a conversation started outside it a hapi session when it is opened.
   async function openOutside(session, button) {

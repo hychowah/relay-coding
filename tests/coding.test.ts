@@ -27,7 +27,7 @@ const targets = parseTargets([
 async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
-    listStatus: 200, sessions: [] as object[], outsideStatus: 200, outside: [] as object[], openStatus: 200 };
+    listStatus: 200, sessions: [] as object[], outsideStatus: 200, outside: [] as object[], outsideWarnings: [] as unknown[], openStatus: 200 };
   const hapi = new Hono();
   hapi.use(async (c, next) => {
     const { pathname, search } = new URL(c.req.url);
@@ -40,7 +40,7 @@ async function standInHapi() {
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
-  hapi.get("/api/existing-sessions", (c) => behaviour.outsideStatus === 200 ? c.json({ sessions: behaviour.outside, warnings: [] })
+  hapi.get("/api/existing-sessions", (c) => behaviour.outsideStatus === 200 ? c.json({ sessions: behaviour.outside, warnings: behaviour.outsideWarnings })
     : c.json({ error: `Select an online computer; token ${hapiSettings.cliApiToken}` }, behaviour.outsideStatus as 503));
   hapi.post("/api/existing-sessions/open", (c) => behaviour.openStatus === 200 ? c.json({ sessionId: `opened-${calls.at(-1)!.body.sessionId}` })
     : c.json({ error: `Could not open; token ${hapiSettings.cliApiToken}` }, behaviour.openStatus as 409));
@@ -332,6 +332,7 @@ test("the home screen lists recent sessions by project and last use, with only t
 test("conversations started outside hapi are listed with its sessions by last use and open only from the screen", async (t) => {
   const { hapi, request } = await setup(t);
   const running = "11111111-1111-4111-8111-111111111111", worktree = "22222222-2222-4222-8222-222222222222";
+  const loadedCodex = "55555555-5555-4555-8555-555555555555";
   hapi.behaviour.sessions = [
     { id: "hapi-notes", active: false, lastUserMessageAt: 2_000, metadata: { name: "Notes in hapi", path: "/srv/example/notes", flavor: "claude" } },
     { id: "hapi-linked", active: false, lastUserMessageAt: 1_000, metadata: { name: "Opened before", path: "/srv/example/planner", flavor: "claude" } },
@@ -339,7 +340,9 @@ test("conversations started outside hapi are listed with its sessions by last us
   ];
   hapi.behaviour.outside = [
     { id: running, flavor: "claude", title: "Running in a terminal", cwd: "/srv/example/notes", modifiedAt: 5_000, live: true },
+    // A Codex conversation opens only while the Codex app has it loaded.
     { id: worktree, flavor: "codex", title: "Codex in a worktree", cwd: "/srv/example/notes/.claude/worktrees/fix-y", modifiedAt: 1_500, live: false },
+    { id: loadedCodex, flavor: "codex", title: "Loaded in Codex", cwd: "/srv/example/planner", modifiedAt: 500, live: true },
     // Already opened in hapi: listed once, as the hapi session, with this later use and liveness.
     { id: "33333333-3333-4333-8333-333333333333", flavor: "claude", title: "Opened before", cwd: "/srv/example/planner", modifiedAt: 3_000, live: true, hapiSessionId: "hapi-linked" },
     { id: "44444444-4444-4444-8444-444444444444", flavor: "claude", title: "Archived", cwd: "/srv/example/old", modifiedAt: 9_000, live: false, hapiSessionId: "hapi-archived" },
@@ -351,10 +354,12 @@ test("conversations started outside hapi are listed with its sessions by last us
     { project: "notes", sessions: [
       { sessionId: "", outside: { agent: "claude", id: running }, title: "Running in a terminal", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 5_000 },
       { sessionId: "hapi-notes", url: url("hapi-notes"), title: "Notes in hapi", folder: "notes", agent: "Claude Code", active: false, lastUsedAt: 2_000 },
-      { sessionId: "", outside: { agent: "codex", id: worktree }, title: "Codex in a worktree", folder: "fix-y", agent: "Codex", active: false, lastUsedAt: 1_500 },
+      { sessionId: "", unavailable: "Open it in Codex first; hapi opens a Codex conversation only while Codex has it loaded",
+        title: "Codex in a worktree", folder: "fix-y", agent: "Codex", active: false, lastUsedAt: 1_500 },
     ] },
     { project: "planner", sessions: [
       { sessionId: "hapi-linked", url: url("hapi-linked"), title: "Opened before", folder: "planner", agent: "Claude Code", active: true, lastUsedAt: 3_000 },
+      { sessionId: "", outside: { agent: "codex", id: loadedCodex }, title: "Loaded in Codex", folder: "planner", agent: "Codex", active: true, lastUsedAt: 500 },
     ] },
   ] });
 
@@ -375,6 +380,13 @@ test("conversations started outside hapi are listed with its sessions by last us
   const refused = await open({ agent: "codex", id: worktree });
   assert.equal(refused.status, 502);
   assert.equal((await refused.json()).error, 'The conversation could not be opened: hapi said "Could not open; token [hidden]" with HTTP 409.');
+
+  // When hapi lists one agent's conversations but not the other's, it says why, and the screen shows it.
+  hapi.behaviour.outsideWarnings = [`Codex: Open Codex on this computer first; token ${hapiSettings.cliApiToken}.`, 7, "x".repeat(400)];
+  const someMissing = await list();
+  assert.equal(someMissing.groups[0].sessions[0].title, "Running in a terminal");
+  assert.equal(someMissing.warning, "Some sessions started outside hapi could not be listed: "
+    + `Codex: Open Codex on this computer first; token [hidden]; ${"x".repeat(300)}.`);
 
   // When hapi cannot list them, its own sessions still show, with a warning.
   hapi.behaviour.outsideStatus = 503;

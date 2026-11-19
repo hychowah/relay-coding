@@ -23,9 +23,18 @@ repository's folder, and the groups follow their most recent session.
 
 Choosing a session shows its hapi page on the screen, with a link and a way back
 to the list. Choosing a conversation from outside hapi first asks hapi to open
-it (`POST /api/sessions/open`, JSON only): hapi attaches to a running background
-conversation, or shows a stopped one's saved history without starting an agent.
-It does not write the transcript or stop the original.
+it (`POST /api/sessions/open`, JSON only). One hapi can attach to is marked "can
+attach". For Claude Code, hapi attaches to a background conversation and shows
+any other one's saved history read-only, without starting an agent; it does not
+write the transcript or stop the original. hapi does not send to a read-only
+one: to type into a conversation running in a terminal, run `/bg` in that
+terminal and refresh, or use the resume command hapi's page shows. A Codex
+conversation opens only while the Codex app has it loaded; any other is listed
+but cannot be chosen, and says to open it in Codex first.
+
+hapi only knows whether a conversation outside it can be attached to, so the
+list does not call the others inactive. When hapi cannot list one agent's
+conversations, the screen shows hapi's reason.
 
 What the Relay agent learns about sessions: the operations and their results
 carry no session data. The screen's reported context is `{viewId:"home"}` for
@@ -103,13 +112,15 @@ session with the configured folder and mode and sends the edited text; a second
 Start creates nothing; Start from another site or host is refused; the three
 Start outcomes; nothing from hapi's settings file except the machine id reaches
 a response or the data folder; the session list's fields, grouping, order and
-refusals, merging conversations from outside hapi, opening one and its
-refusals, and that no agent-facing answer mentions a session.
+refusals, merging conversations from outside hapi, Codex ones that cannot be
+opened, hapi's partial warnings, opening one and its refusals, and that no
+agent-facing answer mentions a session.
 
-Checked by hand: the merged list read once from the real hapi listed the
-running and stopped conversations started outside it, newest first by project;
-the home screen rendered and opened such a conversation in a headless browser
-against a stand-in. What hapi does on open was read from its source only.
+Checked by hand: the merged list read once from the real hapi listed the running
+and stopped conversations started outside it, newest first by project; the home
+screen rendered these rows, their labels and a warning, and opened such a
+conversation, in a headless browser against a stand-in. What hapi does on open
+was read from its source only.
 
 Not yet verified: real hapi apart from that list, including opening a
 conversation from outside it; the screen and the

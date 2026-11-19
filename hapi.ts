@@ -26,11 +26,13 @@ export type StartOutcome =
 
 /**
  * A session as the screen lists it. Titles are untrusted text. A conversation started outside hapi
- * (Claude Code or Codex in a terminal) has no hapi id until it is opened, so it carries `outside`.
+ * (Claude Code or Codex in a terminal) has no hapi id until it is opened, so it carries `outside`,
+ * or `unavailable` when hapi cannot open it.
  */
 export interface ListedSession {
   sessionId: string; // hapi's id, or "" for a conversation hapi has not opened
   outside?: { agent: string; id: string }; // that conversation's own agent and id, for opening it
+  unavailable?: string; // why hapi cannot open this conversation now
   title: string;
   folder: string;
   agent: string;
@@ -50,10 +52,13 @@ export interface SessionGroup {
 
 export const LISTED_SESSIONS = 30;
 
-// hapi explains failures in {error} or {message}. Keep it short and remove the token in case it is echoed.
+// hapi text shown to the user: short, and without the token in case it is echoed.
+const shown = (accessToken: string, text: string) => text.replaceAll(accessToken, "[hidden]").slice(0, 300);
+
+// hapi explains failures in {error} or {message}.
 function explain(accessToken: string, body: any, status?: number) {
   const raw: string = typeof body?.error === "string" ? body.error : typeof body?.message === "string" ? body.message : "";
-  const clean = raw.replaceAll(accessToken, "[hidden]").slice(0, 300);
+  const clean = shown(accessToken, raw);
   return `hapi said "${clean || "nothing"}"${status ? ` with HTTP ${status}` : ""}`;
 }
 
@@ -158,11 +163,19 @@ export class Hapi {
       } });
     }
 
-    let warning: string | undefined;
+    let warning: string | undefined, conversations: any[] = [];
     if (outside instanceof Error || !outside.response.ok || !Array.isArray(outside.body?.sessions))
       warning = `Sessions started outside hapi could not be listed: ${outside instanceof Error ? outside.message
         : explain(accessToken, outside.body, outside.response.status)}.`;
-    else for (const conversation of outside.body.sessions) {
+    else {
+      conversations = outside.body.sessions;
+      // hapi still answers when one agent's conversations cannot be listed, and says why in warnings.
+      const partial = (Array.isArray(outside.body.warnings) ? outside.body.warnings : [])
+        .filter((text: unknown) => typeof text === "string" && text.trim()).slice(0, 5)
+        .map((text: string) => shown(accessToken, text.trim()).replace(/\.$/, ""));
+      if (partial.length) warning = `Some sessions started outside hapi could not be listed: ${partial.join("; ")}.`;
+    }
+    for (const conversation of conversations) {
       const id = field(conversation?.id, 200);
       if (!id) continue;
       const usedAt = Number(conversation.modifiedAt) || 0;
@@ -178,8 +191,13 @@ export class Hapi {
       }
       const agent = field(conversation.flavor, 40);
       const path = field(conversation.cwd, 1000);
-      found.set(`outside:${agent}:${id}`, { path, session: { sessionId: "", outside: { agent, id },
-        title: field(conversation.title, 200), folder: lastName(path), agent, active: conversation.live === true, lastUsedAt: usedAt } });
+      const live = conversation.live === true;
+      // hapi opens a Codex conversation only while the Codex app has it loaded (hapi
+      // cli/src/codex/shared/attached.ts); it never resumes a stopped one itself.
+      const reach = agent === "codex" && !live ? { unavailable: "Open it in Codex first; hapi opens a Codex conversation only while Codex has it loaded" }
+        : { outside: { agent, id } };
+      found.set(`outside:${agent}:${id}`, { path, session: { sessionId: "", ...reach,
+        title: field(conversation.title, 200), folder: lastName(path), agent, active: live, lastUsedAt: usedAt } });
     }
 
     const groups = new Map<string, SessionGroup>();
@@ -194,9 +212,10 @@ export class Hapi {
   }
 
   /**
-   * Opens a conversation started outside hapi and returns its hapi session id. hapi attaches to a
-   * running background conversation, or shows a stopped one's saved history without starting it;
-   * it does not write the transcript or signal the original (hapi cli/src/claude/existing.ts).
+   * Opens a conversation started outside hapi and returns its hapi session id. For Claude Code, hapi
+   * attaches to a background conversation, or shows any other one's saved history read-only without
+   * starting it; it does not write the transcript or signal the original (hapi cli/src/claude/existing.ts).
+   * A Codex conversation opens only while the Codex app has it loaded, which the list marks.
    * Throws a phrase safe to show.
    */
   async openOutside(agent: string, id: string): Promise<string> {

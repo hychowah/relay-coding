@@ -167,8 +167,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // Read-only list for the home screen. No operation or result carries it; the view context carries
   // only the id of a session the user opened.
-  const listed = ({ sessionId, outside, title, folder, agent, active, lastUsedAt }: ListedSession) => ({ sessionId,
-    ...(outside ? { outside } : { url: sessionUrl(sessionId) }), title, folder,
+  const listed = ({ sessionId, outside, unavailable, title, folder, agent, active, lastUsedAt }: ListedSession) => ({ sessionId,
+    ...(outside ? { outside } : unavailable ? { unavailable } : { url: sessionUrl(sessionId) }), title, folder,
     agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt });
   app.get("/api/sessions", async (c) => {
     try {

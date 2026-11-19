@@ -43,23 +43,52 @@
           list.replaceChildren(...body.groups.map((group) => el('section', {},
             el('h3', { textContent: group.project || 'Other folder' }),
             el('ul', { className: 'sessions' }, ...group.sessions.map((session) => {
-              known.set(session.sessionId, session);
+              if (session.sessionId) known.set(session.sessionId, session);
               // A worktree's folder differs from its project's name, so it is shown.
               const folder = session.folder !== group.project ? session.folder : '';
-              const used = session.lastUsedAt ? 'used ' + new Date(session.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+              // For a running conversation outside hapi, hapi reports only when it started.
+              const used = session.lastUsedAt ? (session.outside && session.active ? 'started ' : 'used ')
+                + new Date(session.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
               const open = el('button', { type: 'button', className: 'session' },
                 el('span', { className: 'name', textContent: session.title || session.folder || 'Untitled session' }),
-                el('span', { className: 'meta', textContent: [folder, session.agent, session.active ? 'active' : 'inactive', used].filter(Boolean).join(' · ') }));
-              open.onclick = byUser(() => openSession(session));
+                el('span', { className: 'meta', textContent: [folder, session.agent, session.active ? 'active' : 'inactive',
+                  session.outside ? 'outside hapi' : '', used].filter(Boolean).join(' · ') }));
+              open.onclick = session.outside ? () => openOutside(session, open) : byUser(() => openSession(session));
               return el('li', {}, open);
             })))));
-          message = body.groups.length ? '' : 'No sessions.';
+          message = [body.groups.length ? '' : 'No sessions.', body.warning || ''].filter(Boolean).join(' ');
         }
       } catch {
         message = 'The coding app did not answer.';
       }
       if (load === listing) note.textContent = message;
     })();
+  }
+
+  // hapi gives a conversation started outside it a hapi session when it is opened.
+  async function openOutside(session, button) {
+    const load = listing;
+    button.disabled = true;
+    const note = root.querySelector('[role=status]');
+    note.textContent = 'Opening…';
+    let message;
+    try {
+      const response = await fetch('/api/sessions/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(session.outside) });
+      const body = await response.json();
+      if (load !== listing) return;
+      if (response.ok) {
+        const opened = { ...session, sessionId: body.sessionId, url: body.url };
+        known.set(opened.sessionId, opened);
+        return byUser(() => openSession(opened))();
+      }
+      message = body.error || 'This conversation could not be opened.';
+    } catch {
+      message = 'The coding app did not answer.';
+    }
+    if (load !== listing) return;
+    button.disabled = false;
+    note.textContent = message;
   }
 
   function openSession(session) {

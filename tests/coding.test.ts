@@ -27,7 +27,7 @@ const targets = parseTargets([
 async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
-    listStatus: 200, sessions: [] as object[] };
+    listStatus: 200, sessions: [] as object[], outsideStatus: 200, outside: [] as object[], openStatus: 200 };
   const hapi = new Hono();
   hapi.use(async (c, next) => {
     const { pathname, search } = new URL(c.req.url);
@@ -40,6 +40,10 @@ async function standInHapi() {
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
+  hapi.get("/api/existing-sessions", (c) => behaviour.outsideStatus === 200 ? c.json({ sessions: behaviour.outside, warnings: [] })
+    : c.json({ error: `Select an online computer; token ${hapiSettings.cliApiToken}` }, behaviour.outsideStatus as 503));
+  hapi.post("/api/existing-sessions/open", (c) => behaviour.openStatus === 200 ? c.json({ sessionId: `opened-${calls.at(-1)!.body.sessionId}` })
+    : c.json({ error: `Could not open; token ${hapiSettings.cliApiToken}` }, behaviour.openStatus as 409));
   hapi.post("/api/sessions/:id/messages", (c) => behaviour.messageStatus === 200 ? c.json({ ok: true })
     : c.json({ error: `Session is inactive; token ${hapiSettings.cliApiToken}` }, behaviour.messageStatus as 409));
   const server = serve({ fetch: hapi.fetch, hostname: "127.0.0.1", port: 0 });
@@ -290,8 +294,9 @@ test("the home screen lists recent sessions by project and last use, with only t
   const listed = groups.flatMap((group: { sessions: { title: string }[] }) => group.sessions);
   assert.equal(listed.length, 30);
   assert.ok(!listed.some((session: { title: string }) => session.title === "Archived one"));
-  assert.deepEqual(hapi.calls.map((c) => c.path), ["/api/auth", "/api/sessions?limit=500"]);
-  assert.equal(hapi.calls[1].auth, "Bearer jwt-1");
+  assert.deepEqual(hapi.calls.map((c) => c.path).sort(),
+    ["/api/auth", "/api/existing-sessions?machineId=machine-from-settings", "/api/sessions?limit=500"]);
+  assert.ok(hapi.calls.slice(1).every((c) => c.auth === "Bearer jwt-1"));
   await list();
   assert.equal(hapi.calls.filter((c) => c.path === "/api/auth").length, 2);
 
@@ -322,6 +327,60 @@ test("the home screen lists recent sessions by project and last use, with only t
   for (const text of agentFacing)
     for (const leak of ["hapi.test", "hapi-session", "session-1", "Session 34", "repo-1", "fix-x", "Only a summary", "sessionId"])
       assert.ok(!text.includes(leak), `agent-facing text includes ${leak}`);
+});
+
+test("conversations started outside hapi are listed with its sessions by last use and open only from the screen", async (t) => {
+  const { hapi, request } = await setup(t);
+  const running = "11111111-1111-4111-8111-111111111111", worktree = "22222222-2222-4222-8222-222222222222";
+  hapi.behaviour.sessions = [
+    { id: "hapi-notes", active: false, lastUserMessageAt: 2_000, metadata: { name: "Notes in hapi", path: "/srv/example/notes", flavor: "claude" } },
+    { id: "hapi-linked", active: false, lastUserMessageAt: 1_000, metadata: { name: "Opened before", path: "/srv/example/planner", flavor: "claude" } },
+    { id: "hapi-archived", active: false, lastUserMessageAt: 1_000, metadata: { name: "Archived", path: "/srv/example/old", flavor: "claude", lifecycleState: "archived" } },
+  ];
+  hapi.behaviour.outside = [
+    { id: running, flavor: "claude", title: "Running in a terminal", cwd: "/srv/example/notes", modifiedAt: 5_000, live: true },
+    { id: worktree, flavor: "codex", title: "Codex in a worktree", cwd: "/srv/example/notes/.claude/worktrees/fix-y", modifiedAt: 1_500, live: false },
+    // Already opened in hapi: listed once, as the hapi session, with this later use and liveness.
+    { id: "33333333-3333-4333-8333-333333333333", flavor: "claude", title: "Opened before", cwd: "/srv/example/planner", modifiedAt: 3_000, live: true, hapiSessionId: "hapi-linked" },
+    { id: "44444444-4444-4444-8444-444444444444", flavor: "claude", title: "Archived", cwd: "/srv/example/old", modifiedAt: 9_000, live: false, hapiSessionId: "hapi-archived" },
+  ];
+  const same = { "Sec-Fetch-Site": "same-origin" };
+  const list = async () => (await request("/api/sessions", { headers: same })).json();
+  const url = (id: string) => `https://hapi.test/sessions/${id}?sidebar=hidden`;
+  assert.deepEqual(await list(), { groups: [
+    { project: "notes", sessions: [
+      { sessionId: "", outside: { agent: "claude", id: running }, title: "Running in a terminal", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 5_000 },
+      { sessionId: "hapi-notes", url: url("hapi-notes"), title: "Notes in hapi", folder: "notes", agent: "Claude Code", active: false, lastUsedAt: 2_000 },
+      { sessionId: "", outside: { agent: "codex", id: worktree }, title: "Codex in a worktree", folder: "fix-y", agent: "Codex", active: false, lastUsedAt: 1_500 },
+    ] },
+    { project: "planner", sessions: [
+      { sessionId: "hapi-linked", url: url("hapi-linked"), title: "Opened before", folder: "planner", agent: "Claude Code", active: true, lastUsedAt: 3_000 },
+    ] },
+  ] });
+
+  const open = (body: unknown, headers: Record<string, string> = { ...same, "Content-Type": "application/json" }) =>
+    request("/api/sessions/open", { method: "POST", headers, body: JSON.stringify(body) });
+  const opened = await open({ agent: "claude", id: running });
+  assert.equal(opened.status, 200);
+  assert.deepEqual(await opened.json(), { sessionId: `opened-${running}`, url: url(`opened-${running}`) });
+  assert.deepEqual(hapi.calls.at(-1)!.body, { machineId: "machine-from-settings", flavor: "claude", sessionId: running });
+
+  const calls = hapi.calls.length;
+  assert.equal((await open({ agent: "claude", id: running }, { "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json" })).status, 403);
+  assert.equal((await open({ agent: "claude", id: running }, { ...same, "Content-Type": "text/plain" })).status, 403);
+  for (const bad of [{ agent: "cursor", id: running }, { agent: "claude", id: "" }, { agent: "claude", id: "two words" }, {}])
+    assert.equal((await open(bad)).status, 400);
+  assert.equal(hapi.calls.length, calls);
+  hapi.behaviour.openStatus = 409;
+  const refused = await open({ agent: "codex", id: worktree });
+  assert.equal(refused.status, 502);
+  assert.equal((await refused.json()).error, 'The conversation could not be opened: hapi said "Could not open; token [hidden]" with HTTP 409.');
+
+  // When hapi cannot list them, its own sessions still show, with a warning.
+  hapi.behaviour.outsideStatus = 503;
+  const partial = await list();
+  assert.deepEqual(partial.groups.flatMap((group: { sessions: { sessionId: string }[] }) => group.sessions.map((session) => session.sessionId)), ["hapi-notes", "hapi-linked"]);
+  assert.equal(partial.warning, 'Sessions started outside hapi could not be listed: hapi said "Select an online computer; token [hidden]" with HTTP 503.');
 });
 
 test("when hapi cannot list sessions the screen gets a plain error and drafts keep working", async (t) => {

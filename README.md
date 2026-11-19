@@ -9,15 +9,23 @@ first message. The session's hapi page then shows on the same screen, with a
 link to open it in hapi directly.
 
 The screen's home view, where Relay opens it, also lists the 30 most recently
-used hapi sessions that are not archived, with a refresh button. Last use is the
-user's last message, or the creation time before one; hapi's `updatedAt` also
-moves when its runner reconnects, so it is not used. The sessions are grouped by
-project folder, a worktree under its repository's folder, and the groups follow
-their most recent session. Choosing one shows its hapi page on the screen, with
-a link and a way back to the list.
+used sessions, with a refresh button: hapi's own sessions that are not archived,
+and the Claude Code and Codex conversations hapi finds on this machine that were
+started outside it (hapi's `/api/existing-sessions`, marked "outside hapi"). A
+conversation hapi has already opened is listed once, as its hapi session.
 
-The list shows only sessions hapi knows: Claude Code or Codex conversations
-started outside hapi appear only after they are opened in hapi.
+Last use is the user's last message in a hapi session, or its creation time
+before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
+not used. For a conversation outside hapi it is its transcript's last write, or,
+while it runs, its start, which is all hapi reports; the screen then says
+"started". The sessions are grouped by project folder, a worktree under its
+repository's folder, and the groups follow their most recent session.
+
+Choosing a session shows its hapi page on the screen, with a link and a way back
+to the list. Choosing a conversation from outside hapi first asks hapi to open
+it (`POST /api/sessions/open`, JSON only): hapi attaches to a running background
+conversation, or shows a stopped one's saved history without starting an agent.
+It does not write the transcript or stop the original.
 
 What the Relay agent learns about sessions: the operations and their results
 carry no session data. The screen's reported context is `{viewId:"home"}` for
@@ -95,14 +103,16 @@ session with the configured folder and mode and sends the edited text; a second
 Start creates nothing; Start from another site or host is refused; the three
 Start outcomes; nothing from hapi's settings file except the machine id reaches
 a response or the data folder; the session list's fields, grouping, order and
+refusals, merging conversations from outside hapi, opening one and its
 refusals, and that no agent-facing answer mentions a session.
 
-Checked by hand: the grouped list read once from the real hapi gave its
-non-archived sessions in project groups, newest first; the home screen rendered
-headings, worktree folders and last-used times in a headless browser against a
-stand-in.
+Checked by hand: the merged list read once from the real hapi listed the
+running and stopped conversations started outside it, newest first by project;
+the home screen rendered and opened such a conversation in a headless browser
+against a stand-in. What hapi does on open was read from its source only.
 
-Not yet verified: real hapi apart from that list; the screen and the
+Not yet verified: real hapi apart from that list, including opening a
+conversation from outside it; the screen and the
 framed hapi page inside the Mac client, with `trustedNative`; hapi sign-in
 inside that frame; the layout beside the chat; a remote client through
 `CODING_BROWSER_URL`.

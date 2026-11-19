@@ -7,10 +7,13 @@ keep all of it here. See the README for settings and the protocol surface.
 
 - Only the user's action on this app's own screen starts a session or sends a
   message. No Relay operation and no presentation intent may do either.
+- Opening a conversation started outside hapi also happens only from the user's
+  choice on the screen, through hapi's own open call. It starts no new agent or
+  conversation; hapi only attaches to a running one or shows saved history.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than
-  `same-origin`. Start, Discard and `/_relay/call` accept only JSON. Never add
-  CORS headers. Serve only this app's own host names. This app needs its own
-  origin, separate from Relay and hapi.
+  `same-origin`. Start, Discard, opening a session and `/_relay/call` accept
+  only JSON. Never add CORS headers. Serve only this app's own host names. This
+  app needs its own origin, separate from Relay and hapi.
 - No await between the status check and the `starting` save, so a draft starts
   at most once. Return a draft to `draft` only when hapi clearly created
   nothing.

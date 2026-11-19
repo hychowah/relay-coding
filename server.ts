@@ -167,12 +167,14 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // Read-only list for the home screen. No operation or result carries it; the view context carries
   // only the id of a session the user opened.
-  const listed = ({ sessionId, title, folder, agent, active, lastUsedAt }: ListedSession) => ({ sessionId, title, folder,
-    agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, url: sessionUrl(sessionId) });
+  const listed = ({ sessionId, outside, title, folder, agent, active, lastUsedAt }: ListedSession) => ({ sessionId,
+    ...(outside ? { outside } : { url: sessionUrl(sessionId) }), title, folder,
+    agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt });
   app.get("/api/sessions", async (c) => {
     try {
-      const groups = (await hapi.sessions()).map(({ project, sessions }) => ({ project, sessions: sessions.map(listed) }));
-      return c.json({ groups });
+      const { groups, warning } = await hapi.sessions();
+      return c.json({ groups: groups.map(({ project, sessions }) => ({ project, sessions: sessions.map(listed) })),
+        ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json({ error: `The sessions could not be listed: ${(error as Error).message}.` }, 502); }
   });
@@ -183,8 +185,24 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.json({ url: sessionUrl(sessionId) });
   });
 
-  // Same-origin is enforced by the /api/* check above; only JSON is required here, which a
+  // Same-origin is enforced by the /api/* check above; only JSON is required on these posts, which a
   // cross-site form or simple request cannot send.
+  // Opens a conversation started outside hapi, when the user chooses it in the list. hapi starts no new
+  // agent or conversation for it (see Hapi.openOutside).
+  app.post("/api/sessions/open", bodyLimit({ maxSize: 4 * 1024, onError: (c) => c.json({ error: "The request is too large." }, 413) }), async (c) => {
+    if (c.req.header("Content-Type")?.split(";")[0] !== "application/json")
+      return c.json({ error: "Expected application/json." }, 403);
+    const body = await c.req.json().catch(() => null);
+    const agent = body?.agent, id = body?.id;
+    if ((agent !== "claude" && agent !== "codex") || typeof id !== "string" || !id || id.length > 200 || /[\s\p{Cc}]/u.test(id))
+      return c.json({ error: "Not a conversation from the list." }, 400);
+    try {
+      const sessionId = await hapi.openOutside(agent, id);
+      return c.json({ sessionId, url: sessionUrl(sessionId) });
+    } catch (error) {
+      return c.json({ error: `The conversation could not be opened: ${(error as Error).message}.` }, 502);
+    }
+  });
   app.post("/api/drafts/:id/:action{start|discard}", bodyLimit({ maxSize: 256 * 1024,
     onError: (c) => c.json({ error: "The request is too large." }, 413) }), async (c) => {
     if (c.req.header("Content-Type")?.split(";")[0] !== "application/json")

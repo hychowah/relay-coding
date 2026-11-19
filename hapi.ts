@@ -24,14 +24,21 @@ export type StartOutcome =
   | { kind: "unsent"; sessionId: string; reason: string } // created, but the request was not delivered
   | { kind: "started"; sessionId: string };
 
-/** A session as the screen lists it. Titles are untrusted text. */
+/**
+ * A session as the screen lists it. Titles are untrusted text. A conversation started outside hapi
+ * (Claude Code or Codex in a terminal) has no hapi id until it is opened, so it carries `outside`.
+ */
 export interface ListedSession {
-  sessionId: string;
+  sessionId: string; // hapi's id, or "" for a conversation hapi has not opened
+  outside?: { agent: string; id: string }; // that conversation's own agent and id, for opening it
   title: string;
   folder: string;
   agent: string;
   active: boolean;
-  /** When the user last sent a message, or when the session was created; milliseconds. */
+  /**
+   * hapi sessions: the user's last message, else creation. Conversations outside hapi: their transcript's last
+   * write, or for a running one its start (hapi reports no more). Milliseconds.
+   */
   lastUsedAt: number;
 }
 
@@ -52,6 +59,8 @@ function explain(accessToken: string, body: any, status?: number) {
 
 const field = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
+// Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
+const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
 
 export class Hapi {
   private readonly url: string;
@@ -117,39 +126,84 @@ export class Hapi {
 
   /**
    * The most recently used sessions that are not archived, grouped by project folder, with only what
-   * the screen shows. Archived sessions are closed (hapi sessionLifecycle.ts) and would crowd out the
-   * ones in use. Throws a phrase safe to show.
+   * the screen shows: hapi's own sessions and the conversations hapi finds on this machine that were
+   * started outside it. Archived sessions are closed (hapi sessionLifecycle.ts) and would crowd out
+   * the ones in use. Throws a phrase safe to show; `warning` says when only hapi's own were listed.
    */
-  async sessions(): Promise<SessionGroup[]> {
-    const { accessToken, jwt } = await this.signIn();
-    // 500 is hapi's maximum. hapi's default order (pinned first, then last message) applies before that cap.
-    const list = await this.request("GET", "/api/sessions?limit=500", undefined, jwt);
+  async sessions(): Promise<{ groups: SessionGroup[]; warning?: string }> {
+    const { accessToken, machineId, jwt } = await this.signIn();
+    const [list, outside] = await Promise.all([
+      // 500 is hapi's maximum. hapi's default order (pinned first, then last message) applies before that cap.
+      this.request("GET", "/api/sessions?limit=500", undefined, jwt),
+      this.request("GET", `/api/existing-sessions?machineId=${encodeURIComponent(machineId)}`, undefined, jwt)
+        .catch((error: Error) => error),
+    ]);
     if (!list.response.ok || !Array.isArray(list.body?.sessions))
       throw new Error(explain(accessToken, list.body, list.response.status));
+
+    const found = new Map<string, { session: ListedSession; path: string }>();
+    for (const session of list.body.sessions) {
+      if (typeof session?.id !== "string" || !session.id || session.metadata?.lifecycleState === "archived") continue;
+      const meta = session.metadata ?? {};
+      const path = field(meta.path, 1000);
+      found.set(session.id, { path: field(meta.worktree?.basePath, 1000) || path, session: {
+        sessionId: session.id,
+        // hapi's own title order: name, then summary, then the prompt title.
+        title: field(meta.name, 200) || field(meta.summary?.text, 200) || field(meta.promptTitle, 200),
+        folder: lastName(path),
+        agent: field(meta.flavor, 40),
+        active: session.active === true,
+        // Last use as hapi's own list orders it: updatedAt also moves when hapi's runner reconnects.
+        lastUsedAt: Number(session.lastUserMessageAt) || Number(session.createdAt) || 0,
+      } });
+    }
+
+    let warning: string | undefined;
+    if (outside instanceof Error || !outside.response.ok || !Array.isArray(outside.body?.sessions))
+      warning = `Sessions started outside hapi could not be listed: ${outside instanceof Error ? outside.message
+        : explain(accessToken, outside.body, outside.response.status)}.`;
+    else for (const conversation of outside.body.sessions) {
+      const id = field(conversation?.id, 200);
+      if (!id) continue;
+      const usedAt = Number(conversation.modifiedAt) || 0;
+      // One hapi already opened is listed once, as its hapi session; its use outside hapi counts too.
+      // A linked session that hapi archived stays hidden.
+      if (typeof conversation.hapiSessionId === "string") {
+        const linked = found.get(conversation.hapiSessionId)?.session;
+        if (linked) {
+          linked.lastUsedAt = Math.max(linked.lastUsedAt, usedAt);
+          linked.active ||= conversation.live === true;
+        }
+        continue;
+      }
+      const agent = field(conversation.flavor, 40);
+      const path = field(conversation.cwd, 1000);
+      found.set(`outside:${agent}:${id}`, { path, session: { sessionId: "", outside: { agent, id },
+        title: field(conversation.title, 200), folder: lastName(path), agent, active: conversation.live === true, lastUsedAt: usedAt } });
+    }
+
     const groups = new Map<string, SessionGroup>();
-    list.body.sessions
-      .filter((session: any) => typeof session?.id === "string" && session.id && session.metadata?.lifecycleState !== "archived")
-      // Last use as hapi's own list orders it: updatedAt also moves when hapi's runner reconnects.
-      .map((session: any) => ({ session, lastUsedAt: Number(session.lastUserMessageAt) || Number(session.createdAt) || 0 }))
-      .sort((a: any, b: any) => b.lastUsedAt - a.lastUsedAt)
-      .slice(0, LISTED_SESSIONS)
-      .forEach(({ session, lastUsedAt }: any) => {
-        const meta = session.metadata ?? {};
-        const path = field(meta.path, 1000);
-        // A worktree session belongs to its repository's project, as in hapi's own list.
-        const project = (field(meta.worktree?.basePath, 1000) || path).replace(/\/+$/, "");
-        if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
-        groups.get(project)!.sessions.push({
-          sessionId: session.id,
-          // hapi's own title order: name, then summary, then the prompt title.
-          title: field(meta.name, 200) || field(meta.summary?.text, 200) || field(meta.promptTitle, 200),
-          folder: lastName(path),
-          agent: field(meta.flavor, 40),
-          active: session.active === true,
-          lastUsedAt,
-        });
-      });
+    for (const { session, path } of [...found.values()].sort((a, b) => b.session.lastUsedAt - a.session.lastUsedAt).slice(0, LISTED_SESSIONS)) {
+      // A worktree session belongs to its repository's project, as in hapi's own list.
+      const project = projectOf(path);
+      if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
+      groups.get(project)!.sessions.push(session);
+    }
     // Groups keep the order of their most recent session.
-    return [...groups.values()];
+    return { groups: [...groups.values()], ...(warning ? { warning } : {}) };
+  }
+
+  /**
+   * Opens a conversation started outside hapi and returns its hapi session id. hapi attaches to a
+   * running background conversation, or shows a stopped one's saved history without starting it;
+   * it does not write the transcript or signal the original (hapi cli/src/claude/existing.ts).
+   * Throws a phrase safe to show.
+   */
+  async openOutside(agent: string, id: string): Promise<string> {
+    const { accessToken, machineId, jwt } = await this.signIn();
+    const opened = await this.request("POST", "/api/existing-sessions/open", { machineId, flavor: agent, sessionId: id }, jwt);
+    if (!opened.response.ok || typeof opened.body?.sessionId !== "string" || !opened.body.sessionId)
+      throw new Error(explain(accessToken, opened.body, opened.response.status));
+    return opened.body.sessionId;
   }
 }

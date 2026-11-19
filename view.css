@@ -1,0 +1,15 @@
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; background: #f7f6f2; color: #22302b; font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 900px; margin: auto; }
+h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.meta, .muted { color: #5f6f68; margin: 4px 0 12px; }
+label { display: block; font-weight: 600; margin-bottom: 4px; }
+textarea { width: 100%; min-height: 220px; padding: 10px; border: 1px solid #b9c4bd; border-radius: 8px; font: 14px/1.45 ui-monospace, monospace; resize: vertical; background: white; color: inherit; }
+.actions { display: flex; gap: 8px; margin-top: 12px; }
+button { padding: 8px 18px; border: 1px solid #9aa9a1; border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+button.primary { background: #22302b; border-color: #22302b; color: white; }
+button:disabled { opacity: .5; cursor: default; }
+.error { color: #9b2c1f; overflow-wrap: anywhere; }
+iframe { display: block; width: 100%; height: calc(100vh - 150px); min-height: 420px; border: 1px solid #d3d9d5; border-radius: 8px; background: white; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, monospace; background: white; padding: 10px; border-radius: 8px; }
+details { margin-top: 12px; }

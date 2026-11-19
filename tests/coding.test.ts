@@ -1,0 +1,237 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { parseTargets } from "../config.ts";
+import { Hapi } from "../hapi.ts";
+import { createCodingApp, MAX_REQUEST } from "../server.ts";
+import { DraftStore } from "../store.ts";
+
+const base = "http://127.0.0.1:3263";
+const parent = "https://relay.test";
+const hapiBrowserUrl = "https://hapi.test";
+// A synthetic hapi settings file. Only cliApiToken and machineId may be used; nothing from it may be shown.
+const hapiSettings = { cliApiToken: "synthetic-access-token", machineId: "machine-from-settings",
+  serverUrl: "https://private-address.test", otherSecret: "synthetic-other-secret" };
+const secrets = [hapiSettings.cliApiToken, hapiSettings.serverUrl, hapiSettings.otherSecret];
+const targets = parseTargets([
+  { id: "notes", name: "Notes site", description: "Synthetic notes repository.", directory: "/srv/example/notes", agents: ["claude", "codex"] },
+  { id: "planner", name: "Planner", description: "Plan-only target.", directory: "/srv/example/planner", agents: ["claude"], permissionMode: "plan" },
+]);
+
+/** A stand-in for hapi's HTTP interface, recording every call it receives. */
+async function standInHapi() {
+  const calls: { path: string; auth?: string; body?: any }[] = [];
+  const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200 };
+  const hapi = new Hono();
+  hapi.use(async (c, next) => {
+    calls.push({ path: c.req.path, auth: c.req.header("Authorization"), body: await c.req.json() });
+    await next();
+  });
+  hapi.post("/api/auth", (c) => calls.at(-1)!.body.accessToken === hapiSettings.cliApiToken
+    ? c.json({ token: `jwt-${calls.length}`, user: { id: 1 } }) : c.json({ error: "Invalid access token" }, 401));
+  hapi.post("/api/machines/:id/spawn", (c) => c.json(behaviour.spawn, behaviour.spawnStatus as 200));
+  // Echoes the token so the tests can check that it is removed.
+  hapi.post("/api/sessions/:id/messages", (c) => behaviour.messageStatus === 200 ? c.json({ ok: true })
+    : c.json({ error: `Session is inactive; token ${hapiSettings.cliApiToken}` }, behaviour.messageStatus as 409));
+  const server = serve({ fetch: hapi.fetch, hostname: "127.0.0.1", port: 0 });
+  await new Promise((done) => server.once("listening", done));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, behaviour, close: () => server.close() };
+}
+
+async function setup(t: { after: (fn: () => void) => void }) {
+  const hapi = await standInHapi();
+  t.after(hapi.close);
+  const dir = mkdtempSync(join(tmpdir(), "coding-sessions-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const settingsFile = join(dir, "hapi-settings.json");
+  writeFileSync(settingsFile, JSON.stringify(hapiSettings));
+  const dataFile = join(dir, "data", "drafts.json");
+  const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets,
+    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), hapi: new Hapi(hapi.url, settingsFile) });
+  const seen: string[] = [];
+  const request = async (path: string, init?: RequestInit) => {
+    const response = await app.request(path.startsWith("http") ? path : base + path, init);
+    seen.push(await response.clone().text());
+    return response;
+  };
+  const call = async (operation: string, args: Record<string, unknown>) => {
+    const response = await request("/_relay/call", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operation, arguments: args }) });
+    assert.equal(response.headers.get("content-type"), "application/x-ndjson");
+    const body = await response.text();
+    assert.ok(body.endsWith("\n"));
+    const events = body.trimEnd().split("\n").map((line) => JSON.parse(line));
+    assert.equal(events.filter((event) => event.type === "result" || event.type === "error").length, 1);
+    return events.at(-1);
+  };
+  const draft = async (args: Record<string, unknown> = {}) =>
+    (await call("sessions.draft", { targetId: "notes", request: "Add the paper at https://example.org/paper.", ...args })).result.data;
+  const status = async (draftId: string) => (await call("sessions.status", { draftId })).result.data;
+  const screen = async (draftId: string) => (await request(`/api/drafts/${draftId}`)).json();
+  const action = (id: string, kind: "start" | "discard", body: unknown = {}, headers: Record<string, string> = {}) =>
+    request(`/api/drafts/${id}/${kind}`, { method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
+  return { hapi, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action };
+}
+
+test("publishes the v2 manifest, operations and view described by the integration contract", async (t) => {
+  const { request, call } = await setup(t);
+  const manifest = await (await request("/_relay/manifest")).json();
+  assert.deepEqual([manifest.version, manifest.id, manifest.view], [2, "coding", { path: "/_relay/view" }]);
+  assert.match(manifest.instructions, /Only the user can start a session/);
+  const { operations } = await (await request("/_relay/operations")).json();
+  assert.deepEqual(operations.map((op: { name: string }) => op.name), ["sessions.targets", "sessions.draft", "sessions.status"]);
+  for (const op of operations) assert.equal(op.inputSchema.type, "object");
+  assert.equal((await call("sessions.start", { draftId: "x" })).type, "error");
+  assert.match((await call("sessions.targets", { extra: 1 })).message, /Unknown arguments/);
+  // A simple cross-site request cannot add drafts.
+  const plain = await request("/_relay/call", { method: "POST", headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ operation: "sessions.draft", arguments: { targetId: "notes", request: "x" } }) });
+  assert.equal(plain.status, 415);
+
+  const view = await request(`/_relay/view?token=t&parentOrigin=${encodeURIComponent(parent)}`);
+  assert.equal(view.status, 200);
+  assert.match(view.headers.get("content-security-policy")!, /frame-ancestors https:\/\/relay\.test;.*form-action 'none'/);
+  assert.match(view.headers.get("content-security-policy")!, /frame-src https:\/\/hapi\.test;/);
+  assert.ok((await view.text()).includes(`src="${parent}/app-bridge.js"`));
+  assert.equal((await request("/_relay/view?token=t&parentOrigin=https://other.test")).status, 403);
+});
+
+test("only this app's own host names are served", async (t) => {
+  const { hapi, request, draft, status } = await setup(t);
+  const view = `/_relay/view?token=t&parentOrigin=${encodeURIComponent(parent)}`;
+  assert.equal((await request("http://coding.example.test" + view)).status, 200);
+  const { draftId } = await draft();
+  for (const response of [
+    await request("http://rebound.test:3263" + view),
+    await request("http://rebound.test:3263/_relay/call", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operation: "sessions.targets", arguments: {} }) }),
+    await request(`http://rebound.test:3263/api/drafts/${draftId}/start`, { method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ text: "x" }) }),
+  ]) {
+    assert.equal(response.status, 421);
+    assert.equal(await response.text(), "Unknown host.");
+  }
+  assert.equal((await status(draftId)).status, "draft");
+  assert.equal(hapi.calls.length, 0);
+});
+
+test("lists targets without folders, and a draft is stored without contacting hapi", async (t) => {
+  const { hapi, call, draft, screen } = await setup(t);
+  const { targets: listed } = (await call("sessions.targets", {})).result.data;
+  assert.deepEqual(listed, [
+    { id: "notes", name: "Notes site", description: "Synthetic notes repository.", agents: ["claude", "codex"] },
+    { id: "planner", name: "Planner", description: "Plan-only target.", agents: ["claude"] },
+  ]);
+  const created = await draft({ agent: "codex", title: "<b>Add paper</b>" });
+  assert.equal(created.status, "draft");
+  assert.equal(created.agent, "codex");
+  assert.deepEqual(created.presentation, { viewId: "draft", state: { draftId: created.draftId } });
+  const shown = await screen(created.draftId);
+  assert.deepEqual([shown.title, shown.request, shown.permissionMode], ["<b>Add paper</b>", "Add the paper at https://example.org/paper.", "default"]);
+
+  assert.match((await call("sessions.draft", { targetId: "missing", request: "x" })).message, /Unknown targetId/);
+  assert.match((await call("sessions.draft", { targetId: "planner", agent: "codex", request: "x" })).message, /allows claude/);
+  assert.match((await call("sessions.draft", { targetId: "notes", request: "x".repeat(MAX_REQUEST + 1) })).message, /at most/);
+  assert.match((await call("sessions.draft", { targetId: "notes", request: "x", title: "t".repeat(121) })).message, /at most 120/);
+  assert.match((await call("sessions.draft", { targetId: "notes", request: "  " })).message, /non-blank/);
+  assert.match((await call("sessions.draft", { targetId: "notes", request: "x", directory: "/tmp" })).message, /Unknown arguments: directory/);
+  assert.equal(hapi.calls.length, 0);
+});
+
+test("Start creates one session with the configured folder and mode, and sends the edited text", async (t) => {
+  const { hapi, draft, status, screen, action } = await setup(t);
+  const { draftId } = await draft();
+  const edited = "Add the paper at https://example.org/paper.\n\nFollow the repository rules. ";
+  const [first, second] = await Promise.all([action(draftId, "start", { text: edited }), action(draftId, "start", { text: "other" })]);
+  assert.deepEqual([first.status, second.status].sort(), [200, 409]);
+
+  assert.deepEqual(hapi.calls.map((c) => c.path), ["/api/auth", "/api/machines/machine-from-settings/spawn", "/api/sessions/session-1/messages"]);
+  assert.deepEqual(hapi.calls[0].body, { accessToken: hapiSettings.cliApiToken });
+  assert.deepEqual(hapi.calls[1].body, { directory: "/srv/example/notes", agent: "claude", permissionMode: "default" });
+  assert.deepEqual(hapi.calls[2].body, { text: edited });
+  assert.ok(hapi.calls.slice(1).every((c) => c.auth === "Bearer jwt-1"));
+
+  // The agent learns that it started, but not where; the user's screen shows the session.
+  const reported = await status(draftId);
+  assert.equal(reported.status, "started");
+  assert.ok(reported.startedAt);
+  assert.ok(!("sessionId" in reported) && !("sessionUrl" in reported));
+  assert.equal((await screen(draftId)).sessionUrl, "https://hapi.test/sessions/session-1?sidebar=hidden");
+  assert.equal((await action(draftId, "start", { text: edited })).status, 409);
+
+  const planned = await draft({ targetId: "planner" });
+  await action(planned.draftId, "start", { text: "Plan it." });
+  assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn")).map((c) => c.body.permissionMode), ["default", "plan"]);
+});
+
+test("Start and Discard are refused unless they come from this app's own screen", async (t) => {
+  const { hapi, draft, status, action, request } = await setup(t);
+  const { draftId } = await draft();
+  const refused = [
+    action(draftId, "start", { text: "x" }, { "Sec-Fetch-Site": "cross-site" }),
+    action(draftId, "discard", {}, { "Sec-Fetch-Site": "same-site" }),
+    action(draftId, "start", { text: "x" }, { "Content-Type": "text/plain" }),
+    // What a cross-site HTML form can send.
+    request(`/api/drafts/${draftId}/start`, { method: "POST", body: "text=x", headers: { "Content-Type": "application/x-www-form-urlencoded" } }),
+  ];
+  for (const response of await Promise.all(refused)) assert.equal(response.status, 403);
+  assert.equal((await status(draftId)).status, "draft");
+  assert.equal(hapi.calls.length, 0);
+
+  assert.equal((await action(draftId, "discard")).status, 200);
+  assert.equal((await status(draftId)).status, "discarded");
+  assert.equal((await action(draftId, "start", { text: "x" })).status, 409);
+  assert.equal(hapi.calls.length, 0);
+});
+
+test("Start outcomes: a clear refusal keeps the draft, an unclear answer or unsent request fails plainly", async (t) => {
+  const { hapi, draft, status, screen, action, dataFile, settingsFile, seen } = await setup(t);
+  const refusedBy = async (behaviour: Partial<typeof hapi.behaviour>, pattern: RegExp) => {
+    Object.assign(hapi.behaviour, behaviour);
+    const { draftId } = await draft();
+    const response = await action(draftId, "start", { text: "x" });
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).error, pattern);
+    assert.equal((await status(draftId)).status, "draft");
+  };
+  await refusedBy({ spawnStatus: 503, spawn: { error: "Not connected" } }, /Not connected.*HTTP 503.*press Start again/);
+  await refusedBy({ spawnStatus: 200, spawn: { type: "error", message: "Agent unavailable", childStarted: false } }, /Agent unavailable/);
+  writeFileSync(settingsFile, JSON.stringify({ ...hapiSettings, machineId: "" }));
+  await refusedBy({}, /settings file has no machineId/);
+  writeFileSync(settingsFile, JSON.stringify(hapiSettings));
+
+  hapi.behaviour.spawn = { type: "error", message: "RPC timed out" };
+  const unclear = await draft();
+  await action(unclear.draftId, "start", { text: "x" });
+  const unclearStatus = await status(unclear.draftId);
+  assert.equal(unclearStatus.status, "failed");
+  assert.match(unclearStatus.reason, /RPC timed out.*may or may not have been created/);
+
+  Object.assign(hapi.behaviour, { spawn: { type: "success", sessionId: "session-2" }, messageStatus: 409 });
+  const half = await draft();
+  await action(half.draftId, "start", { text: "x" });
+  const halfStatus = await status(half.draftId);
+  assert.equal(halfStatus.status, "failed");
+  assert.match(halfStatus.reason, /session was created, but the request was not sent/);
+  assert.ok(!("sessionId" in halfStatus));
+  assert.match((await screen(half.draftId)).sessionUrl, /\/sessions\/session-2\?sidebar=hidden$/);
+
+  // Nothing from hapi's settings file, apart from the machine id hapi itself reports, is shown or stored.
+  for (const text of [...seen, readFileSync(dataFile, "utf8")])
+    for (const secret of secrets) assert.ok(!text.includes(secret), `leaked ${secret}`);
+});
+
+test("a draft left starting by a stop is reported as failed when the store reopens", async (t) => {
+  const { draft, dir, dataFile } = await setup(t);
+  const { draftId } = await draft();
+  writeFileSync(dataFile, readFileSync(dataFile, "utf8").replace('"status": "draft"', '"status": "starting"'));
+  const reopened = new DraftStore(join(dir, "data")).get(draftId)!;
+  assert.equal(reopened.status, "failed");
+  assert.match(reopened.reason!, /may or may not have been created/);
+});

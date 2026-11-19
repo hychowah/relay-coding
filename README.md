@@ -1,0 +1,83 @@
+# Relay coding sessions
+
+A small Relay app that hands a written request to a Claude Code or Codex
+session through hapi, the session tool. The Relay agent lists the configured
+repositories and saves a draft request. The user reads the draft on this app's
+screen in Relay, edits it if needed and presses **Start**. Only then does the
+app create a hapi session in the target's folder and send the request as its
+first message. The session's hapi page then shows on the same screen, with a
+link to open it in hapi directly.
+
+The app implements Relay's HTTP protocol v2 and native presentation. Its
+operations are read or draft only:
+
+| Operation | Input | Result `data` |
+| --- | --- | --- |
+| `sessions.targets` | `{}` | `{targets:[{id,name,description,agents}]}` |
+| `sessions.draft` | `{targetId, agent?, request, title?}` | draft summary |
+| `sessions.status` | `{draftId}` | draft summary |
+
+`request` is at most 20,000 characters and `title` at most 120. A draft summary
+is `{draftId, status, title, target:{id,name}, agent, createdAt, startedAt?,
+reason?, presentation}`. It has no hapi address or session id. `status` is
+`draft`, `starting`, `started`, `discarded` or `failed`. `presentation` is
+`{viewId:"draft", state:{draftId}}`; presenting it opens the review screen for
+that draft, and reopening it later shows the same draft or its session.
+
+Start has three outcomes besides success. If hapi clearly refuses, the draft
+stays a draft and the screen shows hapi's reason. If hapi's answer is unclear,
+the draft fails and says to check hapi, since a session may exist. If the
+session was created but the request was not sent, the draft fails and the
+screen shows the session.
+
+## Run
+
+With Node 24 (24.9 or later), install dependencies with `npm install`. Copy
+`targets.example.json` to `targets.json` and list your repositories. Then:
+
+```sh
+HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
+```
+
+| Setting | Purpose and default |
+| --- | --- |
+| `PORT` | Loopback listener. Defaults to 3263. |
+| `CODING_BROWSER_URL` | This app's origin as reached from the user's device: the `browserUrl` in Relay's apps file. Requests must name `127.0.0.1:PORT`, `localhost:PORT` or this origin's host. Not needed when the client uses loopback. |
+| `RELAY_ALLOWED_ORIGINS` | Comma-separated Relay client origins that may frame the screen. Defaults to localhost and 127.0.0.1 over HTTP on ports 3210 and 3250. |
+| `HAPI_URL` | hapi origin as reached from this server. Defaults to `http://127.0.0.1:3006`. |
+| `HAPI_BROWSER_URL` | hapi origin as reached from the user's device, used for the framed session and its link. Defaults to `HAPI_URL`. |
+| `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` and `machineId` from it, at startup and at each Start. |
+| `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
+| `CODING_DATA_DIR` | Folder for the draft store. Defaults to `data`. |
+
+A target is `{id, name, description, directory, agents, permissionMode?}`.
+`agents` lists `claude` and/or `codex`. `permissionMode` is a hapi permission
+mode for those agents and defaults to `default`. It is always sent when the
+session is created, because hapi's own default may skip approvals, and the
+review screen shows it beside the agent. The folder is never shown to the agent.
+
+Add this entry to Relay's apps file and restart Relay. `trustedNative` is
+needed because the framed hapi page uses forms for sign-in and typing, which
+Relay's default frame restrictions block. For a remote client, set `browserUrl`
+and `CODING_BROWSER_URL` to this app's origin as reached from that device,
+include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
+`HAPI_BROWSER_URL`.
+
+```json
+[{ "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3263", "trustedNative": true }]
+```
+
+## Checks
+
+`npm test` runs the tests against a stand-in hapi server. `npm run check` runs
+the type check.
+
+Verified with the stand-in: a draft makes no hapi call; Start creates one
+session with the configured folder and mode and sends the edited text; a second
+Start creates nothing; Start from another site or host is refused; the three
+Start outcomes; nothing from hapi's settings file except the machine id reaches
+a response or the data folder.
+
+Not yet verified: real hapi; the screen and the framed hapi page inside the Mac
+client, with `trustedNative`; hapi sign-in inside that frame; the layout beside
+the chat; a remote client through `CODING_BROWSER_URL`.

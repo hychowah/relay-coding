@@ -1,0 +1,17 @@
+[
+  {
+    "id": "notes-site",
+    "name": "Notes site",
+    "description": "A static website of reading notes. Requests add or correct notes under its own rules.",
+    "directory": "/srv/example/notes-site",
+    "agents": ["claude", "codex"]
+  },
+  {
+    "id": "planner",
+    "name": "Planner",
+    "description": "A small planning app. Plan-only Claude Code sessions.",
+    "directory": "/srv/example/planner",
+    "agents": ["claude"],
+    "permissionMode": "plan"
+  }
+]

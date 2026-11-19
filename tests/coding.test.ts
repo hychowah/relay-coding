@@ -26,16 +26,20 @@ const targets = parseTargets([
 /** A stand-in for hapi's HTTP interface, recording every call it receives. */
 async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
-  const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200 };
+  const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
+    listStatus: 200, sessions: [] as object[] };
   const hapi = new Hono();
   hapi.use(async (c, next) => {
-    calls.push({ path: c.req.path, auth: c.req.header("Authorization"), body: await c.req.json() });
+    const { pathname, search } = new URL(c.req.url);
+    calls.push({ path: pathname + search, auth: c.req.header("Authorization"), body: c.req.method === "POST" ? await c.req.json() : undefined });
     await next();
   });
   hapi.post("/api/auth", (c) => calls.at(-1)!.body.accessToken === hapiSettings.cliApiToken
     ? c.json({ token: `jwt-${calls.length}`, user: { id: 1 } }) : c.json({ error: "Invalid access token" }, 401));
   hapi.post("/api/machines/:id/spawn", (c) => c.json(behaviour.spawn, behaviour.spawnStatus as 200));
-  // Echoes the token so the tests can check that it is removed.
+  // Errors echo the token so the tests can check that it is removed.
+  hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
+    : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
   hapi.post("/api/sessions/:id/messages", (c) => behaviour.messageStatus === 200 ? c.json({ ok: true })
     : c.json({ error: `Session is inactive; token ${hapiSettings.cliApiToken}` }, behaviour.messageStatus as 409));
   const server = serve({ fetch: hapi.fetch, hostname: "127.0.0.1", port: 0 });
@@ -234,4 +238,94 @@ test("a draft left starting by a stop is reported as failed when the store reope
   const reopened = new DraftStore(join(dir, "data")).get(draftId)!;
   assert.equal(reopened.status, "failed");
   assert.match(reopened.reason!, /may or may not have been created/);
+});
+
+/** hapi session summaries, newest last and with fields the screen must not pass on. */
+function hapiSessions() {
+  const sessions: object[] = Array.from({ length: 35 }, (_, index) => ({
+    id: `hapi-session-${index}`, active: index % 2 === 0, updatedAt: 1_000 + index, pendingRequests: [], hasConversationContent: true,
+    metadata: { name: `Session ${index}`, path: `/srv/example/repo-${index}`, flavor: "claude", machineId: "machine-from-settings",
+      hapiMcpUrl: "http://127.0.0.1:9/mcp", summary: { text: `Summary ${index}` } },
+  }));
+  sessions.push(
+    { id: "hapi-archived", active: false, updatedAt: 9_000, metadata: { name: "Archived one", path: "/srv/example/old", flavor: "claude", lifecycleState: "archived" } },
+    { id: "hapi-summary", active: true, updatedAt: 5_000, metadata: { summary: { text: "<script>alert(1)</script> Only a summary" }, path: "/srv/example/notes/", flavor: "codex" } },
+    { id: "hapi-prompt", active: false, updatedAt: 4_000, metadata: { promptTitle: "Only a prompt title", path: "/srv/example/planner", flavor: "cursor" } },
+    { id: "hapi-bare", active: true, updatedAt: 3_000, metadata: null },
+  );
+  return sessions;
+}
+
+test("the home screen lists recent sessions with only the fields it shows, and the agent never sees them", async (t) => {
+  const { hapi, request, call, draft, status, action } = await setup(t);
+  hapi.behaviour.sessions = hapiSessions();
+  const list = (headers: Record<string, string> = { "Sec-Fetch-Site": "same-origin" }, host = base) =>
+    request(host + "/api/sessions", { headers });
+  const response = await list();
+  assert.equal(response.status, 200);
+  const { sessions } = await response.json();
+  assert.equal(sessions.length, 30);
+  assert.deepEqual(sessions.slice(0, 5), [
+    { sessionId: "hapi-summary", title: "<script>alert(1)</script> Only a summary", folder: "notes", agent: "Codex", active: true, url: "https://hapi.test/sessions/hapi-summary?sidebar=hidden" },
+    { sessionId: "hapi-prompt", title: "Only a prompt title", folder: "planner", agent: "cursor", active: false, url: "https://hapi.test/sessions/hapi-prompt?sidebar=hidden" },
+    { sessionId: "hapi-bare", title: "", folder: "", agent: "", active: true, url: "https://hapi.test/sessions/hapi-bare?sidebar=hidden" },
+    { sessionId: "hapi-session-34", title: "Session 34", folder: "repo-34", agent: "Claude Code", active: true, url: "https://hapi.test/sessions/hapi-session-34?sidebar=hidden" },
+    { sessionId: "hapi-session-33", title: "Session 33", folder: "repo-33", agent: "Claude Code", active: false, url: "https://hapi.test/sessions/hapi-session-33?sidebar=hidden" },
+  ]);
+  assert.equal(sessions.at(-1).title, "Session 8");
+  assert.ok(!sessions.some((session: { title: string }) => session.title === "Archived one"));
+  assert.deepEqual(hapi.calls.map((c) => c.path), ["/api/auth", "/api/sessions?order=updatedAt&limit=500"]);
+  assert.equal(hapi.calls[1].auth, "Bearer jwt-1");
+  await list();
+  assert.equal(hapi.calls.filter((c) => c.path === "/api/auth").length, 2);
+
+  // Only this app's own screen may read it.
+  for (const site of ["cross-site", "same-site", "none"]) assert.equal((await list({ "Sec-Fetch-Site": site })).status, 403);
+  const rebound = await list({}, "http://rebound.test:3263");
+  assert.deepEqual([rebound.status, await rebound.text()], [421, "Unknown host."]);
+  assert.equal(hapi.calls.filter((c) => c.path === "/api/auth").length, 2);
+
+  // A session's address is built without hapi, for restoring a session view when hapi is down.
+  const calls = hapi.calls.length;
+  const address = async (id: string) => request("/api/session-url?sessionId=" + encodeURIComponent(id), { headers: { "Sec-Fetch-Site": "same-origin" } });
+  assert.deepEqual(await (await address("hapi-session-34")).json(), { url: "https://hapi.test/sessions/hapi-session-34?sidebar=hidden" });
+  assert.deepEqual(await (await address("a/b?c")).json(), { url: "https://hapi.test/sessions/a%2Fb%3Fc?sidebar=hidden" });
+  for (const bad of ["", "two words", "line\nbreak", "x".repeat(201)]) assert.equal((await address(bad)).status, 400);
+  assert.equal((await request("/api/session-url?sessionId=x", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal(hapi.calls.length, calls);
+
+  // The agent-facing protocol carries no session id, hapi address, title or folder.
+  const agentFacing = [
+    await (await request("/_relay/manifest")).text(),
+    await (await request("/_relay/operations")).text(),
+    JSON.stringify((await call("sessions.targets", {})).result),
+  ];
+  const { draftId } = await draft();
+  await action(draftId, "start", { text: "x" });
+  agentFacing.push(JSON.stringify(await status(draftId)));
+  for (const text of agentFacing)
+    for (const leak of ["hapi.test", "hapi-session", "session-1", "Session 34", "repo-34", "Only a summary", "sessionId"])
+      assert.ok(!text.includes(leak), `agent-facing text includes ${leak}`);
+});
+
+test("when hapi cannot list sessions the screen gets a plain error and drafts keep working", async (t) => {
+  const { hapi, request, draft, screen, action, seen } = await setup(t);
+  const list = () => request("/api/sessions", { headers: { "Sec-Fetch-Site": "same-origin" } });
+  hapi.behaviour.listStatus = 503;
+  const refused = await list();
+  assert.equal(refused.status, 502);
+  assert.match((await refused.json()).error, /^The sessions could not be listed: hapi said "Not connected; token \[hidden\]" with HTTP 503\.$/);
+
+  const { draftId } = await draft();
+  assert.equal((await screen(draftId)).status, "draft");
+  assert.equal((await action(draftId, "start", { text: "x" })).status, 200);
+
+  hapi.close();
+  const down = await list();
+  assert.equal(down.status, 502);
+  assert.equal((await down.json()).error, "The sessions could not be listed: hapi did not answer.");
+  const next = await draft();
+  assert.equal((await action(next.draftId, "discard")).status, 200);
+
+  for (const text of seen) for (const secret of secrets) assert.ok(!text.includes(secret), `leaked ${secret}`);
 });

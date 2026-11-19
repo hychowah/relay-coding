@@ -24,6 +24,26 @@ export type StartOutcome =
   | { kind: "unsent"; sessionId: string; reason: string } // created, but the request was not delivered
   | { kind: "started"; sessionId: string };
 
+/** A session as the screen lists it. Titles are untrusted text. */
+export interface ListedSession {
+  sessionId: string;
+  title: string;
+  folder: string;
+  agent: string;
+  active: boolean;
+}
+
+export const LISTED_SESSIONS = 30;
+
+// hapi explains failures in {error} or {message}. Keep it short and remove the token in case it is echoed.
+function explain(accessToken: string, body: any, status?: number) {
+  const raw: string = typeof body?.error === "string" ? body.error : typeof body?.message === "string" ? body.message : "";
+  const clean = raw.replaceAll(accessToken, "[hidden]").slice(0, 300);
+  return `hapi said "${clean || "nothing"}"${status ? ` with HTTP ${status}` : ""}`;
+}
+
+const field = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
+
 export class Hapi {
   private readonly url: string;
   private readonly settingsFile: string;
@@ -33,52 +53,47 @@ export class Hapi {
     this.settingsFile = settingsFile;
   }
 
-  private async post(path: string, body: unknown, jwt?: string) {
+  private async request(method: string, path: string, body?: unknown, jwt?: string) {
     try {
       // Longer than hapi's own 60-second spawn limit, so hapi answers first.
-      const response = await fetch(this.url + path, { method: "POST", redirect: "error", signal: AbortSignal.timeout(90_000),
-        headers: { "Content-Type": "application/json", ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}) },
-        body: JSON.stringify(body) });
+      const response = await fetch(this.url + path, { method, redirect: "error", signal: AbortSignal.timeout(90_000),
+        headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}) });
       return { response, body: await response.json().catch(() => null) };
     } catch {
       throw new Error("hapi did not answer");
     }
   }
 
+  /** Signs in once for one Start or one listing. Its errors are phrases safe to show. */
+  private async signIn() {
+    let settings;
+    try { settings = readHapiSettings(this.settingsFile); }
+    catch (error) { throw new Error((error as Error).message.replace(/\.$/, "")); }
+    const auth = await this.request("POST", "/api/auth", { accessToken: settings.accessToken });
+    if (!auth.response.ok || typeof auth.body?.token !== "string")
+      throw new Error(`sign-in failed: ${explain(settings.accessToken, auth.body, auth.response.status)}`);
+    return { ...settings, jwt: auth.body.token as string };
+  }
+
   /** Signs in, creates an empty session, then sends the request: hapi refuses a prompt on the create call. */
   async start(directory: string, agent: Agent, permissionMode: string, text: string): Promise<StartOutcome> {
-    let accessToken: string, machineId: string;
-    try { ({ accessToken, machineId } = readHapiSettings(this.settingsFile)); }
-    catch (error) { return { kind: "refused", reason: (error as Error).message.replace(/\.$/, "") }; }
-    // hapi explains failures in {error} or {message}. Keep it short and remove the token in case it is echoed.
-    const explain = (body: any, status?: number) => {
-      const raw: string = typeof body?.error === "string" ? body.error : typeof body?.message === "string" ? body.message : "";
-      const clean = raw.replaceAll(accessToken, "[hidden]").slice(0, 300);
-      return `hapi said "${clean || "nothing"}"${status ? ` with HTTP ${status}` : ""}`;
-    };
-
-    let jwt: string;
-    try {
-      const auth = await this.post("/api/auth", { accessToken });
-      if (!auth.response.ok || typeof auth.body?.token !== "string")
-        return { kind: "refused", reason: `sign-in failed: ${explain(auth.body, auth.response.status)}` };
-      jwt = auth.body.token;
-    } catch (error) {
-      return { kind: "refused", reason: (error as Error).message };
-    }
+    let accessToken: string, machineId: string, jwt: string;
+    try { ({ accessToken, machineId, jwt } = await this.signIn()); }
+    catch (error) { return { kind: "refused", reason: (error as Error).message }; }
 
     let spawn;
     // hapi's own default when permissionMode is omitted can skip approvals, so always send it.
-    try { spawn = await this.post(`/api/machines/${encodeURIComponent(machineId)}/spawn`, { directory, agent, permissionMode }, jwt); }
+    try { spawn = await this.request("POST", `/api/machines/${encodeURIComponent(machineId)}/spawn`, { directory, agent, permissionMode }, jwt); }
     catch (error) { return { kind: "unknown", reason: (error as Error).message }; }
     const result = spawn.body;
-    if (!spawn.response.ok) return { kind: "refused", reason: explain(result, spawn.response.status) };
+    if (!spawn.response.ok) return { kind: "refused", reason: explain(accessToken, result, spawn.response.status) };
     if (typeof result?.sessionId === "string" && result.sessionId) {
       const sessionId: string = result.sessionId;
       try {
-        const sent = await this.post(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, { text }, jwt);
+        const sent = await this.request("POST", `/api/sessions/${encodeURIComponent(sessionId)}/messages`, { text }, jwt);
         return sent.response.ok ? { kind: "started", sessionId }
-          : { kind: "unsent", sessionId, reason: explain(sent.body, sent.response.status) };
+          : { kind: "unsent", sessionId, reason: explain(accessToken, sent.body, sent.response.status) };
       } catch (error) {
         return { kind: "unsent", sessionId, reason: (error as Error).message };
       }
@@ -87,7 +102,36 @@ export class Hapi {
     // and hapi removed its placeholder; runner_upgrade_required is refused before any spawn. Any other
     // error may leave a session behind (hapi syncEngine.spawnSession keeps its placeholder).
     if (result?.type === "error" && (result.childStarted === false || result.code === "runner_upgrade_required"))
-      return { kind: "refused", reason: explain(result) };
-    return { kind: "unknown", reason: result ? explain(result) : "hapi's answer could not be read" };
+      return { kind: "refused", reason: explain(accessToken, result) };
+    return { kind: "unknown", reason: result ? explain(accessToken, result) : "hapi's answer could not be read" };
+  }
+
+  /**
+   * The most recently updated sessions that are not archived, with only what the screen shows.
+   * Archived sessions are closed (hapi sessionLifecycle.ts) and would crowd out the ones in use.
+   * Throws a phrase safe to show.
+   */
+  async sessions(): Promise<ListedSession[]> {
+    const { accessToken, jwt } = await this.signIn();
+    // hapi sorts by updatedAt before applying its limit; 500 is its maximum.
+    // The sort below is a safeguard: real hapi's ordering is verified only from its source.
+    const list = await this.request("GET", "/api/sessions?order=updatedAt&limit=500", undefined, jwt);
+    if (!list.response.ok || !Array.isArray(list.body?.sessions))
+      throw new Error(explain(accessToken, list.body, list.response.status));
+    return list.body.sessions
+      .filter((session: any) => typeof session?.id === "string" && session.id && session.metadata?.lifecycleState !== "archived")
+      .sort((a: any, b: any) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+      .slice(0, LISTED_SESSIONS)
+      .map((session: any): ListedSession => {
+        const meta = session.metadata ?? {};
+        return {
+          sessionId: session.id,
+          // hapi's own title order: name, then summary, then the prompt title.
+          title: field(meta.name, 200) || field(meta.summary?.text, 200) || field(meta.promptTitle, 200),
+          folder: field(meta.path, 1000).split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "",
+          agent: field(meta.flavor, 40),
+          active: session.active === true,
+        };
+      });
   }
 }

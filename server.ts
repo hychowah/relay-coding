@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
-import { Hapi, readHapiSettings } from "./hapi.ts";
+import { Hapi, readHapiSettings, type ListedSession } from "./hapi.ts";
 import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
 
 export const MAX_REQUEST = 20_000;
@@ -147,23 +147,45 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   app.get("/view.js", (c) => c.body(viewScript, 200, { "Content-Type": "text/javascript" }));
   app.get("/view.css", (c) => c.body(viewStyles, 200, { "Content-Type": "text/css" }));
 
+  // The screen's own data API, used only by its same-origin fetches. Other sites already get no
+  // cross-origin access; this is a second check for browsers that send Sec-Fetch-Site.
+  app.use("/api/*", async (c, next) => {
+    const site = c.req.header("Sec-Fetch-Site");
+    if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
+    await next();
+  });
+
+  const sessionUrl = (sessionId: string) => `${hapiBrowserUrl}/sessions/${encodeURIComponent(sessionId)}?sidebar=hidden`;
   // What the screen shows the user.
   const view = (draft: Draft) => ({ ...summary(draft), agentName: agentNames[draft.agent], request: draft.request,
     permissionMode: findTarget(draft.targetId)?.permissionMode ?? "",
-    ...(draft.sessionId
-      ? { sessionUrl: `${hapiBrowserUrl}/sessions/${encodeURIComponent(draft.sessionId)}?sidebar=hidden` } : {}) });
+    ...(draft.sessionId ? { sessionUrl: sessionUrl(draft.sessionId) } : {}) });
   app.get("/api/drafts/:id", (c) => {
     const draft = store.get(c.req.param("id"));
     return draft ? c.json(view(draft)) : c.json({ error: "This request no longer exists." }, 404);
   });
 
-  // Only this app's screen sends these, as same-origin JSON fetches. A cross-site form or simple
-  // request cannot send JSON, and other sites get no CORS access.
+  // Read-only list for the home screen. No operation or result carries it; the view context carries
+  // only the id of a session the user opened.
+  const listed = ({ sessionId, title, folder, agent, active }: ListedSession) => ({ sessionId, title, folder,
+    agent: agentNames[agent as Agent] ?? agent, active, url: sessionUrl(sessionId) });
+  app.get("/api/sessions", async (c) => {
+    try { return c.json({ sessions: (await hapi.sessions()).map(listed) }); }
+    catch (error) { return c.json({ error: `The sessions could not be listed: ${(error as Error).message}.` }, 502); }
+  });
+  // Builds a session's address without calling hapi, so a restored session view opens even when hapi is down.
+  app.get("/api/session-url", (c) => {
+    const sessionId = c.req.query("sessionId");
+    if (!sessionId || sessionId.length > 200 || /[\s\p{Cc}]/u.test(sessionId)) return c.json({ error: "Not a hapi session id." }, 400);
+    return c.json({ url: sessionUrl(sessionId) });
+  });
+
+  // Same-origin is enforced by the /api/* check above; only JSON is required here, which a
+  // cross-site form or simple request cannot send.
   app.post("/api/drafts/:id/:action{start|discard}", bodyLimit({ maxSize: 256 * 1024,
     onError: (c) => c.json({ error: "The request is too large." }, 413) }), async (c) => {
-    const site = c.req.header("Sec-Fetch-Site");
-    if ((site !== undefined && site !== "same-origin") || c.req.header("Content-Type")?.split(";")[0] !== "application/json")
-      return c.json({ error: "Only this app's own screen can start or discard a request." }, 403);
+    if (c.req.header("Content-Type")?.split(";")[0] !== "application/json")
+      return c.json({ error: "Expected application/json." }, 403);
     // Read the body first: no await between the status check and the "starting" save.
     const body = await c.req.json().catch(() => null);
     const draft = store.get(c.req.param("id"));

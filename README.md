@@ -8,6 +8,16 @@ app create a hapi session in the target's folder and send the request as its
 first message. The session's hapi page then shows on the same screen, with a
 link to open it in hapi directly.
 
+The screen's home view, where Relay opens it, also lists the 30 most recently
+updated hapi sessions that are not archived, with a refresh button. Choosing one
+shows its hapi page on the screen, with a link and a way back to the list.
+
+What the Relay agent learns about sessions: the operations and their results
+carry no session data. The screen's reported context is `{viewId:"home"}` for
+the list and `{viewId:"session", state:{sessionId}}` for an opened session,
+with only hapi's session id; presenting that context reopens the session even
+when hapi is down. What the agent may read about sessions is decided in phase 2.
+
 The app implements Relay's HTTP protocol v2 and native presentation. Its
 operations are read or draft only:
 
@@ -64,7 +74,8 @@ include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 `HAPI_BROWSER_URL`.
 
 ```json
-[{ "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3263", "trustedNative": true }]
+[{ "id": "coding", "name": "Coding sessions",
+   "serverUrl": "http://127.0.0.1:3263", "trustedNative": true }]
 ```
 
 ## Checks
@@ -76,8 +87,10 @@ Verified with the stand-in: a draft makes no hapi call; Start creates one
 session with the configured folder and mode and sends the edited text; a second
 Start creates nothing; Start from another site or host is refused; the three
 Start outcomes; nothing from hapi's settings file except the machine id reaches
-a response or the data folder.
+a response or the data folder; the session list's fields, order and refusals,
+and that no agent-facing answer mentions a session.
 
-Not yet verified: real hapi; the screen and the framed hapi page inside the Mac
-client, with `trustedNative`; hapi sign-in inside that frame; the layout beside
-the chat; a remote client through `CODING_BROWSER_URL`.
+Not yet verified: real hapi, including its session list; the screen and the
+framed hapi page inside the Mac client, with `trustedNative`; hapi sign-in
+inside that frame; the layout beside the chat; a remote client through
+`CODING_BROWSER_URL`.

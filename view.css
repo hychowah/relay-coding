@@ -13,3 +13,11 @@ button:disabled { opacity: .5; cursor: default; }
 iframe { display: block; width: 100%; height: calc(100vh - 150px); min-height: 420px; border: 1px solid #d3d9d5; border-radius: 8px; background: white; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, monospace; background: white; padding: 10px; border-radius: 8px; }
 details { margin-top: 12px; }
+.heading { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.sessions { list-style: none; margin: 8px 0 0; padding: 0; }
+.sessions li + li { margin-top: 6px; }
+button.session { display: block; width: 100%; text-align: left; padding: 8px 12px; background: white; border-color: #d3d9d5; }
+button.session .name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+button.session .meta { display: block; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+button.back { margin-bottom: 8px; }

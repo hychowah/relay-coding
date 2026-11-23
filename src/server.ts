@@ -11,44 +11,10 @@ import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
+import { draftSummary, relayRoutes } from "./relay.ts";
 import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
 import { CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change } from "./workspace.ts";
-
-export const MAX_REQUEST = 20_000;
-export const MAX_TITLE = 120;
-
-const instructions = `Hands a written request to a Claude Code or Codex session in a configured repository.
-1. Call sessions.targets to list the repositories and the agents each allows.
-2. Call sessions.draft with a self-contained request (include the links it needs) and a short title.
-3. Present the returned presentation with app_present. The user reads the request on this app's screen, may edit it, and presses Start or Discard.
-Only the user can start a session. No operation starts one, and presenting a draft does not start it.
-Never say a session has started unless sessions.status reports status "started" for that draftId.
-This app does not read session transcripts or results. Explanations are not supported.`;
-
-const text = { type: "string" };
-const operations = [
-  { name: "sessions.targets", description: "List the repositories a request may target, with the agents each allows.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-  { name: "sessions.draft", description: "Save a request for the user to review. It starts nothing. Present the returned intent so the user can press Start.",
-    inputSchema: { type: "object", properties: {
-      targetId: text,
-      agent: { type: "string", enum: ["claude", "codex"], description: "Defaults to the target's first agent." },
-      request: { type: "string", minLength: 1, maxLength: MAX_REQUEST },
-      title: { type: "string", maxLength: MAX_TITLE },
-    }, required: ["targetId", "request"], additionalProperties: false } },
-  { name: "sessions.status", description: "Report whether a draft is still a draft, starting, started, discarded or failed.",
-    inputSchema: { type: "object", properties: { draftId: text }, required: ["draftId"], additionalProperties: false } },
-];
-
-class InputError extends Error {}
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-const bounded = (value: unknown, max: number, name: string) => {
-  if (typeof value !== "string" || !value.trim() || value.length > max)
-    throw new InputError(`${name} must be non-blank text of at most ${max} characters.`);
-  return value;
-};
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
 const files: Record<string, [string, string]> = {
@@ -90,16 +56,6 @@ export interface CodingAppOptions {
 export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, claudePath }: CodingAppOptions) {
   const app = new Hono();
   const findTarget = (id: string) => targets.find((target) => target.id === id);
-  // What the Relay agent sees. No hapi address or session id: they would reach the model provider and Relay's records.
-  const summary = (draft: Draft) => ({
-    draftId: draft.id, status: draft.status, title: draft.title,
-    target: { id: draft.targetId, name: findTarget(draft.targetId)?.name ?? draft.targetId },
-    agent: draft.agent, createdAt: draft.createdAt,
-    ...(draft.startedAt ? { startedAt: draft.startedAt } : {}),
-    ...(draft.reason ? { reason: draft.reason } : {}),
-    presentation: { viewId: "draft", state: { draftId: draft.id } },
-  });
-
   app.use(async (c, next) => {
     // Only this app's own names, which closes DNS-rebinding paths to Start.
     if (!hosts.includes(new URL(c.req.url).host)) return c.text("Unknown host.", 421);
@@ -109,58 +65,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     c.header("Cache-Control", "no-store");
   });
 
-  app.get("/_relay/manifest", (c) => c.json({
-    version: 2, id: "coding", name: "Coding sessions",
-    description: "Prepare a request for a Claude Code or Codex session in a configured repository; the user reviews and starts it.",
-    instructions, view: { path: "/_relay/view" },
-  }));
-  app.get("/_relay/operations", (c) => c.json({ operations }));
-
-  // Read-only or draft-only. Starting and discarding are not reachable from here.
-  function run(operation: unknown, args: Record<string, unknown>) {
-    const keys = (allowed: string[]) => {
-      const extra = Object.keys(args).filter((key) => !allowed.includes(key));
-      if (extra.length) throw new InputError(`Unknown arguments: ${extra.join(", ")}.`);
-    };
-    if (operation === "sessions.targets") {
-      keys([]);
-      return { targets: targets.map(({ id, name, description, agents }) => ({ id, name, description, agents })) };
-    }
-    if (operation === "sessions.draft") {
-      keys(["targetId", "agent", "request", "title"]);
-      const target = typeof args.targetId === "string" ? findTarget(args.targetId) : undefined;
-      if (!target) throw new InputError("Unknown targetId. Use sessions.targets.");
-      const agent = (args.agent ?? target.agents[0]) as Agent;
-      if (!target.agents.includes(agent)) throw new InputError(`${target.name} allows ${target.agents.join(" or ")}.`);
-      const request = bounded(args.request, MAX_REQUEST, "request");
-      const title = args.title === undefined ? `Request for ${target.name}` : bounded(args.title, MAX_TITLE, "title");
-      return summary(store.create({ targetId: target.id, agent, title, request }));
-    }
-    if (operation === "sessions.status") {
-      keys(["draftId"]);
-      const draft = typeof args.draftId === "string" ? store.get(args.draftId) : undefined;
-      if (!draft) throw new InputError("Unknown draftId.");
-      return summary(draft);
-    }
-    throw new InputError("Unknown operation. See the published operations.");
-  }
-
-  const ndjson = (c: Context, event: unknown) =>
-    c.body(JSON.stringify(event) + "\n", 200, { "Content-Type": "application/x-ndjson" });
-  app.post("/_relay/call", bodyLimit({ maxSize: 256 * 1024,
-    onError: (c) => ndjson(c, { type: "error", message: "The call is too large." }) }), async (c) => {
-    // A simple cross-site request cannot send JSON, so other websites cannot add drafts.
-    if (c.req.header("Content-Type")?.split(";")[0] !== "application/json")
-      return c.json({ error: "Expected application/json." }, 415);
-    const body = await c.req.json().catch(() => null);
-    try {
-      if (!isObject(body) || !isObject(body.arguments)) throw new InputError("Expected {operation, arguments}.");
-      return ndjson(c, { type: "result", result: { data: run(body.operation, body.arguments) } });
-    } catch (error) {
-      if (error instanceof InputError) return ndjson(c, { type: "error", message: error.message });
-      throw error;
-    }
-  });
+  app.route("/_relay", relayRoutes(targets, store));
 
   app.get("/_relay/view", (c) => {
     const parent = c.req.query("parentOrigin");
@@ -189,16 +94,19 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ error: "Expected application/json." }, 403);
     await next();
   }, bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "The request is too large." }, 413) }));
-  const body = async (c: Context) => {
+  const body = async (c: Context): Promise<Record<string, unknown>> => {
     const value = await c.req.json().catch(() => null);
-    return isObject(value) ? value : {};
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   };
 
   const hapiUrl = (sessionId: string) => `${hapiBrowserUrl}/sessions/${encodeURIComponent(sessionId)}`;
   // What the screen shows the user.
-  const view = (draft: Draft) => ({ ...summary(draft), agentName: agentNames[draft.agent], request: draft.request,
-    permissionMode: findTarget(draft.targetId)?.permissionMode ?? "",
-    ...(draft.sessionId ? { sessionId: draft.sessionId, hapiUrl: hapiUrl(draft.sessionId) } : {}) });
+  const view = (draft: Draft) => {
+    const target = findTarget(draft.targetId);
+    return { ...draftSummary(draft, target?.name), agentName: agentNames[draft.agent], request: draft.request,
+      permissionMode: target?.permissionMode ?? "",
+      ...(draft.sessionId ? { sessionId: draft.sessionId, hapiUrl: hapiUrl(draft.sessionId) } : {}) };
+  };
   app.get("/api/drafts/:id", (c) => {
     const draft = store.get(c.req.param("id"));
     return draft ? c.json(view(draft)) : c.json({ error: "This request no longer exists." }, 404);

@@ -1,6 +1,6 @@
 // hapi's messages as the screen's blocks. hapi web's own normalizer and reducer (bundled by build.ts)
 // read the Claude Code and Codex formats; this module only maps hapi's block shapes and tool names.
-import { getContextBudgetTokens, normalizeDecryptedMessage, reduceChatBlocks, renderEventLabel } from "./build/hapi-chat.js";
+import { getContextBudgetTokens, normalizeDecryptedMessage, reduceChatBlocks, renderEventLabel } from "../build/hapi-chat.js";
 import { fromPatch, fromStrings, type Diff } from "./diff.ts";
 
 export type StepState = "pending" | "running" | "completed" | "error";

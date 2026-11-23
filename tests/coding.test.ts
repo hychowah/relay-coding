@@ -9,12 +9,12 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { Server as SocketServer } from "socket.io";
-import { parseTargets, type Target } from "../config.ts";
-import { toBlocks } from "../conversation.ts";
-import { fromStrings } from "../diff.ts";
-import { Hapi } from "../hapi.ts";
-import { createCodingApp, MAX_REQUEST } from "../server.ts";
-import { DraftStore } from "../store.ts";
+import { parseTargets, type Target } from "../src/config.ts";
+import { toBlocks } from "../src/conversation.ts";
+import { fromStrings } from "../src/diff.ts";
+import { Hapi } from "../src/hapi.ts";
+import { createCodingApp, MAX_REQUEST } from "../src/server.ts";
+import { DraftStore } from "../src/store.ts";
 
 const base = "http://127.0.0.1:3263";
 const parent = "https://relay.test";

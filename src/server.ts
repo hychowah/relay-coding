@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
-import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "./build/hapi-chat.js";
+import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
@@ -59,11 +59,11 @@ const files: Record<string, [string, string]> = {
   "/view/terminal.js": ["./view/terminal.js", "text/javascript"],
   "/view/ui.js": ["./view/ui.js", "text/javascript"],
   "/view/view.css": ["./view/view.css", "text/css"],
-  "/view/preact.js": ["./node_modules/htm/preact/standalone.module.js", "text/javascript"],
-  "/view/markdown-it.js": ["./node_modules/markdown-it/dist/markdown-it.min.js", "text/javascript"],
-  "/view/xterm.js": ["./node_modules/@xterm/xterm/lib/xterm.mjs", "text/javascript"],
-  "/view/xterm.css": ["./node_modules/@xterm/xterm/css/xterm.css", "text/css"],
-  "/view/addon-fit.js": ["./node_modules/@xterm/addon-fit/lib/addon-fit.mjs", "text/javascript"],
+  "/view/preact.js": ["../node_modules/htm/preact/standalone.module.js", "text/javascript"],
+  "/view/markdown-it.js": ["../node_modules/markdown-it/dist/markdown-it.min.js", "text/javascript"],
+  "/view/xterm.js": ["../node_modules/@xterm/xterm/lib/xterm.mjs", "text/javascript"],
+  "/view/xterm.css": ["../node_modules/@xterm/xterm/css/xterm.css", "text/css"],
+  "/view/addon-fit.js": ["../node_modules/@xterm/addon-fit/lib/addon-fit.mjs", "text/javascript"],
 };
 const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
 

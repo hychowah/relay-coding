@@ -7,7 +7,7 @@ import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "./build/hapi-cli.js";
+import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
 import type { Agent } from "./config.ts";
 
 /** A conversation as the list shows it. Titles are untrusted text. */

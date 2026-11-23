@@ -82,7 +82,13 @@ async function standInHapi() {
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2), agents = JSON.parse(fs.readFileSync(${JSON.stringify(list)}, "utf8"));
-if (args[0] === "agents") { process.stdout.write(JSON.stringify(agents)); process.exit(0); }
+if (args[0] === "agents") {
+  process.stdout.write(JSON.stringify(agents));
+  // A session started in a folder with a \`listed-late\` file gets its process id at the next look, as real ones can.
+  for (const agent of agents) if (agent.late) { delete agent.late; agent.pid = process.ppid; }
+  fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agents));
+  process.exit(0);
+}
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ cwd: process.cwd(), args }) + "\\n");
 const save = () => fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agents));
 if (args[0] === "stop") {
@@ -101,7 +107,8 @@ if (fs.existsSync("untrusted")) {
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : undefined;
 // A session still running is copied under a new id.
 const sessionId = resumed && !agents.some((agent) => agent.sessionId === resumed) ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
-agents.push({ id, sessionId, kind: "background", pid: process.ppid, cwd: process.cwd(), status: "busy", state: "working" });
+agents.push({ id, sessionId, kind: "background", cwd: process.cwd(), status: "busy", state: "working",
+  ...(fs.existsSync("listed-late") ? { late: true } : { pid: process.ppid }) });
 save();
 if (sessionId === resumed) console.log("note: woke session " + id + " with its saved options (--permission-mode, --model).");
 console.log("backgrounded · " + id + (resumed ? " · a name" : "") + "\\n  claude attach " + id + "   open it\\n  claude stop " + id + "     stop it");

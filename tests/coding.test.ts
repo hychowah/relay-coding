@@ -673,6 +673,14 @@ test("Claude Code starts its own background session in the folder, always with a
   await create({ permissionMode: "plan" });
   assert.deepEqual(claudeAgents.ran()[0].args, ["--bg", "--permission-mode", "plan", "Fix x."]);
 
+  // A new session that joins Claude Code's list only at the next look still opens.
+  writeFileSync(join(fix, "listed-late"), "");
+  const late = await create();
+  const lateId = JSON.parse(readFileSync(claudeAgents.list, "utf8")).at(-1).sessionId;
+  assert.deepEqual([late.status, await late.json()], [200, { agent: "claude", id: lateId }]);
+  rmSync(join(fix, "listed-late"));
+  claudeAgents.ran();
+
   // A folder Claude Code has not trusted: its own words, and nothing started.
   writeFileSync(join(fix, "untrusted"), "");
   const refused = await create();

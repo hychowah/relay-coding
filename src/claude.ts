@@ -76,10 +76,14 @@ export async function start(claudePath: string, folder: string, text: string,
   const ran = await background(claudePath, folder, ["--permission-mode", permissionMode, ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []), ...(name ? ["--name", name] : [])], text);
   if (!ran.id) return ran.late ? { kind: "unknown", reason: "Claude Code did not answer in time" } : { kind: "refused", reason: phrase(ran.said) };
-  const listed = [...(await roster(claudePath, true).catch(() => new Map() as Roster))].find(([, running]) => running.id === ran.id);
-  return listed ? { kind: "started", sessionId: listed[0] }
-    : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
+  // A new session joins Claude Code's list (with its process id) a moment after `--bg` returns.
+  for (const end = Date.now() + LIST_WAIT; ; await new Promise((resolve) => setTimeout(resolve, 250))) {
+    const listed = [...(await roster(claudePath, true).catch(() => new Map() as Roster))].find(([, running]) => running.id === ran.id);
+    if (listed) return { kind: "started", sessionId: listed[0] };
+    if (Date.now() >= end) return { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
+  }
 }
+const LIST_WAIT = 5_000; // ms
 
 export const WORKING = "Claude is working — send when it is idle";
 export const BLOCKED = "Waiting for input in its terminal — answer there";

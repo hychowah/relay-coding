@@ -34,6 +34,7 @@ async function standInHapi() {
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], outsideStatus: 200, outside: [] as object[], outsideWarnings: [] as unknown[], openStatus: 200,
     session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200, events: [] as object[], liveStatus: "sent",
+    reattachError: "", reattachSlow: false, machineModelsStatus: 200,
     // Until these settle, hapi holds its outside list's answer, and keeps its event stream open.
     outsideHeld: undefined as Promise<void> | undefined, eventsHeld: undefined as Promise<void> | undefined };
   const hapi = new Hono();
@@ -67,16 +68,29 @@ async function standInHapi() {
       return c.json({ error: "Use the terminal for commands or control characters." }, 400);
     return c.json({ status: behaviour.liveStatus });
   });
-  hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: behaviour.session[c.req.param("id")] })
+  hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: settle(behaviour.session[c.req.param("id")]) })
     : c.json({ error: `Session not found; token ${hapiSettings.cliApiToken}` }, 404));
   hapi.get("/api/sessions/:id/messages", (c) => c.json({ messages: behaviour.messages, page: { hasMore: true } }));
+  const settle = (session: any) => { if (session.looks !== undefined && ++session.looks >= 2) session.active = true; return session; };
   // hapi's resume can merge the stopped session into a new one and answers with that id (syncEngine.resumeSession).
-  hapi.post("/api/sessions/:id/resume", (c) => c.json({ type: "success", sessionId: `resumed-${c.req.param("id")}` }));
+  // A stopped live terminal attachment is attached to again through hapi's open call, which can fail.
+  hapi.post("/api/sessions/:id/resume", (c) => {
+    const resumed = `resumed-${c.req.param("id")}`, session = behaviour.session[c.req.param("id")];
+    if (session?.metadata?.claudeLiveAttachment) {
+      if (behaviour.reattachError) return c.json({ error: behaviour.reattachError, code: "resume_failed" }, 500);
+      // A slow attachment is marked active only at hapi's second look.
+      behaviour.session[resumed] = { ...session, id: resumed, active: !behaviour.reattachSlow, ...(behaviour.reattachSlow ? { looks: 0 } : {}) };
+    }
+    return c.json({ type: "success", sessionId: resumed });
+  });
   hapi.post("/api/sessions/:id/permissions/:requestId/:decision", (c) => c.json({ error: "Request not found" }, behaviour.answerStatus as 200));
   hapi.post("/api/sessions/:id/abort", (c) => c.json({ ok: true }));
   hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => c.json({ ok: true }));
-  hapi.get("/api/sessions/:id/codex-models", (c) => c.json({ success: true,
-    models: [{ id: "gpt-5-codex", displayName: "GPT-5 Codex", isDefault: true, supportedReasoningEfforts: ["low", "high"] }] }));
+  const codexModels = [{ id: "gpt-5-codex", displayName: "GPT-5 Codex", isDefault: true, supportedReasoningEfforts: ["low", "high"] }];
+  hapi.get("/api/sessions/:id/codex-models", (c) => c.json({ success: true, models: codexModels }));
+  hapi.get("/api/machines/:id/codex-models", (c) => behaviour.machineModelsStatus === 200
+    ? c.json({ success: true, models: [{ id: "gpt-5-mini", displayName: "GPT-5 Mini", isDefault: false, supportedReasoningEfforts: ["low"] }, ...codexModels] })
+    : c.json({ success: false, error: "Not connected" }, behaviour.machineModelsStatus as 503));
   hapi.get("/api/events", (c) => stream(c, async (events) => {
     await events.write(behaviour.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
     await behaviour.eventsHeld;
@@ -628,7 +642,7 @@ test("Send passes the exact text, and a stopped session is resumed first with an
   assert.equal((await post("/api/sessions/s-1/messages", { text: " " })).status, 400);
 });
 
-test("a live Claude Code terminal gets the text through claude-input with the page's requestId, never resumed", async (t) => {
+test("a live Claude Code terminal gets the text through claude-input with the page's requestId, reconnected first when stopped", async (t) => {
   const { hapi, post, request } = await setup(t);
   const liveSession = (id: string, fields: object = {}) => { const session = runningSession(id, fields);
     return { ...session, metadata: { ...session.metadata, claudeLiveAttachment: true } }; };
@@ -646,11 +660,32 @@ test("a live Claude Code terminal gets the text through claude-input with the pa
   const refused = await post("/api/sessions/l-1/messages", { text: "/clear", requestId });
   assert.equal(refused.status, 502);
   assert.equal((await refused.json()).error, 'The message was not sent: hapi said "Use the terminal for commands or control characters." with HTTP 400.');
-  // A stopped one is not resumed: hapi's reason shows.
+  assert.deepEqual(hapi.calls.filter((c) => c.body && c.path !== "/api/auth").map((c) => c.path), Array(5).fill("/api/sessions/l-1/claude-input"));
+
+  // A stopped one is reconnected first by hapi's resume, then typed into under the id hapi answers with.
+  hapi.behaviour.liveStatus = "sent";
   hapi.behaviour.session["l-2"] = liveSession("l-2", { active: false });
-  assert.match((await (await post("/api/sessions/l-2/messages", { text, requestId })).json()).error, /Session is inactive/);
-  assert.deepEqual(hapi.calls.filter((c) => c.body && c.path !== "/api/auth").map((c) => c.path),
-    [...Array(5).fill("/api/sessions/l-1/claude-input"), "/api/sessions/l-2/claude-input"]);
+  assert.deepEqual(await (await post("/api/sessions/l-2/messages", { text, requestId })).json(), { sessionId: "resumed-l-2", status: "sent" });
+  assert.deepEqual(hapi.calls.filter((c) => c.body).slice(-2).map((c) => [c.path, c.body]), [
+    ["/api/sessions/l-2/resume", { permissionMode: "default" }], ["/api/sessions/resumed-l-2/claude-input", { requestId, text }]]);
+  // A failed reconnect sends nothing and gives hapi's reason.
+  hapi.behaviour.reattachError = "The computer running this conversation is offline.";
+  hapi.behaviour.session["l-3"] = liveSession("l-3", { active: false });
+  const failed = await post("/api/sessions/l-3/messages", { text, requestId });
+  assert.deepEqual([failed.status, await failed.json()], [502, { sessionId: "l-3",
+    error: 'The message was not sent: hapi said "The computer running this conversation is offline." with HTTP 500.' }]);
+  assert.ok(!hapi.calls.some((c) => c.path.includes("l-3/claude-input")));
+  // One that hapi marks active a moment after the reconnect is waited for.
+  Object.assign(hapi.behaviour, { reattachError: "", reattachSlow: true });
+  hapi.behaviour.session["l-5"] = liveSession("l-5", { active: false });
+  assert.deepEqual(await (await post("/api/sessions/l-5/messages", { text, requestId })).json(), { sessionId: "resumed-l-5", status: "sent" });
+  assert.deepEqual(hapi.calls.slice(-4).map((c) => c.path), ["/api/sessions/l-5/resume", "/api/sessions/resumed-l-5",
+    "/api/sessions/resumed-l-5", "/api/sessions/resumed-l-5/claude-input"]);
+
+  // One hapi shows read-only until its terminal connects it cannot be sent to (hapi refuses its resume).
+  hapi.behaviour.session["l-4"] = { ...liveSession("l-4", { active: false }),
+    metadata: { ...liveSession("l-4").metadata, nativeSessionConnectRequired: true } };
+  assert.equal((await (await request("/api/sessions/l-4", { headers: { "Sec-Fetch-Site": "same-origin" } })).json()).session.canSend, false);
 });
 
 test("settings go to hapi's own calls for Claude Code and Codex", async (t) => {
@@ -726,7 +761,7 @@ test("hapi's events become the sessions that changed, and whether they run", asy
 });
 
 test("a new session from + starts in an existing worktree, with the same outcomes as a draft's Start", async (t) => {
-  const { hapi, post, request, dataFile } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { hapi, post, request, dataFile } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex"] }]);
   const workspace = await (await request("/api/workspaces/repo", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const [main, fix] = workspace.worktrees;
   assert.deepEqual([main.branch, fix.branch], ["main", "fix-x"]);
@@ -736,6 +771,21 @@ test("a new session from + starts in an existing worktree, with the same outcome
   assert.deepEqual([started.status, await started.json()], [200, { sessionId: "session-1" }]);
   assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn") || c.path.endsWith("/messages")).map((c) => c.body),
     [{ directory: fix.folder, agent: "claude", permissionMode: "acceptEdits" }, { text: "Fix x." }]);
+
+  // A chosen model and effort reach hapi's spawn under each agent's own names; Default sends neither (above).
+  const spawned = () => hapi.calls.filter((c) => c.path.endsWith("/spawn")).at(-1)!.body;
+  await create({ model: "opus", effort: "max" });
+  assert.deepEqual(spawned(), { directory: fix.folder, agent: "claude", permissionMode: "acceptEdits", model: "opus", effort: "max" });
+  await create({ agent: "codex", model: "gpt-5-codex", effort: "high" });
+  assert.deepEqual(spawned(), { directory: fix.folder, agent: "codex", permissionMode: "acceptEdits", model: "gpt-5-codex", modelReasoningEffort: "high" });
+  // The form's lists: Claude's presets, and the machine's Codex models with each one's efforts, or only Default.
+  const choices = async (agent: string) => (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  const claudeChoices = await choices("claude");
+  assert.ok(claudeChoices.models.some((model: { id: string }) => model.id === "opus") && claudeChoices.efforts.includes("max"));
+  assert.deepEqual(await choices("codex"), { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
+    { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"] });
+  hapi.behaviour.machineModelsStatus = 503;
+  assert.deepEqual(await choices("codex"), { models: [], efforts: [] });
 
   // Created but not sent: the session opens with the reason. Refused: nothing opens, and the reason shows.
   hapi.behaviour.messageStatus = 409;
@@ -750,7 +800,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
 
   const spawns = () => hapi.calls.filter((c) => c.path.endsWith("/spawn")).length;
   const before = spawns();
-  for (const bad of [{ worktree: "/srv/example/elsewhere" }, { agent: "codex" }, { targetId: "missing" }, { text: " " }])
+  for (const bad of [{ worktree: "/srv/example/elsewhere" }, { agent: "gemini" }, { targetId: "missing" }, { text: " " }, { model: " " }, { effort: 1 }])
     assert.equal((await create(bad)).status, 400);
   assert.equal(spawns(), before);
 });

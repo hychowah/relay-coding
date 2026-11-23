@@ -6,7 +6,7 @@ import { TerminalTab } from './terminal.js';
 const STATUS = { running: 'Running', waiting: 'Waiting for approval', idle: 'Idle', stopped: 'Stopped' };
 const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
-export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
+export function SessionView({ app, snapshot, error, text, requestId, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
   // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
   const [terminalOpened, setTerminalOpened] = useState(false);
@@ -48,7 +48,7 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
     ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
       : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}
     ${terminalOpened ? html`<${TerminalTab} session=${session} hidden=${tab !== 'terminal'} />` : ''}
-    <${Composer} session=${session} app=${app} busy=${busy} stop=${stop} initial=${text} />
+    <${Composer} session=${session} app=${app} busy=${busy} stop=${stop} initial=${text} initialRequestId=${requestId} />
   </div>`;
 }
 
@@ -142,13 +142,15 @@ const LIVE_STATUS = {
 const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
   (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 
-function Composer({ session, app, busy, stop, initial }) {
+function Composer({ session, app, busy, stop, initial, initialRequestId }) {
   const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
   const [liveStatus, setLiveStatus] = useState('');
   // A live session's pending text and its requestId. hapi types one requestId at most once, so a retry of
-  // the same text reuses it; editing the text, or hapi's "sent" or "queued", ends it.
-  const attempt = useRef(null);
-  const stopped = session.status === 'stopped' && !session.live;
+  // the same text reuses it, also after a resume moved it to a new session; editing the text, or hapi's
+  // "sent" or "queued", ends it.
+  const attempt = useRef(initialRequestId ? { text: initial, requestId: initialRequestId } : null);
+  // A stopped session is resumed before the send, and a stopped live terminal is reconnected to.
+  const stopped = session.status === 'stopped';
   const edit = (value) => {
     setText(value);
     setLiveStatus('');
@@ -159,21 +161,29 @@ function Composer({ session, app, busy, stop, initial }) {
     setSending(true);
     if (session.live && attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
     // The box stays editable while a send runs (a live one can take 35 s), so only the sent text is cleared.
-    const sent = text;
+    const sent = text, requestId = attempt.current?.requestId;
     const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/messages`,
-      session.live ? { text, requestId: attempt.current.requestId } : { text });
+      session.live ? { text, requestId } : { text });
     setSending(false);
-    setLiveStatus(ok && LIVE_STATUS[body.status] || '');
     if (ok && body.status) {
       setError('');
-      if (body.status === 'sent' || body.status === 'queued') {
+      const delivered = body.status === 'sent' || body.status === 'queued';
+      // A reconnect can give the session a new hapi id: it opens with hapi's answer, and the text unless delivered.
+      if (body.sessionId !== session.id) {
+        app.reloadBar();
+        // A notice is drawn as an error, so a delivered text opens the new session without one.
+        return app.openSession(body.sessionId, delivered ? {} : { notice: LIVE_STATUS[body.status] ?? '', text: sent, requestId });
+      }
+      setLiveStatus(LIVE_STATUS[body.status] ?? '');
+      if (delivered) {
         if (attempt.current?.text === sent) attempt.current = null;
         setText((current) => current === sent ? '' : current);
       }
       return app.refresh();
     }
+    setLiveStatus('');
     // On a failure the error and the typed text stay: here, or on the session the resume moved to.
-    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text });
+    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text, requestId });
     if (!ok) { setError(body.error); return app.refresh(); }
     setError('');
     setText((current) => current === sent ? '' : current);
@@ -200,10 +210,10 @@ function Composer({ session, app, busy, stop, initial }) {
         <${SettingsMenu} session=${session} app=${app} />
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
-        <button type="button" class="primary" disabled=${sending || !text.trim() || liveStatus === LIVE_STATUS.unconfirmed} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
+        <button type="button" class="primary" disabled=${sending || !text.trim() || liveStatus === LIVE_STATUS.unconfirmed} onClick=${send}>${!stopped ? 'Send' : session.live ? 'Reconnect and send' : 'Resume and send'}</button>
       </div>
     </div>` : html`<p class="quiet">hapi shows this conversation read-only. Connect it from its terminal to send to it.</p>`}
-    <div class="composer-foot"><span>${session.live ? 'Typed into its live terminal'
+    <div class="composer-foot"><span>${session.live ? (stopped ? 'Reconnects to its terminal first, then types into it' : 'Typed into its live terminal')
       : session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? ''}</span>
       <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>
     ${error ? html`<p class="error" role="status">${error}</p>` : ''}
@@ -240,17 +250,34 @@ function SettingsMenu({ session, app }) {
   </div>`;
 }
 
-/** A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start. */
+/**
+ * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
+ * Model and effort come from the server's lists for the agent; Default sends neither, so hapi's own applies.
+ */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [text, setText] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [worktree, setWorktree] = useState(''), [agent, setAgent] = useState('');
+  const [worktree, setWorktree] = useState(''), [agent, setAgent] = useState(''), [model, setModel] = useState(''), [effort, setEffort] = useState('');
+  const [choices, setChoices] = useState({}); // agent → {models, efforts}
+  const chosenAgent = agent || workspace?.agents[0];
+  useEffect(() => {
+    if (!chosenAgent || choices[chosenAgent]) return;
+    api(`/api/choices/${chosenAgent}`).then(({ ok, body }) => { if (ok) setChoices((all) => ({ ...all, [chosenAgent]: body })); });
+  }, [chosenAgent]);
   if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
   if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
-  const folder = worktree || workspace.worktrees[0]?.folder, chosenAgent = agent || workspace.agents[0];
+  const folder = worktree || workspace.worktrees[0]?.folder;
+  // A Codex model has its own efforts; the list's efforts are for the default model.
+  const list = choices[chosenAgent] ?? { models: [], efforts: [] };
+  const chosenModel = list.models.find((entry) => entry.id === model);
+  const efforts = chosenModel?.efforts ?? list.efforts, chosenEffort = efforts.includes(effort) ? effort : '';
+  const chooseAgent = (value) => { setAgent(value); setModel(''); setEffort(''); };
+  const select = (label, value, options, onChange) => html`<label>${label} <select value=${value} onChange=${(event) => onChange(event.target.value)}>
+    <option value="">Default</option>${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
   const start = async () => {
     setBusy(true);
-    const { body } = await api('/api/sessions', { targetId, agent: chosenAgent, worktree: folder, text });
+    const { body } = await api('/api/sessions', { targetId, agent: chosenAgent, worktree: folder, text,
+      ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}) });
     setBusy(false);
     // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
     if (body.sessionId) { app.reloadBar(); return app.openSession(body.sessionId, body.error ? { notice: body.error, text } : {}); }
@@ -261,8 +288,10 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     <div class="fields">
       <label>Worktree <select value=${folder} onChange=${(event) => setWorktree(event.target.value)}>
         ${workspace.worktrees.map((tree) => html`<option value=${tree.folder}>${tree.branch || tree.folder.split('/').at(-1)}</option>`)}</select></label>
-      <label>Agent <select value=${chosenAgent} onChange=${(event) => setAgent(event.target.value)}>
+      <label>Agent <select value=${chosenAgent} onChange=${(event) => chooseAgent(event.target.value)}>
         ${workspace.agents.map((name) => html`<option value=${name}>${name === 'codex' ? 'Codex' : 'Claude Code'}</option>`)}</select></label>
+      ${select('Model', chosenModel?.id ?? '', list.models, setModel)}
+      ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), setEffort)}
     </div>
     <div class="composer"><textarea rows="6" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
       placeholder="What should the session do?"></textarea>

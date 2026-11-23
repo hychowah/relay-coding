@@ -51,8 +51,11 @@ export interface SessionData {
   session: any;
   messages: unknown[];
   earlier: boolean; // hapi has older messages than these
-  models?: { id: string; label: string; efforts: string[] }[]; // a running Codex session's models
+  models?: CodexModel[]; // a running Codex session's models
 }
+
+/** A Codex model as hapi lists it: its reasoning efforts, and whether Codex uses it by default. */
+export interface CodexModel { id: string; label: string; efforts: string[]; default: boolean }
 
 export interface Settings { model?: string; effort?: string; permissionMode?: string }
 
@@ -90,6 +93,10 @@ function explain(accessToken: string, body: any, status?: number) {
 
 const field = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const id = (value: string) => encodeURIComponent(value);
+const codexModelsOf = (body: any): CodexModel[] | undefined => Array.isArray(body?.models) ? body.models.map((model: any) => ({
+  id: field(model?.id, 200), label: field(model?.displayName, 200) || field(model?.id, 200),
+  efforts: Array.isArray(model?.supportedReasoningEfforts) ? model.supportedReasoningEfforts.filter((e: unknown) => typeof e === "string") : [],
+  default: model?.isDefault === true })) : undefined;
 
 /** A conversation started outside hapi, as hapi's scan of this machine found it: only what the list shows. */
 interface Conversation { id: string; agent: string; title: string; path: string; live: boolean; usedAt: number; hapiSessionId?: string }
@@ -169,15 +176,21 @@ export class Hapi {
     return result.body;
   }
 
-  /** Creates an empty session, then sends the request: hapi refuses a prompt on the create call. */
-  async start(directory: string, agent: Agent, permissionMode: string, text: string): Promise<StartOutcome> {
+  /**
+   * Creates an empty session, then sends the request: hapi refuses a prompt on the create call. A model or
+   * effort left out gets hapi's own default for the agent; Codex's effort is its reasoning effort.
+   */
+  async start(directory: string, agent: Agent, permissionMode: string, text: string,
+    { model, effort }: { model?: string; effort?: string } = {}): Promise<StartOutcome> {
     let machineId: string;
     try { ({ machineId } = await this.auth()); }
     catch (error) { return { kind: "refused", reason: (error as Error).message }; }
 
     let spawn;
     // hapi's own default when permissionMode is omitted can skip approvals, so always send it.
-    try { spawn = await this.json("POST", `/api/machines/${id(machineId)}/spawn`, { directory, agent, permissionMode }); }
+    try { spawn = await this.json("POST", `/api/machines/${id(machineId)}/spawn`, { directory, agent, permissionMode,
+      ...(model !== undefined ? { model } : {}),
+      ...(effort !== undefined ? agent === "codex" ? { modelReasoningEffort: effort } : { effort } : {}) }); }
     catch (error) { return { kind: "unknown", reason: (error as Error).message }; }
     const result = spawn.body, accessToken = spawn.auth.accessToken;
     if (!spawn.response.ok) return { kind: "refused", reason: explain(accessToken, result, spawn.response.status) };
@@ -312,13 +325,19 @@ export class Hapi {
     // hapi lists a Codex session's models only while it runs; they do not change during the run.
     if (!models && session?.active && session.metadata?.flavor === "codex") {
       const listed = await this.json("GET", `/api/sessions/${id(sessionId)}/codex-models`).catch(() => null);
-      if (listed?.response.ok && Array.isArray(listed.body?.models)) {
-        models = listed.body.models.map((model: any) => ({ id: field(model?.id, 200), label: field(model?.displayName, 200) || field(model?.id, 200),
-          efforts: Array.isArray(model?.supportedReasoningEfforts) ? model.supportedReasoningEfforts.filter((e: unknown) => typeof e === "string") : [] }));
-        this.codexModels.set(sessionId, models);
-      }
+      models = listed?.response.ok ? codexModelsOf(listed.body) : undefined;
+      if (models) this.codexModels.set(sessionId, models);
     }
     return { session, messages: Array.isArray(page?.messages) ? page.messages : [], earlier: page?.page?.hasMore === true, ...(models ? { models } : {}) };
+  }
+
+  /** The Codex models a new session on this machine may use; none when hapi cannot list them. */
+  async machineCodexModels(): Promise<CodexModel[]> {
+    try {
+      const { machineId } = await this.auth();
+      const listed = await this.json("GET", `/api/machines/${id(machineId)}/codex-models`);
+      return (listed.response.ok && codexModelsOf(listed.body)) || [];
+    } catch { return []; }
   }
 
   /** Sends exactly this text. hapi refuses an inactive session. */
@@ -328,9 +347,10 @@ export class Hapi {
 
   /**
    * Types this text into the live Claude Code terminal of a conversation hapi attached to (its metadata has
-   * `claudeLiveAttachment`), where hapi refuses `send`. hapi checks the text, and types one `requestId` at
-   * most once, so a retry of an unconfirmed send reuses it. Throws hapi's refusal, safe to show; an answer
-   * lost after the call went out is "unconfirmed", since hapi may have typed the text.
+   * `claudeLiveAttachment`), where hapi refuses `send`. hapi refuses a stopped one: `resume` attaches to it
+   * again. hapi checks the text, and types one `requestId` at most once, so a retry of an unconfirmed send
+   * reuses it. Throws hapi's refusal, safe to show; an answer lost after the call went out is "unconfirmed",
+   * since hapi may have typed the text.
    */
   async sendLive(sessionId: string, requestId: string, text: string): Promise<LiveStatus> {
     const { accessToken } = await this.auth(); // a failed sign-in sends nothing
@@ -346,7 +366,8 @@ export class Hapi {
   /**
    * Starts a stopped session again with this permission mode, and returns its hapi id, which can be a new
    * one (hapi syncEngine.resumeSession merges the old session into it). The mode is always sent:
-   * otherwise hapi uses the session's last one.
+   * otherwise hapi uses the session's last one. A stopped live terminal attachment is attached to again
+   * instead, through hapi's open call, which ignores the mode.
    */
   async resume(sessionId: string, permissionMode: string): Promise<string> {
     const resumed = await this.expect("POST", `/api/sessions/${id(sessionId)}/resume`, { permissionMode });

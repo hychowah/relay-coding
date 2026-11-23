@@ -13,7 +13,7 @@ const state = {
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
   route: { view: 'home' }, // or {view: 'session', sessionId}, or {view: 'draft', draft}
-  snapshot: null, snapshotError: '', notice: '', text: '',
+  snapshot: null, snapshotError: '', notice: '', text: '', requestId: '',
   barOpen: !narrow.matches,
 };
 let bridge;
@@ -74,8 +74,8 @@ function onEvent({ type, sessionId, active }) {
 
 function go(route, patch = {}) {
   const before = openSessionId();
-  // A notice and a composer text belong to the view they were opened with.
-  Object.assign(state, { route, notice: '', text: '', ...patch });
+  // A notice and a composer text (with its live requestId) belong to the view they were opened with.
+  Object.assign(state, { route, notice: '', text: '', requestId: '', ...patch });
   if (openSessionId() !== before) Object.assign(state, { snapshot: null, snapshotError: '' });
   if (narrow.matches) state.barOpen = false;
   draw();
@@ -87,8 +87,9 @@ const byUser = (route, patch) => { go(route, patch); bridge?.updateContext(conte
 /** What the views may do. */
 const app = {
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
-  // what its composer starts with, so the user can send that request again.
-  openSession: (sessionId, { notice = '', text = '' } = {}) => byUser({ view: 'session', sessionId }, { notice, text }),
+  // what its composer starts with, so the user can send that request again; `requestId` the one a live send
+  // of that text already used, so hapi types it at most once.
+  openSession: (sessionId, { notice = '', text = '', requestId = '' } = {}) => byUser({ view: 'session', sessionId }, { notice, text, requestId }),
   async openOutside(session) {
     update({ barError: 'Opening…' });
     const { ok, body } = await api('/api/sessions/open', session.outside);
@@ -109,12 +110,12 @@ const app = {
 };
 
 function App() {
-  const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
+  const { route, snapshot, snapshotError, notice, text, requestId, barOpen, space, bar, barError } = state;
   let main;
   if (route.view === 'session' || (route.view === 'draft' && route.draft.sessionId))
     // A session whose request was not sent shows the reason, so the user can paste the request. Its Changes
     // count comes from the bar until the tab is opened.
-    main = html`<${SessionView} key=${openSessionId()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text}
+    main = html`<${SessionView} key=${openSessionId()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text} requestId=${requestId}
       tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
       error=${snapshotError || notice || (route.view === 'draft' && route.draft.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = html`<${DraftView} key=${route.draft.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`;

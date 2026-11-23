@@ -24,6 +24,9 @@ snapshots.
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write,
   or, while it runs, its start, which is all hapi reports.
+- **Model and effort.** A new session from **+** may choose them from the
+  composer's lists: Claude Code's presets, and the Codex models hapi lists for
+  the machine (only Default when it cannot). Default leaves hapi's own.
 - **Permission mode.** A new session gets its target's mode. Sending to a
   stopped session resumes it first with the session's current mode, else its
   target's, else hapi's `default`; hapi may give the resumed session a new id. The mode is always
@@ -35,7 +38,8 @@ snapshots.
   one running in a terminal, run `/bg` there and refresh. The composer types
   into such an attached conversation through hapi's live-input call, which
   refuses commands and control characters and types one request id at most
-  once; it is never resumed, and its terminal keeps its permission mode. A
+  once; a stopped one is reconnected first through hapi's resume, which
+  attaches to it again, and its terminal keeps its permission mode. A
   Codex conversation opens only while the Codex app has it loaded. hapi only
   knows whether a conversation can be attached to, so the list does not call
   the others inactive.
@@ -78,9 +82,10 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/sessions` | Recent sessions in all projects |
 | `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages |
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes, and `{type: "outside-changed"}` when the conversations outside hapi change |
-| `POST /api/sessions` | `{targetId, agent, worktree, text}`: a new session |
+| `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts}`; a Codex model lists its own efforts, `efforts` is for the default model |
+| `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?}`: a new session |
 | `POST /api/sessions/open` | `{agent, id}`: open a conversation from outside hapi |
-| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first; for a live Claude Code terminal (`live` in its snapshot) `{text, requestId}`, answered with hapi's `{status}`: `sent`, `queued`, `terminal-required` or `unconfirmed` |
+| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first; for a live Claude Code terminal (`live` in its snapshot) `{text, requestId}`, reconnecting a stopped one first, answered with hapi's `{status}`: `sent`, `queued`, `terminal-required` or `unconfirmed` |
 | `POST /api/sessions/:id/approvals/:requestId` | `{decision: "approve" \| "deny"}` |
 | `POST /api/sessions/:id/stop`, `…/settings` | Stop; `{model?, effort?, permissionMode?}` |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
@@ -128,8 +133,9 @@ device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 `npm test` runs the tests against a stand-in hapi server; `npm run check` runs
 the type check. Both build the hapi bundle first.
 
-Not yet verified: send, sending into a live Claude Code terminal, resume,
-approve, stop, settings, a new session, opening a conversation from outside
+Not yet verified: send, sending into a live Claude Code terminal, reconnecting
+a stopped one, resume, approve, stop, settings, a new session with a model and
+effort, hapi's machine Codex model list, opening a conversation from outside
 hapi and the terminal against the real hapi;
 typing latency in the terminal inside the Mac client; the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the

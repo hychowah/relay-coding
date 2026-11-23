@@ -67,6 +67,8 @@ const files: Record<string, [string, string]> = {
 const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
 
 const LISTED_SESSIONS = 30;
+// hapi's resume of a live terminal answers once the attachment starts, maybe before it marks the session active (ms).
+const RECONNECT_WAIT = 5_000;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
@@ -200,8 +202,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // The one start path, for a draft's Start and for a new session from "+": hapi creates the session, in
   // the target's permission mode, then gets the text. Each reason is a sentence the screen shows.
-  async function start(target: Target, agent: Agent, directory: string, text: string) {
-    const outcome = await hapi.start(directory, agent, target.permissionMode, text);
+  async function start(target: Target, agent: Agent, directory: string, text: string, choice: Settings = {}) {
+    const outcome = await hapi.start(directory, agent, target.permissionMode, text, choice);
     if (outcome.kind === "refused") return { kind: outcome.kind, reason: `The session was not created: ${outcome.reason}.` };
     if (outcome.kind === "unknown") return { kind: outcome.kind, reason: `hapi's answer was unclear (${outcome.reason}), so ${unknownOutcome}` };
     if (outcome.kind === "unsent") return { kind: outcome.kind, sessionId: outcome.sessionId,
@@ -210,6 +212,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   }
   // Text the user typed on the screen: the body limit bounds it, so only blank text is refused.
   const typed = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
+  // The settings the screen chose, or undefined when one given is not non-blank text; hapi checks the values.
+  const chosen = (input: Record<string, unknown>, keys: (keyof Settings)[]) => {
+    const settings: Settings = {};
+    for (const key of keys) {
+      if (input[key] === undefined) continue;
+      if (!typed(input[key])) return undefined;
+      settings[key] = input[key] as string;
+    }
+    return settings;
+  };
 
   app.post("/api/drafts/:id/:action{start|discard}", async (c) => {
     // Read the body first: no await between the status check and the "starting" save, so a draft starts at most once.
@@ -238,7 +250,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.json({ draft: view(draft) });
   });
 
-  // A new session from "+", in an existing worktree of the target. It keeps no record: the session is the result.
+  // A new session from "+", in an existing worktree of the target, with an optional model and effort; hapi
+  // gives either one left out its own default. It keeps no record: the session is the result.
   app.post("/api/sessions", async (c) => {
     const input = await body(c);
     const target = typeof input.targetId === "string" ? findTarget(input.targetId) : undefined;
@@ -247,11 +260,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
+    const choice = chosen(input, ["model", "effort"]);
+    if (!choice) return c.json({ error: "Not a model or effort." }, 400);
     let folders: string[];
     try { folders = (await worktrees(target)).map((worktree) => worktree.folder); }
     catch (error) { return c.json(failed("The worktrees could not be listed", error), 502); }
     if (typeof input.worktree !== "string" || !folders.includes(input.worktree)) return c.json({ error: "Not a worktree of this workspace." }, 400);
-    const result = await start(target, agent, input.worktree, text);
+    const result = await start(target, agent, input.worktree, text, choice);
     // A session that was created but did not get the text opens with the reason, so the user can paste it.
     return c.json({ ...(result.sessionId ? { sessionId: result.sessionId } : {}), ...(result.reason ? { error: result.reason } : {}) },
       result.kind === "started" ? 200 : 502);
@@ -331,6 +346,18 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     }
   }
 
+  // The models and efforts a new session may choose, from the lists the composer's menu uses. A Codex model
+  // lists its own efforts; `efforts` is for hapi's default model. hapi lists Codex models per machine; when
+  // it cannot, only the defaults are offered.
+  const claudeModels = (current?: string | null) => [...new Set([...CLAUDE_MODEL_PRESETS, ...(current ? [current] : [])])]
+    .map((id) => ({ id, label: id }));
+  app.get("/api/choices/:agent{claude|codex}", async (c) => {
+    if (c.req.param("agent") === "claude") return c.json({ models: claudeModels(), efforts: CLAUDE_EFFORT_LEVELS });
+    const models = await hapi.machineCodexModels();
+    return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
+      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [] });
+  });
+
   // One session as the screen draws it: its header and its latest blocks.
   app.get("/api/sessions/:id", async (c) => {
     const sessionId = c.req.param("id");
@@ -355,12 +382,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       status: !session.active ? "stopped" : pending ? "waiting" : session.thinking ? "running" : "idle",
       folder, branch: meta.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id } : {}),
       startedAt: session.createdAt ?? 0, ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId),
-      // hapi sends nothing to a conversation it shows read-only until it is connected from its terminal.
+      // hapi sends nothing to a conversation it shows read-only until it is connected from its terminal
+      // (hapi syncEngine.resumeSession refuses it before any reconnect).
       canSend: !(meta.nativeSessionConnectRequired && !session.active), ...(live ? { live } : {}),
       // What the composer's menu offers, from hapi's own lists.
       choices: {
         models: agent === "codex" ? (data.models ?? []).map(({ id, label }) => ({ id, label }))
-          : [...new Set([...CLAUDE_MODEL_PRESETS, ...(model ? [model] : [])])].map((id) => ({ id, label: id })),
+          : claudeModels(model),
         efforts: agent === "codex" ? codexModel?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
         permissionModes: live ? [] : getPermissionModesForFlavor(agent).map((id: string) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id })),
       },
@@ -384,8 +412,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // permission mode, since hapi's own fallback may skip approvals: the session's current one (which the
   // user may have chosen in the composer), else its target's, else hapi's "default".
   // A conversation hapi attached to in a live Claude Code terminal gets the text typed into that terminal
-  // instead, and is never resumed. The page keeps one requestId per text, so hapi types it at most once,
-  // and gets hapi's {status}.
+  // instead; a stopped one is reconnected first by the same resume, which attaches to the terminal again.
+  // The page keeps one requestId per text, so hapi types it at most once, and gets hapi's {status}.
   app.post("/api/sessions/:id/messages", async (c) => {
     const input = await body(c);
     const text = typed(input.text);
@@ -393,14 +421,18 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     let sessionId = c.req.param("id");
     try {
       const session = await hapi.summary(sessionId);
-      if (session?.metadata?.claudeLiveAttachment) {
-        if (typeof input.requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
-        return c.json({ sessionId, status: await hapi.sendLive(sessionId, input.requestId, text) });
-      }
+      const live = session?.metadata?.claudeLiveAttachment;
+      if (live && typeof input.requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
       if (!session?.active) {
         const target = (await placeOf(String(session?.metadata?.path ?? "")))?.target;
         sessionId = await hapi.resume(sessionId, session?.permissionMode ?? target?.permissionMode ?? "default");
+        // hapi's claude-input needs it active; one still stopped after the wait gets hapi's own refusal.
+        for (const end = Date.now() + RECONNECT_WAIT; live && Date.now() < end;) {
+          if ((await hapi.summary(sessionId).catch(() => null))?.active) break;
+          await new Promise((done) => setTimeout(done, 250));
+        }
       }
+      if (live) return c.json({ sessionId, status: await hapi.sendLive(sessionId, input.requestId as string, text) });
       await hapi.send(sessionId, text);
       return c.json({ sessionId });
     } catch (error) { return c.json({ ...failed("The message was not sent", error), sessionId }, 502); }
@@ -417,12 +449,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   });
   app.post("/api/sessions/:id/settings", async (c) => {
     const input = await body(c);
-    const settings: Settings = {};
-    for (const key of ["model", "effort", "permissionMode"] as const) {
-      if (input[key] === undefined) continue;
-      if (typeof input[key] !== "string" || !input[key].trim()) return c.json({ error: `Not a ${key}.` }, 400);
-      settings[key] = input[key];
-    }
+    const settings = chosen(input, ["model", "effort", "permissionMode"]);
+    if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
     const sessionId = c.req.param("id");
     try {
       const session = await hapi.summary(sessionId);

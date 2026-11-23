@@ -20,12 +20,12 @@ let bridge;
 
 const draw = () => render(html`<${App} />`, document.getElementById('root'));
 const update = (patch) => { Object.assign(state, patch); draw(); };
-// The API path of what the right side shows, which its bar row shares.
+// The API path of what the right side shows, which its bar row shares. A started draft shows its hapi session or
+// its Claude Code conversation.
 function opened() {
   const { route } = state;
-  if (route.view === 'conversation') return pathOf({ conversation: route });
-  const id = route.view === 'session' ? route.sessionId : route.view === 'draft' ? route.draft.sessionId : undefined;
-  return id && pathOf({ sessionId: id });
+  const shown = route.view === 'conversation' ? { conversation: route } : route.view === 'session' ? route : route.view === 'draft' ? route.draft : {};
+  return (shown.sessionId || shown.conversation) && pathOf(shown);
 }
 
 function context() {
@@ -71,7 +71,7 @@ async function readSnapshot() {
 // While a conversation outside hapi is shown, its transcript's changes, from the server's watch of that file.
 let watching = null;
 function watchConversation() {
-  const path = state.route.view === 'conversation' ? `${opened()}/events` : '';
+  const path = opened()?.startsWith('/api/conversations/') ? `${opened()}/events` : '';
   if (watching?.path === path) return;
   watching?.events.close();
   watching = path ? { path, events: new EventSource(path) } : null;
@@ -138,7 +138,7 @@ const app = {
 function App() {
   const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
   let main;
-  if (route.view === 'session' || route.view === 'conversation' || (route.view === 'draft' && route.draft.sessionId))
+  if (opened())
     // A session whose request was not sent shows the reason, so the user can paste the request. Its Changes
     // count comes from the bar until the tab is opened.
     main = html`<${SessionView} key=${opened()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text}

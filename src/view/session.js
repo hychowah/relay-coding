@@ -35,7 +35,7 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
       </div>
       <div class="header-actions">
         ${session.hapiUrl ? html`<a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>` : ''}
-        ${busy ? html`<button type="button" onClick=${stop}>Stop</button>` : ''}
+        ${busy && session.canSend ? html`<button type="button" onClick=${stop}>Stop</button>` : ''}
       </div>
     </header>
     <nav class="tabs" role="tablist">
@@ -79,6 +79,8 @@ function Activity({ session, blocks }) {
   if (status === 'waiting') return html`<p class="activity waiting">Waiting for your approval</p>`;
   if (status === 'blocked') return html`<p class="activity waiting">Waiting for input in its terminal</p>`;
   if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
+  // Idle, but its last reply asks the user something; a message answers it.
+  if (status === 'idle' && session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
   if (status !== 'running') {
     const reply = blocks.findLast((block) => block.kind !== 'user')?.at;
     return html`<p class="activity quiet">Idle${reply ? ` · last reply ${ago(reply)}${ago(reply) === 'just now' ? '' : ' ago'}` : ''}</p>`;
@@ -159,46 +161,39 @@ function Approval({ step, session, app }) {
     ${error ? html`<p class="error">${error}</p>` : ''}</div>`;
 }
 
-// hapi's answers to a send into a live Claude Code terminal; "sent" needs no words.
-const LIVE_STATUS = {
-  queued: 'Queued — Claude gets it when it is ready.',
-  'terminal-required': 'Claude is waiting for input in its own terminal; answer there.',
-  unconfirmed: 'Not confirmed — check the terminal; edit the text to send it again.',
-};
 // crypto.randomUUID needs a secure context, which a remote client over plain HTTP is not.
 const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
   (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+// Why a Claude Code conversation takes no message now, in the status line's terms.
+const WAIT = { running: 'Claude is working — send when it is idle.', blocked: 'Waiting for input in its terminal — answer there.' };
 
 function Composer({ session, app, busy, stop, initial }) {
   const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
-  const [liveStatus, setLiveStatus] = useState('');
-  // A live terminal's pending text and its requestId. hapi types one requestId at most once, so a retry of the
-  // same text reuses it; editing the text, or hapi's "sent" or "queued", ends it.
+  // A Claude Code send's text and its requestId. The server wakes the session once per requestId, so a retry of the
+  // same text reuses it; editing the text, or a success, ends it.
   const attempt = useRef(null);
-  // A stopped hapi session is resumed before the send.
-  const stopped = session.status === 'stopped' && !session.conversation;
+  const claude = session.conversation?.agent === 'claude';
+  const wait = claude ? WAIT[session.status] ?? '' : '';
+  // A stopped session is resumed, or woken, before the send.
+  const stopped = session.status === 'stopped';
   const edit = (value) => {
     setText(value);
-    setLiveStatus('');
     if (attempt.current?.text !== value) attempt.current = null;
   };
   const send = async () => {
-    if (!text.trim() || sending) return;
+    if (!text.trim() || sending || wait) return;
     setSending(true);
-    if (session.live && attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
-    // The box stays editable while a send runs (a live one can take 35 s), so only the sent text is cleared.
+    if (claude && attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
+    // The box stays editable while a send runs, so only the sent text is cleared.
     const sent = text;
-    const { ok, body } = await api(`${base(session)}/messages`, session.live ? { text, requestId: attempt.current.requestId } : { text });
+    const { ok, body } = await api(`${base(session)}/messages`, claude ? { text, requestId: attempt.current.requestId } : { text });
     setSending(false);
-    setLiveStatus(ok ? LIVE_STATUS[body.status] ?? '' : '');
     // On a failure the error and the typed text stay: here, or on the session a resume moved to.
     if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text });
     if (!ok) { setError(body.error); return app.refresh(); }
     setError('');
-    if (!body.status || body.status === 'sent' || body.status === 'queued') {
-      if (attempt.current?.text === sent) attempt.current = null;
-      setText((current) => current === sent ? '' : current);
-    }
+    if (attempt.current?.text === sent) attempt.current = null;
+    setText((current) => current === sent ? '' : current);
     app.reloadBar();
     // Resuming can give a hapi session a new id.
     if (body.sessionId && body.sessionId !== session.id) app.openSession(body.sessionId);
@@ -216,28 +211,29 @@ function Composer({ session, app, busy, stop, initial }) {
     </div>
     ${session.canSend ? html`<div class="composer">
       <textarea rows="2" value=${text} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
-        placeholder=${session.live ? 'Type into the live Claude Code terminal…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
+        placeholder=${`Give ${session.agentName} a follow-up task${claude ? '' : ', or steer the current run'}…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} />
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
-        <button type="button" class="primary" disabled=${sending || !text.trim() || liveStatus === LIVE_STATUS.unconfirmed} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
+        <button type="button" class="primary" disabled=${sending || !text.trim() || wait} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    <div class="composer-foot"><span>${session.live ? 'Typed into its terminal through hapi'
-      : session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? ''}</span>
+    <div class="composer-foot"><span>${wait
+      || (session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? '')}</span>
       <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>
     ${error ? html`<p class="error" role="status">${error}</p>` : ''}
-    ${liveStatus ? html`<p class="quiet" role="status">${liveStatus}</p>` : ''}
   </div></div>`;
 }
 
-// One menu for model, effort and permission mode, from hapi's own lists for this agent. A live session's
-// terminal owns its permission mode, so the server lists none for it.
+// One menu for model, effort and permission mode, from hapi's own lists for this agent. A Claude Code
+// conversation keeps the ones it started with, so the server lists none and the menu is only a label.
 function SettingsMenu({ session, app }) {
   const [open, setOpen] = useState(false), [error, setError] = useState('');
   const { models, efforts, permissionModes } = session.choices;
+  if (!models.length && !efforts.length && !permissionModes.length)
+    return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
   const change = async (key, value) => {
     const { ok, body } = await api(`${base(session)}/settings`, { [key]: value });
     setError(ok ? '' : body.error);
@@ -264,12 +260,14 @@ function SettingsMenu({ session, app }) {
 
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
- * Model and effort come from the server's lists for the agent; Default sends neither, so hapi's own applies.
+ * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies.
+ * Claude Code also gets a permission mode, from its own list, its default first chosen.
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [text, setText] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [worktree, setWorktree] = useState(''), [agent, setAgent] = useState(''), [model, setModel] = useState(''), [effort, setEffort] = useState('');
-  const [choices, setChoices] = useState({}); // agent → {models, efforts}
+  const [permission, setPermission] = useState('');
+  const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes?, permissionMode?}
   const chosenAgent = agent || workspace?.agents[0];
   useEffect(() => {
     if (!chosenAgent || choices[chosenAgent]) return;
@@ -283,15 +281,18 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const list = choices[chosenAgent] ?? { models: [], efforts: [] };
   const chosenModel = list.models.find((entry) => entry.id === model);
   const efforts = chosenModel?.efforts ?? list.efforts, chosenEffort = efforts.includes(effort) ? effort : '';
+  const chosenPermission = permission || list.permissionMode;
   const chooseAgent = (value) => { setAgent(value); setModel(''); setEffort(''); };
-  const select = (label, value, options, onChange) => html`<label>${label} <select value=${value} onChange=${(event) => onChange(event.target.value)}>
-    <option value="">Default</option>${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
+  const select = (label, value, options, onChange, withDefault = true) => html`<label>${label} <select value=${value} onChange=${(event) => onChange(event.target.value)}>
+    ${withDefault ? html`<option value="">Default</option>` : ''}${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
   const start = async () => {
     setBusy(true);
     const { body } = await api('/api/sessions', { targetId, agent: chosenAgent, worktree: folder, text,
-      ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}) });
+      ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}),
+      ...(chosenAgent === 'claude' && chosenPermission ? { permissionMode: chosenPermission } : {}) });
     setBusy(false);
     // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
+    if (body.agent) { app.reloadBar(); return app.openConversation(body); }
     if (body.sessionId) { app.reloadBar(); return app.openSession(body.sessionId, body.error ? { notice: body.error, text } : {}); }
     setError(body.error || 'The session was not started.');
   };
@@ -304,6 +305,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
         ${workspace.agents.map((name) => html`<option value=${name}>${name === 'codex' ? 'Codex' : 'Claude Code'}</option>`)}</select></label>
       ${select('Model', chosenModel?.id ?? '', list.models, setModel)}
       ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), setEffort)}
+      ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, setPermission, false) : ''}
     </div>
     <div class="composer"><textarea rows="6" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
       placeholder="What should the session do?"></textarea>
@@ -322,7 +324,7 @@ export function DraftView({ app, draft, barOpen }) {
     setBusy(false);
     setError(body.error || '');
     if (body.draft) app.showDraft(body.draft);
-    if (body.draft?.sessionId) app.reloadBar();
+    if (body.draft?.sessionId || body.draft?.conversation) app.reloadBar();
   };
   return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
     <h1>${draft.title}</h1>

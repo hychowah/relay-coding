@@ -1,13 +1,12 @@
 // Conversations started outside hapi, read from Claude Code's and Codex's own transcript files. Their file
 // formats stay in this module; hapi's own line schema and Codex converter (bundled by build.ts) read them,
 // and the messages come out in hapi's shapes for conversation.ts.
-import { execFile } from "node:child_process";
 import { watch as watchFile } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { promisify } from "node:util";
 import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
+import { roster, type Roster } from "./claude.ts";
 import type { Agent } from "./config.ts";
 
 /** A conversation as the list shows it. Titles are untrusted text. */
@@ -17,9 +16,11 @@ export interface Conversation {
   title: string;
   folder: string;
   lastWriteAt: number; // ms
-  running: boolean; // Claude Code: in its list of background conversations; Codex: written in the last minute
+  running: boolean; // Claude Code: in its list of running sessions; Codex: written in the last minute
   busy: boolean; // working now; for Codex, read only with its messages
-  blocked: boolean; // Claude Code: waiting for input in its own terminal
+  blocked: boolean; // Claude Code: a prompt waits for an answer in its own terminal
+  asking: boolean; // Claude Code: idle, and its last reply asks the user something
+  terminal: boolean; // Claude Code: running interactively in a terminal, which alone takes its input
 }
 
 export interface Transcript extends Conversation {
@@ -34,7 +35,6 @@ const CODEX_RECENT = 60_000;
 /** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);
-const run = promisify(execFile);
 
 // The tools' own locations.
 const claudeProjects = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
@@ -146,40 +146,11 @@ async function codexTitles() {
   return titles;
 }
 
-// `claude agents` takes about half a second, and a shown conversation is read again at each write of its transcript.
-const RUNNING_FRESH = 5_000; // ms
-type Running = Map<string, { name: string; busy: boolean; blocked?: boolean }>;
-let lastRunning: { at: number; answer: Promise<Running> } | undefined;
-
-/**
- * Claude Code's running background conversations, by id, from its own list (as hapi cli/src/claude/existing.ts
- * reads it). Callers share one call, and its answer for RUNNING_FRESH; a failed call is not kept.
- */
-function claudeRunning(claudePath: string): Promise<Running> {
-  if (!lastRunning || Date.now() - lastRunning.at >= RUNNING_FRESH) {
-    const entry = { at: Date.now(), answer: askClaude(claudePath) };
-    lastRunning = entry;
-    entry.answer.catch(() => { if (lastRunning === entry) lastRunning = undefined; });
-  }
-  return lastRunning.answer;
-}
-
-async function askClaude(claudePath: string) {
-  const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
-  const running: Running = new Map();
-  for (const agent of JSON.parse(stdout)) {
-    if (agent?.kind !== "background" || typeof agent.sessionId !== "string" || !Number.isInteger(agent.pid)) continue;
-    try { process.kill(agent.pid, 0); } catch { continue; }
-    running.set(agent.sessionId, { name: typeof agent.name === "string" ? agent.name : "", busy: agent.status === "busy",
-      blocked: agent.state === "blocked" });
-  }
-  return running;
-}
-
-function conversation(file: File, about: { folder: string; title: string }, running: Running): Conversation {
-  const live = file.agent === "claude" ? running.get(file.id) : Date.now() - file.mtime < CODEX_RECENT ? { name: "", busy: false } : undefined;
-  return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder,
-    lastWriteAt: file.mtime, running: !!live, busy: !!live?.busy, blocked: !!live?.blocked };
+function conversation(file: File, about: { folder: string; title: string }, running: Roster): Conversation {
+  const live = file.agent === "claude" ? running.get(file.id) : undefined;
+  return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime,
+    running: !!live || (file.agent === "codex" && Date.now() - file.mtime < CODEX_RECENT),
+    busy: !!live?.busy, blocked: !!live?.blocked, asking: !!live?.asking, terminal: !!live?.terminal };
 }
 
 /**
@@ -188,7 +159,7 @@ function conversation(file: File, about: { folder: string; title: string }, runn
  */
 export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean = () => true) {
   const [claude, codex, titles, running] = await Promise.all([claudeFiles(), codexFiles(), codexTitles(),
-    claudeRunning(claudePath).then((map) => ({ map }), () => ({ map: new Map(), failed: true }))]);
+    roster(claudePath).then((map) => ({ map }), () => ({ map: new Map(), failed: true }))]);
   const conversations: Conversation[] = [];
   for (const file of [...claude, ...codex].sort((a, b) => b.mtime - a.mtime)) {
     if (conversations.length >= limit) break;
@@ -200,7 +171,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
 
 /** One conversation and its newest visible messages, or nothing when it has no transcript. */
 export async function read(claudePath: string, agent: Agent, id: string): Promise<Transcript | undefined> {
-  const asked = agent === "claude" ? claudeRunning(claudePath).catch(() => new Map()) : Promise.resolve(new Map());
+  const asked: Promise<Roster> = agent === "claude" ? roster(claudePath).catch(() => new Map()) : Promise.resolve(new Map());
   const file = await find(agent, id);
   const about = file && await describe(file, agent === "codex" ? await codexTitles() : new Map());
   if (!file || !about) return;
@@ -214,6 +185,12 @@ export async function read(claudePath: string, agent: Agent, id: string): Promis
   const listed = conversation(file, about, await asked);
   return { ...listed, ...(agent === "codex" ? { busy: listed.running && !!read.turnOpen } : {}), startedAt: about.startedAt,
     messages: read.messages.slice(-MESSAGES_SHOWN), earlier: start > 0 || read.messages.length > MESSAGES_SHOWN };
+}
+
+/** The folder a Claude Code conversation started in, from its transcript, where it is woken again. */
+export async function claudeFolder(id: string) {
+  const file = await find("claude", id);
+  return file && (await describe(file, new Map()))?.folder;
 }
 
 /** Calls `onChange` when the conversation's transcript changes, until the returned stop; nothing when there is none. */

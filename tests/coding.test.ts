@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -99,7 +100,7 @@ test("Start creates one session with the configured folder and mode, and sends t
 
   assert.deepEqual(hapi.calls.map((c) => c.path), ["/api/auth", "/api/machines/machine-from-settings/spawn", "/api/sessions/session-1/messages"]);
   assert.deepEqual(hapi.calls[0].body, { accessToken: hapiSettings.cliApiToken });
-  assert.deepEqual(hapi.calls[1].body, { directory: "/srv/example/notes", agent: "claude", permissionMode: "default" });
+  assert.deepEqual(hapi.calls[1].body, { directory: "/srv/example/notes", agent: "codex", permissionMode: "default" });
   assert.deepEqual(hapi.calls[2].body, { text: edited });
   assert.ok(hapi.calls.slice(1).every((c) => c.auth === "Bearer jwt-1"));
 
@@ -111,10 +112,6 @@ test("Start creates one session with the configured folder and mode, and sends t
   const shown = await screen(draftId);
   assert.deepEqual([shown.sessionId, shown.hapiUrl], ["session-1", "https://hapi.test/sessions/session-1"]);
   assert.equal((await action(draftId, "start", { text: edited })).status, 409);
-
-  const planned = await draft({ targetId: "planner" });
-  await action(planned.draftId, "start", { text: "Plan it." });
-  assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn")).map((c) => c.body.permissionMode), ["default", "plan"]);
 });
 
 test("Start and Discard are refused unless they come from this app's own screen", async (t) => {
@@ -294,10 +291,11 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   const first = await snapshot();
   assert.deepEqual(first.blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]),
     [["user", "Fix the login check."], ["agent", "I will **fix** it."]]);
-  const { title, status, canSend, live, conversation, hapiUrl } = first.session;
-  // Not in Claude Code's list of running conversations: nothing can be sent until it runs.
-  assert.deepEqual({ title, status, canSend, live, conversation, hapiUrl },
-    { title: "Login fix", status: "stopped", canSend: false, live: true, conversation: { agent: "claude", id }, hapiUrl: undefined });
+  const { title, status, canSend, conversation, hapiUrl, choices } = first.session;
+  // Not in Claude Code's list of running sessions: a send wakes it. Its settings stay those it started with.
+  assert.deepEqual({ title, status, canSend, conversation, hapiUrl, choices },
+    { title: "Login fix", status: "stopped", canSend: true, conversation: { agent: "claude", id }, hapiUrl: undefined,
+      choices: { models: [], efforts: [], permissionModes: [] } });
 
   writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "busy", name: "Fix login" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
@@ -322,7 +320,8 @@ test("a Claude Code conversation waiting for input in its terminal is blocked", 
   const { request, dir } = await setup(t);
   const id = "33333333-3333-4333-8333-333333333333";
   transcript(dir, "claude", id, claudeLines);
-  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "blocked" }]));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "waiting", state: "blocked",
+    waitingFor: "permission prompt" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10_000 }); // past the list the test before kept
   const { session } = await (await request(`/api/conversations/claude/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
@@ -337,7 +336,7 @@ test("a Codex rollout renders through hapi's converter", async (t) => {
   const { session, blocks } = await snapshot();
   assert.deepEqual(blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]), [["user", "Add a test."], ["agent", "Added it."]]);
   // Just written and its turn not ended, so it works now; hapi decides whether it can attach when the user sends.
-  assert.deepEqual([session.title, session.status, session.canSend, session.live], ["Add a test.", "running", true, undefined]);
+  assert.deepEqual([session.title, session.status, session.canSend], ["Add a test.", "running", true]);
   appendFileSync(file, JSON.stringify({ timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } }) + "\n");
   assert.equal((await snapshot()).session.status, "idle");
 });
@@ -366,28 +365,67 @@ test("the list shows each conversation once: attached ones as themselves, ones h
     { conversation: { agent: "claude", id: attached } });
 });
 
-test("sending to a conversation outside hapi attaches through hapi's open, then types through its live input", async (t) => {
+test("sending to a Codex conversation outside hapi attaches through hapi's open first", async (t) => {
   const { hapi, post, dir } = await setup(t);
-  const claudeId = "77777777-7777-4777-8777-777777777777", codexId = "88888888-8888-4888-8888-888888888888";
-  transcript(dir, "claude", claudeId, claudeLines);
+  const codexId = "88888888-8888-4888-8888-888888888888", text = "  Also check the logout path.\n";
   transcript(dir, "codex", codexId, codexLines(codexId));
-  const requestId = "0f8c3c6e-2a4b-4c4d-9e1f-6a7b8c9d0e1f", text = "  Also check the logout path.\n";
-  assert.equal((await post(`/api/conversations/claude/${claudeId}/messages`, { text })).status, 400);
-  assert.ok(!hapi.calls.some((call) => call.body));
-  assert.deepEqual(await (await post(`/api/conversations/claude/${claudeId}/messages`, { text, requestId })).json(), { status: "sent" });
   assert.deepEqual(await (await post(`/api/conversations/codex/${codexId}/messages`, { text })).json(), {});
   assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== "/api/auth").map((call) => [call.path, call.body]), [
-    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: claudeId }],
-    // The new attachment had not read the history yet, so the same requestId is tried again.
-    [`/api/sessions/opened-${claudeId}/claude-input`, { requestId, text }],
-    [`/api/sessions/opened-${claudeId}/claude-input`, { requestId, text }],
     ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "codex", sessionId: codexId }],
     [`/api/sessions/opened-${codexId}/messages`, { text }],
   ]);
-  // hapi refuses commands typed into a terminal, with its reason.
-  const refused = await post(`/api/conversations/claude/${claudeId}/messages`, { text: "/clear", requestId });
-  assert.deepEqual([refused.status, (await refused.json()).error],
-    [502, 'The message was not sent: hapi said "Use the terminal for commands or control characters." with HTTP 400.']);
+});
+
+test("a Claude Code send stops an idle background session and wakes it under the same id, once per request", async (t) => {
+  const { hapi, post, request, dir } = await setup(t);
+  const id = "77777777-7777-4777-8777-777777777777", short = id.slice(0, 8);
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  const listed = (fields: object) => writeFileSync(claudeAgents.list,
+    JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: process.pid, status: "idle", state: "done", ...fields }]));
+  listed({});
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  claudeAgents.ran();
+  const send = (text: string, requestId: string = randomUUID()) => post(`/api/conversations/claude/${id}/messages`, { text, requestId });
+  const text = "  Also check the logout path.\n", requestId = randomUUID();
+  assert.equal((await post(`/api/conversations/claude/${id}/messages`, { text })).status, 400);
+
+  assert.deepEqual([(await send(text, requestId)).status, claudeAgents.ran()],
+    [200, [{ cwd: process.cwd(), args: ["stop", short] }, { cwd: dir, args: ["--bg", "--resume", id, text] }]]);
+  // A retried request runs nothing new.
+  assert.deepEqual([(await send(text, requestId)).status, claudeAgents.ran()], [200, []]);
+
+  // Idle with its last reply asking something: the status line says so, and a send answers it.
+  listed({ status: "idle", state: "blocked" });
+  const { session } = await (await request(`/api/conversations/claude/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.deepEqual([session.status, session.asking, session.canSend], ["idle", true, true]);
+  assert.equal((await send("Yes, go ahead.")).status, 200);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short], ["--bg", "--resume", id, "Yes, go ahead."]]);
+
+  // Two sends at once run one after another: the second finds it working.
+  listed({});
+  const both = await Promise.all([send("First."), send("Second.")]);
+  assert.deepEqual(both.map((response) => response.status).sort(), [200, 502]);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args[0]), ["stop", "--bg"]);
+
+  // Working (as the stand-in left it), a prompt waiting in its terminal, or interactive in a terminal: refused, nothing runs.
+  for (const [fields, reason] of [[{}, /Claude is working — send when it is idle/],
+    [{ status: "waiting", state: "blocked", waitingFor: "permission prompt" }, /Waiting for input in its terminal — answer there/],
+    [{ kind: "interactive", id: undefined, status: "waiting" }, /run \/bg/]] as const) {
+    if (Object.keys(fields).length) listed(fields);
+    const refused = await send("Go on.");
+    assert.equal(refused.status, 502);
+    assert.match((await refused.json()).error, reason);
+  }
+  assert.deepEqual(claudeAgents.ran(), []);
+
+  // Not running: only woken. Text that starts with "-" stays one argument.
+  writeFileSync(claudeAgents.list, "[]");
+  assert.equal((await send("- and the docs")).status, 200);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["--bg", "--resume", id, "--", "- and the docs"]]);
+  // Stop stops its background session; the conversation stays.
+  assert.equal((await post(`/api/conversations/claude/${id}/stop`, {})).status, 200);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short]]);
+  assert.equal(hapi.calls.length, 0);
 });
 
 test("when hapi cannot list sessions the screen gets a plain error and drafts keep working", async (t) => {
@@ -579,22 +617,21 @@ test("a new session from + starts in an existing worktree, with the same outcome
   const [main, fix] = workspace.worktrees;
   assert.deepEqual([main.branch, fix.branch], ["main", "fix-x"]);
 
-  const create = (fields: object = {}) => post("/api/sessions", { targetId: "repo", agent: "claude", worktree: fix.folder, text: "Fix x.", ...fields });
+  const create = (fields: object = {}) => post("/api/sessions", { targetId: "repo", agent: "codex", worktree: fix.folder, text: "Fix x.", ...fields });
   const started = await create();
   assert.deepEqual([started.status, await started.json()], [200, { sessionId: "session-1" }]);
   assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn") || c.path.endsWith("/messages")).map((c) => c.body),
-    [{ directory: fix.folder, agent: "claude", permissionMode: "acceptEdits" }, { text: "Fix x." }]);
+    [{ directory: fix.folder, agent: "codex", permissionMode: "acceptEdits" }, { text: "Fix x." }]);
 
-  // A chosen model and effort reach hapi's spawn under each agent's own names; Default sends neither (above).
-  const spawned = () => hapi.calls.filter((c) => c.path.endsWith("/spawn")).at(-1)!.body;
-  await create({ model: "opus", effort: "max" });
-  assert.deepEqual(spawned(), { directory: fix.folder, agent: "claude", permissionMode: "acceptEdits", model: "opus", effort: "max" });
-  await create({ agent: "codex", model: "gpt-5-codex", effort: "high" });
-  assert.deepEqual(spawned(), { directory: fix.folder, agent: "codex", permissionMode: "acceptEdits", model: "gpt-5-codex", modelReasoningEffort: "high" });
-  // The form's lists: Claude's presets, and the machine's Codex models with each one's efforts, or only Default.
+  // A chosen model and effort reach hapi's spawn as Codex's names; Default sends neither (above).
+  await create({ model: "gpt-5-codex", effort: "high" });
+  assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn")).at(-1)!.body,
+    { directory: fix.folder, agent: "codex", permissionMode: "acceptEdits", model: "gpt-5-codex", modelReasoningEffort: "high" });
+  // The form's lists: Claude's presets and permission modes, and the machine's Codex models with each one's efforts, or only Default.
   const choices = async (agent: string) => (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const claudeChoices = await choices("claude");
   assert.ok(claudeChoices.models.some((model: { id: string }) => model.id === "opus") && claudeChoices.efforts.includes("max"));
+  assert.ok(claudeChoices.permissionMode === "auto" && claudeChoices.permissionModes.some((mode: { id: string }) => mode.id === "plan"));
   assert.deepEqual(await choices("codex"), { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
     { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"] });
   hapi.behaviour.machineModelsStatus = 503;
@@ -613,9 +650,47 @@ test("a new session from + starts in an existing worktree, with the same outcome
 
   const spawns = () => hapi.calls.filter((c) => c.path.endsWith("/spawn")).length;
   const before = spawns();
-  for (const bad of [{ worktree: "/srv/example/elsewhere" }, { agent: "gemini" }, { targetId: "missing" }, { text: " " }, { model: " " }, { effort: 1 }])
+  claudeAgents.ran();
+  for (const bad of [{ worktree: "/srv/example/elsewhere" }, { agent: "gemini" }, { targetId: "missing" }, { text: " " }, { model: " " }, { effort: 1 },
+    { permissionMode: "auto" }, { agent: "claude", permissionMode: "default" }, { agent: "claude", worktree: "/srv/example/elsewhere" }])
     assert.equal((await create(bad)).status, 400);
   assert.equal(spawns(), before);
+  assert.deepEqual(claudeAgents.ran(), []);
+});
+
+test("Claude Code starts its own background session in the folder, always with an explicit permission mode", async (t) => {
+  const { hapi, post, dir, draft, action, screen } = await setup(t, (dir) => [gitTarget(dir),
+    { id: "plain", name: "Plain", description: "A target in a mode Claude Code does not have.", directory: dir, agents: ["claude"], permissionMode: "default" }]);
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  claudeAgents.ran();
+  const fix = join(dir, "repo-fix-x");
+  const create = (fields: object = {}) => post("/api/sessions", { targetId: "repo", agent: "claude", worktree: fix, text: "Fix x.", ...fields });
+  // From +: auto unless the form chose another mode, and the chosen model and effort; the answer opens its conversation.
+  const started = await create({ model: "opus", effort: "max" });
+  const conversationId = JSON.parse(readFileSync(claudeAgents.list, "utf8"))[0].sessionId;
+  assert.deepEqual([started.status, await started.json(), claudeAgents.ran()], [200, { agent: "claude", id: conversationId },
+    [{ cwd: fix, args: ["--bg", "--permission-mode", "auto", "--model", "opus", "--effort", "max", "Fix x."] }]]);
+  await create({ permissionMode: "plan" });
+  assert.deepEqual(claudeAgents.ran()[0].args, ["--bg", "--permission-mode", "plan", "Fix x."]);
+
+  // A folder Claude Code has not trusted: its own words, and nothing started.
+  writeFileSync(join(fix, "untrusted"), "");
+  const refused = await create();
+  assert.equal(refused.status, 502);
+  assert.match((await refused.json()).error,
+    /^The session was not created: Workspace not trusted\. Run `claude` in \S+ once and accept the trust prompt, then retry\.$/);
+  rmSync(join(fix, "untrusted"));
+  claudeAgents.ran();
+
+  // A draft starts in its target's folder, named by its title, in its target's mode when Claude Code has it, else auto.
+  for (const [targetId, mode, folder] of [["repo", "acceptEdits", join(dir, "repo")], ["plain", "auto", dir]]) {
+    const { draftId } = await draft({ targetId, agent: "claude", title: "Fix it" });
+    assert.equal((await action(draftId, "start", { text: "Fix it." })).status, 200);
+    assert.deepEqual(claudeAgents.ran(), [{ cwd: folder, args: ["--bg", "--permission-mode", mode, "--name", "Fix it", "Fix it."] }]);
+    const shown = await screen(draftId);
+    assert.deepEqual([shown.status, shown.permissionMode, shown.conversation.agent, shown.sessionId], ["started", mode, "claude", undefined]);
+  }
+  assert.equal(hapi.calls.length, 0);
 });
 
 test("each worktree's uncommitted work is counted and listed against HEAD, untracked files included", async (t) => {

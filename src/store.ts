@@ -14,11 +14,12 @@ export interface Draft {
   status: Status;
   createdAt: string;
   startedAt?: string;
-  sessionId?: string;
+  sessionId?: string; // hapi's session
+  conversationId?: string; // a Claude Code background session's conversation
   reason?: string;
 }
 
-export const unknownOutcome = "a session may or may not have been created. Check hapi before asking for this again.";
+export const unknownOutcome = "a session may or may not have been created. Check the sessions before asking for this again.";
 
 /** Drafts in one small JSON file. Writes are synchronous so a status change is saved before any await. */
 export class DraftStore {

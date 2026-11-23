@@ -14,9 +14,10 @@ surface.
   session is shown, and closes when its output stream closes. No Relay operation, result or view context reaches a
   terminal or its output.
 - Reading a conversation started outside hapi reads its transcript file, found
-  only by a checked conversation id, and starts or attaches nothing. hapi
-  attaches to it, through its own open call, only when the user sends, stops,
-  answers or changes a setting on the screen.
+  only by a checked conversation id, and starts or attaches nothing. Only the
+  user's send, stop, answer or setting on the screen acts on one: hapi attaches
+  to a Codex one through its own open call; a Claude Code one is stopped and
+  woken through Claude Code's own command.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than
   `same-origin`, and their writes, like `/_relay/call`, accept only JSON. Never
   add CORS headers. Serve only this app's own host names. This app needs its
@@ -24,23 +25,25 @@ surface.
 - Check the screen's input once, in `src/server.ts`: a configured target, a
   conversation id that is a UUID, text that
   is not blank (the body limit bounds it), for **+** and the Changes tab a
-  worktree checked against a fresh `git worktree list`, and for a diff a file
+  worktree checked against a fresh `git worktree list`, for **+** a permission
+  mode from Claude Code's own list, and for a diff a file
   in that worktree's current change list. Display lookups, such as a session's
   workspace and branch, may use the last listing. The modules behind it trust
   their input.
-- A draft's Start and a new session from **+** share one start path: create,
-  then send, with its three outcomes. Only a draft's Start updates the draft
-  store. No await between its status check and the `starting` save, so a draft
-  starts at most once. Return a draft to `draft` only when hapi clearly created
-  nothing.
+- A draft's Start and a new session from **+** share one start path, with its
+  outcomes. Only a draft's Start updates the draft store. No await between its
+  status check and the `starting` save, so a draft starts at most once. Return
+  a draft to `draft` only when hapi or Claude Code clearly started nothing.
 - From hapi's settings file use only `cliApiToken` and `machineId`. The token
   goes only to hapi's sign-in call, and the terminal socket gets the sign-in's
   answer, never the token; keep it and every other key of that file out
   of logs, responses, pages, errors and the data folder.
-- Always send a permission mode explicitly; hapi's own fallback may skip
-  approvals. A new session gets its target's mode. A resume gets the session's
-  current mode (the user may have chosen it in the composer), else its target's,
-  else hapi's `default`.
+- Always send a permission mode explicitly. A Claude Code session always gets
+  one, `auto` by default: the **+** form's choice, or for a draft its target's
+  mode when Claude Code has that mode. hapi's own fallback may skip approvals,
+  so a new Codex session gets its target's mode, and a hapi resume the
+  session's current mode (the user may have chosen it in the composer), else
+  its target's, else hapi's `default`.
 - Operations and their results carry no session data: no hapi address,
   session id, title or folder. The view context carries only a target id, a
   draft id, an opened session's hapi id or an opened conversation's agent and
@@ -50,8 +53,10 @@ surface.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
 - hapi's message formats stay in `src/conversation.ts`, the transcript formats in
-  `src/transcripts.ts` and hapi's API in `src/hapi.ts`;
-  the page draws only the server's snapshots.
+  `src/transcripts.ts`, hapi's API in `src/hapi.ts` and Claude Code's command in
+  `src/claude.ts`; the page draws only the server's snapshots. Run commands with
+  `execFile` and an argument list, never a shell; the user's text is one
+  argument.
 - A new session's folder comes only from the targets file and the worktrees git
   reports for them. No folder is ever shown to the agent.
 - Keep machine paths, addresses and personal details out of tracked files.
@@ -60,6 +65,7 @@ surface.
 ## Working rules
 
 - Build the smallest thing a current requirement needs.
-- Test with a stand-in hapi server. Never point tests at a real hapi or real
-  session, and say which behaviour is verified only against the stand-in.
+- Test with a stand-in hapi server and a stand-in `claude` command. Never point
+  tests at a real hapi, Claude Code or session, and say which behaviour is
+  verified only against the stand-ins.
 - Run `npm test` and `npm run check` before handing work over.

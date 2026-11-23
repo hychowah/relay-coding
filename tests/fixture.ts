@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,7 @@ async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
-    events: [] as object[], liveStatus: "sent", machineModelsStatus: 200,
+    events: [] as object[], machineModelsStatus: 200,
     // Until this settles, hapi keeps its event stream open.
     eventsHeld: undefined as Promise<void> | undefined };
   const hapi = new Hono();
@@ -45,32 +45,14 @@ async function standInHapi() {
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
-  // Attaching to a conversation outside hapi gives a running session that names it (hapi cli/src/claude/existing.ts).
+  // Attaching to a Codex conversation outside hapi gives a running session that names it (hapi cli/src/codex/shared/existing.ts).
   hapi.post("/api/existing-sessions/open", (c) => {
-    const { flavor, sessionId } = calls.at(-1)!.body, id = `opened-${sessionId}`;
-    behaviour.session[id] = { id, active: true, agentState: {}, historyPending: true, metadata: { path: "/srv/example/notes", flavor,
-      ...(flavor === "codex" ? { codexLiveAttachment: true, codexSessionId: sessionId } : { claudeLiveAttachment: true, claudeSessionId: sessionId }) } };
+    const { sessionId } = calls.at(-1)!.body, id = `opened-${sessionId}`;
+    behaviour.session[id] = { id, active: true, agentState: {}, metadata: { path: "/srv/example/notes", flavor: "codex", codexLiveAttachment: true, codexSessionId: sessionId } };
     return c.json({ sessionId: id });
   });
-  // A conversation hapi attached to in a live Claude Code terminal takes text only through claude-input,
-  // while it runs, and hapi refuses commands there (hapi hub/src/web/routes/messages.ts).
-  const live = (c: { req: { param: (name: string) => string } }) => behaviour.session[c.req.param("id")]?.metadata?.claudeLiveAttachment;
-  hapi.post("/api/sessions/:id/messages", (c) => live(c) ? c.json({ error: "Reply in the live Claude terminal for this conversation." }, 409)
-    : behaviour.messageStatus === 200 ? c.json({ ok: true })
+  hapi.post("/api/sessions/:id/messages", (c) => behaviour.messageStatus === 200 ? c.json({ ok: true })
     : c.json({ error: `Session is inactive; token ${hapiSettings.cliApiToken}` }, behaviour.messageStatus as 409));
-  hapi.post("/api/sessions/:id/claude-input", (c) => {
-    const { requestId, text } = calls.at(-1)!.body ?? {};
-    if (!behaviour.session[c.req.param("id")]?.active) return c.json({ error: "Session is inactive", code: "session_inactive" }, 409);
-    if (!live(c)) return c.json({ error: "Not a live Claude attachment" }, 409);
-    if (!/^[0-9a-f-]{36}$/.test(requestId) || typeof text !== "string" || /^[/!]/.test(text.trimStart()))
-      return c.json({ error: "Use the terminal for commands or control characters." }, 400);
-    // A new attachment types nothing until it has read the conversation's history (hapi cli/src/claude/existing.ts).
-    if (behaviour.session[c.req.param("id")].historyPending) {
-      delete behaviour.session[c.req.param("id")].historyPending;
-      return c.json({ status: "terminal-required" });
-    }
-    return c.json({ status: behaviour.liveStatus });
-  });
   hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: behaviour.session[c.req.param("id")] })
     : c.json({ error: `Session not found; token ${hapiSettings.cliApiToken}` }, 404));
   hapi.get("/api/sessions/:id/messages", (c) => c.json({ messages: behaviour.messages, page: { hasMore: true } }));
@@ -93,15 +75,51 @@ async function standInHapi() {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, calls, behaviour, close: () => server.close() };
 }
 
-// One stand-in for `claude agents --json`, which prints its file. The app keeps its answer for 5 s, so a test
+// One stand-in for the `claude` command. `agents --json` prints its list file; `--bg` starts or wakes a session in
+// that list, and `stop` removes one, printing what the real one prints. A folder with an `untrusted` file is not
+// trusted. It records each other call's folder and arguments. The app keeps the list's answer for 5 s, so a test
 // that changes the file moves the clock on.
+const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2), agents = JSON.parse(fs.readFileSync(${JSON.stringify(list)}, "utf8"));
+if (args[0] === "agents") { process.stdout.write(JSON.stringify(agents)); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ cwd: process.cwd(), args }) + "\\n");
+const save = () => fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agents));
+if (args[0] === "stop") {
+  const index = agents.findIndex((agent) => agent.id === args[1]);
+  if (index < 0) { console.error("No background session " + args[1]); process.exit(1); }
+  agents.splice(index, 1);
+  save();
+  console.log("stopped " + args[1]);
+  process.exit(0);
+}
+if (fs.existsSync("untrusted")) {
+  // The real one exits 0 here too.
+  console.error("Workspace not trusted. Run \`claude\` in " + process.cwd() + " once and accept the trust prompt, then retry.");
+  process.exit(0);
+}
+const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : undefined;
+// A session still running is copied under a new id.
+const sessionId = resumed && !agents.some((agent) => agent.sessionId === resumed) ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
+agents.push({ id, sessionId, kind: "background", pid: process.ppid, cwd: process.cwd(), status: "busy", state: "working" });
+save();
+if (sessionId === resumed) console.log("note: woke session " + id + " with its saved options (--permission-mode, --model).");
+console.log("backgrounded · " + id + (resumed ? " · a name" : "") + "\\n  claude attach " + id + "   open it\\n  claude stop " + id + "     stop it");
+`;
 export const claudeAgents = (() => {
-  const folder = mkdtempSync(join(tmpdir(), "coding-claude-")), list = join(folder, "agents.json"), command = join(folder, "claude");
+  const folder = mkdtempSync(join(tmpdir(), "coding-claude-")), list = join(folder, "agents.json"), calls = join(folder, "calls.jsonl");
+  const command = join(folder, "claude");
   writeFileSync(list, "[]");
-  writeFileSync(command, `#!/bin/sh\ncat '${list}'\n`);
+  writeFileSync(command, standInClaude(list, calls));
   chmodSync(command, 0o755);
   after(() => rmSync(folder, { recursive: true }));
-  return { command, list };
+  /** The calls since the last one read, as {cwd, args}. */
+  const ran = () => {
+    const text = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+    rmSync(calls, { force: true });
+    return text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as { cwd: string; args: string[] });
+  };
+  return { command, list, ran };
 })();
 
 export async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => []) {
@@ -135,8 +153,9 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
     assert.equal(events.filter((event) => event.type === "result" || event.type === "error").length, 1);
     return events.at(-1);
   };
+  // A Codex draft, which hapi starts.
   const draft = async (args: Record<string, unknown> = {}) =>
-    (await call("sessions.draft", { targetId: "notes", request: "Add the paper at https://example.org/paper.", ...args })).result.data;
+    (await call("sessions.draft", { targetId: "notes", agent: "codex", request: "Add the paper at https://example.org/paper.", ...args })).result.data;
   const status = async (draftId: string) => (await call("sessions.status", { draftId })).result.data;
   const screen = async (draftId: string) => (await request(`/api/drafts/${draftId}`)).json();
   const action = (id: string, kind: "start" | "discard", body: unknown = {}, headers: Record<string, string> = {}) =>

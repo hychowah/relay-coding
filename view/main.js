@@ -59,11 +59,12 @@ const loadBar = oneAtATime(async () => {
   update({ bar: body, barError: '' });
 });
 // Whether each session last ran, as the bar or an event said. hapi repeats session-updated for every running
-// session every few seconds; only a change in this, an added or removed session, or the user's own action
-// reloads the bar, which costs more than a snapshot. A change during a load may be missing from its answer,
-// so it loads once more.
+// session every few seconds; only a change in this, an added or removed session, a change in the conversations
+// outside hapi, or the user's own action reloads the bar, which costs more than a snapshot. A change during a
+// load may be missing from its answer, so it loads once more.
 const running = new Map();
 function onEvent({ type, sessionId, active }) {
+  if (type === 'outside-changed') return loadBar();
   if (sessionId === openSessionId()) loadSnapshot();
   const before = running.get(sessionId);
   if (active !== undefined) running.set(sessionId, active);

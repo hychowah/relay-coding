@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { stream } from "hono/streaming";
 import { Server as SocketServer } from "socket.io";
 import { parseTargets, type Target } from "../config.ts";
 import { toBlocks } from "../conversation.ts";
@@ -32,7 +33,9 @@ async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], outsideStatus: 200, outside: [] as object[], outsideWarnings: [] as unknown[], openStatus: 200,
-    session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200, events: [] as object[], liveStatus: "sent" };
+    session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200, events: [] as object[], liveStatus: "sent",
+    // Until these settle, hapi holds its outside list's answer, and keeps its event stream open.
+    outsideHeld: undefined as Promise<void> | undefined, eventsHeld: undefined as Promise<void> | undefined };
   const hapi = new Hono();
   hapi.use(async (c, next) => {
     const { pathname, search } = new URL(c.req.url);
@@ -45,7 +48,8 @@ async function standInHapi() {
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
-  hapi.get("/api/existing-sessions", (c) => behaviour.outsideStatus === 200 ? c.json({ sessions: behaviour.outside, warnings: behaviour.outsideWarnings })
+  hapi.get("/api/existing-sessions", async (c) => (await behaviour.outsideHeld, behaviour.outsideStatus === 200)
+    ? c.json({ sessions: behaviour.outside, warnings: behaviour.outsideWarnings })
     : c.json({ error: `Select an online computer; token ${hapiSettings.cliApiToken}` }, behaviour.outsideStatus as 503));
   hapi.post("/api/existing-sessions/open", (c) => behaviour.openStatus === 200 ? c.json({ sessionId: `opened-${calls.at(-1)!.body.sessionId}` })
     : c.json({ error: `Could not open; token ${hapiSettings.cliApiToken}` }, behaviour.openStatus as 409));
@@ -73,8 +77,10 @@ async function standInHapi() {
   hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => c.json({ ok: true }));
   hapi.get("/api/sessions/:id/codex-models", (c) => c.json({ success: true,
     models: [{ id: "gpt-5-codex", displayName: "GPT-5 Codex", isDefault: true, supportedReasoningEfforts: ["low", "high"] }] }));
-  hapi.get("/api/events", (c) => c.body(behaviour.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), 200,
-    { "Content-Type": "text/event-stream" }));
+  hapi.get("/api/events", (c) => stream(c, async (events) => {
+    await events.write(behaviour.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+    await behaviour.eventsHeld;
+  }));
   const server = serve({ fetch: hapi.fetch, hostname: "127.0.0.1", port: 0 });
   await new Promise((done) => server.once("listening", done));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, calls, behaviour, close: () => server.close() };
@@ -88,8 +94,9 @@ async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir:
   const settingsFile = join(dir, "hapi-settings.json");
   writeFileSync(settingsFile, JSON.stringify(hapiSettings));
   const dataFile = join(dir, "data", "drafts.json");
+  const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
-    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), hapi: new Hapi(hapi.url, settingsFile) });
+    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), hapi: client });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
     const response = await app.request(path.startsWith("http") ? path : base + path, init);
@@ -115,7 +122,7 @@ async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir:
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { app, hapi, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post };
+  return { app, hapi, client, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post };
 }
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
@@ -379,7 +386,7 @@ test("the home screen lists recent sessions by project and last use, with only t
 });
 
 test("conversations started outside hapi are listed with its sessions by last use and open only from the screen", async (t) => {
-  const { hapi, request } = await setup(t);
+  const { hapi, client, request } = await setup(t);
   const running = "11111111-1111-4111-8111-111111111111", worktree = "22222222-2222-4222-8222-222222222222";
   const loadedCodex = "55555555-5555-4555-8555-555555555555";
   hapi.behaviour.sessions = [
@@ -417,6 +424,10 @@ test("conversations started outside hapi are listed with its sessions by last us
   assert.equal(opened.status, 200);
   assert.deepEqual(await opened.json(), { sessionId: `opened-${running}` });
   assert.deepEqual(hapi.calls.at(-1)!.body, { machineId: "machine-from-settings", flavor: "claude", sessionId: running });
+  // It is listed once straight away, as the hapi session it became, before the next scan ends.
+  hapi.behaviour.sessions.push({ id: `opened-${running}`, active: true, lastUserMessageAt: 100, metadata: { path: "/srv/example/notes", flavor: "claude" } });
+  assert.deepEqual((await list()).groups[0].sessions.map((session: { sessionId: string }) => session.sessionId), [`opened-${running}`, "hapi-notes", ""]);
+  await client.scanOutside(); // the scan that load started
 
   const calls = hapi.calls.length;
   assert.equal((await open({ agent: "claude", id: running }, { "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json" })).status, 403);
@@ -429,18 +440,81 @@ test("conversations started outside hapi are listed with its sessions by last us
   assert.equal(refused.status, 502);
   assert.equal((await refused.json()).error, 'The conversation could not be opened: hapi said "Could not open; token [hidden]" with HTTP 409.');
 
-  // When hapi lists one agent's conversations but not the other's, it says why, and the screen shows it.
+  // When hapi lists one agent's conversations but not the other's, it says why, and the screen shows it
+  // from the next scan.
   hapi.behaviour.outsideWarnings = [`Codex: Open Codex on this computer first; token ${hapiSettings.cliApiToken}.`, 7, "x".repeat(400)];
+  await client.scanOutside();
   const someMissing = await list();
-  assert.equal(someMissing.groups[0].sessions[0].title, "Running in a terminal");
+  assert.equal(someMissing.groups[0].sessions[0].sessionId, `opened-${running}`);
   assert.equal(someMissing.warning, "Some sessions started outside hapi could not be listed: "
     + `Codex: Open Codex on this computer first; token [hidden]; ${"x".repeat(300)}.`);
+});
 
-  // When hapi cannot list them, its own sessions still show, with a warning.
+test("the outside list shows the last scan for 30 s, then scans in the background and tells the page of a change", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const { app, hapi, client, request, post } = await setup(t);
+  const same = { "Sec-Fetch-Site": "same-origin" };
+  const scans = () => hapi.calls.filter((call) => call.path.startsWith("/api/existing-sessions?")).length;
+  const list = async () => {
+    const { groups, warning } = await (await request("/api/sessions", { headers: same })).json();
+    return { titles: groups.flatMap((group: { sessions: { title: string }[] }) => group.sessions.map((session) => session.title)), warning };
+  };
+  const reason = 'hapi said "Select an online computer; token [hidden]" with HTTP 503';
+  const failure = `Sessions started outside hapi could not be listed: ${reason}.`;
+  hapi.behaviour.sessions = [{ id: "hapi-1", active: false, lastUserMessageAt: 1_000, metadata: { name: "In hapi", path: "/srv/example/notes", flavor: "claude" } }];
+  const conversation = { id: "11111111-1111-4111-8111-111111111111", flavor: "claude", title: "In a terminal", cwd: "/srv/example/notes", modifiedAt: 2_000, live: true };
+
+  // A failed scan is not remembered: hapi's own sessions show with the reason, and the next load scans again.
   hapi.behaviour.outsideStatus = 503;
-  const partial = await list();
-  assert.deepEqual(partial.groups.flatMap((group: { sessions: { sessionId: string }[] }) => group.sessions.map((session) => session.sessionId)), ["hapi-notes", "hapi-linked"]);
-  assert.equal(partial.warning, 'Sessions started outside hapi could not be listed: hapi said "Select an online computer; token [hidden]" with HTTP 503.');
+  assert.deepEqual(await list(), { titles: ["In hapi"], warning: failure });
+  hapi.behaviour.outsideStatus = 200;
+  hapi.behaviour.outside = [conversation];
+  assert.deepEqual(await list(), { titles: ["In a terminal", "In hapi"], warning: undefined });
+  // Loads within 30 s use that scan.
+  t.mock.timers.tick(29_999);
+  assert.deepEqual((await list()).titles, ["In a terminal", "In hapi"]);
+  assert.equal(scans(), 2);
+
+  // The page's event stream, open while hapi's is.
+  let endEvents!: () => void;
+  hapi.behaviour.eventsHeld = new Promise((done) => { endEvents = done; });
+  t.after(() => endEvents());
+  const events = (await app.request(base + "/api/events", { headers: same })).body!.pipeThrough(new TextDecoderStream()).getReader();
+
+  // After that, a load answers at once with the last scan and starts one scan in the background.
+  let answer!: () => void;
+  hapi.behaviour.outsideHeld = new Promise((done) => { answer = done; });
+  hapi.behaviour.outside = [{ ...conversation, title: "Renamed" }];
+  t.mock.timers.tick(1);
+  assert.deepEqual((await list()).titles, ["In a terminal", "In hapi"]);
+  assert.deepEqual((await list()).titles, ["In a terminal", "In hapi"]);
+  answer();
+  // A scan that finds a change tells the page, which loads its bar again.
+  assert.equal((await events.read()).value, `data: ${JSON.stringify({ type: "outside-changed" })}\n\n`);
+  assert.equal(scans(), 3);
+  assert.deepEqual((await list()).titles, ["Renamed", "In hapi"]);
+
+  // An open while a scan runs: that scan's list still shows the conversation once, as its hapi session, and
+  // the next load scans again, which here finds a change.
+  let answerScan!: () => void;
+  hapi.behaviour.outsideHeld = new Promise((done) => { answerScan = done; });
+  const scan = client.scanOutside();
+  assert.equal((await post("/api/sessions/open", { agent: "claude", id: conversation.id })).status, 200);
+  hapi.behaviour.sessions.push({ id: `opened-${conversation.id}`, active: true, lastUserMessageAt: 3_000, metadata: { name: "Opened", path: "/srv/example/notes", flavor: "claude" } });
+  answerScan();
+  await scan;
+  hapi.behaviour.outside = [{ ...conversation, title: "Renamed", modifiedAt: 4_000, hapiSessionId: `opened-${conversation.id}` }];
+  assert.deepEqual((await list()).titles, ["Opened", "In hapi"]);
+  const next = await Promise.race([events.read().then((read) => read.value), new Promise((done) => setTimeout(done, 2_000, "no scan"))]);
+  assert.equal(next, `data: ${JSON.stringify({ type: "outside-changed" })}\n\n`);
+
+  // A failed scan keeps the last list, and says why.
+  hapi.behaviour.outsideStatus = 503;
+  t.mock.timers.tick(30_000);
+  await client.scanOutside();
+  assert.deepEqual(await list(), { titles: ["Opened", "In hapi"],
+    warning: `Sessions started outside hapi could not be refreshed: ${reason}. Showing the last list.` });
+  await events.cancel();
 });
 
 test("when hapi cannot list sessions the screen gets a plain error and drafts keep working", async (t) => {

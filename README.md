@@ -39,6 +39,10 @@ snapshots.
   Codex conversation opens only while the Codex app has it loaded. hapi only
   knows whether a conversation can be attached to, so the list does not call
   the others inactive.
+- **The list of conversations outside hapi may be up to about 30 s old.**
+  hapi finds them by reading every transcript on the machine, which takes
+  seconds, so the app shows its last scan and scans again in the background;
+  the bar updates when a scan finds a change.
 
 ## Protocol and screen API
 
@@ -73,7 +77,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/workspaces/:targetId/worktrees/file?worktree=…&file=…` | One changed file's `{diff}` against HEAD; an untracked file is all added, and a patch over 2,000 lines keeps only its counts |
 | `GET /api/sessions` | Recent sessions in all projects |
 | `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages |
-| `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
+| `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes, and `{type: "outside-changed"}` when the conversations outside hapi change |
 | `POST /api/sessions` | `{targetId, agent, worktree, text}`: a new session |
 | `POST /api/sessions/open` | `{agent, id}`: open a conversation from outside hapi |
 | `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first; for a live Claude Code terminal (`live` in its snapshot) `{text, requestId}`, answered with hapi's `{status}`: `sent`, `queued`, `terminal-required` or `unconfirmed` |

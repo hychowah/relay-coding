@@ -368,13 +368,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   });
 
   // "Session X changed" ({type, sessionId, active?}), from hapi's event stream. When hapi's stream ends,
-  // this one ends too, and the page's EventSource reconnects and fetches again.
+  // this one ends too, and the page's EventSource reconnects and fetches again. {type: "outside-changed"}
+  // when a background scan finds that the conversations outside hapi changed.
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
     const controller = new AbortController();
     stream.onAbort(() => controller.abort());
+    const stop = hapi.onOutsideChange(() => { stream.writeSSE({ data: JSON.stringify({ type: "outside-changed" }) }).catch(() => {}); });
     try {
       for await (const event of hapi.events(controller.signal)) await stream.writeSSE({ data: JSON.stringify(event) });
     } catch {}
+    finally { stop(); }
   }));
 
   // Sends exactly the user's text. A stopped session is started again first, always with an explicit
@@ -466,7 +469,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const settings = loadSettings();
   readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
-  const app = createCodingApp({ ...settings, hapi: new Hapi(settings.hapiUrl, settings.hapiSettingsFile), store: new DraftStore(settings.dataDir) });
+  const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
+  hapi.scanOutside(); // so the first load usually finds a scan ready
+  const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));
 }

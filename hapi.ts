@@ -74,6 +74,9 @@ export interface Terminal {
 const MESSAGES_SHOWN = 200; // hapi's largest page
 const TERMINAL_BACKLOG = 1_000_000; // characters of unread output kept; older ones are dropped
 const TERMINAL_OPEN_LIMIT = 30_000; // ms for hapi to open a terminal
+// hapi finds the conversations outside it by reading every transcript on the machine, which takes seconds, so
+// a load shows the last scan and starts a new one in the background once that scan is this old (ms).
+const OUTSIDE_FRESH = 30_000;
 
 // hapi text shown to the user: short, and without the token in case it is echoed.
 const shown = (accessToken: string, text: string) => text.replaceAll(accessToken, "[hidden]").slice(0, 300);
@@ -88,11 +91,24 @@ function explain(accessToken: string, body: any, status?: number) {
 const field = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const id = (value: string) => encodeURIComponent(value);
 
+/** A conversation started outside hapi, as hapi's scan of this machine found it: only what the list shows. */
+interface Conversation { id: string; agent: string; title: string; path: string; live: boolean; usedAt: number; hapiSessionId?: string }
+
 export class Hapi {
   private readonly url: string;
   private readonly settingsFile: string;
   private signedIn?: Promise<{ accessToken: string; machineId: string; jwt: string }>;
   private readonly codexModels = new Map<string, SessionData["models"]>();
+  // The last scan for conversations outside hapi that succeeded, and when it needs a new one. A failed scan
+  // replaces neither; its reason, a phrase safe to show, shows until a scan succeeds.
+  private outside?: { conversations: Conversation[]; warning?: string; staleAt: number };
+  private outsideFailure?: string;
+  private scanning?: Promise<void>;
+  // The conversations the user opened from the screen ("agent:id" → hapi session id), so a scan that began
+  // before an open still lists it once; and how many opens there have been, so such a scan is not kept fresh.
+  private readonly opened = new Map<string, string>();
+  private opens = 0;
+  private readonly outsideListeners = new Set<() => void>();
 
   constructor(url: string, settingsFile: string) {
     this.url = url;
@@ -185,19 +201,19 @@ export class Hapi {
   /**
    * The sessions that are not archived, most recently used first: hapi's own sessions and the
    * conversations hapi finds on this machine that were started outside it. Archived sessions are
-   * closed (hapi sessionLifecycle.ts) and would crowd out the ones in use. Throws a phrase safe to
-   * show; `warning` says when only hapi's own were listed.
+   * closed (hapi sessionLifecycle.ts) and would crowd out the ones in use. hapi's own list is always
+   * fresh; the conversations outside it come from the last good scan (see OUTSIDE_FRESH), waited for
+   * only when there is none. Throws a phrase safe to show; `warning` says when some or all of the
+   * conversations outside hapi could not be listed.
    */
   async sessions(): Promise<{ sessions: ListedSession[]; warning?: string }> {
-    const { machineId } = await this.auth();
     const [list, outside] = await Promise.all([
       // 500 is hapi's maximum. hapi's default order (pinned first, then last message) applies before that cap.
       this.json("GET", "/api/sessions?limit=500"),
-      this.json("GET", `/api/existing-sessions?machineId=${id(machineId)}`).catch((error: Error) => error),
+      this.lastScan(),
     ]);
-    const accessToken = list.auth.accessToken;
     if (!list.response.ok || !Array.isArray(list.body?.sessions))
-      throw new Error(explain(accessToken, list.body, list.response.status));
+      throw new Error(explain(list.auth.accessToken, list.body, list.response.status));
 
     const found = new Map<string, ListedSession>();
     for (const session of list.body.sessions) {
@@ -210,42 +226,75 @@ export class Hapi {
       });
     }
 
-    let warning: string | undefined, conversations: any[] = [];
-    if (outside instanceof Error || !outside.response.ok || !Array.isArray(outside.body?.sessions))
-      warning = `Sessions started outside hapi could not be listed: ${outside instanceof Error ? outside.message
-        : explain(accessToken, outside.body, outside.response.status)}.`;
-    else {
-      conversations = outside.body.sessions;
-      // hapi still answers when one agent's conversations cannot be listed, and says why in warnings.
-      const partial = (Array.isArray(outside.body.warnings) ? outside.body.warnings : [])
-        .filter((text: unknown) => typeof text === "string" && text.trim()).slice(0, 5)
-        .map((text: string) => shown(accessToken, text.trim()).replace(/\.$/, ""));
-      if (partial.length) warning = `Some sessions started outside hapi could not be listed: ${partial.join("; ")}.`;
-    }
-    for (const conversation of conversations) {
-      const outsideId = field(conversation?.id, 200);
-      if (!outsideId) continue;
-      const usedAt = Number(conversation.modifiedAt) || 0;
+    for (const { id: outsideId, agent, title, path, live, usedAt, hapiSessionId } of outside.conversations) {
       // One hapi already opened is listed once, as its hapi session; its use outside hapi counts too.
       // A linked session that hapi archived stays hidden.
-      if (typeof conversation.hapiSessionId === "string") {
-        const linked = found.get(conversation.hapiSessionId);
+      if (hapiSessionId !== undefined) {
+        const linked = found.get(hapiSessionId);
         if (linked) {
           linked.lastUsedAt = Math.max(linked.lastUsedAt, usedAt);
-          linked.active ||= conversation.live === true;
+          linked.active ||= live;
         }
         continue;
       }
-      const agent = field(conversation.flavor, 40);
-      const live = conversation.live === true;
       // hapi opens a Codex conversation only while the Codex app has it loaded (hapi
       // cli/src/codex/shared/attached.ts); it never resumes a stopped one itself.
       const reach = agent === "codex" && !live ? { unavailable: "Open it in Codex first; hapi opens a Codex conversation only while Codex has it loaded" }
         : { outside: { agent, id: outsideId } };
-      found.set(`outside:${agent}:${outsideId}`, { sessionId: "", ...reach,
-        title: field(conversation.title, 200), path: field(conversation.cwd, 1000), agent, active: live, lastUsedAt: usedAt });
+      found.set(`outside:${agent}:${outsideId}`, { sessionId: "", ...reach, title, path, agent, active: live, lastUsedAt: usedAt });
     }
-    return { sessions: [...found.values()].sort((a, b) => b.lastUsedAt - a.lastUsedAt), ...(warning ? { warning } : {}) };
+    return { sessions: [...found.values()].sort((a, b) => b.lastUsedAt - a.lastUsedAt), ...(outside.warning ? { warning: outside.warning } : {}) };
+  }
+
+  /** The last good scan's conversations at once, starting a new scan when it is old; waits only when there is none. */
+  private async lastScan() {
+    if (!this.outside || Date.now() >= this.outside.staleAt) {
+      const scan = this.scanOutside();
+      if (!this.outside) await scan;
+    }
+    const failure = this.outsideFailure && (this.outside
+      ? `Sessions started outside hapi could not be refreshed: ${this.outsideFailure}. Showing the last list.`
+      : `Sessions started outside hapi could not be listed: ${this.outsideFailure}.`);
+    return { conversations: this.outside?.conversations ?? [], warning: failure || this.outside?.warning };
+  }
+
+  /** Scans for the conversations outside hapi, unless a scan is running already. Never rejects. */
+  scanOutside(): Promise<void> {
+    return this.scanning ??= this.scan().finally(() => { this.scanning = undefined; });
+  }
+
+  /** Calls `listener` when a scan finds that the conversations outside hapi changed. Returns its removal. */
+  onOutsideChange(listener: () => void) {
+    this.outsideListeners.add(listener);
+    return () => { this.outsideListeners.delete(listener); };
+  }
+
+  private async scan() {
+    const opens = this.opens;
+    try {
+      const { machineId } = await this.auth();
+      const { response, body, auth } = await this.json("GET", `/api/existing-sessions?machineId=${id(machineId)}`);
+      if (!response.ok || !Array.isArray(body?.sessions)) throw new Error(explain(auth.accessToken, body, response.status));
+      const conversations: Conversation[] = body.sessions.map((conversation: any) => {
+        const outsideId = field(conversation?.id, 200), agent = field(conversation?.flavor, 40);
+        const hapiSessionId = typeof conversation?.hapiSessionId === "string" ? conversation.hapiSessionId : this.opened.get(`${agent}:${outsideId}`);
+        return { id: outsideId, agent, title: field(conversation?.title, 200), path: field(conversation?.cwd, 1000),
+          live: conversation?.live === true, usedAt: Number(conversation?.modifiedAt) || 0, ...(hapiSessionId !== undefined ? { hapiSessionId } : {}) };
+      }).filter((conversation: Conversation) => conversation.id);
+      // hapi still answers when one agent's conversations cannot be listed, and says why in warnings.
+      const partial = (Array.isArray(body.warnings) ? body.warnings : [])
+        .filter((text: unknown) => typeof text === "string" && text.trim()).slice(0, 5)
+        .map((text: string) => shown(auth.accessToken, text.trim()).replace(/\.$/, ""));
+      const before = this.outside;
+      // A list made before an open may miss its change, so the next load scans again.
+      this.outside = { conversations, staleAt: this.opens === opens ? Date.now() + OUTSIDE_FRESH : 0,
+        ...(partial.length ? { warning: `Some sessions started outside hapi could not be listed: ${partial.join("; ")}.` } : {}) };
+      this.outsideFailure = undefined;
+      if (before && JSON.stringify(before.conversations) !== JSON.stringify(conversations))
+        for (const listener of this.outsideListeners) listener();
+    } catch (error) {
+      this.outsideFailure = (error as Error).message;
+    }
   }
 
   /** One session's summary as hapi holds it (metadata, agent state, settings), without messages. Throws a phrase safe to show. */
@@ -424,6 +473,14 @@ export class Hapi {
     const { machineId } = await this.auth();
     const opened = await this.expect("POST", "/api/existing-sessions/open", { machineId, flavor: agent, sessionId: conversationId });
     if (typeof opened?.sessionId !== "string" || !opened.sessionId) throw new Error("hapi's answer could not be read");
+    // It is a hapi session now: list it once, as that session, and scan again at the next load.
+    this.opened.set(`${agent}:${conversationId}`, opened.sessionId);
+    this.opens++;
+    if (this.outside) {
+      const entry = this.outside.conversations.find((conversation) => conversation.agent === agent && conversation.id === conversationId);
+      if (entry) entry.hapiSessionId = opened.sessionId;
+      this.outside.staleAt = 0;
+    }
     return opened.sessionId;
   }
 }

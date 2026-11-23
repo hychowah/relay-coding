@@ -3,3 +3,5 @@ data/
 targets.json
 .env
 *.log
+/build/
+/tmp/

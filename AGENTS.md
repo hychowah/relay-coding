@@ -1,36 +1,51 @@
 # Coding sessions app instructions
 
 This project connects Relay to hapi. Relay core holds no coding-specific code;
-keep all of it here. See the README for settings and the protocol surface.
+keep all of it here. See the README for settings, the screen and the protocol
+surface.
 
 ## Boundaries to keep
 
-- Only the user's action on this app's own screen starts a session or sends a
-  message. No Relay operation and no presentation intent may do either.
+- Only the user's action on this app's own screen starts a session, sends a
+  message, answers an approval, stops a run or changes a setting. No Relay
+  operation and no presentation intent may do any of these.
 - Opening a conversation started outside hapi also happens only from the user's
   choice on the screen, through hapi's own open call. It starts no new agent or
   conversation; hapi only attaches to a running one or shows saved history.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than
-  `same-origin`. Start, Discard, opening a session and `/_relay/call` accept
-  only JSON. Never add CORS headers. Serve only this app's own host names. This
-  app needs its own origin, separate from Relay and hapi.
-- No await between the status check and the `starting` save, so a draft starts
-  at most once. Return a draft to `draft` only when hapi clearly created
+  `same-origin`, and their writes, like `/_relay/call`, accept only JSON. Never
+  add CORS headers. Serve only this app's own host names. This app needs its
+  own origin, separate from Relay and hapi.
+- Check the screen's input once, in `server.ts`: a configured target, text that
+  is not blank (the body limit bounds it), and for **+** a worktree checked
+  against a fresh `git worktree list`. Display lookups, such as a session's
+  workspace and branch, may use the last listing. The modules behind it trust
+  their input.
+- A draft's Start and a new session from **+** share one start path: create,
+  then send, with its three outcomes. Only a draft's Start updates the draft
+  store. No await between its status check and the `starting` save, so a draft
+  starts at most once. Return a draft to `draft` only when hapi clearly created
   nothing.
 - From hapi's settings file use only `cliApiToken` and `machineId`. The token
   goes only to hapi's sign-in call; keep it and every other key of that file out
   of logs, responses, pages, errors and the data folder.
-- Always send the target's permission mode explicitly; hapi's own default may
-  skip approvals.
+- Always send a permission mode explicitly; hapi's own fallback may skip
+  approvals. A new session gets its target's mode. A resume gets the session's
+  current mode (the user may have chosen it in the composer), else its target's,
+  else hapi's `default`.
 - Operations and their results carry no session data: no hapi address,
-  session id, title or folder. The view context carries only an opened
-  session's hapi id (`{viewId:"session", state:{sessionId}}`); the list reports
-  `home`. What the agent may read about sessions is decided in phase 2.
-- Request text and titles are untrusted. Bound their size, render them as text
-  only, and send exactly the text the user saw.
-- Folders come only from the targets file and are never shown to the agent.
+  session id, title or folder. The view context carries only a target id, a
+  draft id or an opened session's hapi id, never paths, titles or messages.
+  What the agent may read about sessions is decided in a later phase.
+- Session text, request text and titles are untrusted. Bound what the agent
+  sends, and render all of it as text, or as Markdown with HTML escaped. Send
+  exactly the text the user saw.
+- hapi's message formats stay in `conversation.ts` and hapi's API in `hapi.ts`;
+  the page draws only the server's snapshots.
+- Folders come only from the targets file and the worktrees git reports for
+  them, and are never shown to the agent.
 - Keep machine paths, addresses and personal details out of tracked files.
-  `targets.json` and `data/` stay local.
+  `targets.json`, `data/` and `build/` stay local.
 
 ## Working rules
 

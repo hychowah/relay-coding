@@ -2,12 +2,16 @@ import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { html } from "hono/html";
+import { streamSSE } from "hono/streaming";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
-import { Hapi, readHapiSettings, type ListedSession } from "./hapi.ts";
+import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "./build/hapi-chat.js";
+import { toBlocks } from "./conversation.ts";
+import { Hapi, readHapiSettings, titleOf, type ListedSession, type Settings } from "./hapi.ts";
 import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
+import { knownWorktrees, lastChange, worktrees } from "./workspace.ts";
 
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
@@ -44,9 +48,23 @@ const bounded = (value: unknown, max: number, name: string) => {
   return value;
 };
 
-const asset = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
-const viewScript = asset("./view.js");
-const viewStyles = asset("./view.css");
+// The screen's files: its own modules and the two libraries it loads, read once at startup.
+const files: Record<string, [string, string]> = {
+  "/view/main.js": ["./view/main.js", "text/javascript"],
+  "/view/bar.js": ["./view/bar.js", "text/javascript"],
+  "/view/session.js": ["./view/session.js", "text/javascript"],
+  "/view/ui.js": ["./view/ui.js", "text/javascript"],
+  "/view/view.css": ["./view/view.css", "text/css"],
+  "/view/preact.js": ["./node_modules/htm/preact/standalone.module.js", "text/javascript"],
+  "/view/markdown-it.js": ["./node_modules/markdown-it/dist/markdown-it.min.js", "text/javascript"],
+};
+const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
+
+const LISTED_SESSIONS = 30;
+const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
+// Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
+const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
+const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message}.` });
 
 export interface CodingAppOptions {
   hosts: string[];
@@ -132,83 +150,63 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     }
   });
 
-  const hapiOrigin = new URL(hapiBrowserUrl).origin;
   app.get("/_relay/view", (c) => {
     const parent = c.req.query("parentOrigin");
     if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
     c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' ${parent}; style-src 'self'; connect-src 'self'; ` +
-      `img-src 'self'; frame-src ${hapiOrigin}; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
+      `img-src 'self'; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>
-<link rel="stylesheet" href="/view.css">
-<script defer src="${parent}/app-bridge.js"></script><script defer src="/view.js"></script></head>
-<body><main id="root"><p class="muted">Ask in the conversation to prepare a coding request. It opens here for you to review and start.</p></main></body></html>`);
+<link rel="stylesheet" href="/view/view.css">
+<script defer src="${parent}/app-bridge.js"></script><script defer src="/view/markdown-it.js"></script>
+<script type="module" src="/view/main.js"></script></head><body><div id="root"></div></body></html>`);
   });
-  app.get("/view.js", (c) => c.body(viewScript, 200, { "Content-Type": "text/javascript" }));
-  app.get("/view.css", (c) => c.body(viewStyles, 200, { "Content-Type": "text/css" }));
+  app.get("/view/:file", (c) => {
+    const asset = assets.get(c.req.path);
+    return asset ? c.body(asset.body, 200, { "Content-Type": asset.type }) : c.notFound();
+  });
 
-  // The screen's own data API, used only by its same-origin fetches. Other sites already get no
-  // cross-origin access; this is a second check for browsers that send Sec-Fetch-Site.
+  // The screen's own API, used only by its same-origin fetches. Other sites already get no cross-origin
+  // access; this is a second check for browsers that send Sec-Fetch-Site. Writes take JSON only, which a
+  // cross-site form or simple request cannot send.
   app.use("/api/*", async (c, next) => {
     const site = c.req.header("Sec-Fetch-Site");
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
+    if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
+      return c.json({ error: "Expected application/json." }, 403);
     await next();
-  });
+  }, bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "The request is too large." }, 413) }));
+  const body = async (c: Context) => {
+    const value = await c.req.json().catch(() => null);
+    return isObject(value) ? value : {};
+  };
 
-  const sessionUrl = (sessionId: string) => `${hapiBrowserUrl}/sessions/${encodeURIComponent(sessionId)}?sidebar=hidden`;
+  const hapiUrl = (sessionId: string) => `${hapiBrowserUrl}/sessions/${encodeURIComponent(sessionId)}`;
   // What the screen shows the user.
   const view = (draft: Draft) => ({ ...summary(draft), agentName: agentNames[draft.agent], request: draft.request,
     permissionMode: findTarget(draft.targetId)?.permissionMode ?? "",
-    ...(draft.sessionId ? { sessionUrl: sessionUrl(draft.sessionId) } : {}) });
+    ...(draft.sessionId ? { sessionId: draft.sessionId, hapiUrl: hapiUrl(draft.sessionId) } : {}) });
   app.get("/api/drafts/:id", (c) => {
     const draft = store.get(c.req.param("id"));
     return draft ? c.json(view(draft)) : c.json({ error: "This request no longer exists." }, 404);
   });
 
-  // Read-only list for the home screen. No operation or result carries it; the view context carries
-  // only the id of a session the user opened.
-  const listed = ({ sessionId, outside, unavailable, title, folder, agent, active, lastUsedAt }: ListedSession) => ({ sessionId,
-    ...(outside ? { outside } : unavailable ? { unavailable } : { url: sessionUrl(sessionId) }), title, folder,
-    agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt });
-  app.get("/api/sessions", async (c) => {
-    try {
-      const { groups, warning } = await hapi.sessions();
-      return c.json({ groups: groups.map(({ project, sessions }) => ({ project, sessions: sessions.map(listed) })),
-        ...(warning ? { warning } : {}) });
-    }
-    catch (error) { return c.json({ error: `The sessions could not be listed: ${(error as Error).message}.` }, 502); }
-  });
-  // Builds a session's address without calling hapi, so a restored session view opens even when hapi is down.
-  app.get("/api/session-url", (c) => {
-    const sessionId = c.req.query("sessionId");
-    if (!sessionId || sessionId.length > 200 || /[\s\p{Cc}]/u.test(sessionId)) return c.json({ error: "Not a hapi session id." }, 400);
-    return c.json({ url: sessionUrl(sessionId) });
-  });
+  // The one start path, for a draft's Start and for a new session from "+": hapi creates the session, in
+  // the target's permission mode, then gets the text. Each reason is a sentence the screen shows.
+  async function start(target: Target, agent: Agent, directory: string, text: string) {
+    const outcome = await hapi.start(directory, agent, target.permissionMode, text);
+    if (outcome.kind === "refused") return { kind: outcome.kind, reason: `The session was not created: ${outcome.reason}.` };
+    if (outcome.kind === "unknown") return { kind: outcome.kind, reason: `hapi's answer was unclear (${outcome.reason}), so ${unknownOutcome}` };
+    if (outcome.kind === "unsent") return { kind: outcome.kind, sessionId: outcome.sessionId,
+      reason: `The session was created, but the request was not sent (${outcome.reason}). Open the session and paste the request.` };
+    return { kind: outcome.kind, sessionId: outcome.sessionId };
+  }
+  // Text the user typed on the screen: the body limit bounds it, so only blank text is refused.
+  const typed = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
 
-  // Same-origin is enforced by the /api/* check above; only JSON is required on these posts, which a
-  // cross-site form or simple request cannot send.
-  // Opens a conversation started outside hapi, when the user chooses it in the list. hapi starts no new
-  // agent or conversation for it (see Hapi.openOutside).
-  app.post("/api/sessions/open", bodyLimit({ maxSize: 4 * 1024, onError: (c) => c.json({ error: "The request is too large." }, 413) }), async (c) => {
-    if (c.req.header("Content-Type")?.split(";")[0] !== "application/json")
-      return c.json({ error: "Expected application/json." }, 403);
-    const body = await c.req.json().catch(() => null);
-    const agent = body?.agent, id = body?.id;
-    if ((agent !== "claude" && agent !== "codex") || typeof id !== "string" || !id || id.length > 200 || /[\s\p{Cc}]/u.test(id))
-      return c.json({ error: "Not a conversation from the list." }, 400);
-    try {
-      const sessionId = await hapi.openOutside(agent, id);
-      return c.json({ sessionId, url: sessionUrl(sessionId) });
-    } catch (error) {
-      return c.json({ error: `The conversation could not be opened: ${(error as Error).message}.` }, 502);
-    }
-  });
-  app.post("/api/drafts/:id/:action{start|discard}", bodyLimit({ maxSize: 256 * 1024,
-    onError: (c) => c.json({ error: "The request is too large." }, 413) }), async (c) => {
-    if (c.req.header("Content-Type")?.split(";")[0] !== "application/json")
-      return c.json({ error: "Expected application/json." }, 403);
-    // Read the body first: no await between the status check and the "starting" save.
-    const body = await c.req.json().catch(() => null);
+  app.post("/api/drafts/:id/:action{start|discard}", async (c) => {
+    // Read the body first: no await between the status check and the "starting" save, so a draft starts at most once.
+    const input = await body(c);
     const draft = store.get(c.req.param("id"));
     if (!draft) return c.json({ error: "This request no longer exists." }, 404);
     if (draft.status !== "draft") return c.json({ error: "This request was already started or discarded.", draft: view(draft) }, 409);
@@ -216,27 +214,181 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       store.update(draft, { status: "discarded" });
       return c.json({ draft: view(draft) });
     }
-    let request: string;
-    try { request = bounded(body?.text, MAX_REQUEST, "The request"); }
-    catch (error) { return c.json({ error: (error as Error).message, draft: view(draft) }, 400); }
+    const request = typed(input.text);
+    if (!request) return c.json({ error: "The request is empty.", draft: view(draft) }, 400);
     const target = findTarget(draft.targetId);
     if (!target) return c.json({ error: "This repository is no longer configured.", draft: view(draft) }, 409);
-
-    // Saved before the first await, so a second Start sees "starting" and is refused.
     store.update(draft, { status: "starting", request });
-    const outcome = await hapi.start(target.directory, draft.agent, target.permissionMode, request);
-    if (outcome.kind === "refused") {
+    // A draft starts in its repository's own folder.
+    const result = await start(target, draft.agent, target.directory, request);
+    if (result.kind === "refused") {
       // hapi created nothing, so the draft is ready to start again.
       store.update(draft, { status: "draft" });
-      return c.json({ error: `The session was not created: ${outcome.reason}. You can press Start again.`, draft: view(draft) }, 502);
+      return c.json({ error: `${result.reason} You can press Start again.`, draft: view(draft) }, 502);
     }
-    if (outcome.kind === "unknown")
-      store.update(draft, { status: "failed", reason: `hapi's answer was unclear (${outcome.reason}), so ${unknownOutcome}` });
-    else if (outcome.kind === "unsent")
-      store.update(draft, { status: "failed", sessionId: outcome.sessionId,
-        reason: `The session was created, but the request was not sent (${outcome.reason}). Open the session and paste the request.` });
-    else store.update(draft, { status: "started", sessionId: outcome.sessionId, startedAt: new Date().toISOString() });
+    if (result.kind === "started") store.update(draft, { status: "started", sessionId: result.sessionId, startedAt: new Date().toISOString() });
+    else store.update(draft, { status: "failed", reason: result.reason, ...(result.sessionId ? { sessionId: result.sessionId } : {}) });
     return c.json({ draft: view(draft) });
+  });
+
+  // A new session from "+", in an existing worktree of the target. It keeps no record: the session is the result.
+  app.post("/api/sessions", async (c) => {
+    const input = await body(c);
+    const target = typeof input.targetId === "string" ? findTarget(input.targetId) : undefined;
+    if (!target) return c.json({ error: "Unknown workspace." }, 400);
+    const agent = input.agent as Agent;
+    if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
+    const text = typed(input.text);
+    if (!text) return c.json({ error: "The request is empty." }, 400);
+    let folders: string[];
+    try { folders = (await worktrees(target)).map((worktree) => worktree.folder); }
+    catch (error) { return c.json(failed("The worktrees could not be listed", error), 502); }
+    if (typeof input.worktree !== "string" || !folders.includes(input.worktree)) return c.json({ error: "Not a worktree of this workspace." }, 400);
+    const result = await start(target, agent, input.worktree, text);
+    // A session that was created but did not get the text opens with the reason, so the user can paste it.
+    return c.json({ ...(result.sessionId ? { sessionId: result.sessionId } : {}), ...(result.reason ? { error: result.reason } : {}) },
+      result.kind === "started" ? 200 : 502);
+  });
+
+  // The workspaces, their worktrees and sessions, for the bar. No operation or result carries them; the
+  // view context carries only the target id or the id of a session the user opened.
+  const listed = ({ sessionId, outside, unavailable, title, path, agent, active, lastUsedAt }: ListedSession) => ({ sessionId,
+    ...(outside ? { outside } : unavailable ? { unavailable } : {}), title, folder: lastName(path),
+    agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt });
+  app.get("/api/workspaces", (c) => c.json({ workspaces: targets.map(({ id, name, agents }) => ({ id, name, agents })) }));
+  app.get("/api/workspaces/:targetId", async (c) => {
+    const target = findTarget(c.req.param("targetId"));
+    if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    try {
+      const [trees, { sessions, warning }] = await Promise.all([worktrees(target), hapi.sessions()]);
+      const branches = new Map(trees.map((tree) => [tree.folder, tree.branch || lastName(tree.folder)]));
+      const changes = await Promise.all(trees.map((tree) => lastChange(tree.folder)));
+      return c.json({ name: target.name, folder: target.directory, agents: target.agents,
+        worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changes[index] })),
+        sessions: sessions.filter((session) => branches.has(session.path)).slice(0, LISTED_SESSIONS)
+          .map((session) => ({ ...listed(session), worktree: branches.get(session.path) })),
+        ...(warning ? { warning } : {}) });
+    } catch (error) { return c.json(failed("The workspace could not be listed", error), 502); }
+  });
+  // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
+  // repository's project, as in hapi's own list. Groups keep the order of their most recent session.
+  app.get("/api/sessions", async (c) => {
+    try {
+      const { sessions, warning } = await hapi.sessions();
+      const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
+      for (const session of sessions.slice(0, LISTED_SESSIONS)) {
+        const project = projectOf(session.path);
+        if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
+        groups.get(project)!.sessions.push(listed(session));
+      }
+      return c.json({ groups: [...groups.values()], ...(warning ? { warning } : {}) });
+    }
+    catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
+  });
+  // Opens a conversation started outside hapi, when the user chooses it in the list. hapi starts no new
+  // agent or conversation for it (see Hapi.openOutside).
+  app.post("/api/sessions/open", async (c) => {
+    const input = await body(c);
+    const agent = input.agent, id = input.id;
+    if ((agent !== "claude" && agent !== "codex") || typeof id !== "string" || !id || id.length > 200 || /[\s\p{Cc}]/u.test(id))
+      return c.json({ error: "Not a conversation from the list." }, 400);
+    try { return c.json({ sessionId: await hapi.openOutside(agent, id) }); }
+    catch (error) { return c.json(failed("The conversation could not be opened", error), 502); }
+  });
+
+  // The configured target and worktree a session's folder belongs to, from the worktrees git last listed
+  // for each target, wherever they are, so a snapshot or a send does not run git.
+  async function placeOf(folder: string) {
+    for (const target of targets) {
+      const tree = (await knownWorktrees(target)).find((tree) => tree.folder === folder);
+      if (tree) return { target, worktree: tree.folder, branch: tree.branch };
+    }
+  }
+
+  // One session as the screen draws it: its header and its latest blocks.
+  app.get("/api/sessions/:id", async (c) => {
+    const sessionId = c.req.param("id");
+    let data;
+    try { data = await hapi.session(sessionId); }
+    catch (error) { return c.json(failed("The session could not be read", error), 502); }
+    const session = data.session ?? {}, meta = session.metadata ?? {};
+    const agent: string = typeof meta.flavor === "string" ? meta.flavor : "claude";
+    const folder: string = typeof meta.path === "string" ? meta.path : "";
+    const place = await placeOf(folder);
+    const pending = Object.keys(session.agentState?.requests ?? {}).length > 0;
+    const model: string | null = session.model ?? null;
+    const effort: string | null = (agent === "codex" ? session.modelReasoningEffort : session.effort) ?? null;
+    const codexModel = data.models?.find((entry) => entry.id === model);
+    const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model });
+    return c.json({ session: {
+      id: sessionId, title: titleOf(meta) || lastName(folder), agent, agentName: agentNames[agent as Agent] ?? agent,
+      model, effort, permissionMode: session.permissionMode ?? null,
+      status: !session.active ? "stopped" : pending ? "waiting" : session.thinking ? "running" : "idle",
+      folder, branch: meta.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id } : {}),
+      startedAt: session.createdAt ?? 0, ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId),
+      // hapi sends nothing to a conversation it shows read-only until it is connected from its terminal.
+      canSend: !(meta.nativeSessionConnectRequired && !session.active),
+      // What the composer's menu offers, from hapi's own lists.
+      choices: {
+        models: agent === "codex" ? (data.models ?? []).map(({ id, label }) => ({ id, label }))
+          : [...new Set([...CLAUDE_MODEL_PRESETS, ...(model ? [model] : [])])].map((id) => ({ id, label: id })),
+        efforts: agent === "codex" ? codexModel?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
+        permissionModes: getPermissionModesForFlavor(agent).map((id: string) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id })),
+      },
+    }, blocks, earlier: data.earlier });
+  });
+
+  // "Session X changed" ({type, sessionId, active?}), from hapi's event stream. When hapi's stream ends,
+  // this one ends too, and the page's EventSource reconnects and fetches again.
+  app.get("/api/events", (c) => streamSSE(c, async (stream) => {
+    const controller = new AbortController();
+    stream.onAbort(() => controller.abort());
+    try {
+      for await (const event of hapi.events(controller.signal)) await stream.writeSSE({ data: JSON.stringify(event) });
+    } catch {}
+  }));
+
+  // Sends exactly the user's text. A stopped session is started again first, always with an explicit
+  // permission mode, since hapi's own fallback may skip approvals: the session's current one (which the
+  // user may have chosen in the composer), else its target's, else hapi's "default".
+  app.post("/api/sessions/:id/messages", async (c) => {
+    const text = typed((await body(c)).text);
+    if (!text) return c.json({ error: "The message is empty." }, 400);
+    let sessionId = c.req.param("id");
+    try {
+      const session = await hapi.summary(sessionId);
+      if (!session?.active) {
+        const target = (await placeOf(String(session?.metadata?.path ?? "")))?.target;
+        sessionId = await hapi.resume(sessionId, session?.permissionMode ?? target?.permissionMode ?? "default");
+      }
+      await hapi.send(sessionId, text);
+      return c.json({ sessionId });
+    } catch (error) { return c.json({ ...failed("The message was not sent", error), sessionId }, 502); }
+  });
+  app.post("/api/sessions/:id/approvals/:requestId", async (c) => {
+    const { decision } = await body(c);
+    if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
+    try { await hapi.answer(c.req.param("id"), c.req.param("requestId"), decision); return c.json({ ok: true }); }
+    catch (error) { return c.json(failed("The answer was not sent", error), 502); }
+  });
+  app.post("/api/sessions/:id/stop", async (c) => {
+    try { await hapi.abort(c.req.param("id")); return c.json({ ok: true }); }
+    catch (error) { return c.json(failed("The session was not stopped", error), 502); }
+  });
+  app.post("/api/sessions/:id/settings", async (c) => {
+    const input = await body(c);
+    const settings: Settings = {};
+    for (const key of ["model", "effort", "permissionMode"] as const) {
+      if (input[key] === undefined) continue;
+      if (typeof input[key] !== "string" || !input[key].trim()) return c.json({ error: `Not a ${key}.` }, 400);
+      settings[key] = input[key];
+    }
+    const sessionId = c.req.param("id");
+    try {
+      const session = await hapi.summary(sessionId);
+      await hapi.setSettings(sessionId, session?.metadata?.flavor ?? "claude", settings);
+      return c.json({ ok: true });
+    } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
   });
   return app;
 }

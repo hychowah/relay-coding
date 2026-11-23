@@ -1,46 +1,41 @@
 # Relay coding sessions
 
-A small Relay app that hands a written request to a Claude Code or Codex
-session through hapi, the session tool. The Relay agent lists the configured
-repositories and saves a draft request. The user reads the draft on this app's
-screen in Relay, edits it if needed and presses **Start**. Only then does the
-app create a hapi session in the target's folder and send the request as its
-first message. The session's hapi page then shows on the same screen, with a
-link to open it in hapi directly.
+A small Relay app that runs Claude Code and Codex sessions through hapi, the
+session tool, on its own screen in Relay. The Relay agent lists the configured
+repositories and saves a draft request. The user reads the draft on the screen,
+edits it if needed and presses **Start**. Only then does the app create a hapi
+session in the target's folder and send the request as its first message.
 
-The screen's home view, where Relay opens it, also lists the 30 most recently
-used sessions, with a refresh button: hapi's own sessions that are not archived,
-and the Claude Code and Codex conversations hapi finds on this machine that were
-started outside it (hapi's `/api/existing-sessions`, marked "outside hapi"). A
-conversation hapi has already opened is listed once, as its hapi session.
+The screen shows a workspace (a configured target), its sessions and one
+session's conversation, with approvals and a composer; **+** starts a session in
+an existing worktree. The server owns the session model: hapi web's own chat
+normalizer and reducer, bundled from hapi's source, turn hapi's messages into
+blocks, and the page draws the server's snapshots.
 
-Last use is the user's last message in a hapi session, or its creation time
-before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
-not used. For a conversation outside hapi it is its transcript's last write, or,
-while it runs, its start, which is all hapi reports; the screen then says
-"started". The sessions are grouped by project folder, a worktree under its
-repository's folder, and the groups follow their most recent session.
+## Facts worth knowing
 
-Choosing a session shows its hapi page on the screen, with a link and a way back
-to the list. Choosing a conversation from outside hapi first asks hapi to open
-it (`POST /api/sessions/open`, JSON only). One hapi can attach to is marked "can
-attach". For Claude Code, hapi attaches to a background conversation and shows
-any other one's saved history read-only, without starting an agent; it does not
-write the transcript or stop the original. hapi does not send to a read-only
-one: to type into a conversation running in a terminal, run `/bg` in that
-terminal and refresh, or use the resume command hapi's page shows. A Codex
-conversation opens only while the Codex app has it loaded; any other is listed
-but cannot be chosen, and says to open it in Codex first.
+- **Rebuild with hapi.** `npm run build` (run before start, test and check)
+  bundles hapi's chat code from `HAPI_SOURCE_DIR` into the ignored `build/`.
+  That checkout must be the source the running hub was built from. After either
+  changes, rebuild and restart this app.
+- **Last use** is the user's last message in a hapi session, or its creation
+  before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
+  not used. For a conversation outside hapi it is its transcript's last write,
+  or, while it runs, its start, which is all hapi reports.
+- **Permission mode.** A new session gets its target's mode. Sending to a
+  stopped session resumes it first with the session's current mode, else its
+  target's, else hapi's `default`; hapi may give the resumed session a new id. The mode is always
+  sent, because hapi's own default may skip approvals.
+- **Conversations started outside hapi** are listed with hapi's own sessions
+  and open only from the screen, through hapi's open call. For Claude Code, hapi
+  attaches to a background conversation and shows any other one's saved history
+  read-only, without starting an agent or writing the transcript; to type into
+  one running in a terminal, run `/bg` there and refresh. A Codex conversation
+  opens only while the Codex app has it loaded. hapi only knows whether a
+  conversation can be attached to, so the list does not call the others
+  inactive.
 
-hapi only knows whether a conversation outside it can be attached to, so the
-list does not call the others inactive. When hapi cannot list one agent's
-conversations, the screen shows hapi's reason.
-
-What the Relay agent learns about sessions: the operations and their results
-carry no session data. The screen's reported context is `{viewId:"home"}` for
-the list and `{viewId:"session", state:{sessionId}}` for an opened session,
-with only hapi's session id; presenting that context reopens the session even
-when hapi is down. What the agent may read about sessions is decided in phase 2.
+## Protocol and screen API
 
 The app implements Relay's HTTP protocol v2 and native presentation. Its
 operations are read or draft only:
@@ -53,16 +48,31 @@ operations are read or draft only:
 
 `request` is at most 20,000 characters and `title` at most 120. A draft summary
 is `{draftId, status, title, target:{id,name}, agent, createdAt, startedAt?,
-reason?, presentation}`. It has no hapi address or session id. `status` is
+reason?, presentation}`, with no hapi address or session id. `status` is
 `draft`, `starting`, `started`, `discarded` or `failed`. `presentation` is
-`{viewId:"draft", state:{draftId}}`; presenting it opens the review screen for
-that draft, and reopening it later shows the same draft or its session.
+`{viewId:"draft", state:{draftId}}`. The screen reports `{viewId:"home",
+state:{targetId}}` (no state for recent sessions in all projects),
+`{viewId:"session", state:{sessionId}}` or `{viewId:"draft", state:{draftId}}`.
 
-Start has three outcomes besides success. If hapi clearly refuses, the draft
-stays a draft and the screen shows hapi's reason. If hapi's answer is unclear,
-the draft fails and says to check hapi, since a session may exist. If the
-session was created but the request was not sent, the draft fails and the
-screen shows the session.
+Start, from a draft or from **+**, has three outcomes besides success. If hapi
+clearly refuses, nothing exists and the screen shows hapi's reason. If hapi's
+answer is unclear, a session may exist. If the session was created but the
+request was not sent, the screen opens the session with that reason.
+
+The screen's own routes, same-origin only, writes JSON only:
+
+| Route | Use |
+| --- | --- |
+| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets; one target's worktrees and sessions |
+| `GET /api/sessions` | Recent sessions in all projects |
+| `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages |
+| `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
+| `POST /api/sessions` | `{targetId, agent, worktree, text}`: a new session |
+| `POST /api/sessions/open` | `{agent, id}`: open a conversation from outside hapi |
+| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first |
+| `POST /api/sessions/:id/approvals/:requestId` | `{decision: "approve" \| "deny"}` |
+| `POST /api/sessions/:id/stop`, `…/settings` | Stop; `{model?, effort?, permissionMode?}` |
+| `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
 
 ## Run
 
@@ -77,53 +87,34 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | --- | --- |
 | `PORT` | Loopback listener. Defaults to 3263. |
 | `CODING_BROWSER_URL` | This app's origin as reached from the user's device: the `browserUrl` in Relay's apps file. Requests must name `127.0.0.1:PORT`, `localhost:PORT` or this origin's host. Not needed when the client uses loopback. |
-| `RELAY_ALLOWED_ORIGINS` | Comma-separated Relay client origins that may frame the screen. Defaults to localhost and 127.0.0.1 over HTTP on ports 3210 and 3250. |
+| `RELAY_ALLOWED_ORIGINS` | Comma-separated Relay client origins that may show the screen. Defaults to localhost and 127.0.0.1 over HTTP on ports 3210 and 3250. |
 | `HAPI_URL` | hapi origin as reached from this server. Defaults to `http://127.0.0.1:3006`. |
-| `HAPI_BROWSER_URL` | hapi origin as reached from the user's device, used for the framed session and its link. Defaults to `HAPI_URL`. |
-| `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` and `machineId` from it, at startup and at each Start. |
+| `HAPI_BROWSER_URL` | hapi origin as reached from the user's device, for the "in hapi ↗" links. Defaults to `HAPI_URL`. |
+| `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` and `machineId` from it, at startup and at each sign-in. |
+| `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
 | `CODING_DATA_DIR` | Folder for the draft store. Defaults to `data`. |
 
 A target is `{id, name, description, directory, agents, permissionMode?}`.
-`agents` lists `claude` and/or `codex`. `permissionMode` is a hapi permission
-mode for those agents and defaults to `default`. It is always sent when the
-session is created, because hapi's own default may skip approvals, and the
-review screen shows it beside the agent. The folder is never shown to the agent.
+`directory` is the repository's main worktree. `agents` lists `claude` and/or
+`codex`. `permissionMode` is a hapi permission mode for those agents and
+defaults to `default`. The folder is never shown to the agent.
 
-Add this entry to Relay's apps file and restart Relay. `trustedNative` is
-needed because the framed hapi page uses forms for sign-in and typing, which
-Relay's default frame restrictions block. For a remote client, set `browserUrl`
-and `CODING_BROWSER_URL` to this app's origin as reached from that device,
-include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
+Add this entry to Relay's apps file and restart Relay. For a remote client, set
+`browserUrl` and `CODING_BROWSER_URL` to this app's origin as reached from that
+device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 `HAPI_BROWSER_URL`.
 
 ```json
-[{ "id": "coding", "name": "Coding sessions",
-   "serverUrl": "http://127.0.0.1:3263", "trustedNative": true }]
+[{ "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3263" }]
 ```
 
 ## Checks
 
-`npm test` runs the tests against a stand-in hapi server. `npm run check` runs
-the type check.
+`npm test` runs the tests against a stand-in hapi server; `npm run check` runs
+the type check. Both build the hapi bundle first.
 
-Verified with the stand-in: a draft makes no hapi call; Start creates one
-session with the configured folder and mode and sends the edited text; a second
-Start creates nothing; Start from another site or host is refused; the three
-Start outcomes; nothing from hapi's settings file except the machine id reaches
-a response or the data folder; the session list's fields, grouping, order and
-refusals, merging conversations from outside hapi, Codex ones that cannot be
-opened, hapi's partial warnings, opening one and its refusals, and that no
-agent-facing answer mentions a session.
-
-Checked by hand: the merged list read once from the real hapi listed the running
-and stopped conversations started outside it, newest first by project; the home
-screen rendered these rows, their labels and a warning, and opened such a
-conversation, in a headless browser against a stand-in. What hapi does on open
-was read from its source only.
-
-Not yet verified: real hapi apart from that list, including opening a
-conversation from outside it; the screen and the
-framed hapi page inside the Mac client, with `trustedNative`; hapi sign-in
-inside that frame; the layout beside the chat; a remote client through
-`CODING_BROWSER_URL`.
+Not yet verified: send, resume, approve, stop, settings, a new session and
+opening a conversation from outside hapi against the real hapi; the screen
+inside the Mac client, in light and dark, beside the chat; links opening in the
+external browser; a remote client.

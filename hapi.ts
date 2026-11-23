@@ -34,7 +34,7 @@ export interface ListedSession {
   outside?: { agent: string; id: string }; // that conversation's own agent and id, for opening it
   unavailable?: string; // why hapi cannot open this conversation now
   title: string;
-  folder: string;
+  path: string; // the session's folder
   agent: string;
   active: boolean;
   /**
@@ -44,13 +44,19 @@ export interface ListedSession {
   lastUsedAt: number;
 }
 
-/** Sessions of one project folder, most recently used first. `project` is the folder's last name. */
-export interface SessionGroup {
-  project: string;
-  sessions: ListedSession[];
+/** One session as hapi holds it: its raw summary (metadata, agent state, settings) and its latest messages. */
+export interface SessionData {
+  session: any;
+  messages: unknown[];
+  earlier: boolean; // hapi has older messages than these
+  models?: { id: string; label: string; efforts: string[] }[]; // a running Codex session's models
 }
 
-export const LISTED_SESSIONS = 30;
+export interface Settings { model?: string; effort?: string; permissionMode?: string }
+
+export interface SessionEvent { type: string; sessionId: string; active?: boolean }
+
+const MESSAGES_SHOWN = 200; // hapi's largest page
 
 // hapi text shown to the user: short, and without the token in case it is echoed.
 const shown = (accessToken: string, text: string) => text.replaceAll(accessToken, "[hidden]").slice(0, 300);
@@ -63,60 +69,90 @@ function explain(accessToken: string, body: any, status?: number) {
 }
 
 const field = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
-const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
-// Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
-const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
+const id = (value: string) => encodeURIComponent(value);
 
 export class Hapi {
   private readonly url: string;
   private readonly settingsFile: string;
+  private signedIn?: Promise<{ accessToken: string; machineId: string; jwt: string }>;
+  private readonly codexModels = new Map<string, SessionData["models"]>();
 
   constructor(url: string, settingsFile: string) {
     this.url = url;
     this.settingsFile = settingsFile;
   }
 
-  private async request(method: string, path: string, body?: unknown, jwt?: string) {
-    try {
-      // Longer than hapi's own 60-second spawn limit, so hapi answers first.
-      const response = await fetch(this.url + path, { method, redirect: "error", signal: AbortSignal.timeout(90_000),
-        headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}) },
-        ...(body ? { body: JSON.stringify(body) } : {}) });
-      return { response, body: await response.json().catch(() => null) };
-    } catch {
-      throw new Error("hapi did not answer");
-    }
-  }
-
-  /** Signs in once for one Start or one listing. Its errors are phrases safe to show. */
+  /** Reads the settings file and signs in. The token goes only to this call. Its errors are phrases safe to show. */
   private async signIn() {
     let settings;
     try { settings = readHapiSettings(this.settingsFile); }
     catch (error) { throw new Error((error as Error).message.replace(/\.$/, "")); }
     const auth = await this.request("POST", "/api/auth", { accessToken: settings.accessToken });
-    if (!auth.response.ok || typeof auth.body?.token !== "string")
-      throw new Error(`sign-in failed: ${explain(settings.accessToken, auth.body, auth.response.status)}`);
-    return { ...settings, jwt: auth.body.token as string };
+    const body: any = await auth.json().catch(() => null);
+    if (!auth.ok || typeof body?.token !== "string")
+      throw new Error(`sign-in failed: ${explain(settings.accessToken, body, auth.status)}`);
+    return { ...settings, jwt: body.token as string };
   }
 
-  /** Signs in, creates an empty session, then sends the request: hapi refuses a prompt on the create call. */
+  /** The cached sign-in. A failed sign-in is not kept. */
+  private auth() {
+    this.signedIn ??= this.signIn().catch((error) => { this.signedIn = undefined; throw error; });
+    return this.signedIn;
+  }
+
+  private async request(method: string, path: string, body?: unknown, jwt?: string, signal?: AbortSignal) {
+    try {
+      return await fetch(this.url + path, { method, redirect: "error", signal,
+        headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}) });
+    } catch (error) {
+      if (signal?.aborted && (error as Error).name === "AbortError") throw error;
+      throw new Error("hapi did not answer");
+    }
+  }
+
+  /** One signed-in call. When hapi no longer accepts the cached sign-in, signs in again once. */
+  private async call(method: string, path: string, body?: unknown, signal?: AbortSignal) {
+    let auth = await this.auth();
+    let response = await this.request(method, path, body, auth.jwt, signal);
+    if (response.status === 401) {
+      this.signedIn = undefined;
+      auth = await this.auth();
+      response = await this.request(method, path, body, auth.jwt, signal);
+    }
+    return { response, auth };
+  }
+
+  /** A JSON call. Longer than hapi's own 60-second spawn limit, so hapi answers first. */
+  private async json(method: string, path: string, body?: unknown) {
+    const { response, auth } = await this.call(method, path, body, AbortSignal.timeout(90_000));
+    return { response, body: await response.json().catch(() => null) as any, auth };
+  }
+
+  /** A JSON call that throws hapi's reason, safe to show, unless hapi accepts. */
+  private async expect(method: string, path: string, body?: unknown) {
+    const result = await this.json(method, path, body);
+    if (!result.response.ok) throw new Error(explain(result.auth.accessToken, result.body, result.response.status));
+    return result.body;
+  }
+
+  /** Creates an empty session, then sends the request: hapi refuses a prompt on the create call. */
   async start(directory: string, agent: Agent, permissionMode: string, text: string): Promise<StartOutcome> {
-    let accessToken: string, machineId: string, jwt: string;
-    try { ({ accessToken, machineId, jwt } = await this.signIn()); }
+    let machineId: string;
+    try { ({ machineId } = await this.auth()); }
     catch (error) { return { kind: "refused", reason: (error as Error).message }; }
 
     let spawn;
     // hapi's own default when permissionMode is omitted can skip approvals, so always send it.
-    try { spawn = await this.request("POST", `/api/machines/${encodeURIComponent(machineId)}/spawn`, { directory, agent, permissionMode }, jwt); }
+    try { spawn = await this.json("POST", `/api/machines/${id(machineId)}/spawn`, { directory, agent, permissionMode }); }
     catch (error) { return { kind: "unknown", reason: (error as Error).message }; }
-    const result = spawn.body;
+    const result = spawn.body, accessToken = spawn.auth.accessToken;
     if (!spawn.response.ok) return { kind: "refused", reason: explain(accessToken, result, spawn.response.status) };
     if (typeof result?.sessionId === "string" && result.sessionId) {
       const sessionId: string = result.sessionId;
       try {
-        const sent = await this.request("POST", `/api/sessions/${encodeURIComponent(sessionId)}/messages`, { text }, jwt);
-        return sent.response.ok ? { kind: "started", sessionId }
-          : { kind: "unsent", sessionId, reason: explain(accessToken, sent.body, sent.response.status) };
+        await this.send(sessionId, text);
+        return { kind: "started", sessionId };
       } catch (error) {
         return { kind: "unsent", sessionId, reason: (error as Error).message };
       }
@@ -130,37 +166,31 @@ export class Hapi {
   }
 
   /**
-   * The most recently used sessions that are not archived, grouped by project folder, with only what
-   * the screen shows: hapi's own sessions and the conversations hapi finds on this machine that were
-   * started outside it. Archived sessions are closed (hapi sessionLifecycle.ts) and would crowd out
-   * the ones in use. Throws a phrase safe to show; `warning` says when only hapi's own were listed.
+   * The sessions that are not archived, most recently used first: hapi's own sessions and the
+   * conversations hapi finds on this machine that were started outside it. Archived sessions are
+   * closed (hapi sessionLifecycle.ts) and would crowd out the ones in use. Throws a phrase safe to
+   * show; `warning` says when only hapi's own were listed.
    */
-  async sessions(): Promise<{ groups: SessionGroup[]; warning?: string }> {
-    const { accessToken, machineId, jwt } = await this.signIn();
+  async sessions(): Promise<{ sessions: ListedSession[]; warning?: string }> {
+    const { machineId } = await this.auth();
     const [list, outside] = await Promise.all([
       // 500 is hapi's maximum. hapi's default order (pinned first, then last message) applies before that cap.
-      this.request("GET", "/api/sessions?limit=500", undefined, jwt),
-      this.request("GET", `/api/existing-sessions?machineId=${encodeURIComponent(machineId)}`, undefined, jwt)
-        .catch((error: Error) => error),
+      this.json("GET", "/api/sessions?limit=500"),
+      this.json("GET", `/api/existing-sessions?machineId=${id(machineId)}`).catch((error: Error) => error),
     ]);
+    const accessToken = list.auth.accessToken;
     if (!list.response.ok || !Array.isArray(list.body?.sessions))
       throw new Error(explain(accessToken, list.body, list.response.status));
 
-    const found = new Map<string, { session: ListedSession; path: string }>();
+    const found = new Map<string, ListedSession>();
     for (const session of list.body.sessions) {
       if (typeof session?.id !== "string" || !session.id || session.metadata?.lifecycleState === "archived") continue;
-      const meta = session.metadata ?? {};
-      const path = field(meta.path, 1000);
-      found.set(session.id, { path: field(meta.worktree?.basePath, 1000) || path, session: {
-        sessionId: session.id,
-        // hapi's own title order: name, then summary, then the prompt title.
-        title: field(meta.name, 200) || field(meta.summary?.text, 200) || field(meta.promptTitle, 200),
-        folder: lastName(path),
-        agent: field(meta.flavor, 40),
-        active: session.active === true,
+      found.set(session.id, {
+        sessionId: session.id, title: titleOf(session.metadata),
+        path: field(session.metadata?.path, 1000), agent: field(session.metadata?.flavor, 40), active: session.active === true,
         // Last use as hapi's own list orders it: updatedAt also moves when hapi's runner reconnects.
         lastUsedAt: Number(session.lastUserMessageAt) || Number(session.createdAt) || 0,
-      } });
+      });
     }
 
     let warning: string | undefined, conversations: any[] = [];
@@ -176,13 +206,13 @@ export class Hapi {
       if (partial.length) warning = `Some sessions started outside hapi could not be listed: ${partial.join("; ")}.`;
     }
     for (const conversation of conversations) {
-      const id = field(conversation?.id, 200);
-      if (!id) continue;
+      const outsideId = field(conversation?.id, 200);
+      if (!outsideId) continue;
       const usedAt = Number(conversation.modifiedAt) || 0;
       // One hapi already opened is listed once, as its hapi session; its use outside hapi counts too.
       // A linked session that hapi archived stays hidden.
       if (typeof conversation.hapiSessionId === "string") {
-        const linked = found.get(conversation.hapiSessionId)?.session;
+        const linked = found.get(conversation.hapiSessionId);
         if (linked) {
           linked.lastUsedAt = Math.max(linked.lastUsedAt, usedAt);
           linked.active ||= conversation.live === true;
@@ -190,25 +220,101 @@ export class Hapi {
         continue;
       }
       const agent = field(conversation.flavor, 40);
-      const path = field(conversation.cwd, 1000);
       const live = conversation.live === true;
       // hapi opens a Codex conversation only while the Codex app has it loaded (hapi
       // cli/src/codex/shared/attached.ts); it never resumes a stopped one itself.
       const reach = agent === "codex" && !live ? { unavailable: "Open it in Codex first; hapi opens a Codex conversation only while Codex has it loaded" }
-        : { outside: { agent, id } };
-      found.set(`outside:${agent}:${id}`, { path, session: { sessionId: "", ...reach,
-        title: field(conversation.title, 200), folder: lastName(path), agent, active: live, lastUsedAt: usedAt } });
+        : { outside: { agent, id: outsideId } };
+      found.set(`outside:${agent}:${outsideId}`, { sessionId: "", ...reach,
+        title: field(conversation.title, 200), path: field(conversation.cwd, 1000), agent, active: live, lastUsedAt: usedAt });
     }
+    return { sessions: [...found.values()].sort((a, b) => b.lastUsedAt - a.lastUsedAt), ...(warning ? { warning } : {}) };
+  }
 
-    const groups = new Map<string, SessionGroup>();
-    for (const { session, path } of [...found.values()].sort((a, b) => b.session.lastUsedAt - a.session.lastUsedAt).slice(0, LISTED_SESSIONS)) {
-      // A worktree session belongs to its repository's project, as in hapi's own list.
-      const project = projectOf(path);
-      if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
-      groups.get(project)!.sessions.push(session);
+  /** One session's summary as hapi holds it (metadata, agent state, settings), without messages. Throws a phrase safe to show. */
+  async summary(sessionId: string): Promise<any> {
+    return (await this.expect("GET", `/api/sessions/${id(sessionId)}`))?.session;
+  }
+
+  /** One session with its latest messages. Throws a phrase safe to show. */
+  async session(sessionId: string): Promise<SessionData> {
+    const [session, page] = await Promise.all([
+      this.summary(sessionId),
+      this.expect("GET", `/api/sessions/${id(sessionId)}/messages?limit=${MESSAGES_SHOWN}`),
+    ]);
+    let models = this.codexModels.get(sessionId);
+    // hapi lists a Codex session's models only while it runs; they do not change during the run.
+    if (!models && session?.active && session.metadata?.flavor === "codex") {
+      const listed = await this.json("GET", `/api/sessions/${id(sessionId)}/codex-models`).catch(() => null);
+      if (listed?.response.ok && Array.isArray(listed.body?.models)) {
+        models = listed.body.models.map((model: any) => ({ id: field(model?.id, 200), label: field(model?.displayName, 200) || field(model?.id, 200),
+          efforts: Array.isArray(model?.supportedReasoningEfforts) ? model.supportedReasoningEfforts.filter((e: unknown) => typeof e === "string") : [] }));
+        this.codexModels.set(sessionId, models);
+      }
     }
-    // Groups keep the order of their most recent session.
-    return { groups: [...groups.values()], ...(warning ? { warning } : {}) };
+    return { session, messages: Array.isArray(page?.messages) ? page.messages : [], earlier: page?.page?.hasMore === true, ...(models ? { models } : {}) };
+  }
+
+  /** Sends exactly this text. hapi refuses an inactive session. */
+  async send(sessionId: string, text: string) {
+    await this.expect("POST", `/api/sessions/${id(sessionId)}/messages`, { text });
+  }
+
+  /**
+   * Starts a stopped session again with this permission mode, and returns its hapi id, which can be a new
+   * one (hapi syncEngine.resumeSession merges the old session into it). The mode is always sent:
+   * otherwise hapi uses the session's last one.
+   */
+  async resume(sessionId: string, permissionMode: string): Promise<string> {
+    const resumed = await this.expect("POST", `/api/sessions/${id(sessionId)}/resume`, { permissionMode });
+    return typeof resumed?.sessionId === "string" && resumed.sessionId ? resumed.sessionId : sessionId;
+  }
+
+  /** Answers a permission request. One already answered or gone (404 or 409) counts as done. */
+  async answer(sessionId: string, requestId: string, decision: "approve" | "deny") {
+    const { response, body, auth } = await this.json("POST", `/api/sessions/${id(sessionId)}/permissions/${id(requestId)}/${decision}`, {});
+    if (!response.ok && response.status !== 404 && response.status !== 409) throw new Error(explain(auth.accessToken, body, response.status));
+  }
+
+  async abort(sessionId: string) {
+    await this.expect("POST", `/api/sessions/${id(sessionId)}/abort`, {});
+  }
+
+  /** Changes the model, effort or permission mode. Claude Code's effort and Codex's reasoning effort are separate hapi calls. */
+  async setSettings(sessionId: string, agent: string, settings: Settings) {
+    const path = `/api/sessions/${id(sessionId)}`;
+    if (settings.model !== undefined) await this.expect("POST", `${path}/model`, { model: settings.model });
+    if (settings.effort !== undefined) await (agent === "codex"
+      ? this.expect("POST", `${path}/model-reasoning-effort`, { modelReasoningEffort: settings.effort })
+      : this.expect("POST", `${path}/effort`, { effort: settings.effort }));
+    if (settings.permissionMode !== undefined) await this.expect("POST", `${path}/permission-mode`, { mode: settings.permissionMode });
+  }
+
+  /**
+   * The sessions that change, from hapi's event stream, until it ends or `signal` aborts: hapi's event type
+   * and, when the event says it, whether the session now runs. hapi repeats session-updated for every
+   * active session every few seconds, so `active` tells a real change from a repeat.
+   */
+  async *events(signal: AbortSignal): AsyncGenerator<SessionEvent> {
+    const { response, auth } = await this.call("GET", "/api/events?all=true", undefined, signal);
+    if (!response.ok || !response.body) throw new Error(explain(auth.accessToken, await response.json().catch(() => null), response.status));
+    let buffer = "";
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        for (const line of frame.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          let event: any;
+          try { event = JSON.parse(line.slice(5)); } catch { continue; }
+          if (typeof event?.sessionId !== "string" || !event.sessionId) continue;
+          const active = event.type === "session-ended" ? false : event.data?.active;
+          yield { type: String(event.type), sessionId: event.sessionId, ...(typeof active === "boolean" ? { active } : {}) };
+        }
+      }
+    }
   }
 
   /**
@@ -218,11 +324,14 @@ export class Hapi {
    * A Codex conversation opens only while the Codex app has it loaded, which the list marks.
    * Throws a phrase safe to show.
    */
-  async openOutside(agent: string, id: string): Promise<string> {
-    const { accessToken, machineId, jwt } = await this.signIn();
-    const opened = await this.request("POST", "/api/existing-sessions/open", { machineId, flavor: agent, sessionId: id }, jwt);
-    if (!opened.response.ok || typeof opened.body?.sessionId !== "string" || !opened.body.sessionId)
-      throw new Error(explain(accessToken, opened.body, opened.response.status));
-    return opened.body.sessionId;
+  async openOutside(agent: string, conversationId: string): Promise<string> {
+    const { machineId } = await this.auth();
+    const opened = await this.expect("POST", "/api/existing-sessions/open", { machineId, flavor: agent, sessionId: conversationId });
+    if (typeof opened?.sessionId !== "string" || !opened.sessionId) throw new Error("hapi's answer could not be read");
+    return opened.sessionId;
   }
 }
+
+/** hapi's own title order: name, then summary, then the prompt title. */
+export const titleOf = (metadata: any) =>
+  field(metadata?.name, 200) || field(metadata?.summary?.text, 200) || field(metadata?.promptTitle, 200);

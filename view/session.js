@@ -1,0 +1,249 @@
+// The right side: one session (header, conversation, composer), the new-session composer, or a draft.
+import { AgentMark, Counts, DiffView, Markdown, ago, api, duration, html, time, useEffect, useRef, useState } from './ui.js';
+
+const STATUS = { running: 'Running', waiting: 'Waiting for approval', idle: 'Idle', stopped: 'Stopped' };
+const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
+
+export function SessionView({ app, snapshot, error, text, barOpen }) {
+  const [stopError, setStopError] = useState('');
+  if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
+    <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p></div>`;
+  const { session, blocks, earlier } = snapshot;
+  const busy = session.status === 'running' || session.status === 'waiting';
+  const stop = async () => {
+    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/stop`, {});
+    setStopError(ok ? '' : body.error);
+    app.refresh();
+    app.reloadBar();
+  };
+  return html`<div class="session-view">
+    <header class="session-header">
+      <${ShowBar} app=${app} barOpen=${barOpen} />
+      <div class="heading">
+        <div class="title-row"><h1>${session.title || 'Untitled session'}</h1><span class="badge ${session.status}">${STATUS[session.status]}</span></div>
+        <div class="where"><span class="glyph">⑂</span> <code>${session.branch || 'no branch'}</code>
+          <span class="quiet"> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span></div>
+      </div>
+      <div class="header-actions">
+        <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>
+        ${busy ? html`<button type="button" onClick=${stop}>Stop</button>` : ''}
+      </div>
+    </header>
+    <nav class="tabs"><span class="tab current"><span class="glyph">${'>_'}</span> Conversation</span>
+      <span class="quiet">Session started ${session.startedAt ? ago(session.startedAt) + (ago(session.startedAt) === 'just now' ? '' : ' ago') : ''}</span></nav>
+    ${error || stopError ? html`<p class="error line" role="status">${error || stopError}</p>` : ''}
+    <${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />
+    <${Composer} session=${session} app=${app} busy=${busy} stop=${stop} initial=${text} />
+  </div>`;
+}
+
+function Conversation({ session, blocks, earlier, app }) {
+  const scroller = useRef(null), stick = useRef(true);
+  useEffect(() => { if (stick.current) scroller.current.scrollTop = scroller.current.scrollHeight; });
+  const onScroll = () => { const el = scroller.current; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  return html`<div class="conversation" ref=${scroller} onScroll=${onScroll}><div class="column">
+    ${earlier ? html`<a class="earlier" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Earlier messages in hapi ↗</a>` : ''}
+    <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · <code>${session.folder}</code></p>
+    ${group(blocks).map((block, index, all) => html`<${Block} key=${block.id} block=${block} previous=${all[index - 1]} session=${session} app=${app} />`)}
+  </div></div>`;
+}
+
+// Finished neighbouring steps of the same kind fold into one line. Steps with diffs, approvals or child steps stay apart.
+function group(blocks) {
+  const out = [];
+  const plain = (block) => block.kind === 'step' && block.state === 'completed' && !block.diffs && !block.approval && !block.steps;
+  for (const block of blocks) {
+    const last = out.at(-1);
+    if (plain(block) && last && (last.kind === 'group' || plain(last)) && last.title === block.title) {
+      if (last.kind === 'group') last.members.push(block);
+      else out[out.length - 1] = { kind: 'group', id: last.id, title: last.title, members: [last, block] };
+    } else out.push(block);
+  }
+  return out;
+}
+
+function Block({ block, previous, session, app }) {
+  if (block.kind === 'user') return html`<div class="user"><div class="who"><span>You</span><span class="quiet">${time(block.at)}</span></div><p>${block.text}</p></div>`;
+  if (block.kind === 'agent') return html`<div class="agent">
+    ${!previous || previous.kind === 'user' ? html`<div class="who"><${AgentMark} agent=${session.agent} /> <strong>${session.agentName}</strong>
+      ${block.model ? html`<span class="chip">${block.model}</span>` : ''}<span class="quiet">${time(block.at)}</span></div>` : ''}
+    <${Markdown} text=${block.text} /></div>`;
+  if (block.kind === 'note') {
+    if (block.type === 'thinking') return html`<details class="note thinking"><summary>Thinking</summary><p>${block.text}</p></details>`;
+    return html`<p class="note ${block.type}">${block.text}</p>`;
+  }
+  if (block.kind === 'group') return html`<${Step} step=${{ ...block.members[0], detail: `${block.members[0].detail} and ${block.members.length - 1} more`,
+    durationMs: block.members.reduce((sum, member) => sum + (member.durationMs ?? 0), 0), output: undefined, steps: block.members }} session=${session} app=${app} />`;
+  return html`<${Step} step=${block} session=${session} app=${app} />`;
+}
+
+const ICON = { completed: '✓', running: '•', pending: '◦', error: '✕' };
+
+function Step({ step, session, app }) {
+  const lines = (step.diffs ?? []).reduce((sum, diff) => sum + diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0);
+  const [open, setOpen] = useState(lines > 0 && lines <= 30);
+  const body = step.diffs || step.output || step.steps;
+  const added = (step.diffs ?? []).reduce((sum, diff) => sum + diff.added, 0), removed = (step.diffs ?? []).reduce((sum, diff) => sum + diff.removed, 0);
+  return html`<div class="step ${step.state} ${step.diffs ? 'card' : ''} ${open ? 'open' : ''}">
+    <button type="button" class="step-line" onClick=${() => body && setOpen(!open)} aria-expanded=${body ? open : undefined}>
+      <span class="state">${ICON[step.state]}</span>
+      <span class="step-title">${step.title}</span> <code class="detail">${step.detail}</code>
+      <span class="step-end">${step.diffs ? html`<${Counts} added=${added} removed=${removed} />` : ''}
+        ${step.durationMs !== undefined ? duration(step.durationMs) : ''}${body ? html`<span class="chevron">${open ? '⌃' : '⌄'}</span>` : ''}</span>
+    </button>
+    ${open ? html`<div class="step-body">
+      ${(step.diffs ?? []).map((diff) => html`${step.diffs.length > 1 ? html`<p class="file">${diff.file}</p>` : ''}<${DiffView} diff=${diff} />`)}
+      ${step.output ? html`<pre class="output">${step.output}</pre>` : ''}
+      ${step.steps ? html`<div class="children">${step.steps.map((child, index, all) => html`<${Block} key=${child.id} block=${child} previous=${all[index - 1]} session=${session} app=${app} />`)}</div>` : ''}
+    </div>` : ''}
+    ${step.approval?.state === 'pending' ? html`<${Approval} step=${step} session=${session} app=${app} />` : ''}
+  </div>`;
+}
+
+function Approval({ step, session, app }) {
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  if (step.approval.question) return html`<div class="approval"><span>This question waits for your answer.</span>
+    <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Answer in hapi ↗</a></div>`;
+  const answer = async (decision) => {
+    setBusy(true);
+    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
+    setBusy(false);
+    setError(ok ? '' : body.error);
+    app.refresh();
+  };
+  return html`<div class="approval"><span>${session.agentName} asks to ${step.title.toLowerCase()} ${step.detail}.</span>
+    <button type="button" class="primary" disabled=${busy} onClick=${() => answer('approve')}>Approve</button>
+    <button type="button" disabled=${busy} onClick=${() => answer('deny')}>Deny</button>
+    ${error ? html`<p class="error">${error}</p>` : ''}</div>`;
+}
+
+function Composer({ session, app, busy, stop, initial }) {
+  const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
+  const stopped = session.status === 'stopped';
+  const send = async () => {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/messages`, { text });
+    setSending(false);
+    // On a failure the error and the typed text stay: here, or on the session the resume moved to.
+    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text });
+    if (!ok) { setError(body.error); return app.refresh(); }
+    setError('');
+    setText('');
+    app.reloadBar();
+    // Resuming can give the session a new hapi id.
+    if (body.sessionId !== session.id) app.openSession(body.sessionId);
+    else app.refresh();
+  };
+  const onKeyDown = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+    if (event.key === 'Escape' && busy) { event.preventDefault(); stop(); }
+  };
+  const used = session.contextUsed;
+  return html`<div class="composer-area"><div class="column">
+    <div class="composer-meta">
+      ${session.branch ? html`<span class="chip"><span class="glyph">⑂</span> ${session.branch}</span>` : ''}
+      ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
+    </div>
+    ${session.canSend ? html`<div class="composer">
+      <textarea rows="2" value=${text} onInput=${(event) => setText(event.target.value)} onKeyDown=${onKeyDown}
+        placeholder=${`Give ${session.agentName} a follow-up task, or steer the current run…`} aria-label="Message"></textarea>
+      <div class="composer-row">
+        <${SettingsMenu} session=${session} app=${app} />
+        <span class="spacer"></span>
+        ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
+        <button type="button" class="primary" disabled=${sending || !text.trim()} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
+      </div>
+    </div>` : html`<p class="quiet">hapi shows this conversation read-only. Connect it from its terminal to send to it.</p>`}
+    <div class="composer-foot"><span>${session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? ''}</span>
+      <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>
+    ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+  </div></div>`;
+}
+
+// One menu for model, effort and permission mode, from hapi's own lists for this agent.
+function SettingsMenu({ session, app }) {
+  const [open, setOpen] = useState(false), [error, setError] = useState('');
+  const { models, efforts, permissionModes } = session.choices;
+  const change = async (key, value) => {
+    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/settings`, { [key]: value });
+    setError(ok ? '' : body.error);
+    app.refresh();
+  };
+  const select = (label, key, value, options) => options.length ? html`<label>${label}
+    <select value=${value ?? ''} onChange=${(event) => change(key, event.target.value)}>
+      ${value ? '' : html`<option value="">Default</option>`}
+      ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
+    </select></label>` : '';
+  // The permission mode shows below the composer.
+  const summary = [session.model, session.effort].filter(Boolean).join(' · ');
+  return html`<div class="settings">
+    <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+      <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
+    ${open ? html`<div class="settings-menu">
+      ${select('Model', 'model', session.model, models)}
+      ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
+      ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
+      ${error ? html`<p class="error">${error}</p>` : ''}
+    </div>` : ''}
+  </div>`;
+}
+
+/** A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start. */
+export function NewSession({ app, targetId, workspace, barError, barOpen }) {
+  const [text, setText] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [worktree, setWorktree] = useState(''), [agent, setAgent] = useState('');
+  if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
+  if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
+    <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
+  const folder = worktree || workspace.worktrees[0]?.folder, chosenAgent = agent || workspace.agents[0];
+  const start = async () => {
+    setBusy(true);
+    const { body } = await api('/api/sessions', { targetId, agent: chosenAgent, worktree: folder, text });
+    setBusy(false);
+    // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
+    if (body.sessionId) { app.reloadBar(); return app.openSession(body.sessionId, body.error ? { notice: body.error, text } : {}); }
+    setError(body.error || 'The session was not started.');
+  };
+  return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
+    <h1>New session in ${workspace.name}</h1>
+    <div class="fields">
+      <label>Worktree <select value=${folder} onChange=${(event) => setWorktree(event.target.value)}>
+        ${workspace.worktrees.map((tree) => html`<option value=${tree.folder}>${tree.branch || tree.folder.split('/').at(-1)}</option>`)}</select></label>
+      <label>Agent <select value=${chosenAgent} onChange=${(event) => setAgent(event.target.value)}>
+        ${workspace.agents.map((name) => html`<option value=${name}>${name === 'codex' ? 'Codex' : 'Claude Code'}</option>`)}</select></label>
+    </div>
+    <div class="composer"><textarea rows="6" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
+      placeholder="What should the session do?"></textarea>
+      <div class="composer-row"><span class="spacer"></span>
+        <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${start}>${busy ? 'Starting…' : 'Start'}</button></div></div>
+    ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+  </div>`;
+}
+
+/** A draft the agent saved: the new-session composer filled in. Nothing starts until the user presses Start. */
+export function DraftView({ app, draft, barOpen }) {
+  const [text, setText] = useState(draft.request), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const act = async (action) => {
+    setBusy(true);
+    const { body } = await api(`/api/drafts/${encodeURIComponent(draft.draftId)}/${action}`, action === 'start' ? { text } : {});
+    setBusy(false);
+    setError(body.error || '');
+    if (body.draft) app.showDraft(body.draft);
+    if (body.draft?.sessionId) app.reloadBar();
+  };
+  return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
+    <h1>${draft.title}</h1>
+    <p class="quiet">${draft.target.name} · ${draft.agentName} · permission mode ${draft.permissionMode}</p>
+    ${draft.status === 'draft' ? html`
+      <p class="quiet">Read the request and edit it if needed. Start sends exactly this text to a new session. Nothing starts until you press Start.</p>
+      <div class="composer"><textarea rows="12" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"></textarea>
+        <div class="composer-row"><span class="spacer"></span>
+          <button type="button" disabled=${busy} onClick=${() => act('discard')}>Discard</button>
+          <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${() => act('start')}>${busy ? 'Starting…' : 'Start'}</button></div></div>`
+    : html`<p class=${draft.status === 'failed' ? 'error' : ''}>${draft.status === 'starting' ? 'Starting the session. Reopen this request to see the result.'
+        : draft.status === 'discarded' ? 'This request was discarded. Nothing was started.' : draft.reason}</p>
+      <details><summary>Request</summary><pre class="output">${draft.request}</pre></details>`}
+    ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+  </div>`;
+}

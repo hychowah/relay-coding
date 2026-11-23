@@ -1,0 +1,52 @@
+// The left bar: the workspace menu, and the workspace's sessions or the recent sessions in all projects.
+import { AgentMark, ago, html, useState } from './ui.js';
+
+export function Bar({ app, state, current }) {
+  const [menu, setMenu] = useState(false);
+  const { workspaces, space, bar, barError } = state;
+  const workspace = workspaces.find((entry) => entry.id === space);
+  const choose = (id) => { setMenu(false); app.chooseSpace(id); };
+  const groups = !bar ? [] : space === 'all' ? bar.groups : [{ project: '', sessions: bar.sessions }];
+  const count = groups.reduce((sum, group) => sum + group.sessions.length, 0);
+  return html`<aside class="bar">
+    <div class="workspace">
+      <span class="logo" aria-hidden="true">${'>_'}</span>
+      <div class="workspace-name"><strong>${workspace?.name ?? 'All projects'}</strong>
+        <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.folder ?? ''}</small></div>
+      <button type="button" class="icon" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
+    </div>
+    <button type="button" class="row" aria-expanded=${menu} onClick=${() => setMenu(!menu)}><span class="glyph">▭</span> Open workspace…</button>
+    ${menu ? html`<ul class="menu">
+      ${workspaces.map((entry) => html`<li><button type="button" class=${entry.id === space ? 'chosen' : ''} onClick=${() => choose(entry.id)}>${entry.name}</button></li>`)}
+      <li><button type="button" class=${space === 'all' ? 'chosen' : ''} onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
+    </ul>` : ''}
+    <div class="section-title"><span>Sessions</span><span class="count">${count}</span>
+      ${space !== 'all' ? html`<button type="button" class="icon" title="New session" onClick=${app.newSession}>+</button>` : ''}</div>
+    <div class="sessions">
+      ${groups.map((group) => html`
+        ${group.project !== '' || space === 'all' ? html`<h3>${group.project || 'Other folder'}</h3>` : ''}
+        ${group.sessions.map((session) => html`<${Row} session=${session} current=${current} app=${app} />`)}`)}
+      ${bar && !count ? html`<p class="quiet">No sessions yet.</p>` : ''}
+      ${!bar && !barError ? html`<p class="quiet">Loading sessions…</p>` : ''}
+    </div>
+    ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
+  </aside>`;
+}
+
+// hapi knows whether its own sessions are active. Outside hapi it knows only which conversations it can
+// attach to: a Claude Code conversation running in a terminal is not one of them, so it is not called inactive.
+function Row({ session, current, app }) {
+  const outside = session.outside || session.unavailable;
+  const where = session.worktree ?? session.folder;
+  // For a running conversation outside hapi, hapi reports only when it started.
+  const when = session.active && !outside ? html`<span class="dot" title="Running"></span>`
+    : session.lastUsedAt ? `${session.outside && session.active ? 'started ' : ''}${ago(session.lastUsedAt)}` : '';
+  const open = session.unavailable ? undefined : session.outside ? () => app.openOutside(session) : () => app.openSession(session.sessionId);
+  return html`<button type="button" class="session ${session.sessionId && session.sessionId === current ? 'current' : ''}"
+      disabled=${!!session.unavailable} title=${session.unavailable ? session.unavailable + '.' : ''} onClick=${open}>
+    <${AgentMark} agent=${session.agent} />
+    <span class="title">${session.title || session.folder || 'Untitled session'}</span>
+    <span class="when">${when}</span>
+    <span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${outside ? ` · outside hapi${session.active ? ', can attach' : ''}` : ''}</span>
+  </button>`;
+}

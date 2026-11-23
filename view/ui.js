@@ -1,0 +1,51 @@
+// Shared drawing: htm bound to Preact, Markdown without HTML, the one diff renderer, and small formats.
+// All session text is untrusted: it is rendered as text, or as Markdown with raw HTML escaped.
+export { html, render, useState, useEffect, useRef } from './preact.js';
+import { html } from './preact.js';
+
+const markdown = window.markdownit({ html: false, linkify: true });
+const openLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
+markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
+  tokens[index].attrSet('target', '_blank');
+  tokens[index].attrSet('rel', 'noopener noreferrer');
+  return openLink(tokens, index, options, env, self);
+};
+
+export const Markdown = ({ text }) => html`<div class="markdown" dangerouslySetInnerHTML=${{ __html: markdown.render(text) }} />`;
+
+/** One file's diff: {file, added, removed, hunks:[{lines:[{kind, text, oldLine?, newLine?}]}]}. */
+export const DiffView = ({ diff }) => html`<div class="diff">
+  ${diff.hunks.map((hunk) => html`<div class="hunk">${hunk.lines.map((line) => html`<div class="line ${line.kind}">
+    <span class="number">${line.kind === 'add' ? line.newLine ?? '' : line.oldLine ?? ''}</span>
+    <span class="sign">${line.kind === 'add' ? '+' : line.kind === 'remove' ? '-' : ' '}</span>
+    <span class="code">${line.text}</span></div>`)}</div>`)}
+</div>`;
+
+export const Counts = ({ added, removed }) => html`<span class="counts">${added ? html`<span class="added">+${added}</span>` : ''}${removed ? html`<span class="removed">-${removed}</span>` : ''}</span>`;
+
+export function ago(at) {
+  const minutes = Math.floor((Date.now() - at) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 60 / 24)}d`;
+}
+
+export const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+export function duration(ms) {
+  if (ms < 60_000) return `${Math.round(ms / 100) / 10}s`;
+  return `${Math.floor(ms / 60_000)}m ${Math.round(ms % 60_000 / 1000)}s`;
+}
+
+/** A call to this app's own API. Answers {ok, body}; a failed call carries the app's or hapi's reason in body.error. */
+export async function api(path, body) {
+  try {
+    const response = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { ok: response.ok, body: await response.json().catch(() => ({})) };
+  } catch {
+    return { ok: false, body: { error: 'The coding app did not answer.' } };
+  }
+}
+
+export const AgentMark = ({ agent }) => html`<span class="mark ${agent === 'codex' || agent === 'Codex' ? 'codex' : 'claude'}" aria-hidden="true">${agent === 'codex' || agent === 'Codex' ? '>_' : '✱'}</span>`;

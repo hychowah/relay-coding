@@ -2,7 +2,7 @@
 // The server owns the session model; this page draws its snapshots and fetches one again when the event
 // stream says the session changed. Context: home reports its workspace's target id, a session its hapi id,
 // a draft its id; never paths, titles or messages.
-import { api, html, render } from './ui.js';
+import { api, html, oneAtATime, render } from './ui.js';
 import { Bar } from './bar.js';
 import { DraftView, NewSession, SessionView } from './session.js';
 
@@ -11,6 +11,7 @@ const state = {
   workspaces: [], // [{id, name, agents}]
   space: 'all', // a target id, or 'all' for recent sessions in all projects
   bar: null, barError: '',
+  filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
   route: { view: 'home' }, // or {view: 'session', sessionId}, or {view: 'draft', draft}
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches,
@@ -27,16 +28,6 @@ function context() {
   if (route.view === 'session') return { viewId: 'session', state: { sessionId: route.sessionId } };
   if (route.view === 'draft') return { viewId: 'draft', state: { draftId: route.draft.draftId } };
   return space === 'all' ? { viewId: 'home' } : { viewId: 'home', state: { targetId: space } };
-}
-
-// One fetch at a time; changes that arrive meanwhile become one more fetch.
-function oneAtATime(load) {
-  let running = null, again = false;
-  return () => {
-    if (running) { again = true; return running; }
-    running = (async () => { do { again = false; await load(); } while (again); running = null; })();
-    return running;
-  };
 }
 
 const loadSnapshot = oneAtATime(async () => {
@@ -104,7 +95,7 @@ const app = {
     if (ok) app.openSession(body.sessionId);
   },
   chooseSpace(space) {
-    byUser({ view: 'home' }, { space, bar: null, barError: '' });
+    byUser({ view: 'home' }, { space, bar: null, barError: '', filter: '' });
     loadBar();
   },
   newSession: () => byUser({ view: 'home' }),
@@ -113,14 +104,17 @@ const app = {
   // After the user's own start, send or stop.
   reloadBar: loadBar,
   toggleBar: () => update({ barOpen: !state.barOpen }),
+  filterSessions: (filter) => update({ filter }),
 };
 
 function App() {
   const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
   let main;
   if (route.view === 'session' || (route.view === 'draft' && route.draft.sessionId))
-    // A session whose request was not sent shows the reason, so the user can paste the request.
+    // A session whose request was not sent shows the reason, so the user can paste the request. Its Changes
+    // count comes from the bar until the tab is opened.
     main = html`<${SessionView} key=${openSessionId()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text}
+      tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
       error=${snapshotError || notice || (route.view === 'draft' && route.draft.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = html`<${DraftView} key=${route.draft.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`;
   else main = html`<${NewSession} key=${space} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
@@ -150,7 +144,7 @@ if (window.parent !== window && typeof RelayApp !== 'undefined') {
       if (intent.viewId === 'home') {
         const targetId = intent.state?.targetId;
         const space = state.workspaces.some((workspace) => workspace.id === targetId) ? targetId : state.space;
-        if (space !== state.space) Object.assign(state, { space, bar: null });
+        if (space !== state.space) Object.assign(state, { space, bar: null, filter: '' });
         go({ view: 'home' });
         loadBar();
       } else if (intent.viewId === 'session') {
@@ -159,7 +153,7 @@ if (window.parent !== window && typeof RelayApp !== 'undefined') {
         // A session that cannot be read now still opens, with the reason, so a restored tab works when hapi is down.
         await go({ view: 'session', sessionId: id });
         const targetId = state.snapshot?.session.targetId;
-        if (targetId && targetId !== state.space) { update({ space: targetId, bar: null }); loadBar(); }
+        if (targetId && targetId !== state.space) { update({ space: targetId, bar: null, filter: '' }); loadBar(); }
       } else {
         const id = intent.state?.draftId;
         if (intent.viewId !== 'draft' || typeof id !== 'string') throw new Error('Unknown view. Present the intent returned by sessions.draft.');

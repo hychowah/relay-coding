@@ -1,13 +1,19 @@
-// The left bar: the workspace menu, and the workspace's sessions or the recent sessions in all projects.
-import { AgentMark, ago, html, useState } from './ui.js';
+// The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
+import { AgentMark, Counts, ago, html, useState } from './ui.js';
 
 export function Bar({ app, state, current }) {
   const [menu, setMenu] = useState(false);
   const { workspaces, space, bar, barError } = state;
   const workspace = workspaces.find((entry) => entry.id === space);
   const choose = (id) => { setMenu(false); app.chooseSpace(id); };
-  const groups = !bar ? [] : space === 'all' ? bar.groups : [{ project: '', sessions: bar.sessions }];
+  const trees = space === 'all' ? [] : bar?.worktrees ?? [];
+  // A session names its worktree by branch, or by folder when detached. A filter for a worktree that is gone shows all.
+  const filter = trees.some((tree) => treeName(tree) === state.filter) ? state.filter : '';
+  const sessions = (bar?.sessions ?? []).filter((session) => !filter || session.worktree === filter);
+  const groups = !bar ? [] : space === 'all' ? bar.groups : [{ project: '', sessions }];
   const count = groups.reduce((sum, group) => sum + group.sessions.length, 0);
+  const runs = (tree) => (bar?.sessions ?? []).some((session) => session.worktree === treeName(tree) && session.active && !session.outside && !session.unavailable);
+  const here = (bar?.sessions ?? []).find((session) => session.sessionId && session.sessionId === current)?.worktree;
   return html`<aside class="bar">
     <div class="workspace">
       <span class="logo" aria-hidden="true">${'>_'}</span>
@@ -20,8 +26,18 @@ export function Bar({ app, state, current }) {
       ${workspaces.map((entry) => html`<li><button type="button" class=${entry.id === space ? 'chosen' : ''} onClick=${() => choose(entry.id)}>${entry.name}</button></li>`)}
       <li><button type="button" class=${space === 'all' ? 'chosen' : ''} onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
     </ul>` : ''}
+    <div class="bar-body">
+    ${trees.length ? html`<div class="section-title"><span>Worktrees</span><span class="count">${trees.length}</span></div>
+      <div class="repo"><span class="glyph">▭</span> <strong>${workspace?.name}</strong>
+        <span class="active">${trees.filter(runs).length} active</span></div>
+      <ul class="trees">${trees.map((tree) => html`<li class=${treeName(tree) === here ? 'current' : ''}>
+        <span class="tree-line"><span class="glyph">⑂</span> <code>${treeName(tree)}</code>${runs(tree) ? html`<span class="dot" title="Running"></span>` : ''}</span>
+        <span class="tree-sub"><span>${tree.lastChangeAt ? `Updated ${ago(tree.lastChangeAt)}${ago(tree.lastChangeAt) === 'just now' ? '' : ' ago'}` : ''}</span>
+          <${TreeCounts} tree=${tree} /></span></li>`)}</ul>` : ''}
     <div class="section-title"><span>Sessions</span><span class="count">${count}</span>
       ${space !== 'all' ? html`<button type="button" class="icon" title="New session" onClick=${app.newSession}>+</button>` : ''}</div>
+    ${trees.length > 1 ? html`<select class="filter" aria-label="Worktree" value=${filter} onChange=${(event) => app.filterSessions(event.target.value)}>
+      <option value="">All worktrees</option>${trees.map((tree) => html`<option value=${treeName(tree)}>${treeName(tree)}</option>`)}</select>` : ''}
     <div class="sessions">
       ${groups.map((group) => html`
         ${group.project !== '' || space === 'all' ? html`<h3>${group.project || 'Other folder'}</h3>` : ''}
@@ -29,8 +45,19 @@ export function Bar({ app, state, current }) {
       ${bar && !count ? html`<p class="quiet">No sessions yet.</p>` : ''}
       ${!bar && !barError ? html`<p class="quiet">Loading sessions…</p>` : ''}
     </div>
+    </div>
     ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
   </aside>`;
+}
+
+const treeName = (tree) => tree.branch || tree.folder.split('/').filter(Boolean).at(-1);
+
+// Uncommitted work compared with HEAD. Untracked files count as files but not lines. No counts when git could not read it.
+function TreeCounts({ tree }) {
+  if (tree.files === undefined) return '';
+  if (!tree.files) return html`<span class="quiet">Clean</span>`;
+  const files = `${tree.files} file${tree.files === 1 ? '' : 's'}`;
+  return html`<span title=${`${files} changed`}>${tree.added || tree.removed ? html`<${Counts} added=${tree.added} removed=${tree.removed} />` : files}</span>`;
 }
 
 // hapi knows whether its own sessions are active. Outside hapi it knows only which conversations it can

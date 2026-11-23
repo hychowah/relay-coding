@@ -11,7 +11,7 @@ import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor
 import { toBlocks } from "./conversation.ts";
 import { Hapi, readHapiSettings, titleOf, type ListedSession, type Settings } from "./hapi.ts";
 import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
-import { knownWorktrees, lastChange, worktrees } from "./workspace.ts";
+import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change } from "./workspace.ts";
 
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
@@ -53,6 +53,7 @@ const files: Record<string, [string, string]> = {
   "/view/main.js": ["./view/main.js", "text/javascript"],
   "/view/bar.js": ["./view/bar.js", "text/javascript"],
   "/view/session.js": ["./view/session.js", "text/javascript"],
+  "/view/changes.js": ["./view/changes.js", "text/javascript"],
   "/view/ui.js": ["./view/ui.js", "text/javascript"],
   "/view/view.css": ["./view/view.css", "text/css"],
   "/view/preact.js": ["./node_modules/htm/preact/standalone.module.js", "text/javascript"],
@@ -262,13 +263,32 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     try {
       const [trees, { sessions, warning }] = await Promise.all([worktrees(target), hapi.sessions()]);
       const branches = new Map(trees.map((tree) => [tree.folder, tree.branch || lastName(tree.folder)]));
-      const changes = await Promise.all(trees.map((tree) => lastChange(tree.folder)));
+      // Each worktree's uncommitted work. One that git cannot read shows no counts rather than hiding the workspace.
+      const sum = (list: Change[], key: "added" | "removed") => list.reduce((total, change) => total + change[key], 0);
+      const [changed, counts] = await Promise.all([Promise.all(trees.map((tree) => lastChange(tree.folder))),
+        Promise.all(trees.map((tree) => changes(tree.folder)
+          .then((list) => ({ files: list.length, added: sum(list, "added"), removed: sum(list, "removed") }), () => ({}))))]);
       return c.json({ name: target.name, folder: target.directory, agents: target.agents,
-        worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changes[index] })),
+        worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changed[index], ...counts[index] })),
         sessions: sessions.filter((session) => branches.has(session.path)).slice(0, LISTED_SESSIONS)
           .map((session) => ({ ...listed(session), worktree: branches.get(session.path) })),
         ...(warning ? { warning } : {}) });
     } catch (error) { return c.json(failed("The workspace could not be listed", error), 502); }
+  });
+  // A worktree's uncommitted changes, or one changed file's diff. The worktree is checked against a fresh
+  // `git worktree list` and the file against that worktree's current changes; git runs only on what passes.
+  app.get("/api/workspaces/:targetId/worktrees/:what{changes|file}", async (c) => {
+    const target = findTarget(c.req.param("targetId"));
+    if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    const folder = c.req.query("worktree");
+    try {
+      if (!folder || !(await worktrees(target)).some((tree) => tree.folder === folder)) return c.json({ error: "Not a worktree of this workspace." }, 400);
+      const list = await changes(folder);
+      if (c.req.param("what") === "changes") return c.json({ changes: list });
+      const change = list.find((entry) => entry.file === c.req.query("file"));
+      if (!change) return c.json({ error: "This file has no uncommitted changes." }, 404);
+      return c.json({ diff: await fileDiff(folder, change) });
+    } catch (error) { return c.json(failed("The changes could not be read", error), 502); }
   });
   // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
   // repository's project, as in hapi's own list. Groups keep the order of their most recent session.

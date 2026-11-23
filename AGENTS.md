@@ -17,8 +17,9 @@ surface.
   add CORS headers. Serve only this app's own host names. This app needs its
   own origin, separate from Relay and hapi.
 - Check the screen's input once, in `server.ts`: a configured target, text that
-  is not blank (the body limit bounds it), and for **+** a worktree checked
-  against a fresh `git worktree list`. Display lookups, such as a session's
+  is not blank (the body limit bounds it), for **+** and the Changes tab a
+  worktree checked against a fresh `git worktree list`, and for a diff a file
+  in that worktree's current change list. Display lookups, such as a session's
   workspace and branch, may use the last listing. The modules behind it trust
   their input.
 - A draft's Start and a new session from **+** share one start path: create,

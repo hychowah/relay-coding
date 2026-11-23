@@ -38,6 +38,16 @@ export function duration(ms) {
   return `${Math.floor(ms / 60_000)}m ${Math.round(ms % 60_000 / 1000)}s`;
 }
 
+/** One fetch at a time; changes that arrive meanwhile become one more fetch. */
+export function oneAtATime(load) {
+  let running = null, again = false;
+  return () => {
+    if (running) { again = true; return running; }
+    running = (async () => { do { again = false; await load(); } while (again); running = null; })();
+    return running;
+  };
+}
+
 /** A call to this app's own API. Answers {ok, body}; a failed call carries the app's or hapi's reason in body.error. */
 export async function api(path, body) {
   try {

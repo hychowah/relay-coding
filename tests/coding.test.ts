@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -641,4 +641,62 @@ test("a new session from + starts in an existing worktree, with the same outcome
   for (const bad of [{ worktree: "/srv/example/elsewhere" }, { agent: "codex" }, { targetId: "missing" }, { text: " " }])
     assert.equal((await create(bad)).status, 400);
   assert.equal(spawns(), before);
+});
+
+test("each worktree's uncommitted work is counted and listed against HEAD, untracked files included", async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const fix = join(dir, "repo-fix-x");
+  const git = (...args: string[]) => execFileSync("git", ["-C", fix, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args]);
+  writeFileSync(join(fix, "a.txt"), "one\ntwo\nthree\n");
+  writeFileSync(join(fix, "gone.txt"), "x\n");
+  writeFileSync(join(fix, "kept.txt"), "k\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "Files");
+  writeFileSync(join(fix, "a.txt"), "one\n2\nthree\nfour\n");
+  rmSync(join(fix, "gone.txt"));
+  // Deleted from the index but still on disk: one change, deleted.
+  git("rm", "-q", "--cached", "kept.txt");
+  writeFileSync(join(fix, "staged.txt"), "s\n");
+  git("add", "staged.txt");
+  writeFileSync(join(fix, "new file.txt"), "first\nsecond\n");
+
+  const workspace = await (await request("/api/workspaces/repo")).json();
+  assert.deepEqual(workspace.worktrees.map(({ branch, files, added, removed }: any) => ({ branch, files, added, removed })),
+    [{ branch: "main", files: 0, added: 0, removed: 0 }, { branch: "fix-x", files: 5, added: 3, removed: 3 }]);
+  const query = (what: string, extra = {}) => request(`/api/workspaces/repo/worktrees/${what}?` + new URLSearchParams({ worktree: fix, ...extra }));
+  assert.deepEqual((await (await query("changes")).json()).changes, [
+    { file: "a.txt", status: "modified", added: 2, removed: 1 },
+    { file: "gone.txt", status: "deleted", added: 0, removed: 1 },
+    { file: "kept.txt", status: "deleted", added: 0, removed: 1 },
+    { file: "staged.txt", status: "added", added: 1, removed: 0 },
+    { file: "new file.txt", status: "untracked", added: 0, removed: 0 },
+  ]);
+  const { diff } = await (await query("file", { file: "a.txt" })).json();
+  assert.deepEqual(diff.hunks[0].lines.filter((line: any) => line.kind !== "context").map(({ kind, text, oldLine, newLine }: any) => [kind, text, oldLine ?? newLine]),
+    [["remove", "two", 2], ["add", "2", 2], ["add", "four", 4]]);
+  const untracked = (await (await query("file", { file: "new file.txt" })).json()).diff;
+  assert.deepEqual([untracked.file, untracked.added, untracked.hunks[0].lines.map((line: any) => [line.kind, line.text, line.newLine])],
+    ["new file.txt", 2, [["add", "first", 1], ["add", "second", 2]]]);
+});
+
+test("the Changes routes refuse a worktree or file that git does not report", async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  writeFileSync(join(dir, "secret.txt"), "private\n");
+  const query = (target: string, what: string, params: Record<string, string>) =>
+    request(`/api/workspaces/${target}/worktrees/${what}?` + new URLSearchParams(params));
+  assert.equal((await query("missing", "changes", { worktree: join(dir, "repo") })).status, 404);
+  assert.equal((await query("repo", "changes", { worktree: dir })).status, 400);
+  assert.equal((await query("repo", "changes", {})).status, 400);
+  // The main worktree has no changed files, so no file in it or outside it may be read.
+  for (const file of ["../secret.txt", join(dir, "secret.txt"), ".git/config"]) {
+    const refused = await query("repo", "file", { worktree: join(dir, "repo"), file });
+    assert.equal(refused.status, 404);
+    assert.doesNotMatch(await refused.text(), /private/);
+  }
+  // An untracked link to a folder is listed, but git would compare it with a file inside it: here outside the worktree.
+  writeFileSync(join(dir, "null"), "private\n");
+  symlinkSync("..", join(dir, "repo", "dirlink"));
+  const linked = await query("repo", "file", { worktree: join(dir, "repo"), file: "dirlink" });
+  assert.equal(linked.status, 200);
+  assert.doesNotMatch(await linked.text(), /private/);
 });

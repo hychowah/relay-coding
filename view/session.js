@@ -1,12 +1,14 @@
 // The right side: one session (header, conversation, composer), the new-session composer, or a draft.
-import { AgentMark, Counts, DiffView, Markdown, ago, api, duration, html, time, useEffect, useRef, useState } from './ui.js';
+import { AgentMark, Counts, DiffView, Markdown, ago, api, duration, html, pathOf, time, useEffect, useRef, useState } from './ui.js';
 import { Changes } from './changes.js';
 import { TerminalTab } from './terminal.js';
 
 const STATUS = { running: 'Running', waiting: 'Waiting for approval', idle: 'Idle', stopped: 'Stopped' };
+// Where a session's or a conversation's actions go.
+const base = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
 const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
-export function SessionView({ app, snapshot, error, text, requestId, barOpen, tree }) {
+export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
   // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
   const [terminalOpened, setTerminalOpened] = useState(false);
@@ -18,7 +20,7 @@ export function SessionView({ app, snapshot, error, text, requestId, barOpen, tr
   const { session, blocks, earlier } = snapshot;
   const busy = session.status === 'running' || session.status === 'waiting';
   const stop = async () => {
-    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/stop`, {});
+    const { ok, body } = await api(`${base(session)}/stop`, {});
     setStopError(ok ? '' : body.error);
     app.refresh();
     app.reloadBar();
@@ -32,7 +34,7 @@ export function SessionView({ app, snapshot, error, text, requestId, barOpen, tr
           <span class="quiet"> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span></div>
       </div>
       <div class="header-actions">
-        <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>
+        ${session.hapiUrl ? html`<a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>` : ''}
         ${busy ? html`<button type="button" onClick=${stop}>Stop</button>` : ''}
       </div>
     </header>
@@ -41,14 +43,14 @@ export function SessionView({ app, snapshot, error, text, requestId, barOpen, tr
         onClick=${() => choose('conversation')}><span class="glyph">${'>_'}</span> Conversation</button>
       ${session.worktree ? html`<button type="button" role="tab" class="tab ${tab === 'changes' ? 'current' : ''}" aria-selected=${tab === 'changes'}
         onClick=${() => choose('changes')}><span class="glyph">▤</span> Changes <span class="quiet">${changeCount ?? ''}</span></button>` : ''}
-      <button type="button" role="tab" class="tab ${tab === 'terminal' ? 'current' : ''}" aria-selected=${tab === 'terminal'}
-        onClick=${() => choose('terminal')}><span class="glyph">$</span> Terminal</button>
+      ${session.conversation ? '' : html`<button type="button" role="tab" class="tab ${tab === 'terminal' ? 'current' : ''}" aria-selected=${tab === 'terminal'}
+        onClick=${() => choose('terminal')}><span class="glyph">$</span> Terminal</button>`}
       <span class="quiet started">Session started ${session.startedAt ? ago(session.startedAt) + (ago(session.startedAt) === 'just now' ? '' : ' ago') : ''}</span></nav>
     ${error || stopError ? html`<p class="error line" role="status">${error || stopError}</p>` : ''}
     ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
       : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}
     ${terminalOpened ? html`<${TerminalTab} session=${session} hidden=${tab !== 'terminal'} />` : ''}
-    <${Composer} session=${session} app=${app} busy=${busy} stop=${stop} initial=${text} initialRequestId=${requestId} />
+    <${Composer} session=${session} app=${app} busy=${busy} stop=${stop} initial=${text} />
   </div>`;
 }
 
@@ -57,7 +59,8 @@ function Conversation({ session, blocks, earlier, app }) {
   useEffect(() => { if (stick.current) scroller.current.scrollTop = scroller.current.scrollHeight; });
   const onScroll = () => { const el = scroller.current; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
   return html`<div class="conversation" ref=${scroller} onScroll=${onScroll}><div class="column">
-    ${earlier ? html`<a class="earlier" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Earlier messages in hapi ↗</a>` : ''}
+    ${!earlier ? '' : session.hapiUrl ? html`<a class="earlier" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Earlier messages in hapi ↗</a>`
+      : html`<p class="earlier quiet">Earlier messages are not shown.</p>`}
     <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · <code>${session.folder}</code></p>
     ${group(blocks).map((block, index, all) => html`<${Block} key=${block.id} block=${block} previous=${all[index - 1]} session=${session} app=${app} />`)}
   </div></div>`;
@@ -121,7 +124,7 @@ function Approval({ step, session, app }) {
     <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Answer in hapi ↗</a></div>`;
   const answer = async (decision) => {
     setBusy(true);
-    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
+    const { ok, body } = await api(`${base(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
     setBusy(false);
     setError(ok ? '' : body.error);
     app.refresh();
@@ -142,15 +145,14 @@ const LIVE_STATUS = {
 const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
   (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 
-function Composer({ session, app, busy, stop, initial, initialRequestId }) {
+function Composer({ session, app, busy, stop, initial }) {
   const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
   const [liveStatus, setLiveStatus] = useState('');
-  // A live session's pending text and its requestId. hapi types one requestId at most once, so a retry of
-  // the same text reuses it, also after a resume moved it to a new session; editing the text, or hapi's
-  // "sent" or "queued", ends it.
-  const attempt = useRef(initialRequestId ? { text: initial, requestId: initialRequestId } : null);
-  // A stopped session is resumed before the send, and a stopped live terminal is reconnected to.
-  const stopped = session.status === 'stopped';
+  // A live terminal's pending text and its requestId. hapi types one requestId at most once, so a retry of the
+  // same text reuses it; editing the text, or hapi's "sent" or "queued", ends it.
+  const attempt = useRef(null);
+  // A stopped hapi session is resumed before the send.
+  const stopped = session.status === 'stopped' && !session.conversation;
   const edit = (value) => {
     setText(value);
     setLiveStatus('');
@@ -161,35 +163,21 @@ function Composer({ session, app, busy, stop, initial, initialRequestId }) {
     setSending(true);
     if (session.live && attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
     // The box stays editable while a send runs (a live one can take 35 s), so only the sent text is cleared.
-    const sent = text, requestId = attempt.current?.requestId;
-    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/messages`,
-      session.live ? { text, requestId } : { text });
+    const sent = text;
+    const { ok, body } = await api(`${base(session)}/messages`, session.live ? { text, requestId: attempt.current.requestId } : { text });
     setSending(false);
-    if (ok && body.status) {
-      setError('');
-      const delivered = body.status === 'sent' || body.status === 'queued';
-      // A reconnect can give the session a new hapi id: it opens with hapi's answer, and the text unless delivered.
-      if (body.sessionId !== session.id) {
-        app.reloadBar();
-        // A notice is drawn as an error, so a delivered text opens the new session without one.
-        return app.openSession(body.sessionId, delivered ? {} : { notice: LIVE_STATUS[body.status] ?? '', text: sent, requestId });
-      }
-      setLiveStatus(LIVE_STATUS[body.status] ?? '');
-      if (delivered) {
-        if (attempt.current?.text === sent) attempt.current = null;
-        setText((current) => current === sent ? '' : current);
-      }
-      return app.refresh();
-    }
-    setLiveStatus('');
-    // On a failure the error and the typed text stay: here, or on the session the resume moved to.
-    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text, requestId });
+    setLiveStatus(ok ? LIVE_STATUS[body.status] ?? '' : '');
+    // On a failure the error and the typed text stay: here, or on the session a resume moved to.
+    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text });
     if (!ok) { setError(body.error); return app.refresh(); }
     setError('');
-    setText((current) => current === sent ? '' : current);
+    if (!body.status || body.status === 'sent' || body.status === 'queued') {
+      if (attempt.current?.text === sent) attempt.current = null;
+      setText((current) => current === sent ? '' : current);
+    }
     app.reloadBar();
-    // Resuming can give the session a new hapi id.
-    if (body.sessionId !== session.id) app.openSession(body.sessionId);
+    // Resuming can give a hapi session a new id.
+    if (body.sessionId && body.sessionId !== session.id) app.openSession(body.sessionId);
     else app.refresh();
   };
   const onKeyDown = (event) => {
@@ -210,10 +198,10 @@ function Composer({ session, app, busy, stop, initial, initialRequestId }) {
         <${SettingsMenu} session=${session} app=${app} />
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
-        <button type="button" class="primary" disabled=${sending || !text.trim() || liveStatus === LIVE_STATUS.unconfirmed} onClick=${send}>${!stopped ? 'Send' : session.live ? 'Reconnect and send' : 'Resume and send'}</button>
+        <button type="button" class="primary" disabled=${sending || !text.trim() || liveStatus === LIVE_STATUS.unconfirmed} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
       </div>
-    </div>` : html`<p class="quiet">hapi shows this conversation read-only. Connect it from its terminal to send to it.</p>`}
-    <div class="composer-foot"><span>${session.live ? (stopped ? 'Reconnects to its terminal first, then types into it' : 'Typed into its live terminal')
+    </div>` : html`<p class="quiet">Not running. If it runs in a terminal, run /bg there.</p>`}
+    <div class="composer-foot"><span>${session.live ? 'Typed into its terminal through hapi'
       : session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? ''}</span>
       <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>
     ${error ? html`<p class="error" role="status">${error}</p>` : ''}
@@ -227,7 +215,7 @@ function SettingsMenu({ session, app }) {
   const [open, setOpen] = useState(false), [error, setError] = useState('');
   const { models, efforts, permissionModes } = session.choices;
   const change = async (key, value) => {
-    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/settings`, { [key]: value });
+    const { ok, body } = await api(`${base(session)}/settings`, { [key]: value });
     setError(ok ? '' : body.error);
     app.refresh();
   };

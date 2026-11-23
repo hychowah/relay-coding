@@ -17,13 +17,12 @@ snapshots.
 ## Facts worth knowing
 
 - **Rebuild with hapi.** `npm run build` (run before start, test and check)
-  bundles hapi's chat code from `HAPI_SOURCE_DIR` into the ignored `build/`.
+  bundles hapi's chat code and transcript readers from `HAPI_SOURCE_DIR` into the ignored `build/`.
   That checkout must be the source the running hub was built from. After either
   changes, rebuild and restart this app.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
-  not used. For a conversation outside hapi it is its transcript's last write,
-  or, while it runs, its start, which is all hapi reports.
+  not used. For a conversation outside hapi it is its transcript's last write.
 - **Model and effort.** A new session from **+** may choose them from the
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves hapi's own.
@@ -31,22 +30,16 @@ snapshots.
   stopped session resumes it first with the session's current mode, else its
   target's, else hapi's `default`; hapi may give the resumed session a new id. The mode is always
   sent, because hapi's own default may skip approvals.
-- **Conversations started outside hapi** are listed with hapi's own sessions
-  and open only from the screen, through hapi's open call. For Claude Code, hapi
-  attaches to a background conversation and shows any other one's saved history
-  read-only, without starting an agent or writing the transcript; to type into
-  one running in a terminal, run `/bg` there and refresh. The composer types
-  into such an attached conversation through hapi's live-input call, which
-  refuses commands and control characters and types one request id at most
-  once; a stopped one is reconnected first through hapi's resume, which
-  attaches to it again, and its terminal keeps its permission mode. A
-  Codex conversation opens only while the Codex app has it loaded. hapi only
-  knows whether a conversation can be attached to, so the list does not call
-  the others inactive.
-- **The list of conversations outside hapi may be up to about 30 s old.**
-  hapi finds them by reading every transcript on the machine, which takes
-  seconds, so the app shows its last scan and scans again in the background;
-  the bar updates when a scan finds a change.
+- **Conversations started outside hapi** (Claude Code or Codex in a terminal or
+  app) are listed with hapi's sessions and read
+  from their own transcript files, with hapi's own readers; reading starts and
+  attaches nothing. hapi attaches to one only when the user sends, stops or
+  changes a setting, and is then listed once, as the conversation. Claude Code
+  types into a conversation only while `claude agents` lists it running (run
+  `/bg` in its terminal); a Codex one needs the Codex app to have it loaded, or
+  shows hapi's reason. Claude Code's list says which run; a Codex one counts as
+  running while its rollout was written in the last minute, and as working while
+  its newest turn has not ended.
 
 ## Protocol and screen API
 
@@ -65,7 +58,8 @@ reason?, presentation}`, with no hapi address or session id. `status` is
 `draft`, `starting`, `started`, `discarded` or `failed`. `presentation` is
 `{viewId:"draft", state:{draftId}}`. The screen reports `{viewId:"home",
 state:{targetId}}` (no state for recent sessions in all projects),
-`{viewId:"session", state:{sessionId}}` or `{viewId:"draft", state:{draftId}}`.
+`{viewId:"session", state:{sessionId}}`, `{viewId:"conversation", state:{agent, id}}`
+for a conversation outside hapi, or `{viewId:"draft", state:{draftId}}`.
 
 Start, from a draft or from **+**, has three outcomes besides success. If hapi
 clearly refuses, nothing exists and the screen shows hapi's reason. If hapi's
@@ -80,14 +74,16 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |
 | `GET /api/workspaces/:targetId/worktrees/file?worktree=…&file=…` | One changed file's `{diff}` against HEAD; an untracked file is all added, and a patch over 2,000 lines keeps only its counts |
 | `GET /api/sessions` | Recent sessions in all projects |
-| `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages |
-| `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes, and `{type: "outside-changed"}` when the conversations outside hapi change |
+| `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages; `{conversation}` for a session hapi attached to a conversation outside it |
+| `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot, from its transcript |
+| `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when its transcript changes |
+| `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts}`; a Codex model lists its own efforts, `efforts` is for the default model |
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?}`: a new session |
-| `POST /api/sessions/open` | `{agent, id}`: open a conversation from outside hapi |
-| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first; for a live Claude Code terminal (`live` in its snapshot) `{text, requestId}`, reconnecting a stopped one first, answered with hapi's `{status}`: `sent`, `queued`, `terminal-required` or `unconfirmed` |
-| `POST /api/sessions/:id/approvals/:requestId` | `{decision: "approve" \| "deny"}` |
-| `POST /api/sessions/:id/stop`, `…/settings` | Stop; `{model?, effort?, permissionMode?}` |
+| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first |
+| `POST /api/conversations/:agent/:id/messages` | Codex `{text}`; Claude Code (`live`) `{text, requestId}`, answered with hapi's `{status}`: `sent`, `queued`, `terminal-required` or `unconfirmed` |
+| `POST …/approvals/:requestId` | Under a session or conversation: `{decision: "approve" \| "deny"}` |
+| `POST …/stop`, `…/settings` | Under a session or conversation: stop; `{model?, effort?, permissionMode?}` |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
 | `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
 | `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
@@ -113,6 +109,8 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
 | `CODING_DATA_DIR` | Folder for the draft store. Defaults to `data`. |
+| `CLAUDE_PATH` | The Claude Code command, for `claude agents --json`. Defaults to `claude` on `PATH`. |
+| `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. |
 
 A target is `{id, name, description, directory, agents, permissionMode?}`.
 `directory` is the repository's main worktree. `agents` lists `claude` and/or
@@ -133,10 +131,10 @@ device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 `npm test` runs the tests against a stand-in hapi server; `npm run check` runs
 the type check. Both build the hapi bundle first.
 
-Not yet verified: send, sending into a live Claude Code terminal, reconnecting
-a stopped one, resume, approve, stop, settings, a new session with a model and
-effort, hapi's machine Codex model list, opening a conversation from outside
-hapi and the terminal against the real hapi;
+Not yet verified: reading real Claude Code and Codex transcripts and
+`claude agents --json`; send, sending to a conversation outside hapi (Claude
+Code and Codex), resume, approve, stop, settings, a new session with a model and
+effort, hapi's machine Codex model list and the terminal against the real hapi;
 typing latency in the terminal inside the Mac client; the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client.

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -32,11 +32,10 @@ const targets = parseTargets([
 async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
-    listStatus: 200, sessions: [] as object[], outsideStatus: 200, outside: [] as object[], outsideWarnings: [] as unknown[], openStatus: 200,
-    session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200, events: [] as object[], liveStatus: "sent",
-    reattachError: "", reattachSlow: false, machineModelsStatus: 200,
-    // Until these settle, hapi holds its outside list's answer, and keeps its event stream open.
-    outsideHeld: undefined as Promise<void> | undefined, eventsHeld: undefined as Promise<void> | undefined };
+    listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
+    events: [] as object[], liveStatus: "sent", machineModelsStatus: 200,
+    // Until this settles, hapi keeps its event stream open.
+    eventsHeld: undefined as Promise<void> | undefined };
   const hapi = new Hono();
   hapi.use(async (c, next) => {
     const { pathname, search } = new URL(c.req.url);
@@ -49,11 +48,13 @@ async function standInHapi() {
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
-  hapi.get("/api/existing-sessions", async (c) => (await behaviour.outsideHeld, behaviour.outsideStatus === 200)
-    ? c.json({ sessions: behaviour.outside, warnings: behaviour.outsideWarnings })
-    : c.json({ error: `Select an online computer; token ${hapiSettings.cliApiToken}` }, behaviour.outsideStatus as 503));
-  hapi.post("/api/existing-sessions/open", (c) => behaviour.openStatus === 200 ? c.json({ sessionId: `opened-${calls.at(-1)!.body.sessionId}` })
-    : c.json({ error: `Could not open; token ${hapiSettings.cliApiToken}` }, behaviour.openStatus as 409));
+  // Attaching to a conversation outside hapi gives a running session that names it (hapi cli/src/claude/existing.ts).
+  hapi.post("/api/existing-sessions/open", (c) => {
+    const { flavor, sessionId } = calls.at(-1)!.body, id = `opened-${sessionId}`;
+    behaviour.session[id] = { id, active: true, agentState: {}, historyPending: true, metadata: { path: "/srv/example/notes", flavor,
+      ...(flavor === "codex" ? { codexLiveAttachment: true, codexSessionId: sessionId } : { claudeLiveAttachment: true, claudeSessionId: sessionId }) } };
+    return c.json({ sessionId: id });
+  });
   // A conversation hapi attached to in a live Claude Code terminal takes text only through claude-input,
   // while it runs, and hapi refuses commands there (hapi hub/src/web/routes/messages.ts).
   const live = (c: { req: { param: (name: string) => string } }) => behaviour.session[c.req.param("id")]?.metadata?.claudeLiveAttachment;
@@ -66,23 +67,18 @@ async function standInHapi() {
     if (!live(c)) return c.json({ error: "Not a live Claude attachment" }, 409);
     if (!/^[0-9a-f-]{36}$/.test(requestId) || typeof text !== "string" || /^[/!]/.test(text.trimStart()))
       return c.json({ error: "Use the terminal for commands or control characters." }, 400);
+    // A new attachment types nothing until it has read the conversation's history (hapi cli/src/claude/existing.ts).
+    if (behaviour.session[c.req.param("id")].historyPending) {
+      delete behaviour.session[c.req.param("id")].historyPending;
+      return c.json({ status: "terminal-required" });
+    }
     return c.json({ status: behaviour.liveStatus });
   });
-  hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: settle(behaviour.session[c.req.param("id")]) })
+  hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: behaviour.session[c.req.param("id")] })
     : c.json({ error: `Session not found; token ${hapiSettings.cliApiToken}` }, 404));
   hapi.get("/api/sessions/:id/messages", (c) => c.json({ messages: behaviour.messages, page: { hasMore: true } }));
-  const settle = (session: any) => { if (session.looks !== undefined && ++session.looks >= 2) session.active = true; return session; };
   // hapi's resume can merge the stopped session into a new one and answers with that id (syncEngine.resumeSession).
-  // A stopped live terminal attachment is attached to again through hapi's open call, which can fail.
-  hapi.post("/api/sessions/:id/resume", (c) => {
-    const resumed = `resumed-${c.req.param("id")}`, session = behaviour.session[c.req.param("id")];
-    if (session?.metadata?.claudeLiveAttachment) {
-      if (behaviour.reattachError) return c.json({ error: behaviour.reattachError, code: "resume_failed" }, 500);
-      // A slow attachment is marked active only at hapi's second look.
-      behaviour.session[resumed] = { ...session, id: resumed, active: !behaviour.reattachSlow, ...(behaviour.reattachSlow ? { looks: 0 } : {}) };
-    }
-    return c.json({ type: "success", sessionId: resumed });
-  });
+  hapi.post("/api/sessions/:id/resume", (c) => c.json({ type: "success", sessionId: `resumed-${c.req.param("id")}` }));
   hapi.post("/api/sessions/:id/permissions/:requestId/:decision", (c) => c.json({ error: "Request not found" }, behaviour.answerStatus as 200));
   hapi.post("/api/sessions/:id/abort", (c) => c.json({ ok: true }));
   hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => c.json({ ok: true }));
@@ -100,6 +96,17 @@ async function standInHapi() {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, calls, behaviour, close: () => server.close() };
 }
 
+// One stand-in for `claude agents --json`, which prints its file. The app keeps its answer for 5 s, so a test
+// that changes the file moves the clock on.
+const claudeAgents = (() => {
+  const folder = mkdtempSync(join(tmpdir(), "coding-claude-")), list = join(folder, "agents.json"), command = join(folder, "claude");
+  writeFileSync(list, "[]");
+  writeFileSync(command, `#!/bin/sh\ncat '${list}'\n`);
+  chmodSync(command, 0o755);
+  after(() => rmSync(folder, { recursive: true }));
+  return { command, list };
+})();
+
 async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => []) {
   const hapi = await standInHapi();
   t.after(hapi.close);
@@ -108,9 +115,13 @@ async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir:
   const settingsFile = join(dir, "hapi-settings.json");
   writeFileSync(settingsFile, JSON.stringify(hapiSettings));
   const dataFile = join(dir, "data", "drafts.json");
+  // Synthetic transcripts, in the tools' own folders.
+  process.env.CLAUDE_CONFIG_DIR = join(dir, "claude");
+  process.env.CODEX_HOME = join(dir, "codex");
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
-    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), hapi: client });
+    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), hapi: client,
+    claudePath: claudeAgents.command });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
     const response = await app.request(path.startsWith("http") ? path : base + path, init);
@@ -373,7 +384,7 @@ test("the home screen lists recent sessions by project and last use, with only t
   assert.equal(listed.length, 30);
   assert.ok(!listed.some((session: { title: string }) => session.title === "Archived one"));
   assert.deepEqual(hapi.calls.map((c) => c.path).sort(),
-    ["/api/auth", "/api/existing-sessions?machineId=machine-from-settings", "/api/sessions?limit=500"]);
+    ["/api/auth", "/api/sessions?limit=500"]);
   assert.ok(hapi.calls.slice(1).every((c) => c.auth === "Bearer jwt-1"));
   // The sign-in is kept.
   await list();
@@ -399,136 +410,123 @@ test("the home screen lists recent sessions by project and last use, with only t
       assert.ok(!text.includes(leak), `agent-facing text includes ${leak}`);
 });
 
-test("conversations started outside hapi are listed with its sessions by last use and open only from the screen", async (t) => {
-  const { hapi, client, request } = await setup(t);
-  const running = "11111111-1111-4111-8111-111111111111", worktree = "22222222-2222-4222-8222-222222222222";
-  const loadedCodex = "55555555-5555-4555-8555-555555555555";
-  hapi.behaviour.sessions = [
-    { id: "hapi-notes", active: false, lastUserMessageAt: 2_000, metadata: { name: "Notes in hapi", path: "/srv/example/notes", flavor: "claude" } },
-    { id: "hapi-linked", active: false, lastUserMessageAt: 1_000, metadata: { name: "Opened before", path: "/srv/example/planner", flavor: "claude" } },
-    { id: "hapi-archived", active: false, lastUserMessageAt: 1_000, metadata: { name: "Archived", path: "/srv/example/old", flavor: "claude", lifecycleState: "archived" } },
-  ];
-  hapi.behaviour.outside = [
-    { id: running, flavor: "claude", title: "Running in a terminal", cwd: "/srv/example/notes", modifiedAt: 5_000, live: true },
-    // A Codex conversation opens only while the Codex app has it loaded.
-    { id: worktree, flavor: "codex", title: "Codex in a worktree", cwd: "/srv/example/notes/.claude/worktrees/fix-y", modifiedAt: 1_500, live: false },
-    { id: loadedCodex, flavor: "codex", title: "Loaded in Codex", cwd: "/srv/example/planner", modifiedAt: 500, live: true },
-    // Already opened in hapi: listed once, as the hapi session, with this later use and liveness.
-    { id: "33333333-3333-4333-8333-333333333333", flavor: "claude", title: "Opened before", cwd: "/srv/example/planner", modifiedAt: 3_000, live: true, hapiSessionId: "hapi-linked" },
-    { id: "44444444-4444-4444-8444-444444444444", flavor: "claude", title: "Archived", cwd: "/srv/example/old", modifiedAt: 9_000, live: false, hapiSessionId: "hapi-archived" },
-  ];
-  const same = { "Sec-Fetch-Site": "same-origin" };
-  const list = async () => (await request("/api/sessions", { headers: same })).json();
-  assert.deepEqual(await list(), { groups: [
-    { project: "notes", sessions: [
-      { sessionId: "", outside: { agent: "claude", id: running }, title: "Running in a terminal", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 5_000 },
-      { sessionId: "hapi-notes", title: "Notes in hapi", folder: "notes", agent: "Claude Code", active: false, lastUsedAt: 2_000 },
-      { sessionId: "", unavailable: "Open it in Codex first; hapi opens a Codex conversation only while Codex has it loaded",
-        title: "Codex in a worktree", folder: "fix-y", agent: "Codex", active: false, lastUsedAt: 1_500 },
-    ] },
-    { project: "planner", sessions: [
-      { sessionId: "hapi-linked", title: "Opened before", folder: "planner", agent: "Claude Code", active: true, lastUsedAt: 3_000 },
-      { sessionId: "", outside: { agent: "codex", id: loadedCodex }, title: "Loaded in Codex", folder: "planner", agent: "Codex", active: true, lastUsedAt: 500 },
-    ] },
-  ] });
+// Synthetic transcripts in the tools' own formats, under the folders setup() points them to.
+const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+const said = (uuid: string, second: number, role: "user" | "assistant", content: unknown, fields: object = {}) =>
+  ({ type: role, uuid, sessionId: "x", cwd: "/srv/example/notes", timestamp: at(second), message: { role, content }, ...fields });
+function transcript(dir: string, agent: "claude" | "codex", id: string, lines: object[], mtime?: number) {
+  const file = agent === "claude" ? join(dir, "claude", "projects", "-srv-example-notes", `${id}.jsonl`)
+    : join(dir, "codex", "sessions", "2026", "01", "01", `rollout-2026-01-01T00-00-00-${id}.jsonl`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+  if (mtime !== undefined) utimesSync(file, mtime / 1000, mtime / 1000);
+  return file;
+}
+const claudeLines = [
+  { type: "ai-title", aiTitle: "Login fix", sessionId: "x" },
+  said("u1", 1, "user", "Fix the login check."),
+  said("m1", 2, "user", "<command-name>/model</command-name>", { isMeta: true }),
+  said("s1", 3, "assistant", [{ type: "text", text: "A subagent's line." }], { isSidechain: true }),
+  said("a1", 4, "assistant", [{ type: "text", text: "I will **fix** it." }]),
+];
+const codexLines = (id: string) => [
+  { timestamp: at(1), type: "session_meta", payload: { id, cwd: "/srv/example/notes", timestamp: at(1), source: "cli" } },
+  { timestamp: at(2), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Add a test." }] } },
+  { timestamp: at(2), type: "event_msg", payload: { type: "user_message", message: "Add a test." } },
+  { timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "Added it." } },
+];
 
-  const open = (body: unknown, headers: Record<string, string> = { ...same, "Content-Type": "application/json" }) =>
-    request("/api/sessions/open", { method: "POST", headers, body: JSON.stringify(body) });
-  const opened = await open({ agent: "claude", id: running });
-  assert.equal(opened.status, 200);
-  assert.deepEqual(await opened.json(), { sessionId: `opened-${running}` });
-  assert.deepEqual(hapi.calls.at(-1)!.body, { machineId: "machine-from-settings", flavor: "claude", sessionId: running });
-  // It is listed once straight away, as the hapi session it became, before the next scan ends.
-  hapi.behaviour.sessions.push({ id: `opened-${running}`, active: true, lastUserMessageAt: 100, metadata: { path: "/srv/example/notes", flavor: "claude" } });
-  assert.deepEqual((await list()).groups[0].sessions.map((session: { sessionId: string }) => session.sessionId), [`opened-${running}`, "hapi-notes", ""]);
-  await client.scanOutside(); // the scan that load started
+test("a conversation outside hapi is read from its transcript, and a new line changes its snapshot and fires its watch", async (t) => {
+  const { app, hapi, request, dir } = await setup(t);
+  const id = "11111111-1111-4111-8111-111111111111", same = { "Sec-Fetch-Site": "same-origin" };
+  const file = transcript(dir, "claude", id, claudeLines);
+  const snapshot = async () => (await request(`/api/conversations/claude/${id}`, { headers: same })).json();
+  const first = await snapshot();
+  assert.deepEqual(first.blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]),
+    [["user", "Fix the login check."], ["agent", "I will **fix** it."]]);
+  const { title, status, canSend, live, conversation, hapiUrl } = first.session;
+  // Not in Claude Code's list of running conversations: nothing can be sent until it runs.
+  assert.deepEqual({ title, status, canSend, live, conversation, hapiUrl },
+    { title: "Login fix", status: "stopped", canSend: false, live: true, conversation: { agent: "claude", id }, hapiUrl: undefined });
 
-  const calls = hapi.calls.length;
-  assert.equal((await open({ agent: "claude", id: running }, { "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json" })).status, 403);
-  assert.equal((await open({ agent: "claude", id: running }, { ...same, "Content-Type": "text/plain" })).status, 403);
-  for (const bad of [{ agent: "cursor", id: running }, { agent: "claude", id: "" }, { agent: "claude", id: "two words" }, {}])
-    assert.equal((await open(bad)).status, 400);
-  assert.equal(hapi.calls.length, calls);
-  hapi.behaviour.openStatus = 409;
-  const refused = await open({ agent: "codex", id: worktree });
-  assert.equal(refused.status, 502);
-  assert.equal((await refused.json()).error, 'The conversation could not be opened: hapi said "Could not open; token [hidden]" with HTTP 409.');
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "busy", name: "Fix login" }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 }); // Claude Code's list is asked again after 5 s
+  const events = (await app.request(base + `/api/conversations/claude/${id}/events`, { headers: same })).body!.pipeThrough(new TextDecoderStream()).getReader();
+  const changed = events.read();
+  await new Promise((done) => setTimeout(done, 200)); // the watch starts
+  appendFileSync(file, JSON.stringify(said("a2", 5, "assistant", [{ type: "text", text: "Done." }])) + "\n");
+  assert.equal((await changed).value, `data: ${JSON.stringify({ type: "conversation-changed" })}\n\n`);
+  await events.cancel();
+  const second = await snapshot();
+  assert.deepEqual([second.blocks.length, second.session.title, second.session.status, second.session.canSend], [3, "Fix login", "running", true]);
+  // Reading starts and attaches nothing in hapi.
+  assert.ok(!hapi.calls.some((call) => call.body && call.path !== "/api/auth"));
 
-  // When hapi lists one agent's conversations but not the other's, it says why, and the screen shows it
-  // from the next scan.
-  hapi.behaviour.outsideWarnings = [`Codex: Open Codex on this computer first; token ${hapiSettings.cliApiToken}.`, 7, "x".repeat(400)];
-  await client.scanOutside();
-  const someMissing = await list();
-  assert.equal(someMissing.groups[0].sessions[0].sessionId, `opened-${running}`);
-  assert.equal(someMissing.warning, "Some sessions started outside hapi could not be listed: "
-    + `Codex: Open Codex on this computer first; token [hidden]; ${"x".repeat(300)}.`);
+  // Only conversation ids name a transcript.
+  for (const path of ["/api/conversations/claude/not-an-id", `/api/conversations/cursor/${id}`, "/api/conversations/claude/..%2F..%2Fx"])
+    assert.equal((await request(path, { headers: same })).status, 404);
 });
 
-test("the outside list shows the last scan for 30 s, then scans in the background and tells the page of a change", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"] });
-  const { app, hapi, client, request, post } = await setup(t);
-  const same = { "Sec-Fetch-Site": "same-origin" };
-  const scans = () => hapi.calls.filter((call) => call.path.startsWith("/api/existing-sessions?")).length;
-  const list = async () => {
-    const { groups, warning } = await (await request("/api/sessions", { headers: same })).json();
-    return { titles: groups.flatMap((group: { sessions: { title: string }[] }) => group.sessions.map((session) => session.title)), warning };
-  };
-  const reason = 'hapi said "Select an online computer; token [hidden]" with HTTP 503';
-  const failure = `Sessions started outside hapi could not be listed: ${reason}.`;
-  hapi.behaviour.sessions = [{ id: "hapi-1", active: false, lastUserMessageAt: 1_000, metadata: { name: "In hapi", path: "/srv/example/notes", flavor: "claude" } }];
-  const conversation = { id: "11111111-1111-4111-8111-111111111111", flavor: "claude", title: "In a terminal", cwd: "/srv/example/notes", modifiedAt: 2_000, live: true };
+test("a Codex rollout renders through hapi's converter", async (t) => {
+  const { request, dir } = await setup(t);
+  const id = "22222222-2222-4222-8222-222222222222";
+  const file = transcript(dir, "codex", id, codexLines(id));
+  const snapshot = async () => (await request(`/api/conversations/codex/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  const { session, blocks } = await snapshot();
+  assert.deepEqual(blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]), [["user", "Add a test."], ["agent", "Added it."]]);
+  // Just written and its turn not ended, so it works now; hapi decides whether it can attach when the user sends.
+  assert.deepEqual([session.title, session.status, session.canSend, session.live], ["Add a test.", "running", true, undefined]);
+  appendFileSync(file, JSON.stringify({ timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } }) + "\n");
+  assert.equal((await snapshot()).session.status, "idle");
+});
 
-  // A failed scan is not remembered: hapi's own sessions show with the reason, and the next load scans again.
-  hapi.behaviour.outsideStatus = 503;
-  assert.deepEqual(await list(), { titles: ["In hapi"], warning: failure });
-  hapi.behaviour.outsideStatus = 200;
-  hapi.behaviour.outside = [conversation];
-  assert.deepEqual(await list(), { titles: ["In a terminal", "In hapi"], warning: undefined });
-  // Loads within 30 s use that scan.
-  t.mock.timers.tick(29_999);
-  assert.deepEqual((await list()).titles, ["In a terminal", "In hapi"]);
-  assert.equal(scans(), 2);
+test("the list shows each conversation once: attached ones as themselves, ones hapi started as its sessions", async (t) => {
+  const { hapi, request, dir } = await setup(t);
+  const attached = "33333333-3333-4333-8333-333333333333", started = "44444444-4444-4444-8444-444444444444";
+  const archived = "55555555-5555-4555-8555-555555555555";
+  transcript(dir, "claude", attached, claudeLines, 9_000_000);
+  transcript(dir, "claude", started, claudeLines, 8_000_000);
+  transcript(dir, "claude", archived, claudeLines, 7_000_000);
+  const listedSession = (sessionId: string, agentSessionId: string, fields: object = {}) => ({ id: sessionId, active: true, lastUserMessageAt: 1_000,
+    metadata: { name: sessionId, path: "/srv/example/notes", flavor: "claude", agentSessionId, ...fields } });
+  hapi.behaviour.sessions = [listedSession("hapi-attached", attached), listedSession("hapi-started", started),
+    listedSession("hapi-archived", archived, { lifecycleState: "archived" })];
+  hapi.behaviour.session["hapi-attached"] = { metadata: { claudeLiveAttachment: true, claudeSessionId: attached } };
+  hapi.behaviour.session["hapi-started"] = { metadata: { claudeSessionId: started } };
+  hapi.behaviour.session["hapi-archived"] = { metadata: { claudeSessionId: archived } };
+  const { groups } = await (await request("/api/sessions", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.deepEqual(groups, [{ project: "notes", sessions: [
+    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 9_000_000 },
+    { sessionId: "hapi-started", title: "hapi-started", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 8_000_000 },
+  ] }]);
+  // A tab restored with the attached session's hapi id opens the conversation.
+  assert.deepEqual(await (await request("/api/sessions/hapi-attached", { headers: { "Sec-Fetch-Site": "same-origin" } })).json(),
+    { conversation: { agent: "claude", id: attached } });
+});
 
-  // The page's event stream, open while hapi's is.
-  let endEvents!: () => void;
-  hapi.behaviour.eventsHeld = new Promise((done) => { endEvents = done; });
-  t.after(() => endEvents());
-  const events = (await app.request(base + "/api/events", { headers: same })).body!.pipeThrough(new TextDecoderStream()).getReader();
-
-  // After that, a load answers at once with the last scan and starts one scan in the background.
-  let answer!: () => void;
-  hapi.behaviour.outsideHeld = new Promise((done) => { answer = done; });
-  hapi.behaviour.outside = [{ ...conversation, title: "Renamed" }];
-  t.mock.timers.tick(1);
-  assert.deepEqual((await list()).titles, ["In a terminal", "In hapi"]);
-  assert.deepEqual((await list()).titles, ["In a terminal", "In hapi"]);
-  answer();
-  // A scan that finds a change tells the page, which loads its bar again.
-  assert.equal((await events.read()).value, `data: ${JSON.stringify({ type: "outside-changed" })}\n\n`);
-  assert.equal(scans(), 3);
-  assert.deepEqual((await list()).titles, ["Renamed", "In hapi"]);
-
-  // An open while a scan runs: that scan's list still shows the conversation once, as its hapi session, and
-  // the next load scans again, which here finds a change.
-  let answerScan!: () => void;
-  hapi.behaviour.outsideHeld = new Promise((done) => { answerScan = done; });
-  const scan = client.scanOutside();
-  assert.equal((await post("/api/sessions/open", { agent: "claude", id: conversation.id })).status, 200);
-  hapi.behaviour.sessions.push({ id: `opened-${conversation.id}`, active: true, lastUserMessageAt: 3_000, metadata: { name: "Opened", path: "/srv/example/notes", flavor: "claude" } });
-  answerScan();
-  await scan;
-  hapi.behaviour.outside = [{ ...conversation, title: "Renamed", modifiedAt: 4_000, hapiSessionId: `opened-${conversation.id}` }];
-  assert.deepEqual((await list()).titles, ["Opened", "In hapi"]);
-  const next = await Promise.race([events.read().then((read) => read.value), new Promise((done) => setTimeout(done, 2_000, "no scan"))]);
-  assert.equal(next, `data: ${JSON.stringify({ type: "outside-changed" })}\n\n`);
-
-  // A failed scan keeps the last list, and says why.
-  hapi.behaviour.outsideStatus = 503;
-  t.mock.timers.tick(30_000);
-  await client.scanOutside();
-  assert.deepEqual(await list(), { titles: ["Opened", "In hapi"],
-    warning: `Sessions started outside hapi could not be refreshed: ${reason}. Showing the last list.` });
-  await events.cancel();
+test("sending to a conversation outside hapi attaches through hapi's open, then types through its live input", async (t) => {
+  const { hapi, post, dir } = await setup(t);
+  const claudeId = "77777777-7777-4777-8777-777777777777", codexId = "88888888-8888-4888-8888-888888888888";
+  transcript(dir, "claude", claudeId, claudeLines);
+  transcript(dir, "codex", codexId, codexLines(codexId));
+  const requestId = "0f8c3c6e-2a4b-4c4d-9e1f-6a7b8c9d0e1f", text = "  Also check the logout path.\n";
+  assert.equal((await post(`/api/conversations/claude/${claudeId}/messages`, { text })).status, 400);
+  assert.ok(!hapi.calls.some((call) => call.body));
+  assert.deepEqual(await (await post(`/api/conversations/claude/${claudeId}/messages`, { text, requestId })).json(), { status: "sent" });
+  assert.deepEqual(await (await post(`/api/conversations/codex/${codexId}/messages`, { text })).json(), {});
+  assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== "/api/auth").map((call) => [call.path, call.body]), [
+    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: claudeId }],
+    // The new attachment had not read the history yet, so the same requestId is tried again.
+    [`/api/sessions/opened-${claudeId}/claude-input`, { requestId, text }],
+    [`/api/sessions/opened-${claudeId}/claude-input`, { requestId, text }],
+    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "codex", sessionId: codexId }],
+    [`/api/sessions/opened-${codexId}/messages`, { text }],
+  ]);
+  // hapi refuses commands typed into a terminal, with its reason.
+  const refused = await post(`/api/conversations/claude/${claudeId}/messages`, { text: "/clear", requestId });
+  assert.deepEqual([refused.status, (await refused.json()).error],
+    [502, 'The message was not sent: hapi said "Use the terminal for commands or control characters." with HTTP 400.']);
 });
 
 test("when hapi cannot list sessions the screen gets a plain error and drafts keep working", async (t) => {
@@ -640,52 +638,6 @@ test("Send passes the exact text, and a stopped session is resumed first with an
   await post("/api/sessions/s-3/messages", { text: "Go on." });
   assert.deepEqual(hapi.calls.at(-2)!.body, { permissionMode: "acceptEdits" });
   assert.equal((await post("/api/sessions/s-1/messages", { text: " " })).status, 400);
-});
-
-test("a live Claude Code terminal gets the text through claude-input with the page's requestId, reconnected first when stopped", async (t) => {
-  const { hapi, post, request } = await setup(t);
-  const liveSession = (id: string, fields: object = {}) => { const session = runningSession(id, fields);
-    return { ...session, metadata: { ...session.metadata, claudeLiveAttachment: true } }; };
-  hapi.behaviour.session["l-1"] = liveSession("l-1");
-  const snapshot = await (await request("/api/sessions/l-1", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
-  assert.equal(snapshot.session.live, true);
-  assert.deepEqual(snapshot.session.choices.permissionModes, []);
-
-  const requestId = "0f8c3c6e-2a4b-4c4d-9e1f-6a7b8c9d0e1f", text = "  Also check the logout path.\n";
-  for (const status of ["sent", "queued", "terminal-required", "unconfirmed"]) {
-    hapi.behaviour.liveStatus = status;
-    assert.deepEqual(await (await post("/api/sessions/l-1/messages", { text, requestId })).json(), { sessionId: "l-1", status });
-    assert.deepEqual(hapi.calls.at(-1)!.body, { requestId, text });
-  }
-  const refused = await post("/api/sessions/l-1/messages", { text: "/clear", requestId });
-  assert.equal(refused.status, 502);
-  assert.equal((await refused.json()).error, 'The message was not sent: hapi said "Use the terminal for commands or control characters." with HTTP 400.');
-  assert.deepEqual(hapi.calls.filter((c) => c.body && c.path !== "/api/auth").map((c) => c.path), Array(5).fill("/api/sessions/l-1/claude-input"));
-
-  // A stopped one is reconnected first by hapi's resume, then typed into under the id hapi answers with.
-  hapi.behaviour.liveStatus = "sent";
-  hapi.behaviour.session["l-2"] = liveSession("l-2", { active: false });
-  assert.deepEqual(await (await post("/api/sessions/l-2/messages", { text, requestId })).json(), { sessionId: "resumed-l-2", status: "sent" });
-  assert.deepEqual(hapi.calls.filter((c) => c.body).slice(-2).map((c) => [c.path, c.body]), [
-    ["/api/sessions/l-2/resume", { permissionMode: "default" }], ["/api/sessions/resumed-l-2/claude-input", { requestId, text }]]);
-  // A failed reconnect sends nothing and gives hapi's reason.
-  hapi.behaviour.reattachError = "The computer running this conversation is offline.";
-  hapi.behaviour.session["l-3"] = liveSession("l-3", { active: false });
-  const failed = await post("/api/sessions/l-3/messages", { text, requestId });
-  assert.deepEqual([failed.status, await failed.json()], [502, { sessionId: "l-3",
-    error: 'The message was not sent: hapi said "The computer running this conversation is offline." with HTTP 500.' }]);
-  assert.ok(!hapi.calls.some((c) => c.path.includes("l-3/claude-input")));
-  // One that hapi marks active a moment after the reconnect is waited for.
-  Object.assign(hapi.behaviour, { reattachError: "", reattachSlow: true });
-  hapi.behaviour.session["l-5"] = liveSession("l-5", { active: false });
-  assert.deepEqual(await (await post("/api/sessions/l-5/messages", { text, requestId })).json(), { sessionId: "resumed-l-5", status: "sent" });
-  assert.deepEqual(hapi.calls.slice(-4).map((c) => c.path), ["/api/sessions/l-5/resume", "/api/sessions/resumed-l-5",
-    "/api/sessions/resumed-l-5", "/api/sessions/resumed-l-5/claude-input"]);
-
-  // One hapi shows read-only until its terminal connects it cannot be sent to (hapi refuses its resume).
-  hapi.behaviour.session["l-4"] = { ...liveSession("l-4", { active: false }),
-    metadata: { ...liveSession("l-4").metadata, nativeSessionConnectRequired: true } };
-  assert.equal((await (await request("/api/sessions/l-4", { headers: { "Sec-Fetch-Site": "same-origin" } })).json()).session.canSend, false);
 });
 
 test("settings go to hapi's own calls for Claude Code and Codex", async (t) => {

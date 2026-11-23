@@ -1,8 +1,8 @@
-// The screen: the bar on the left, one session (or the new-session composer, or a draft) on the right.
-// The server owns the session model; this page draws its snapshots and fetches one again when the event
-// stream says the session changed. Context: home reports its workspace's target id, a session its hapi id,
-// a draft its id; never paths, titles or messages.
-import { api, html, oneAtATime, render } from './ui.js';
+// The screen: the bar on the left, one session or conversation (or the new-session composer, or a draft) on the
+// right. The server owns the session model; this page draws its snapshots and fetches one again when an event
+// stream says it changed. Context: home reports its workspace's target id, a session its hapi id, a conversation
+// started outside hapi its agent and id, a draft its id; never paths, titles or messages.
+import { api, html, oneAtATime, pathOf, render } from './ui.js';
 import { Bar } from './bar.js';
 import { DraftView, NewSession, SessionView } from './session.js';
 
@@ -12,39 +12,57 @@ const state = {
   space: 'all', // a target id, or 'all' for recent sessions in all projects
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
-  route: { view: 'home' }, // or {view: 'session', sessionId}, or {view: 'draft', draft}
-  snapshot: null, snapshotError: '', notice: '', text: '', requestId: '',
+  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, or {view: 'draft', draft}
+  snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches,
 };
 let bridge;
 
 const draw = () => render(html`<${App} />`, document.getElementById('root'));
 const update = (patch) => { Object.assign(state, patch); draw(); };
-const openSessionId = () => state.route.view === 'session' ? state.route.sessionId
-  : state.route.view === 'draft' ? state.route.draft.sessionId : undefined;
+// The API path of what the right side shows, which its bar row shares.
+function opened() {
+  const { route } = state;
+  if (route.view === 'conversation') return pathOf({ conversation: route });
+  const id = route.view === 'session' ? route.sessionId : route.view === 'draft' ? route.draft.sessionId : undefined;
+  return id && pathOf({ sessionId: id });
+}
 
 function context() {
   const { route, space } = state;
   if (route.view === 'session') return { viewId: 'session', state: { sessionId: route.sessionId } };
+  if (route.view === 'conversation') return { viewId: 'conversation', state: { agent: route.agent, id: route.id } };
   if (route.view === 'draft') return { viewId: 'draft', state: { draftId: route.draft.draftId } };
   return space === 'all' ? { viewId: 'home' } : { viewId: 'home', state: { targetId: space } };
 }
 
 const loadSnapshot = oneAtATime(async () => {
-  const id = openSessionId();
-  if (!id) return;
-  const { ok, body } = await api(`/api/sessions/${encodeURIComponent(id)}`);
-  if (id !== openSessionId()) return;
+  const path = opened();
+  if (!path) return;
+  const { ok, body } = await api(path);
+  if (path !== opened()) return;
   if (!ok) return update({ snapshotError: body.error || 'The session could not be read.' }); // the last snapshot stays
+  // A hapi session attached to a conversation outside hapi shows as that conversation.
+  if (body.conversation) { go({ view: 'conversation', ...body.conversation }); return; } // loads again, after this load
   // The open session's title and running state also show in the bar, without reloading it.
-  const listed = barSessions().find((session) => session.sessionId === id);
+  const listed = barSessions().find((session) => pathOf(session) === path);
   if (listed) {
     listed.title = body.session.title;
     listed.active = body.session.status !== 'stopped';
-    running.set(id, listed.active);
+    if (listed.sessionId) running.set(listed.sessionId, listed.active);
   }
   update({ snapshot: body, snapshotError: '' });
 });
+
+// While a conversation outside hapi is shown, its transcript's changes, from the server's watch of that file.
+let watching = null;
+function watchConversation() {
+  const path = state.route.view === 'conversation' ? `${opened()}/events` : '';
+  if (watching?.path === path) return;
+  watching?.events.close();
+  watching = path ? { path, events: new EventSource(path) } : null;
+  if (watching) watching.events.onmessage = () => loadSnapshot();
+}
 
 const barSessions = (bar = state.bar) => !bar ? [] : bar.groups ? bar.groups.flatMap((group) => group.sessions) : bar.sessions;
 let barLoading = false;
@@ -58,14 +76,13 @@ const loadBar = oneAtATime(async () => {
   for (const session of barSessions(body)) if (session.sessionId) running.set(session.sessionId, session.active);
   update({ bar: body, barError: '' });
 });
-// Whether each session last ran, as the bar or an event said. hapi repeats session-updated for every running
-// session every few seconds; only a change in this, an added or removed session, a change in the conversations
-// outside hapi, or the user's own action reloads the bar, which costs more than a snapshot. A change during a
-// load may be missing from its answer, so it loads once more.
+// Whether each hapi session last ran, as the bar or an event said. hapi repeats session-updated for every running
+// session every few seconds; only a change in this, an added or removed session, or the user's own action reloads
+// the bar, which costs more than a snapshot. A change during a load may be missing from its answer, so it loads
+// once more. The hapi session attached to a shown conversation refreshes it too.
 const running = new Map();
 function onEvent({ type, sessionId, active }) {
-  if (type === 'outside-changed') return loadBar();
-  if (sessionId === openSessionId()) loadSnapshot();
+  if (pathOf({ sessionId }) === opened() || sessionId === state.snapshot?.session.hapiSessionId) loadSnapshot();
   const before = running.get(sessionId);
   if (active !== undefined) running.set(sessionId, active);
   const changed = active !== undefined && before !== active && (before !== undefined || barLoading);
@@ -73,11 +90,12 @@ function onEvent({ type, sessionId, active }) {
 }
 
 function go(route, patch = {}) {
-  const before = openSessionId();
-  // A notice and a composer text (with its live requestId) belong to the view they were opened with.
-  Object.assign(state, { route, notice: '', text: '', requestId: '', ...patch });
-  if (openSessionId() !== before) Object.assign(state, { snapshot: null, snapshotError: '' });
+  const before = opened();
+  // A notice and a composer text belong to the view they were opened with.
+  Object.assign(state, { route, notice: '', text: '', ...patch });
+  if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '' });
   if (narrow.matches) state.barOpen = false;
+  watchConversation();
   draw();
   return loadSnapshot();
 }
@@ -87,15 +105,9 @@ const byUser = (route, patch) => { go(route, patch); bridge?.updateContext(conte
 /** What the views may do. */
 const app = {
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
-  // what its composer starts with, so the user can send that request again; `requestId` the one a live send
-  // of that text already used, so hapi types it at most once.
-  openSession: (sessionId, { notice = '', text = '', requestId = '' } = {}) => byUser({ view: 'session', sessionId }, { notice, text, requestId }),
-  async openOutside(session) {
-    update({ barError: 'Opening…' });
-    const { ok, body } = await api('/api/sessions/open', session.outside);
-    update({ barError: ok ? '' : body.error || 'This conversation could not be opened.' });
-    if (ok) app.openSession(body.sessionId);
-  },
+  // what its composer starts with, so the user can send that request again.
+  openSession: (sessionId, { notice = '', text = '' } = {}) => byUser({ view: 'session', sessionId }, { notice, text }),
+  openConversation: ({ agent, id }) => byUser({ view: 'conversation', agent, id }),
   chooseSpace(space) {
     byUser({ view: 'home' }, { space, bar: null, barError: '', filter: '' });
     loadBar();
@@ -110,23 +122,22 @@ const app = {
 };
 
 function App() {
-  const { route, snapshot, snapshotError, notice, text, requestId, barOpen, space, bar, barError } = state;
+  const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
   let main;
-  if (route.view === 'session' || (route.view === 'draft' && route.draft.sessionId))
+  if (route.view === 'session' || route.view === 'conversation' || (route.view === 'draft' && route.draft.sessionId))
     // A session whose request was not sent shows the reason, so the user can paste the request. Its Changes
     // count comes from the bar until the tab is opened.
-    main = html`<${SessionView} key=${openSessionId()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text} requestId=${requestId}
+    main = html`<${SessionView} key=${opened()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text}
       tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
       error=${snapshotError || notice || (route.view === 'draft' && route.draft.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = html`<${DraftView} key=${route.draft.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`;
   else main = html`<${NewSession} key=${space} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
     barError=${barError} barOpen=${barOpen} />`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}">
-    ${barOpen ? html`<${Bar} app=${app} state=${state} current=${openSessionId()} /><div class="scrim" onClick=${app.toggleBar} />` : ''}
+    ${barOpen ? html`<${Bar} app=${app} state=${state} current=${opened()} /><div class="scrim" onClick=${app.toggleBar} />` : ''}
     <main class="main">${main}</main>
   </div>`;
 }
-
 const { body: listed } = await api('/api/workspaces');
 state.workspaces = listed.workspaces ?? [];
 state.space = state.workspaces[0]?.id ?? 'all';
@@ -149,11 +160,12 @@ if (window.parent !== window && typeof RelayApp !== 'undefined') {
         if (space !== state.space) Object.assign(state, { space, bar: null, filter: '' });
         go({ view: 'home' });
         loadBar();
-      } else if (intent.viewId === 'session') {
-        const id = intent.state?.sessionId;
-        if (typeof id !== 'string' || !id) throw new Error('A session view needs state.sessionId.');
+      } else if (intent.viewId === 'session' || intent.viewId === 'conversation') {
+        const { sessionId, agent, id } = intent.state ?? {};
+        if (intent.viewId === 'session' ? typeof sessionId !== 'string' || !sessionId : !['claude', 'codex'].includes(agent) || typeof id !== 'string')
+          throw new Error('A session view needs state.sessionId; a conversation view, state.agent and state.id.');
         // A session that cannot be read now still opens, with the reason, so a restored tab works when hapi is down.
-        await go({ view: 'session', sessionId: id });
+        await go(intent.viewId === 'session' ? { view: 'session', sessionId } : { view: 'conversation', agent, id });
         const targetId = state.snapshot?.session.targetId;
         if (targetId && targetId !== state.space) { update({ space: targetId, bar: null, filter: '' }); loadBar(); }
       } else {

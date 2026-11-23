@@ -1,5 +1,5 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
-import { AgentMark, Counts, ago, html, useState } from './ui.js';
+import { AgentMark, Counts, ago, html, pathOf, useState } from './ui.js';
 
 export function Bar({ app, state, current }) {
   const [menu, setMenu] = useState(false);
@@ -12,8 +12,8 @@ export function Bar({ app, state, current }) {
   const sessions = (bar?.sessions ?? []).filter((session) => !filter || session.worktree === filter);
   const groups = !bar ? [] : space === 'all' ? bar.groups : [{ project: '', sessions }];
   const count = groups.reduce((sum, group) => sum + group.sessions.length, 0);
-  const runs = (tree) => (bar?.sessions ?? []).some((session) => session.worktree === treeName(tree) && session.active && !session.outside && !session.unavailable);
-  const here = (bar?.sessions ?? []).find((session) => session.sessionId && session.sessionId === current)?.worktree;
+  const runs = (tree) => (bar?.sessions ?? []).some((session) => session.worktree === treeName(tree) && session.active);
+  const here = (bar?.sessions ?? []).find((session) => pathOf(session) === current)?.worktree;
   return html`<aside class="bar">
     <div class="workspace">
       <span class="logo" aria-hidden="true">${'>_'}</span>
@@ -60,20 +60,14 @@ function TreeCounts({ tree }) {
   return html`<span title=${`${files} changed`}>${tree.added || tree.removed ? html`<${Counts} added=${tree.added} removed=${tree.removed} />` : files}</span>`;
 }
 
-// hapi knows whether its own sessions are active. Outside hapi it knows only which conversations it can
-// attach to: a Claude Code conversation running in a terminal is not one of them, so it is not called inactive.
+// A hapi session, or a conversation started outside hapi.
 function Row({ session, current, app }) {
-  const outside = session.outside || session.unavailable;
   const where = session.worktree ?? session.folder;
-  // For a running conversation outside hapi, hapi reports only when it started.
-  const when = session.active && !outside ? html`<span class="dot" title="Running"></span>`
-    : session.lastUsedAt ? `${session.outside && session.active ? 'started ' : ''}${ago(session.lastUsedAt)}` : '';
-  const open = session.unavailable ? undefined : session.outside ? () => app.openOutside(session) : () => app.openSession(session.sessionId);
-  return html`<button type="button" class="session ${session.sessionId && session.sessionId === current ? 'current' : ''}"
-      disabled=${!!session.unavailable} title=${session.unavailable ? session.unavailable + '.' : ''} onClick=${open}>
+  const open = session.conversation ? () => app.openConversation(session.conversation) : () => app.openSession(session.sessionId);
+  return html`<button type="button" class="session ${pathOf(session) === current ? 'current' : ''}" onClick=${open}>
     <${AgentMark} agent=${session.agent} />
     <span class="title">${session.title || session.folder || 'Untitled session'}</span>
-    <span class="when">${when}</span>
-    <span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${outside ? ` · outside hapi${session.active ? ', can attach' : ''}` : ''}</span>
+    <span class="when">${session.active ? html`<span class="dot" title="Running"></span>` : session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span>
+    <span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span>
   </button>`;
 }

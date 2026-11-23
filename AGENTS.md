@@ -13,14 +13,16 @@ surface.
   this app's own screen, through hapi's terminal socket, stays open while that
   session is shown, and closes when its output stream closes. No Relay operation, result or view context reaches a
   terminal or its output.
-- Opening a conversation started outside hapi also happens only from the user's
-  choice on the screen, through hapi's own open call. It starts no new agent or
-  conversation; hapi only attaches to a running one or shows saved history.
+- Reading a conversation started outside hapi reads its transcript file, found
+  only by a checked conversation id, and starts or attaches nothing. hapi
+  attaches to it, through its own open call, only when the user sends, stops,
+  answers or changes a setting on the screen.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than
   `same-origin`, and their writes, like `/_relay/call`, accept only JSON. Never
   add CORS headers. Serve only this app's own host names. This app needs its
   own origin, separate from Relay and hapi.
-- Check the screen's input once, in `server.ts`: a configured target, text that
+- Check the screen's input once, in `server.ts`: a configured target, a
+  conversation id that is a UUID, text that
   is not blank (the body limit bounds it), for **+** and the Changes tab a
   worktree checked against a fresh `git worktree list`, and for a diff a file
   in that worktree's current change list. Display lookups, such as a session's
@@ -41,15 +43,17 @@ surface.
   else hapi's `default`.
 - Operations and their results carry no session data: no hapi address,
   session id, title or folder. The view context carries only a target id, a
-  draft id or an opened session's hapi id, never paths, titles or messages.
+  draft id, an opened session's hapi id or an opened conversation's agent and
+  id, never paths, titles or messages.
   What the agent may read about sessions is decided in a later phase.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
-- hapi's message formats stay in `conversation.ts` and hapi's API in `hapi.ts`;
+- hapi's message formats stay in `conversation.ts`, the transcript formats in
+  `transcripts.ts` and hapi's API in `hapi.ts`;
   the page draws only the server's snapshots.
-- Folders come only from the targets file and the worktrees git reports for
-  them, and are never shown to the agent.
+- A new session's folder comes only from the targets file and the worktrees git
+  reports for them. No folder is ever shown to the agent.
 - Keep machine paths, addresses and personal details out of tracked files.
   `targets.json`, `data/` and `build/` stay local.
 

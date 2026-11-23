@@ -10,8 +10,9 @@ import { fileURLToPath } from "node:url";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "./build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
-import { Hapi, readHapiSettings, titleOf, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
+import { Hapi, outsideOf, readHapiSettings, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
+import { CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change } from "./workspace.ts";
 
 export const MAX_REQUEST = 20_000;
@@ -67,8 +68,10 @@ const files: Record<string, [string, string]> = {
 const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
 
 const LISTED_SESSIONS = 30;
-// hapi's resume of a live terminal answers once the attachment starts, maybe before it marks the session active (ms).
-const RECONNECT_WAIT = 5_000;
+// hapi's attach answers once the attachment starts, maybe before it marks the session active (ms).
+const ATTACH_WAIT = 5_000;
+// A new Claude Code attachment answers "terminal-required", typing nothing, until it has read the history (ms).
+const HISTORY_WAIT = 15_000;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
@@ -81,9 +84,10 @@ export interface CodingAppOptions {
   hapiBrowserUrl: string;
   hapi: Hapi;
   store: DraftStore;
+  claudePath: string; // the Claude Code command
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, claudePath }: CodingAppOptions) {
   const app = new Hono();
   const findTarget = (id: string) => targets.find((target) => target.id === id);
   // What the Relay agent sees. No hapi address or session id: they would reach the model provider and Relay's records.
@@ -273,26 +277,48 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   });
 
   // The workspaces, their worktrees and sessions, for the bar. No operation or result carries them; the
-  // view context carries only the target id or the id of a session the user opened.
-  const listed = ({ sessionId, outside, unavailable, title, path, agent, active, lastUsedAt }: ListedSession) => ({ sessionId,
-    ...(outside ? { outside } : unavailable ? { unavailable } : {}), title, folder: lastName(path),
-    agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt });
+  // view context carries only the target id, or the id of a session or conversation the user opened.
+  type Row = { sessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number };
+  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt }: Row) => ({
+    ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt });
+  // hapi's sessions and the conversations started outside it (in folders `accept`s), most recently used first.
+  // A conversation hapi attached to is listed once, as itself; one hapi started has a transcript too, and is listed
+  // once, as its hapi session, unless archived. hapi's list does not say which a session is, so its summary does.
+  async function sessions(accept?: (folder: string) => boolean) {
+    const [own, { conversations, warning }] = await Promise.all([hapi.sessions(), list(claudePath, LISTED_SESSIONS, accept)]);
+    const outside = new Map(conversations.map((conversation) => [`${conversation.agent}:${conversation.id}`, conversation]));
+    const rows: Row[] = [];
+    await Promise.all(own.map(async (session: ListedSession) => {
+      const key = `${session.agent}:${session.agentSessionId}`, conversation = outside.get(key);
+      if (conversation && outsideOf((await hapi.summary(session.sessionId).catch(() => null))?.metadata)) {
+        conversation.running ||= session.active;
+        return;
+      }
+      outside.delete(key);
+      if (!session.archived) rows.push(conversation ? { ...session, active: session.active || conversation.running,
+        lastUsedAt: Math.max(session.lastUsedAt, conversation.lastWriteAt) } : session);
+    }));
+    for (const { agent, id, title, folder, running, lastWriteAt } of outside.values())
+      rows.push({ conversation: { agent, id }, title, path: folder, agent, active: running, lastUsedAt: lastWriteAt });
+    return { rows: rows.sort((a, b) => b.lastUsedAt - a.lastUsedAt), warning };
+  }
   app.get("/api/workspaces", (c) => c.json({ workspaces: targets.map(({ id, name, agents }) => ({ id, name, agents })) }));
   app.get("/api/workspaces/:targetId", async (c) => {
     const target = findTarget(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     try {
-      const [trees, { sessions, warning }] = await Promise.all([worktrees(target), hapi.sessions()]);
+      const trees = await worktrees(target);
       const branches = new Map(trees.map((tree) => [tree.folder, tree.branch || lastName(tree.folder)]));
       // Each worktree's uncommitted work. One that git cannot read shows no counts rather than hiding the workspace.
       const sum = (list: Change[], key: "added" | "removed") => list.reduce((total, change) => total + change[key], 0);
-      const [changed, counts] = await Promise.all([Promise.all(trees.map((tree) => lastChange(tree.folder))),
+      const [{ rows, warning }, changed, counts] = await Promise.all([sessions((folder) => branches.has(folder)),
+        Promise.all(trees.map((tree) => lastChange(tree.folder))),
         Promise.all(trees.map((tree) => changes(tree.folder)
           .then((list) => ({ files: list.length, added: sum(list, "added"), removed: sum(list, "removed") }), () => ({}))))]);
       return c.json({ name: target.name, folder: target.directory, agents: target.agents,
         worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changed[index], ...counts[index] })),
-        sessions: sessions.filter((session) => branches.has(session.path)).slice(0, LISTED_SESSIONS)
-          .map((session) => ({ ...listed(session), worktree: branches.get(session.path) })),
+        sessions: rows.filter((row) => branches.has(row.path)).slice(0, LISTED_SESSIONS)
+          .map((row) => ({ ...listed(row), worktree: branches.get(row.path) })),
         ...(warning ? { warning } : {}) });
     } catch (error) { return c.json(failed("The workspace could not be listed", error), 502); }
   });
@@ -315,26 +341,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // repository's project, as in hapi's own list. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
     try {
-      const { sessions, warning } = await hapi.sessions();
+      const { rows, warning } = await sessions();
       const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
-      for (const session of sessions.slice(0, LISTED_SESSIONS)) {
-        const project = projectOf(session.path);
+      for (const row of rows.slice(0, LISTED_SESSIONS)) {
+        const project = projectOf(row.path);
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
-        groups.get(project)!.sessions.push(listed(session));
+        groups.get(project)!.sessions.push(listed(row));
       }
       return c.json({ groups: [...groups.values()], ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
-  });
-  // Opens a conversation started outside hapi, when the user chooses it in the list. hapi starts no new
-  // agent or conversation for it (see Hapi.openOutside).
-  app.post("/api/sessions/open", async (c) => {
-    const input = await body(c);
-    const agent = input.agent, id = input.id;
-    if ((agent !== "claude" && agent !== "codex") || typeof id !== "string" || !id || id.length > 200 || /[\s\p{Cc}]/u.test(id))
-      return c.json({ error: "Not a conversation from the list." }, 400);
-    try { return c.json({ sessionId: await hapi.openOutside(agent, id) }); }
-    catch (error) { return c.json(failed("The conversation could not be opened", error), 502); }
   });
 
   // The configured target and worktree a session's folder belongs to, from the worktrees git last listed
@@ -358,62 +374,111 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [] });
   });
 
-  // One session as the screen draws it: its header and its latest blocks.
+  // What a session's or a conversation's header and composer show, from hapi's own lists. A Claude Code
+  // conversation outside hapi runs in its own terminal (`live`): hapi types the user's text there, and the
+  // terminal owns its permission mode, so the menu offers only model and effort.
+  async function header(agent: string, folder: string, session: any, models: CodexModel[] | undefined, live: boolean) {
+    const place = await placeOf(folder);
+    const model: string | null = session?.model ?? null;
+    const effort: string | null = (agent === "codex" ? session?.modelReasoningEffort : session?.effort) ?? null;
+    return { agent, agentName: agentNames[agent as Agent] ?? agent, model, effort, permissionMode: session?.permissionMode ?? null,
+      folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id } : {}),
+      ...(live ? { live } : {}),
+      choices: {
+        models: agent === "codex" ? (models ?? []).map(({ id, label }) => ({ id, label })) : claudeModels(model),
+        efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
+        permissionModes: live ? [] : getPermissionModesForFlavor(agent).map((id: string) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id })),
+      } };
+  }
+  const statusOf = (session: any) => Object.keys(session.agentState?.requests ?? {}).length ? "waiting" : session.thinking ? "running" : "idle";
+
+  // One session as the screen draws it: its header and its latest blocks. A session hapi attached to a
+  // conversation outside it, such as one a restored tab names, answers with that conversation instead.
   app.get("/api/sessions/:id", async (c) => {
     const sessionId = c.req.param("id");
     let data;
     try { data = await hapi.session(sessionId); }
     catch (error) { return c.json(failed("The session could not be read", error), 502); }
     const session = data.session ?? {}, meta = session.metadata ?? {};
+    const conversation = outsideOf(meta);
+    if (conversation) return c.json({ conversation });
     const agent: string = typeof meta.flavor === "string" ? meta.flavor : "claude";
     const folder: string = typeof meta.path === "string" ? meta.path : "";
-    const place = await placeOf(folder);
-    const pending = Object.keys(session.agentState?.requests ?? {}).length > 0;
-    const model: string | null = session.model ?? null;
-    const effort: string | null = (agent === "codex" ? session.modelReasoningEffort : session.effort) ?? null;
-    const codexModel = data.models?.find((entry) => entry.id === model);
-    // A Claude Code conversation running in its own terminal: hapi types the user's text there. Its
-    // terminal owns the permission mode; hapi's own composer for it offers only model and effort.
-    const live = meta.claudeLiveAttachment === true;
-    const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model });
+    const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
-      id: sessionId, title: titleOf(meta) || lastName(folder), agent, agentName: agentNames[agent as Agent] ?? agent,
-      model, effort, permissionMode: session.permissionMode ?? null,
-      status: !session.active ? "stopped" : pending ? "waiting" : session.thinking ? "running" : "idle",
-      folder, branch: meta.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id } : {}),
-      startedAt: session.createdAt ?? 0, ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId),
-      // hapi sends nothing to a conversation it shows read-only until it is connected from its terminal
-      // (hapi syncEngine.resumeSession refuses it before any reconnect).
-      canSend: !(meta.nativeSessionConnectRequired && !session.active), ...(live ? { live } : {}),
-      // What the composer's menu offers, from hapi's own lists.
-      choices: {
-        models: agent === "codex" ? (data.models ?? []).map(({ id, label }) => ({ id, label }))
-          : claudeModels(model),
-        efforts: agent === "codex" ? codexModel?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
-        permissionModes: live ? [] : getPermissionModesForFlavor(agent).map((id: string) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id })),
-      },
+      id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
+      status: session.active ? statusOf(session) : "stopped", startedAt: session.createdAt ?? 0,
+      ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
     }, blocks, earlier: data.earlier });
   });
 
+  // A conversation started outside hapi, read from its transcript; reading it starts and attaches nothing. The
+  // running hapi session attached to it, if any, adds its settings, approvals and status.
+  const CONVERSATION = "/api/conversations/:agent/:id";
+  for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
+    if (!["claude", "codex"].includes(c.req.param("agent")!) || !CONVERSATION_ID.test(c.req.param("id")!)) return c.json({ error: "Not a conversation." }, 404);
+    await next();
+  });
+  async function attached(agent: string, id: string) {
+    for (const listedSession of (await hapi.sessions().catch(() => [])).filter((s) => s.active && s.agent === agent && s.agentSessionId === id)) {
+      const session = await hapi.summary(listedSession.sessionId).catch(() => null);
+      if (outsideOf(session?.metadata)) return session;
+    }
+  }
+  app.get(CONVERSATION, async (c) => {
+    const agent = c.req.param("agent") as Agent, id = c.req.param("id");
+    const [transcript, session] = await Promise.all([read(claudePath, agent, id), attached(agent, id)]);
+    if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
+    const models = session ? await hapi.models(session.id, session) : undefined;
+    const { blocks, contextUsed } = toBlocks(transcript.messages, session?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
+    return c.json({ session: {
+      id, conversation: { agent, id }, title: transcript.title || lastName(transcript.folder),
+      ...await header(agent, transcript.folder, session, models, agent === "claude"),
+      status: session ? statusOf(session) : transcript.busy ? "running" : transcript.running || agent === "codex" ? "idle" : "stopped",
+      startedAt: transcript.startedAt, ...(contextUsed !== undefined ? { contextUsed } : {}),
+      ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
+      // hapi attaches only to a Claude Code conversation running in the background.
+      canSend: agent === "codex" || transcript.running,
+    }, blocks, earlier: transcript.earlier });
+  });
+  // {type: "conversation-changed"} each time the conversation's transcript changes, while the page shows it.
+  app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {
+    const stop = await watch(c.req.param("agent") as Agent, c.req.param("id"),
+      () => { stream.writeSSE({ data: JSON.stringify({ type: "conversation-changed" }) }).catch(() => {}); });
+    // A page gone while the watch started never aborts again.
+    if (stop && !stream.aborted) await new Promise<void>((done) => stream.onAbort(done));
+    stop?.();
+  }));
+
   // "Session X changed" ({type, sessionId, active?}), from hapi's event stream. When hapi's stream ends,
-  // this one ends too, and the page's EventSource reconnects and fetches again. {type: "outside-changed"}
-  // when a background scan finds that the conversations outside hapi changed.
+  // this one ends too, and the page's EventSource reconnects and fetches again.
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
     const controller = new AbortController();
     stream.onAbort(() => controller.abort());
-    const stop = hapi.onOutsideChange(() => { stream.writeSSE({ data: JSON.stringify({ type: "outside-changed" }) }).catch(() => {}); });
     try {
       for await (const event of hapi.events(controller.signal)) await stream.writeSSE({ data: JSON.stringify(event) });
     } catch {}
-    finally { stop(); }
   }));
+
+  // The hapi session an action goes to, and whether hapi just attached it. For a conversation outside hapi
+  // without a running attachment, hapi attaches to it first, only on the user's action (see Hapi.attach), and
+  // the action waits a little for the attachment to run.
+  async function acting(c: Context) {
+    const agent = c.req.param("agent") as Agent | undefined, id = c.req.param("id")!;
+    const running = agent && await attached(agent, id);
+    if (!agent || running) return { sessionId: running ? running.id as string : id, fresh: false };
+    const sessionId = await hapi.attach(agent, id);
+    // hapi takes input only while it runs; one still stopped after the wait gets hapi's own refusal.
+    for (const end = Date.now() + ATTACH_WAIT; Date.now() < end;) {
+      if ((await hapi.summary(sessionId).catch(() => null))?.active) break;
+      await new Promise((done) => setTimeout(done, 250));
+    }
+    return { sessionId, fresh: true };
+  }
 
   // Sends exactly the user's text. A stopped session is started again first, always with an explicit
   // permission mode, since hapi's own fallback may skip approvals: the session's current one (which the
   // user may have chosen in the composer), else its target's, else hapi's "default".
-  // A conversation hapi attached to in a live Claude Code terminal gets the text typed into that terminal
-  // instead; a stopped one is reconnected first by the same resume, which attaches to the terminal again.
-  // The page keeps one requestId per text, so hapi types it at most once, and gets hapi's {status}.
   app.post("/api/sessions/:id/messages", async (c) => {
     const input = await body(c);
     const text = typed(input.text);
@@ -421,43 +486,58 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     let sessionId = c.req.param("id");
     try {
       const session = await hapi.summary(sessionId);
-      const live = session?.metadata?.claudeLiveAttachment;
-      if (live && typeof input.requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
       if (!session?.active) {
         const target = (await placeOf(String(session?.metadata?.path ?? "")))?.target;
         sessionId = await hapi.resume(sessionId, session?.permissionMode ?? target?.permissionMode ?? "default");
-        // hapi's claude-input needs it active; one still stopped after the wait gets hapi's own refusal.
-        for (const end = Date.now() + RECONNECT_WAIT; live && Date.now() < end;) {
-          if ((await hapi.summary(sessionId).catch(() => null))?.active) break;
-          await new Promise((done) => setTimeout(done, 250));
-        }
       }
-      if (live) return c.json({ sessionId, status: await hapi.sendLive(sessionId, input.requestId as string, text) });
       await hapi.send(sessionId, text);
       return c.json({ sessionId });
     } catch (error) { return c.json({ ...failed("The message was not sent", error), sessionId }, 502); }
   });
-  app.post("/api/sessions/:id/approvals/:requestId", async (c) => {
-    const { decision } = await body(c);
-    if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
-    try { await hapi.answer(c.req.param("id"), c.req.param("requestId"), decision); return c.json({ ok: true }); }
-    catch (error) { return c.json(failed("The answer was not sent", error), 502); }
-  });
-  app.post("/api/sessions/:id/stop", async (c) => {
-    try { await hapi.abort(c.req.param("id")); return c.json({ ok: true }); }
-    catch (error) { return c.json(failed("The session was not stopped", error), 502); }
-  });
-  app.post("/api/sessions/:id/settings", async (c) => {
+  // A Claude Code conversation gets the text typed into its terminal: the page keeps one requestId per text, so
+  // hapi types it at most once, and gets hapi's {status}.
+  app.post(`${CONVERSATION}/messages`, async (c) => {
     const input = await body(c);
-    const settings = chosen(input, ["model", "effort", "permissionMode"]);
-    if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
-    const sessionId = c.req.param("id");
+    const text = typed(input.text), live = c.req.param("agent") === "claude";
+    if (!text) return c.json({ error: "The message is empty." }, 400);
+    if (live && typeof input.requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
     try {
-      const session = await hapi.summary(sessionId);
-      await hapi.setSettings(sessionId, session?.metadata?.flavor ?? "claude", settings);
-      return c.json({ ok: true });
-    } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
+      const { sessionId, fresh } = await acting(c);
+      if (!live) {
+        await hapi.send(sessionId, text);
+        return c.json({});
+      }
+      // hapi drops a "terminal-required" attempt, so the same requestId can be tried again without typing twice.
+      let status = await hapi.sendLive(sessionId, input.requestId as string, text);
+      for (const end = Date.now() + HISTORY_WAIT; fresh && status === "terminal-required" && Date.now() < end;) {
+        await new Promise((done) => setTimeout(done, 500));
+        status = await hapi.sendLive(sessionId, input.requestId as string, text);
+      }
+      return c.json({ status });
+    } catch (error) { return c.json(failed("The message was not sent", error), 502); }
   });
+  for (const base of ["/api/sessions/:id", CONVERSATION]) {
+    app.post(`${base}/approvals/:requestId`, async (c) => {
+      const { decision } = await body(c);
+      if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
+      try { await hapi.answer((await acting(c)).sessionId, c.req.param("requestId"), decision); return c.json({ ok: true }); }
+      catch (error) { return c.json(failed("The answer was not sent", error), 502); }
+    });
+    app.post(`${base}/stop`, async (c) => {
+      try { await hapi.abort((await acting(c)).sessionId); return c.json({ ok: true }); }
+      catch (error) { return c.json(failed("The session was not stopped", error), 502); }
+    });
+    app.post(`${base}/settings`, async (c) => {
+      const input = await body(c);
+      const settings = chosen(input, ["model", "effort", "permissionMode"]);
+      if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
+      try {
+        const { sessionId } = await acting(c);
+        await hapi.setSettings(sessionId, (await hapi.summary(sessionId))?.metadata?.flavor ?? "claude", settings);
+        return c.json({ ok: true });
+      } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
+    });
+  }
 
   // The Terminal tab: a shell hapi runs in the session's folder, for the user on this screen only. No
   // operation or view context reaches these terminals. Each one closes when its output stream closes.
@@ -498,7 +578,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const settings = loadSettings();
   readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
   const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
-  hapi.scanOutside(); // so the first load usually finds a scan ready
   const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));

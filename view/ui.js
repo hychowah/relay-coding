@@ -48,6 +48,10 @@ export function oneAtATime(load) {
   };
 }
 
+/** The API path of a hapi session ({sessionId}) or of a conversation started outside hapi ({conversation: {agent, id}}). */
+export const pathOf = ({ sessionId, conversation }) => conversation
+  ? `/api/conversations/${conversation.agent}/${encodeURIComponent(conversation.id)}` : `/api/sessions/${encodeURIComponent(sessionId)}`;
+
 /** A call to this app's own API. Answers {ok, body}; a failed call carries the app's or hapi's reason in body.error. */
 export async function api(path, body) {
   try {

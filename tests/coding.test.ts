@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { Server as SocketServer } from "socket.io";
@@ -376,7 +377,7 @@ test("sending to a Codex conversation outside hapi attaches through hapi's open 
   ]);
 });
 
-test("a Claude Code send stops an idle background session and wakes it under the same id, once per request", async (t) => {
+test("without Claude Code's daemon channel, a send stops an idle background session and wakes it under the same id, once per request", async (t) => {
   const { hapi, post, request, dir } = await setup(t);
   const id = "77777777-7777-4777-8777-777777777777", short = id.slice(0, 8);
   transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
@@ -401,14 +402,14 @@ test("a Claude Code send stops an idle background session and wakes it under the
   assert.equal((await send("Yes, go ahead.")).status, 200);
   assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short], ["--bg", "--resume", id, "Yes, go ahead."]]);
 
-  // Two sends at once run one after another: the second finds it working.
+  // Two sends at once run one after another: the second finds it working, and with no channel it is refused.
   listed({});
   const both = await Promise.all([send("First."), send("Second.")]);
   assert.deepEqual(both.map((response) => response.status).sort(), [200, 502]);
   assert.deepEqual(claudeAgents.ran().map((call) => call.args[0]), ["stop", "--bg"]);
 
   // Working (as the stand-in left it), a prompt waiting in its terminal, or interactive in a terminal: refused, nothing runs.
-  for (const [fields, reason] of [[{}, /Claude is working — send when it is idle/],
+  for (const [fields, reason] of [[{}, /steering channel is unavailable \(no key\); send when it is idle/],
     [{ status: "waiting", state: "blocked", waitingFor: "permission prompt" }, /Waiting for input in its terminal — answer there/],
     [{ kind: "interactive", id: undefined, status: "waiting" }, /run \/bg/]] as const) {
     if (Object.keys(fields).length) listed(fields);
@@ -426,6 +427,93 @@ test("a Claude Code send stops an idle background session and wakes it under the
   assert.equal((await post(`/api/conversations/claude/${id}/stop`, {})).status, 200);
   assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short]]);
   assert.equal(hapi.calls.length, 0);
+});
+
+// A stand-in for Claude Code's daemon, on the control socket Claude Code uses for this CLAUDE_CONFIG_DIR. It records
+// each reply request and answers it with the next of `answers`, the last one again and again; a function's answer
+// is what it returns.
+async function standInDaemon(t: { after: (fn: () => void) => void }, config: string) {
+  const folder = join("/tmp", `cc-daemon-${process.getuid!()}`, createHash("sha256").update(config).digest("hex").slice(0, 8));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const requests: object[] = [], answers: (object | null | (() => object))[] = [];
+  const server = createServer((socket) => {
+    let got = "";
+    socket.on("data", (chunk) => {
+      got += chunk;
+      if (!got.includes("\n")) return;
+      const request = JSON.parse(got.slice(0, got.indexOf("\n")));
+      // A real daemon may ping this socket when it looks for stale ones.
+      if (request.op !== "reply") return socket.end();
+      requests.push(request);
+      const next = answers.length > 1 ? answers.shift()! : answers[0];
+      // null: it takes the line and closes without an answer.
+      if (next === null) return socket.end();
+      socket.end(JSON.stringify(typeof next === "function" ? next() : next) + "\n");
+    });
+  });
+  await new Promise<void>((done) => server.listen(join(folder, "control.sock"), done));
+  t.after(() => server.close());
+  return { requests, answer: (...list: typeof answers) => answers.splice(0, answers.length, ...list) };
+}
+
+test("a running Claude Code background session is steered through its daemon's control socket", async (t) => {
+  const { post, dir, seen } = await setup(t);
+  const id = "88888888-8888-4888-8888-888888888888", short = id.slice(0, 8), key = "synthetic-control-key";
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  const listed = (status: string) => writeFileSync(claudeAgents.list,
+    JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: process.pid, status, state: status === "busy" ? "working" : "done" }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), `${key}\n`, { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  claudeAgents.ran();
+  const send = async (text: string) => {
+    const response = await post(`/api/conversations/claude/${id}/messages`, { text, requestId: randomUUID() });
+    return [response.status, await response.json()];
+  };
+  const ok = { ok: true, op: "reply" };
+
+  // Working: one reply line with the exact text, read at its next pause. No command runs.
+  listed("busy");
+  daemon.answer(ok);
+  assert.deepEqual(await send("  Also check logout.\n"), [200, { status: "queued" }]);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "  Also check logout.\n", auth: key, nextTurn: true }]);
+  assert.deepEqual(claudeAgents.ran(), []);
+  // Idle: it starts a turn at once, after the daemon restarts; nothing is stopped or woken.
+  listed("idle");
+  daemon.answer({ ok: false, code: "ERESPAWNING" }, ok);
+  assert.deepEqual(await send("Next."), [200, { status: "sent" }]);
+  assert.equal(daemon.requests.splice(0).length, 2);
+  assert.deepEqual(claudeAgents.ran(), []);
+  // The daemon has no such job (here it ended after the list was read): it is woken.
+  daemon.answer(() => { writeFileSync(claudeAgents.list, "[]"); return { ok: false, code: "ENOJOB" }; });
+  assert.deepEqual(await send("Wake."), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["--bg", "--resume", id, "Wake."]]);
+  // Any other failure: an idle session is stopped and woken; a working one is refused.
+  listed("idle");
+  daemon.answer({ ok: false, code: "EAUTH" });
+  assert.deepEqual(await send("Again."), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short], ["--bg", "--resume", id, "Again."]]);
+  listed("busy");
+  const [status, { error }] = await send("More.");
+  assert.equal(status, 502);
+  assert.match(error, /steering channel is unavailable \(EAUTH\); send when it is idle/);
+  assert.deepEqual(claudeAgents.ran(), []);
+  // Taken but not answered: it may have arrived, so nothing sends it again.
+  listed("idle");
+  daemon.answer(null);
+  const [unconfirmed, { error: notConfirmed }] = await send("Maybe.");
+  assert.equal(unconfirmed, 502);
+  assert.match(notConfirmed, /Claude Code did not confirm it; check the conversation before sending again/);
+  assert.deepEqual(claudeAgents.ran(), []);
+  daemon.requests.splice(0);
+
+  // Commands are refused before anything is sent.
+  for (const text of ["/compact", "!ls", "  /compact", "\n!ls"]) assert.deepEqual(await send(text), [400, { error: "Type commands in its terminal." }]);
+  assert.deepEqual([daemon.requests, claudeAgents.ran()], [[], []]);
+  assert.ok(seen.every((body) => !body.includes(key)));
 });
 
 test("when hapi cannot list sessions the screen gets a plain error and drafts keep working", async (t) => {

@@ -50,7 +50,7 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
     ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
       : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}
     ${terminalOpened ? html`<${TerminalTab} session=${session} hidden=${tab !== 'terminal'} />` : ''}
-    <${Composer} session=${session} app=${app} busy=${busy} stop=${stop} initial=${text} />
+    <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} />
   </div>`;
 }
 
@@ -164,18 +164,22 @@ function Approval({ step, session, app }) {
 // crypto.randomUUID needs a secure context, which a remote client over plain HTTP is not.
 const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
   (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
-// Why a Claude Code conversation takes no message now, in the status line's terms.
-const WAIT = { running: 'Claude is working — send when it is idle.', blocked: 'Waiting for input in its terminal — answer there.' };
 
-function Composer({ session, app, busy, stop, initial }) {
+function Composer({ session, blocks, app, busy, stop, initial }) {
   const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
-  // A Claude Code send's text and its requestId. The server wakes the session once per requestId, so a retry of the
+  // The text of a message queued behind a working Claude Code turn, until the conversation shows it.
+  const [queued, setQueued] = useState(null);
+  useEffect(() => {
+    if (queued !== null && blocks.findLast((block) => block.kind === 'user')?.text.trim() === queued.trim()) setQueued(null);
+  }, [blocks, queued]);
+  // A Claude Code send's text and its requestId. The server sends once per requestId, so a retry of the
   // same text reuses it; editing the text, or a success, ends it.
   const attempt = useRef(null);
   const claude = session.conversation?.agent === 'claude';
-  const wait = claude ? WAIT[session.status] ?? '' : '';
-  // A stopped session is resumed, or woken, before the send.
-  const stopped = session.status === 'stopped';
+  // A prompt in its terminal takes no message from here.
+  const wait = claude && session.status === 'blocked' ? 'Waiting for input in its terminal — answer there.' : '';
+  // A stopped session is resumed, or woken, before the send; a working Claude Code one reads it at its next pause.
+  const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
   const edit = (value) => {
     setText(value);
     if (attempt.current?.text !== value) attempt.current = null;
@@ -192,6 +196,7 @@ function Composer({ session, app, busy, stop, initial }) {
     if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text });
     if (!ok) { setError(body.error); return app.refresh(); }
     setError('');
+    setQueued(body.status === 'queued' ? sent : null);
     if (attempt.current?.text === sent) attempt.current = null;
     setText((current) => current === sent ? '' : current);
     app.reloadBar();
@@ -211,19 +216,20 @@ function Composer({ session, app, busy, stop, initial }) {
     </div>
     ${session.canSend ? html`<div class="composer">
       <textarea rows="2" value=${text} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
-        placeholder=${`Give ${session.agentName} a follow-up task${claude ? '' : ', or steer the current run'}…`}
+        placeholder=${`Give ${session.agentName} a follow-up task, or steer the current run…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} />
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
-        <button type="button" class="primary" disabled=${sending || !text.trim() || wait} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
+        <button type="button" class="primary" disabled=${sending || !text.trim() || wait} onClick=${send}>${stopped ? 'Resume and send' : queues ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
     <div class="composer-foot"><span>${wait
       || (session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? '')}</span>
       <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>
-    ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+    ${error ? html`<p class="error" role="status">${error}</p>`
+      : queued !== null ? html`<p class="quiet" role="status">Queued — Claude reads it at its next pause.</p>` : ''}
   </div></div>`;
 }
 

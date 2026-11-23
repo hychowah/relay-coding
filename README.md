@@ -28,10 +28,16 @@ snapshots.
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves the agent's own.
 - **Claude Code sessions** start as `claude --bg` in the chosen folder, with the
-  request, and open as their conversation. Sending to one stops it if it is
-  idle (`claude stop`), then wakes it with the text (`claude --bg --resume`),
-  under the same id; one not running is only woken. While it works, or waits
-  for input in its terminal, the composer waits. **Stop** runs `claude stop`.
+  request, and open as their conversation. A running one gets a message through
+  Claude Code's daemon, as `claude` sends a reply: while it works the message is
+  queued (**Queue**) and read at its next pause; when idle it starts a turn. One
+  not running is woken with the text (`claude --bg --resume`) under the same id.
+  The daemon's control socket is internal to Claude Code and may break after an
+  update; when it is unavailable, an idle session is stopped (`claude stop`)
+  and woken, and a working one is refused. A message the daemon took without a
+  clear answer is not sent again. While a prompt waits in its terminal,
+  the composer waits. Text starting with `/` or `!` is refused: commands go in
+  its terminal. **Stop** runs `claude stop`.
   Its model, effort and permission mode stay those it started with. Claude Code
   refuses a folder it has not trusted: run `claude` there once and accept the
   trust prompt. An interactive session takes input only in its terminal (run
@@ -95,7 +101,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds `permissionModes` and its default `permissionMode` |
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code; `permissionMode` is Claude Code's only |
 | `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first |
-| `POST /api/conversations/:agent/:id/messages` | Codex `{text}`; Claude Code `{text, requestId}`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
+| `POST /api/conversations/:agent/:id/messages` | Codex `{text}`; Claude Code `{text, requestId}`, answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
 | `POST …/stop`, `…/settings` | Under a session or conversation: stop; `{model?, effort?, permissionMode?}`, not for a Claude Code conversation |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
@@ -143,13 +149,16 @@ device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 
 ## Checks
 
-`npm test` runs the tests against a stand-in hapi server and a stand-in `claude`
-command; `npm run check` runs the type check. Both build the hapi bundle first.
+`npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
+command and a stand-in daemon socket; `npm run check` runs the type check. Both
+build the hapi bundle first.
 
 Not yet verified: reading real Claude Code and Codex transcripts and
-`claude agents --json`; this app starting, waking and stopping real Claude Code
-background sessions (a live test by hand ran the same commands), text that
-starts with `-` (sent after `--`), and a page that opens a new conversation
+`claude agents --json`; this app starting, waking, steering and stopping real
+Claude Code background sessions (live tests by hand ran the same commands and
+sent the same daemon line), text that starts with `-` (sent after `--`),
+steering during a real prompt, while the user is attached in a terminal, or
+across a Claude Code version skew, and a page that opens a new conversation
 before its transcript exists; send, sending to a Codex conversation outside
 hapi, resume, approve, stop, settings, a new Codex session with a model and
 effort, hapi's machine Codex model list and the terminal against the real hapi;

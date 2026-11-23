@@ -16,15 +16,18 @@ surface.
 - Reading a conversation started outside hapi reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. Only the
   user's send, stop, answer or setting on the screen acts on one: hapi attaches
-  to a Codex one through its own open call; a Claude Code one is stopped and
-  woken through Claude Code's own command.
+  to a Codex one through its own open call; a Claude Code one gets the message
+  through Claude Code's daemon, or is stopped and woken through its command.
+- Claude Code's daemon control key is read only to send a message, at that
+  send, and is never logged, returned or stored.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than
   `same-origin`, and their writes, like `/_relay/call`, accept only JSON. Never
   add CORS headers. Serve only this app's own host names. This app needs its
   own origin, separate from Relay and hapi.
 - Check the screen's input once, in `src/server.ts`: a configured target, a
   conversation id that is a UUID, text that
-  is not blank (the body limit bounds it), for **+** and the Changes tab a
+  is not blank (the body limit bounds it) and, sent to a Claude Code
+  conversation, does not start with `/` or `!`, for **+** and the Changes tab a
   worktree checked against a fresh `git worktree list`, for **+** a permission
   mode from Claude Code's own list, and for a diff a file
   in that worktree's current change list. Display lookups, such as a session's
@@ -53,7 +56,7 @@ surface.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
 - hapi's message formats stay in `src/conversation.ts`, the transcript formats in
-  `src/transcripts.ts`, hapi's API in `src/hapi.ts` and Claude Code's command in
+  `src/transcripts.ts`, hapi's API in `src/hapi.ts` and Claude Code's command and daemon channel in
   `src/claude.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
   argument.

@@ -1,7 +1,13 @@
 // Claude Code's own command: its list of running sessions, and the background sessions this app starts, wakes with
 // the user's message and stops, only on the user's action. Every call is execFile with an argument list, never a
-// shell, and the user's text is one argument.
+// shell, and the user's text is one argument. A running background session gets the message through its daemon's
+// control socket instead.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { StartOutcome } from "./hapi.ts";
 
@@ -85,24 +91,81 @@ export async function start(claudePath: string, folder: string, text: string,
 }
 const LIST_WAIT = 5_000; // ms
 
-export const WORKING = "Claude is working — send when it is idle";
 export const BLOCKED = "Waiting for input in its terminal — answer there";
 
 /**
- * Sends the text to a conversation: an idle background session is stopped, then woken with the text under the same
- * id (waking one that still runs would start a copy); one not running is only woken. Throws a phrase safe to show.
+ * Sends the text to a conversation. A running background session gets it through Claude Code's daemon (see steer):
+ * a busy one reads it at its next pause, an idle one starts a turn. One not running is woken with the text under the
+ * same id. When the daemon's channel is unavailable, an idle session is stopped, then woken (waking one that still
+ * runs would start a copy), and a busy one is refused. Throws a phrase safe to show.
  */
-export async function send(claudePath: string, conversationId: string, folder: string, text: string) {
+export async function send(claudePath: string, conversationId: string, folder: string, text: string): Promise<"queued" | "sent"> {
   const running = (await roster(claudePath, true)).get(conversationId);
   if (running?.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
-  if (running?.busy) throw new Error(WORKING);
   if (running?.blocked) throw new Error(BLOCKED);
-  if (running) await halt(claudePath, running.id);
+  if (running) {
+    const steered = await steer(running.id, text);
+    if (steered === "ok") return running.busy ? "queued" : "sent";
+    if (steered === "unconfirmed") throw new Error("Claude Code did not confirm it; check the conversation before sending again");
+    if (steered !== "ENOJOB") {
+      if (running.busy) throw new Error(`Claude Code's steering channel is unavailable (${steered.slice("unavailable:".length)}); send when it is idle`);
+      await halt(claudePath, running.id);
+    }
+  }
   const ran = await background(claudePath, folder, ["--resume", conversationId], text);
   if (!ran.id) throw new Error(ran.late ? "Claude Code did not answer in time; check the conversation before sending again" : phrase(ran.said));
   // Claude Code's short id is the start of the conversation id.
   if (ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
+  return "sent";
 }
+
+/**
+ * Gives a running background session the text through the control socket of Claude Code's daemon, as `claude` does
+ * for a reply. It is Claude Code's internal channel, so any answer this does not know means "unavailable". Claude
+ * Code 2.1.330 names the socket's folder by the hash of its config folder. The key is read at each send and goes
+ * only to the socket. Text starting with "/" or "!" must not come here: the daemon skips commands.
+ */
+async function steer(short: string, text: string): Promise<"ok" | "ENOJOB" | "unconfirmed" | `unavailable:${string}`> {
+  const config = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
+  const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(config).digest("hex").slice(0, 8), "control.sock");
+  const auth = (await readFile(join(config, "daemon", "control.key"), "utf8").catch(() => "")).trim();
+  if (!auth) return "unavailable:no key";
+  const line = JSON.stringify({ proto: 1, op: "reply", short, text, auth, nextTurn: true }) + "\n";
+  // The daemon is starting, or restarting after an update: `claude` retries these, 200 ms apart.
+  for (let tries = 1; ; tries++) {
+    const answer = await daemonCall(socket, line);
+    if (answer.ok === true && answer.op === "reply") return "ok";
+    const code = typeof answer.code === "string" ? answer.code.slice(0, 40) : "no answer";
+    if ((code === "ESTARTING" && tries < 10) || (code === "ERESPAWNING" && tries < 60)) await new Promise((done) => setTimeout(done, 200));
+    else return code === "ENOJOB" || code === "unconfirmed" ? code : `unavailable:${code}`;
+  }
+}
+
+/**
+ * One request line to the socket, and its one answer line; a failure answers only a code. Once the line is written,
+ * no clear answer is "unconfirmed": the daemon may have taken it, so nothing may send it again.
+ */
+function daemonCall(socket: string, line: string): Promise<{ ok?: unknown; op?: unknown; code?: unknown }> {
+  return new Promise((answer) => {
+    let got = "", written = false;
+    const connection = createConnection(socket, () => { written = true; connection.write(line); });
+    const end = (value: any) => {
+      connection.destroy();
+      answer(value && typeof value === "object" && (value.ok === true || typeof value.code === "string" && value.code !== "timeout")
+        ? value : { code: written ? "unconfirmed" : "no answer" });
+    };
+    connection.setTimeout(STEER_WAIT, () => end({ code: "timeout" }));
+    connection.on("error", (error: NodeJS.ErrnoException) => end(written ? undefined : { code: error.code ?? "no answer" }));
+    connection.on("end", () => end(undefined));
+    connection.on("data", (chunk) => {
+      got += chunk;
+      const newline = got.indexOf("\n");
+      if (newline < 0) return;
+      try { end(JSON.parse(got.slice(0, newline))); } catch { end(undefined); }
+    });
+  });
+}
+const STEER_WAIT = 5_000; // ms
 
 /** Stops a conversation's background session; its conversation stays, and a later send wakes it. */
 export async function stop(claudePath: string, conversationId: string) {

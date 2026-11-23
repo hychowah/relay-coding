@@ -424,16 +424,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ sessionId });
     } catch (error) { return c.json({ ...failed("The message was not sent", error), sessionId }, 502); }
   });
-  // A Codex conversation gets the text through hapi's attachment. A Claude Code one wakes its background session
-  // with it, in the conversation's own folder (see claudeCode.send). The page keeps one requestId per text; a send
-  // is kept by it while it runs and once it succeeds, so a retried request does not wake the session twice, and a
-  // failed one can be tried again.
-  const claudeSends = new Map<string, Promise<void>>();
+  // A Codex conversation gets the text through hapi's attachment. A Claude Code one steers or wakes its background
+  // session with it, in the conversation's own folder (see claudeCode.send), and answers whether it was queued
+  // behind a working turn or sent. The page keeps one requestId per text; a send is kept by it while it runs and
+  // once it succeeds, so a retried request does not send twice, and a failed one can be tried again.
+  const claudeSends = new Map<string, Promise<"queued" | "sent">>();
   // Each Claude Code conversation's sends and stops run one after another, so each reads the list the last one left.
   const turns = new Map<string, Promise<void>>();
-  function inTurn(id: string, work: () => Promise<void>) {
+  function inTurn<T>(id: string, work: () => Promise<T>) {
     const done = (turns.get(id) ?? Promise.resolve()).then(work);
-    const settled = done.catch(() => {});
+    const settled = done.then(() => {}, () => {});
     turns.set(id, settled);
     settled.then(() => { if (turns.get(id) === settled) turns.delete(id); });
     return done;
@@ -447,6 +447,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       catch (error) { return c.json(failed("The message was not sent", error), 502); }
     }
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
+    // Claude Code takes commands only in a terminal; its daemon skips them.
+    if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     let sending = claudeSends.get(requestId);
     if (!sending) {
       sending = claudeFolder(id).then((folder) => {
@@ -457,7 +459,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       sending.catch(() => claudeSends.delete(requestId));
       if (claudeSends.size > SENDS_KEPT) claudeSends.delete(claudeSends.keys().next().value!);
     }
-    try { await sending; return c.json({}); }
+    try { return c.json({ status: await sending }); }
     catch (error) { return c.json(failed("The message was not sent", error), 502); }
   });
   for (const base of ["/api/sessions/:id", CONVERSATION]) {

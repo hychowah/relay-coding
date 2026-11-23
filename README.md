@@ -8,10 +8,11 @@ session in the target's folder and send the request as its first message.
 
 The screen shows a workspace (a configured target), its worktrees with their
 uncommitted work against HEAD, its sessions, and one session's conversation,
-with approvals and a composer, and its worktree's changes; **+** starts a
-session in an existing worktree. The server owns the session model: hapi web's
-own chat normalizer and reducer, bundled from hapi's source, turn hapi's
-messages into blocks, and the page draws the server's snapshots.
+with approvals and a composer, its worktree's changes, and a terminal in its
+folder; **+** starts a session in an existing worktree. The server owns the
+session model: hapi web's own chat normalizer and reducer, bundled from hapi's
+source, turn hapi's messages into blocks, and the page draws the server's
+snapshots.
 
 ## Facts worth knowing
 
@@ -66,7 +67,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | --- | --- |
 | `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets; one target's worktrees (with `files`, `added`, `removed` uncommitted against HEAD) and sessions |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |
-| `GET /api/workspaces/:targetId/worktrees/file?worktree=…&file=…` | One changed file's `{diff}` against HEAD; an untracked file is all added, and a patch over 5,000 lines keeps only its counts |
+| `GET /api/workspaces/:targetId/worktrees/file?worktree=…&file=…` | One changed file's `{diff}` against HEAD; an untracked file is all added, and a patch over 2,000 lines keeps only its counts |
 | `GET /api/sessions` | Recent sessions in all projects |
 | `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages |
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
@@ -76,6 +77,9 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/sessions/:id/approvals/:requestId` | `{decision: "approve" \| "deny"}` |
 | `POST /api/sessions/:id/stop`, `…/settings` | Stop; `{model?, effort?, permissionMode?}` |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
+| `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
+| `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
+| `POST /api/terminals/:id/input`, `…/resize` | `{data}` typed keys; `{cols, rows}` |
 
 ## Run
 
@@ -117,7 +121,8 @@ device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 `npm test` runs the tests against a stand-in hapi server; `npm run check` runs
 the type check. Both build the hapi bundle first.
 
-Not yet verified: send, resume, approve, stop, settings, a new session and
-opening a conversation from outside hapi against the real hapi; the screen
+Not yet verified: send, resume, approve, stop, settings, a new session,
+opening a conversation from outside hapi and the terminal against the real hapi;
+typing latency in the terminal inside the Mac client; the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client.

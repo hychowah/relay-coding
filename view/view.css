@@ -120,6 +120,10 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .status { width: 14px; flex: none; text-align: center; font: 600 12px var(--mono); color: var(--muted); }
 .status.added, .status.untracked { color: var(--accent); }
 .status.deleted { color: var(--danger); }
+.terminal-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.terminal-tab[hidden] { display: none; }
+.terminal-tab .line { margin: 0; padding: 6px 24px; }
+.terminal-box { flex: 1; min-height: 0; margin: 8px 0 0 12px; overflow: hidden; }
 .conversation { flex: 1; overflow-y: auto; }
 .column { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 .conversation .column { padding-top: 18px; padding-bottom: 24px; }

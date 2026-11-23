@@ -1,12 +1,16 @@
 // The right side: one session (header, conversation, composer), the new-session composer, or a draft.
 import { AgentMark, Counts, DiffView, Markdown, ago, api, duration, html, time, useEffect, useRef, useState } from './ui.js';
 import { Changes } from './changes.js';
+import { TerminalTab } from './terminal.js';
 
 const STATUS = { running: 'Running', waiting: 'Waiting for approval', idle: 'Idle', stopped: 'Stopped' };
 const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
 export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
+  // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
+  const [terminalOpened, setTerminalOpened] = useState(false);
+  const choose = (name) => { setTab(name); if (name === 'terminal') setTerminalOpened(true); };
   // The open tab's own list, else the bar's count, which is as fresh as the bar.
   const changeCount = tab === 'changes' && changes ? changes.length : tree?.files;
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
@@ -34,13 +38,16 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
     </header>
     <nav class="tabs" role="tablist">
       <button type="button" role="tab" class="tab ${tab === 'conversation' ? 'current' : ''}" aria-selected=${tab === 'conversation'}
-        onClick=${() => setTab('conversation')}><span class="glyph">${'>_'}</span> Conversation</button>
+        onClick=${() => choose('conversation')}><span class="glyph">${'>_'}</span> Conversation</button>
       ${session.worktree ? html`<button type="button" role="tab" class="tab ${tab === 'changes' ? 'current' : ''}" aria-selected=${tab === 'changes'}
-        onClick=${() => setTab('changes')}><span class="glyph">▤</span> Changes <span class="quiet">${changeCount ?? ''}</span></button>` : ''}
+        onClick=${() => choose('changes')}><span class="glyph">▤</span> Changes <span class="quiet">${changeCount ?? ''}</span></button>` : ''}
+      <button type="button" role="tab" class="tab ${tab === 'terminal' ? 'current' : ''}" aria-selected=${tab === 'terminal'}
+        onClick=${() => choose('terminal')}><span class="glyph">$</span> Terminal</button>
       <span class="quiet started">Session started ${session.startedAt ? ago(session.startedAt) + (ago(session.startedAt) === 'just now' ? '' : ' ago') : ''}</span></nav>
     ${error || stopError ? html`<p class="error line" role="status">${error || stopError}</p>` : ''}
     ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
-      : html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />`}
+      : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}
+    ${terminalOpened ? html`<${TerminalTab} session=${session} hidden=${tab !== 'terminal'} />` : ''}
     <${Composer} session=${session} app=${app} busy=${busy} stop=${stop} initial=${text} />
   </div>`;
 }

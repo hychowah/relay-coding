@@ -9,6 +9,10 @@ surface.
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, stops a run or changes a setting. No Relay
   operation and no presentation intent may do any of these.
+- The Terminal tab's shell is the user's alone. It opens only from the tab on
+  this app's own screen, through hapi's terminal socket, stays open while that
+  session is shown, and closes when its output stream closes. No Relay operation, result or view context reaches a
+  terminal or its output.
 - Opening a conversation started outside hapi also happens only from the user's
   choice on the screen, through hapi's own open call. It starts no new agent or
   conversation; hapi only attaches to a running one or shows saved history.
@@ -28,7 +32,8 @@ surface.
   starts at most once. Return a draft to `draft` only when hapi clearly created
   nothing.
 - From hapi's settings file use only `cliApiToken` and `machineId`. The token
-  goes only to hapi's sign-in call; keep it and every other key of that file out
+  goes only to hapi's sign-in call, and the terminal socket gets the sign-in's
+  answer, never the token; keep it and every other key of that file out
   of logs, responses, pages, errors and the data folder.
 - Always send a permission mode explicitly; hapi's own fallback may skip
   approvals. A new session gets its target's mode. A resume gets the session's
@@ -39,8 +44,8 @@ surface.
   draft id or an opened session's hapi id, never paths, titles or messages.
   What the agent may read about sessions is decided in a later phase.
 - Session text, request text and titles are untrusted. Bound what the agent
-  sends, and render all of it as text, or as Markdown with HTML escaped. Send
-  exactly the text the user saw.
+  sends, and render all of it as text, or as Markdown with HTML escaped;
+  terminal output goes only to xterm. Send exactly the text the user saw.
 - hapi's message formats stay in `conversation.ts` and hapi's API in `hapi.ts`;
   the page draws only the server's snapshots.
 - Folders come only from the targets file and the worktrees git reports for

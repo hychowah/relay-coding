@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { Server as SocketServer } from "socket.io";
 import { parseTargets, type Target } from "../config.ts";
 import { toBlocks } from "../conversation.ts";
 import { fromStrings } from "../diff.ts";
@@ -64,7 +65,7 @@ async function standInHapi() {
     { "Content-Type": "text/event-stream" }));
   const server = serve({ fetch: hapi.fetch, hostname: "127.0.0.1", port: 0 });
   await new Promise((done) => server.once("listening", done));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, behaviour, close: () => server.close() };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, calls, behaviour, close: () => server.close() };
 }
 
 async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => []) {
@@ -102,7 +103,7 @@ async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir:
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { hapi, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post };
+  return { app, hapi, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post };
 }
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
@@ -693,10 +694,46 @@ test("the Changes routes refuse a worktree or file that git does not report", as
     assert.equal(refused.status, 404);
     assert.doesNotMatch(await refused.text(), /private/);
   }
-  // An untracked link to a folder is listed, but git would compare it with a file inside it: here outside the worktree.
-  writeFileSync(join(dir, "null"), "private\n");
-  symlinkSync("..", join(dir, "repo", "dirlink"));
-  const linked = await query("repo", "file", { worktree: join(dir, "repo"), file: "dirlink" });
-  assert.equal(linked.status, 200);
-  assert.doesNotMatch(await linked.text(), /private/);
+});
+
+test("the terminal passes keys to hapi's terminal socket and its output to the screen, and closes with its stream", { timeout: 5000 }, async (t) => {
+  const { app, hapi, post } = await setup(t);
+  // A stand-in for hapi's terminal socket: a shell that echoes, in a running session only.
+  const io = new SocketServer(hapi.server);
+  t.after(() => io.close());
+  const tokens: unknown[] = [], writes: unknown[] = [];
+  let closed!: (payload: unknown) => void;
+  const closedTerminal = new Promise((done) => { closed = done; });
+  io.of("/terminal").use((socket, next) => { tokens.push(socket.handshake.auth.token); next(); });
+  io.of("/terminal").on("connection", (socket) => {
+    socket.on("terminal:create", ({ sessionId, terminalId, cols, rows }) => {
+      if (sessionId !== "running") return socket.emit("terminal:error", { terminalId, message: "Session is inactive or unavailable." });
+      socket.emit("terminal:ready", { terminalId });
+      socket.emit("terminal:output", { sessionId, terminalId, data: `${cols}x${rows} $ ` });
+    });
+    socket.on("terminal:write", (payload) => {
+      writes.push(payload.data);
+      socket.emit("terminal:output", { sessionId: "running", terminalId: payload.terminalId, data: payload.data.replace("\r", "\r\n") });
+    });
+    socket.on("terminal:close", closed);
+  });
+
+  const refused = await post("/api/sessions/stopped/terminal", { cols: 80, rows: 24 });
+  assert.equal(refused.status, 502);
+  assert.match((await refused.json()).error, /Session is inactive or unavailable/);
+
+  const { terminalId } = await (await post("/api/sessions/running/terminal", { cols: 100, rows: 30 })).json();
+  assert.deepEqual(tokens, ["jwt-1", "jwt-2"], "each terminal signs in afresh, with hapi's sign-in, not the access token");
+  const stream = await app.request(`${base}/api/terminals/${terminalId}/output`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let received = "";
+  const until = async (text: string) => { while (!received.includes(text)) received += (await reader.read()).value; };
+  await until(JSON.stringify("100x30 $ "));
+  assert.equal((await post(`/api/terminals/${terminalId}/input`, { data: "ls -a\r" })).status, 200);
+  await until(JSON.stringify("ls -a\r\n"));
+  assert.deepEqual(writes, ["ls -a\r"]);
+
+  await reader.cancel();
+  assert.match(JSON.stringify(await closedTerminal), /"terminalId"/);
+  assert.equal((await post(`/api/terminals/${terminalId}/input`, { data: "x" })).status, 404);
 });

@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { io } from "socket.io-client";
 import type { Agent } from "./config.ts";
 
 /**
@@ -56,7 +58,18 @@ export interface Settings { model?: string; effort?: string; permissionMode?: st
 
 export interface SessionEvent { type: string; sessionId: string; active?: boolean }
 
+/** A shell hapi runs in a session's folder. */
+export interface Terminal {
+  /** The shell's output, in batches. It ends after close(), and throws hapi's reason, safe to show, when hapi ends the terminal. */
+  output: AsyncIterable<string>;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  close(): void;
+}
+
 const MESSAGES_SHOWN = 200; // hapi's largest page
+const TERMINAL_BACKLOG = 1_000_000; // characters of unread output kept; older ones are dropped
+const TERMINAL_OPEN_LIMIT = 30_000; // ms for hapi to open a terminal
 
 // hapi text shown to the user: short, and without the token in case it is echoed.
 const shown = (accessToken: string, text: string) => text.replaceAll(accessToken, "[hidden]").slice(0, 300);
@@ -315,6 +328,68 @@ export class Hapi {
         }
       }
     }
+  }
+
+  /**
+   * Opens a shell in the session's folder through hapi's terminal socket. hapi opens one only while the
+   * session's CLI is connected and refuses with its reason otherwise. Throws a phrase safe to show.
+   */
+  async openTerminal(sessionId: string, cols: number, rows: number): Promise<Terminal> {
+    // A fresh sign-in, which lasts 4 hours in hapi: the socket keeps the one it connected with.
+    this.signedIn = undefined;
+    const auth = await this.auth();
+    const terminalId = randomUUID();
+    // No reconnection: hapi would replay the terminal's whole scrollback to the new socket. Websocket only, as hapi's CLI.
+    const socket = io(`${this.url}/terminal`, { path: "/socket.io/", transports: ["websocket"], reconnection: false,
+      auth: { token: auth.jwt } });
+    let pending = "", ended = false, reason = "", opened = false, wake = () => {};
+    let ready!: () => void, refuse!: (error: Error) => void;
+    const open = new Promise<void>((resolve, reject) => { ready = resolve; refuse = reject; });
+    // Ends the terminal once and tells hapi to close it. `why` is hapi's reason, or empty when this app closes it.
+    const end = (why: string) => {
+      if (ended) return;
+      ended = true;
+      reason = why;
+      if (socket.connected) {
+        socket.emit("terminal:close", { terminalId });
+        // socket.io ignores an event that arrives with the disconnect, and hapi would keep the shell until it idles out.
+        setTimeout(() => socket.disconnect(), 1000);
+      } else socket.disconnect();
+      wake();
+      if (!opened) refuse(new Error(why));
+    };
+    const ours = (payload: any) => payload?.terminalId === terminalId;
+    socket.on("connect", () => socket.emit("terminal:create", { sessionId, terminalId, cols, rows }));
+    socket.on("connect_error", (error) => end(`hapi's terminal did not connect: ${shown(auth.accessToken, error.message)}`));
+    socket.on("terminal:ready", (payload) => { if (ours(payload)) { opened = true; ready(); } });
+    socket.on("terminal:output", (payload) => {
+      if (!ours(payload) || typeof payload.data !== "string") return;
+      pending += payload.data;
+      if (pending.length > TERMINAL_BACKLOG) pending = pending.slice(-TERMINAL_BACKLOG);
+      wake();
+    });
+    socket.on("terminal:exit", (payload) => {
+      if (ours(payload)) end(`the shell exited${typeof payload.code === "number" ? ` with code ${payload.code}` : ""}`);
+    });
+    socket.on("terminal:error", (payload) => { if (ours(payload)) end(explain(auth.accessToken, payload)); });
+    socket.on("disconnect", (why) => end(`hapi's terminal connection closed (${why})`));
+
+    const timer = setTimeout(() => end("hapi did not open the terminal in time"), TERMINAL_OPEN_LIMIT);
+    try { await open; } finally { clearTimeout(timer); }
+
+    async function* output() {
+      while (true) {
+        if (pending) { const batch = pending; pending = ""; yield batch; }
+        else if (ended) { if (reason) throw new Error(reason); return; }
+        else await new Promise<void>((resolve) => { wake = resolve; });
+      }
+    }
+    return {
+      output: output(),
+      write: (data) => { if (!ended) socket.emit("terminal:write", { terminalId, data }); },
+      resize: (cols, rows) => { if (!ended) socket.emit("terminal:resize", { terminalId, cols, rows }); },
+      close: () => end(""),
+    };
   }
 
   /**

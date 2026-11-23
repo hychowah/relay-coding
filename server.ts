@@ -3,13 +3,14 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { html } from "hono/html";
 import { streamSSE } from "hono/streaming";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "./build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
-import { Hapi, readHapiSettings, titleOf, type ListedSession, type Settings } from "./hapi.ts";
+import { Hapi, readHapiSettings, titleOf, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change } from "./workspace.ts";
 
@@ -54,10 +55,14 @@ const files: Record<string, [string, string]> = {
   "/view/bar.js": ["./view/bar.js", "text/javascript"],
   "/view/session.js": ["./view/session.js", "text/javascript"],
   "/view/changes.js": ["./view/changes.js", "text/javascript"],
+  "/view/terminal.js": ["./view/terminal.js", "text/javascript"],
   "/view/ui.js": ["./view/ui.js", "text/javascript"],
   "/view/view.css": ["./view/view.css", "text/css"],
   "/view/preact.js": ["./node_modules/htm/preact/standalone.module.js", "text/javascript"],
   "/view/markdown-it.js": ["./node_modules/markdown-it/dist/markdown-it.min.js", "text/javascript"],
+  "/view/xterm.js": ["./node_modules/@xterm/xterm/lib/xterm.mjs", "text/javascript"],
+  "/view/xterm.css": ["./node_modules/@xterm/xterm/css/xterm.css", "text/css"],
+  "/view/addon-fit.js": ["./node_modules/@xterm/addon-fit/lib/addon-fit.mjs", "text/javascript"],
 };
 const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
 
@@ -154,11 +159,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   app.get("/_relay/view", (c) => {
     const parent = c.req.query("parentOrigin");
     if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
-    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' ${parent}; style-src 'self'; connect-src 'self'; ` +
+    // xterm draws its colours and cell sizes with <style> elements it writes, so inline styles are allowed.
+    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' ${parent}; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
       `img-src 'self'; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>
-<link rel="stylesheet" href="/view/view.css">
+<link rel="stylesheet" href="/view/xterm.css"><link rel="stylesheet" href="/view/view.css">
 <script defer src="${parent}/app-bridge.js"></script><script defer src="/view/markdown-it.js"></script>
 <script type="module" src="/view/main.js"></script></head><body><div id="root"></div></body></html>`);
   });
@@ -409,6 +415,39 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       await hapi.setSettings(sessionId, session?.metadata?.flavor ?? "claude", settings);
       return c.json({ ok: true });
     } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
+  });
+
+  // The Terminal tab: a shell hapi runs in the session's folder, for the user on this screen only. No
+  // operation or view context reaches these terminals. Each one closes when its output stream closes.
+  // Only this screen sends sizes and keys, and hapi checks them, so they pass on unchecked.
+  const terminals = new Map<string, Terminal>();
+  app.post("/api/sessions/:id/terminal", async (c) => {
+    const { cols, rows } = await body(c);
+    try {
+      const terminalId = randomUUID();
+      terminals.set(terminalId, await hapi.openTerminal(c.req.param("id"), cols as number, rows as number));
+      return c.json({ terminalId });
+    } catch (error) { return c.json(failed("The terminal could not be opened", error), 502); }
+  });
+  app.get("/api/terminals/:id/output", (c) => {
+    const terminalId = c.req.param("id"), terminal = terminals.get(terminalId);
+    if (!terminal) return c.json({ error: "This terminal is closed." }, 404);
+    return streamSSE(c, async (stream) => {
+      stream.onAbort(() => terminal.close());
+      let reason = "The terminal closed.";
+      try { for await (const data of terminal.output) await stream.writeSSE({ data: JSON.stringify(data) }); }
+      catch (error) { reason = `The terminal closed: ${(error as Error).message}.`; }
+      terminal.close();
+      terminals.delete(terminalId);
+      if (!stream.aborted) await stream.writeSSE({ event: "close", data: JSON.stringify(reason) });
+    });
+  });
+  app.post("/api/terminals/:id/:action{input|resize}", async (c) => {
+    const input = await body(c), terminal = terminals.get(c.req.param("id"));
+    if (!terminal) return c.json({ error: "This terminal is closed." }, 404);
+    if (c.req.param("action") === "input") terminal.write(input.data as string);
+    else terminal.resize(input.cols as number, input.rows as number);
+    return c.json({ ok: true });
   });
   return app;
 }

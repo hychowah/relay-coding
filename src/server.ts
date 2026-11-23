@@ -298,6 +298,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         permissionModes: live ? [] : getPermissionModesForFlavor(agent).map((id: string) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id })),
       } };
   }
+  // The status line's elapsed time counts from hapi's start of the current turn, when it has one.
+  const turnOf = (session: any) => session?.activeTurnStartedAt ? { turnStartedAt: session.activeTurnStartedAt as number } : {};
   const statusOf = (session: any) => Object.keys(session.agentState?.requests ?? {}).length ? "waiting" : session.thinking ? "running" : "idle";
 
   // One session as the screen draws it: its header and its latest blocks. A session hapi attached to a
@@ -315,7 +317,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
       id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
-      status: session.active ? statusOf(session) : "stopped", startedAt: session.createdAt ?? 0,
+      status: session.active ? statusOf(session) : "stopped", startedAt: session.createdAt ?? 0, ...turnOf(session),
       ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
     }, blocks, earlier: data.earlier });
   });
@@ -342,8 +344,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.json({ session: {
       id, conversation: { agent, id }, title: transcript.title || lastName(transcript.folder),
       ...await header(agent, transcript.folder, session, models, agent === "claude"),
-      status: session ? statusOf(session) : transcript.busy ? "running" : transcript.running || agent === "codex" ? "idle" : "stopped",
-      startedAt: transcript.startedAt, ...(contextUsed !== undefined ? { contextUsed } : {}),
+      status: session ? statusOf(session) : transcript.busy ? "running" : transcript.blocked ? "blocked"
+        : transcript.running || agent === "codex" ? "idle" : "stopped",
+      startedAt: transcript.startedAt, ...turnOf(session), ...(contextUsed !== undefined ? { contextUsed } : {}),
       ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
       // hapi attaches only to a Claude Code conversation running in the background.
       canSend: agent === "codex" || transcript.running,

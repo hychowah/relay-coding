@@ -108,7 +108,7 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .badge { font-size: 12px; border-radius: 6px; padding: 1px 8px; background: var(--raised); color: var(--muted); }
 .badge.running { background: var(--tint); color: var(--accent); }
-.badge.waiting { background: var(--tint); color: var(--accent); }
+.badge.waiting, .badge.blocked { background: var(--tint); color: var(--accent); }
 .where { color: var(--text); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
 .tabs { display: flex; align-items: center; gap: 24px; padding: 0 24px; border-bottom: 1px solid var(--line); }
@@ -175,6 +175,12 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .diff .add .sign, .diff .add .code { color: var(--accent); }
 .diff .remove { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .diff .remove .sign, .diff .remove .code { color: var(--danger); }
+/* The conversation's last line: is the agent still working? */
+.activity { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 4px 0 0; padding: 6px 14px; font-size: 13px; }
+.activity.running, .activity.waiting { color: var(--accent); }
+.activity .step-end { margin-left: auto; font-family: var(--mono); }
+.pulse { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .pulse, .step.running .state, .step.pending .state { animation: none; } }
 .approval { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--tint); border-radius: 0 0 8px 8px; }
 .approval span { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
 .approval .error { flex-basis: 100%; margin: 0; }

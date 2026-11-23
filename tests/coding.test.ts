@@ -318,6 +318,17 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
     assert.equal((await request(path, { headers: same })).status, 404);
 });
 
+test("a Claude Code conversation waiting for input in its terminal is blocked", async (t) => {
+  const { request, dir } = await setup(t);
+  const id = "33333333-3333-4333-8333-333333333333";
+  transcript(dir, "claude", id, claudeLines);
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "blocked" }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10_000 }); // past the list the test before kept
+  const { session } = await (await request(`/api/conversations/claude/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.deepEqual([session.status, session.canSend], ["blocked", true]);
+});
+
 test("a Codex rollout renders through hapi's converter", async (t) => {
   const { request, dir } = await setup(t);
   const id = "22222222-2222-4222-8222-222222222222";

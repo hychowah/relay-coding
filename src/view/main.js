@@ -36,7 +36,21 @@ function context() {
   return space === 'all' ? { viewId: 'home' } : { viewId: 'home', state: { targetId: space } };
 }
 
+// A snapshot is read again when its transcript or hapi says it changed, and after an agent's last write nothing
+// may say so. So while it works and the page is visible, it is read every 5 s, as often as the server asks
+// Claude Code which conversations run, until it is idle or stopped or another view opens.
+const WORKING = ['running', 'waiting', 'blocked'];
+let recheck;
 const loadSnapshot = oneAtATime(async () => {
+  clearTimeout(recheck);
+  await readSnapshot();
+  if (!document.hidden && WORKING.includes(state.snapshot?.session?.status)) recheck = setTimeout(loadSnapshot, 5_000);
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && WORKING.includes(state.snapshot?.session?.status)) loadSnapshot();
+});
+
+async function readSnapshot() {
   const path = opened();
   if (!path) return;
   const { ok, body } = await api(path);
@@ -52,7 +66,7 @@ const loadSnapshot = oneAtATime(async () => {
     if (listed.sessionId) running.set(listed.sessionId, listed.active);
   }
   update({ snapshot: body, snapshotError: '' });
-});
+}
 
 // While a conversation outside hapi is shown, its transcript's changes, from the server's watch of that file.
 let watching = null;

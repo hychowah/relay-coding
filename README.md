@@ -37,7 +37,8 @@ snapshots.
   changes a setting, and is then listed once, as the conversation. Claude Code
   types into a conversation only while `claude agents` lists it running (run
   `/bg` in its terminal); a Codex one needs the Codex app to have it loaded, or
-  shows hapi's reason. Claude Code's list says which run; a Codex one counts as
+  shows hapi's reason. Claude Code's list says which run, and which wait for
+  input in their terminal (status `blocked`); a Codex one counts as
   running while its rollout was written in the last minute, and as working while
   its newest turn has not ended.
 

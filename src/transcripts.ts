@@ -19,6 +19,7 @@ export interface Conversation {
   lastWriteAt: number; // ms
   running: boolean; // Claude Code: in its list of background conversations; Codex: written in the last minute
   busy: boolean; // working now; for Codex, read only with its messages
+  blocked: boolean; // Claude Code: waiting for input in its own terminal
 }
 
 export interface Transcript extends Conversation {
@@ -147,7 +148,7 @@ async function codexTitles() {
 
 // `claude agents` takes about half a second, and a shown conversation is read again at each write of its transcript.
 const RUNNING_FRESH = 5_000; // ms
-type Running = Map<string, { name: string; busy: boolean }>;
+type Running = Map<string, { name: string; busy: boolean; blocked?: boolean }>;
 let lastRunning: { at: number; answer: Promise<Running> } | undefined;
 
 /**
@@ -165,11 +166,12 @@ function claudeRunning(claudePath: string): Promise<Running> {
 
 async function askClaude(claudePath: string) {
   const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
-  const running = new Map<string, { name: string; busy: boolean }>();
+  const running: Running = new Map();
   for (const agent of JSON.parse(stdout)) {
     if (agent?.kind !== "background" || typeof agent.sessionId !== "string" || !Number.isInteger(agent.pid)) continue;
     try { process.kill(agent.pid, 0); } catch { continue; }
-    running.set(agent.sessionId, { name: typeof agent.name === "string" ? agent.name : "", busy: agent.status === "busy" });
+    running.set(agent.sessionId, { name: typeof agent.name === "string" ? agent.name : "", busy: agent.status === "busy",
+      blocked: agent.state === "blocked" });
   }
   return running;
 }
@@ -177,7 +179,7 @@ async function askClaude(claudePath: string) {
 function conversation(file: File, about: { folder: string; title: string }, running: Running): Conversation {
   const live = file.agent === "claude" ? running.get(file.id) : Date.now() - file.mtime < CODEX_RECENT ? { name: "", busy: false } : undefined;
   return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder,
-    lastWriteAt: file.mtime, running: !!live, busy: !!live?.busy };
+    lastWriteAt: file.mtime, running: !!live, busy: !!live?.busy, blocked: !!live?.blocked };
 }
 
 /**

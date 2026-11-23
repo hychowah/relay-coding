@@ -3,7 +3,7 @@ import { AgentMark, Counts, DiffView, Markdown, ago, api, duration, html, pathOf
 import { Changes } from './changes.js';
 import { TerminalTab } from './terminal.js';
 
-const STATUS = { running: 'Running', waiting: 'Waiting for approval', idle: 'Idle', stopped: 'Stopped' };
+const STATUS = { running: 'Running', waiting: 'Waiting for approval', blocked: 'Waiting in terminal', idle: 'Idle', stopped: 'Stopped' };
 // Where a session's or a conversation's actions go.
 const base = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
 const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
@@ -63,7 +63,31 @@ function Conversation({ session, blocks, earlier, app }) {
       : html`<p class="earlier quiet">Earlier messages are not shown.</p>`}
     <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · <code>${session.folder}</code></p>
     ${group(blocks).map((block, index, all) => html`<${Block} key=${block.id} block=${block} previous=${all[index - 1]} session=${session} app=${app} />`)}
+    <${Activity} session=${session} blocks=${blocks} />
   </div></div>`;
+}
+
+// The last line of the conversation: whether the agent still works, and for how long. The page refetches a
+// working snapshot (main.js); this only ticks the elapsed time from the turn's start.
+function Activity({ session, blocks }) {
+  const { status } = session, [, tick] = useState(0);
+  useEffect(() => {
+    if (status !== 'running') return;
+    const timer = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [status]);
+  if (status === 'waiting') return html`<p class="activity waiting">Waiting for your approval</p>`;
+  if (status === 'blocked') return html`<p class="activity waiting">Waiting for input in its terminal</p>`;
+  if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
+  if (status !== 'running') {
+    const reply = blocks.findLast((block) => block.kind !== 'user')?.at;
+    return html`<p class="activity quiet">Idle${reply ? ` · last reply ${ago(reply)}${ago(reply) === 'just now' ? '' : ' ago'}` : ''}</p>`;
+  }
+  const since = session.turnStartedAt ?? blocks.findLast((block) => block.kind === 'user')?.at;
+  const last = blocks.at(-1), step = last?.kind === 'step' && last.state === 'running' ? last : null;
+  return html`<p class="activity running"><span class="pulse" aria-hidden="true"></span>
+    <span>${session.agentName} is working</span>${step ? html`<span class="quiet">·</span> <span class="step-title">${step.title}</span> <code class="detail">${step.detail}</code>` : ''}
+    <span class="step-end">${since ? duration(Math.max(0, Math.floor((Date.now() - since) / 1000) * 1000)) : ''}</span></p>`;
 }
 
 // Finished neighbouring steps of the same kind fold into one line. Steps with diffs, approvals or child steps stay apart.
@@ -200,7 +224,7 @@ function Composer({ session, app, busy, stop, initial }) {
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         <button type="button" class="primary" disabled=${sending || !text.trim() || liveStatus === LIVE_STATUS.unconfirmed} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
       </div>
-    </div>` : html`<p class="quiet">Not running. If it runs in a terminal, run /bg there.</p>`}
+    </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
     <div class="composer-foot"><span>${session.live ? 'Typed into its terminal through hapi'
       : session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? ''}</span>
       <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>

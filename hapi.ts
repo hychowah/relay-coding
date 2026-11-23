@@ -58,6 +58,10 @@ export interface Settings { model?: string; effort?: string; permissionMode?: st
 
 export interface SessionEvent { type: string; sessionId: string; active?: boolean }
 
+/** hapi's answer to a send into a live Claude Code terminal. */
+const LIVE_STATUSES = ["sent", "queued", "terminal-required", "unconfirmed"] as const;
+export type LiveStatus = typeof LIVE_STATUSES[number];
+
 /** A shell hapi runs in a session's folder. */
 export interface Terminal {
   /** The shell's output, in batches. It ends after close(), and throws hapi's reason, safe to show, when hapi ends the terminal. */
@@ -271,6 +275,23 @@ export class Hapi {
   /** Sends exactly this text. hapi refuses an inactive session. */
   async send(sessionId: string, text: string) {
     await this.expect("POST", `/api/sessions/${id(sessionId)}/messages`, { text });
+  }
+
+  /**
+   * Types this text into the live Claude Code terminal of a conversation hapi attached to (its metadata has
+   * `claudeLiveAttachment`), where hapi refuses `send`. hapi checks the text, and types one `requestId` at
+   * most once, so a retry of an unconfirmed send reuses it. Throws hapi's refusal, safe to show; an answer
+   * lost after the call went out is "unconfirmed", since hapi may have typed the text.
+   */
+  async sendLive(sessionId: string, requestId: string, text: string): Promise<LiveStatus> {
+    const { accessToken } = await this.auth(); // a failed sign-in sends nothing
+    let response;
+    // hapi web's own limit for this call.
+    try { ({ response } = await this.call("POST", `/api/sessions/${id(sessionId)}/claude-input`, { requestId, text }, AbortSignal.timeout(35_000))); }
+    catch { return "unconfirmed"; }
+    const body: any = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(explain(accessToken, body, response.status));
+    return LIVE_STATUSES.includes(body?.status) ? body.status : "unconfirmed";
   }
 
   /**

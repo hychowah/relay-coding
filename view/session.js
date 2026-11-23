@@ -132,19 +132,51 @@ function Approval({ step, session, app }) {
     ${error ? html`<p class="error">${error}</p>` : ''}</div>`;
 }
 
+// hapi's answers to a send into a live Claude Code terminal; "sent" needs no words.
+const LIVE_STATUS = {
+  queued: 'Queued — Claude gets it when it is ready.',
+  'terminal-required': 'Claude is waiting for input in its own terminal; answer there.',
+  unconfirmed: 'Not confirmed — check the terminal; edit the text to send it again.',
+};
+// crypto.randomUUID needs a secure context, which a remote client over plain HTTP is not.
+const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
+  (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+
 function Composer({ session, app, busy, stop, initial }) {
   const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
-  const stopped = session.status === 'stopped';
+  const [liveStatus, setLiveStatus] = useState('');
+  // A live session's pending text and its requestId. hapi types one requestId at most once, so a retry of
+  // the same text reuses it; editing the text, or hapi's "sent" or "queued", ends it.
+  const attempt = useRef(null);
+  const stopped = session.status === 'stopped' && !session.live;
+  const edit = (value) => {
+    setText(value);
+    setLiveStatus('');
+    if (attempt.current?.text !== value) attempt.current = null;
+  };
   const send = async () => {
     if (!text.trim() || sending) return;
     setSending(true);
-    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/messages`, { text });
+    if (session.live && attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
+    // The box stays editable while a send runs (a live one can take 35 s), so only the sent text is cleared.
+    const sent = text;
+    const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/messages`,
+      session.live ? { text, requestId: attempt.current.requestId } : { text });
     setSending(false);
+    setLiveStatus(ok && LIVE_STATUS[body.status] || '');
+    if (ok && body.status) {
+      setError('');
+      if (body.status === 'sent' || body.status === 'queued') {
+        if (attempt.current?.text === sent) attempt.current = null;
+        setText((current) => current === sent ? '' : current);
+      }
+      return app.refresh();
+    }
     // On a failure the error and the typed text stay: here, or on the session the resume moved to.
     if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text });
     if (!ok) { setError(body.error); return app.refresh(); }
     setError('');
-    setText('');
+    setText((current) => current === sent ? '' : current);
     app.reloadBar();
     // Resuming can give the session a new hapi id.
     if (body.sessionId !== session.id) app.openSession(body.sessionId);
@@ -161,22 +193,26 @@ function Composer({ session, app, busy, stop, initial }) {
       ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
     </div>
     ${session.canSend ? html`<div class="composer">
-      <textarea rows="2" value=${text} onInput=${(event) => setText(event.target.value)} onKeyDown=${onKeyDown}
-        placeholder=${`Give ${session.agentName} a follow-up task, or steer the current run…`} aria-label="Message"></textarea>
+      <textarea rows="2" value=${text} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
+        placeholder=${session.live ? 'Type into the live Claude Code terminal…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
+        aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} />
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
-        <button type="button" class="primary" disabled=${sending || !text.trim()} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
+        <button type="button" class="primary" disabled=${sending || !text.trim() || liveStatus === LIVE_STATUS.unconfirmed} onClick=${send}>${stopped ? 'Resume and send' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">hapi shows this conversation read-only. Connect it from its terminal to send to it.</p>`}
-    <div class="composer-foot"><span>${session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? ''}</span>
+    <div class="composer-foot"><span>${session.live ? 'Typed into its live terminal'
+      : session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? ''}</span>
       <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>
     ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+    ${liveStatus ? html`<p class="quiet" role="status">${liveStatus}</p>` : ''}
   </div></div>`;
 }
 
-// One menu for model, effort and permission mode, from hapi's own lists for this agent.
+// One menu for model, effort and permission mode, from hapi's own lists for this agent. A live session's
+// terminal owns its permission mode, so the server lists none for it.
 function SettingsMenu({ session, app }) {
   const [open, setOpen] = useState(false), [error, setError] = useState('');
   const { models, efforts, permissionModes } = session.choices;

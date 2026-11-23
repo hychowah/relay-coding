@@ -32,7 +32,7 @@ async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], outsideStatus: 200, outside: [] as object[], outsideWarnings: [] as unknown[], openStatus: 200,
-    session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200, events: [] as object[] };
+    session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200, events: [] as object[], liveStatus: "sent" };
   const hapi = new Hono();
   hapi.use(async (c, next) => {
     const { pathname, search } = new URL(c.req.url);
@@ -49,8 +49,20 @@ async function standInHapi() {
     : c.json({ error: `Select an online computer; token ${hapiSettings.cliApiToken}` }, behaviour.outsideStatus as 503));
   hapi.post("/api/existing-sessions/open", (c) => behaviour.openStatus === 200 ? c.json({ sessionId: `opened-${calls.at(-1)!.body.sessionId}` })
     : c.json({ error: `Could not open; token ${hapiSettings.cliApiToken}` }, behaviour.openStatus as 409));
-  hapi.post("/api/sessions/:id/messages", (c) => behaviour.messageStatus === 200 ? c.json({ ok: true })
+  // A conversation hapi attached to in a live Claude Code terminal takes text only through claude-input,
+  // while it runs, and hapi refuses commands there (hapi hub/src/web/routes/messages.ts).
+  const live = (c: { req: { param: (name: string) => string } }) => behaviour.session[c.req.param("id")]?.metadata?.claudeLiveAttachment;
+  hapi.post("/api/sessions/:id/messages", (c) => live(c) ? c.json({ error: "Reply in the live Claude terminal for this conversation." }, 409)
+    : behaviour.messageStatus === 200 ? c.json({ ok: true })
     : c.json({ error: `Session is inactive; token ${hapiSettings.cliApiToken}` }, behaviour.messageStatus as 409));
+  hapi.post("/api/sessions/:id/claude-input", (c) => {
+    const { requestId, text } = calls.at(-1)!.body ?? {};
+    if (!behaviour.session[c.req.param("id")]?.active) return c.json({ error: "Session is inactive", code: "session_inactive" }, 409);
+    if (!live(c)) return c.json({ error: "Not a live Claude attachment" }, 409);
+    if (!/^[0-9a-f-]{36}$/.test(requestId) || typeof text !== "string" || /^[/!]/.test(text.trimStart()))
+      return c.json({ error: "Use the terminal for commands or control characters." }, 400);
+    return c.json({ status: behaviour.liveStatus });
+  });
   hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: behaviour.session[c.req.param("id")] })
     : c.json({ error: `Session not found; token ${hapiSettings.cliApiToken}` }, 404));
   hapi.get("/api/sessions/:id/messages", (c) => c.json({ messages: behaviour.messages, page: { hasMore: true } }));
@@ -540,6 +552,31 @@ test("Send passes the exact text, and a stopped session is resumed first with an
   await post("/api/sessions/s-3/messages", { text: "Go on." });
   assert.deepEqual(hapi.calls.at(-2)!.body, { permissionMode: "acceptEdits" });
   assert.equal((await post("/api/sessions/s-1/messages", { text: " " })).status, 400);
+});
+
+test("a live Claude Code terminal gets the text through claude-input with the page's requestId, never resumed", async (t) => {
+  const { hapi, post, request } = await setup(t);
+  const liveSession = (id: string, fields: object = {}) => { const session = runningSession(id, fields);
+    return { ...session, metadata: { ...session.metadata, claudeLiveAttachment: true } }; };
+  hapi.behaviour.session["l-1"] = liveSession("l-1");
+  const snapshot = await (await request("/api/sessions/l-1", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.equal(snapshot.session.live, true);
+  assert.deepEqual(snapshot.session.choices.permissionModes, []);
+
+  const requestId = "0f8c3c6e-2a4b-4c4d-9e1f-6a7b8c9d0e1f", text = "  Also check the logout path.\n";
+  for (const status of ["sent", "queued", "terminal-required", "unconfirmed"]) {
+    hapi.behaviour.liveStatus = status;
+    assert.deepEqual(await (await post("/api/sessions/l-1/messages", { text, requestId })).json(), { sessionId: "l-1", status });
+    assert.deepEqual(hapi.calls.at(-1)!.body, { requestId, text });
+  }
+  const refused = await post("/api/sessions/l-1/messages", { text: "/clear", requestId });
+  assert.equal(refused.status, 502);
+  assert.equal((await refused.json()).error, 'The message was not sent: hapi said "Use the terminal for commands or control characters." with HTTP 400.');
+  // A stopped one is not resumed: hapi's reason shows.
+  hapi.behaviour.session["l-2"] = liveSession("l-2", { active: false });
+  assert.match((await (await post("/api/sessions/l-2/messages", { text, requestId })).json()).error, /Session is inactive/);
+  assert.deepEqual(hapi.calls.filter((c) => c.body && c.path !== "/api/auth").map((c) => c.path),
+    [...Array(5).fill("/api/sessions/l-1/claude-input"), "/api/sessions/l-2/claude-input"]);
 });
 
 test("settings go to hapi's own calls for Claude Code and Codex", async (t) => {

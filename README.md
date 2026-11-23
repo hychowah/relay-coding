@@ -32,10 +32,13 @@ snapshots.
   and open only from the screen, through hapi's open call. For Claude Code, hapi
   attaches to a background conversation and shows any other one's saved history
   read-only, without starting an agent or writing the transcript; to type into
-  one running in a terminal, run `/bg` there and refresh. A Codex conversation
-  opens only while the Codex app has it loaded. hapi only knows whether a
-  conversation can be attached to, so the list does not call the others
-  inactive.
+  one running in a terminal, run `/bg` there and refresh. The composer types
+  into such an attached conversation through hapi's live-input call, which
+  refuses commands and control characters and types one request id at most
+  once; it is never resumed, and its terminal keeps its permission mode. A
+  Codex conversation opens only while the Codex app has it loaded. hapi only
+  knows whether a conversation can be attached to, so the list does not call
+  the others inactive.
 
 ## Protocol and screen API
 
@@ -73,7 +76,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
 | `POST /api/sessions` | `{targetId, agent, worktree, text}`: a new session |
 | `POST /api/sessions/open` | `{agent, id}`: open a conversation from outside hapi |
-| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first |
+| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first; for a live Claude Code terminal (`live` in its snapshot) `{text, requestId}`, answered with hapi's `{status}`: `sent`, `queued`, `terminal-required` or `unconfirmed` |
 | `POST /api/sessions/:id/approvals/:requestId` | `{decision: "approve" \| "deny"}` |
 | `POST /api/sessions/:id/stop`, `…/settings` | Stop; `{model?, effort?, permissionMode?}` |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
@@ -121,8 +124,9 @@ device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 `npm test` runs the tests against a stand-in hapi server; `npm run check` runs
 the type check. Both build the hapi bundle first.
 
-Not yet verified: send, resume, approve, stop, settings, a new session,
-opening a conversation from outside hapi and the terminal against the real hapi;
+Not yet verified: send, sending into a live Claude Code terminal, resume,
+approve, stop, settings, a new session, opening a conversation from outside
+hapi and the terminal against the real hapi;
 typing latency in the terminal inside the Mac client; the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client.

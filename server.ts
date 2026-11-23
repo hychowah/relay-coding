@@ -345,6 +345,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const model: string | null = session.model ?? null;
     const effort: string | null = (agent === "codex" ? session.modelReasoningEffort : session.effort) ?? null;
     const codexModel = data.models?.find((entry) => entry.id === model);
+    // A Claude Code conversation running in its own terminal: hapi types the user's text there. Its
+    // terminal owns the permission mode; hapi's own composer for it offers only model and effort.
+    const live = meta.claudeLiveAttachment === true;
     const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model });
     return c.json({ session: {
       id: sessionId, title: titleOf(meta) || lastName(folder), agent, agentName: agentNames[agent as Agent] ?? agent,
@@ -353,13 +356,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       folder, branch: meta.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id } : {}),
       startedAt: session.createdAt ?? 0, ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId),
       // hapi sends nothing to a conversation it shows read-only until it is connected from its terminal.
-      canSend: !(meta.nativeSessionConnectRequired && !session.active),
+      canSend: !(meta.nativeSessionConnectRequired && !session.active), ...(live ? { live } : {}),
       // What the composer's menu offers, from hapi's own lists.
       choices: {
         models: agent === "codex" ? (data.models ?? []).map(({ id, label }) => ({ id, label }))
           : [...new Set([...CLAUDE_MODEL_PRESETS, ...(model ? [model] : [])])].map((id) => ({ id, label: id })),
         efforts: agent === "codex" ? codexModel?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
-        permissionModes: getPermissionModesForFlavor(agent).map((id: string) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id })),
+        permissionModes: live ? [] : getPermissionModesForFlavor(agent).map((id: string) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id })),
       },
     }, blocks, earlier: data.earlier });
   });
@@ -377,12 +380,20 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // Sends exactly the user's text. A stopped session is started again first, always with an explicit
   // permission mode, since hapi's own fallback may skip approvals: the session's current one (which the
   // user may have chosen in the composer), else its target's, else hapi's "default".
+  // A conversation hapi attached to in a live Claude Code terminal gets the text typed into that terminal
+  // instead, and is never resumed. The page keeps one requestId per text, so hapi types it at most once,
+  // and gets hapi's {status}.
   app.post("/api/sessions/:id/messages", async (c) => {
-    const text = typed((await body(c)).text);
+    const input = await body(c);
+    const text = typed(input.text);
     if (!text) return c.json({ error: "The message is empty." }, 400);
     let sessionId = c.req.param("id");
     try {
       const session = await hapi.summary(sessionId);
+      if (session?.metadata?.claudeLiveAttachment) {
+        if (typeof input.requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
+        return c.json({ sessionId, status: await hapi.sendLive(sessionId, input.requestId, text) });
+      }
       if (!session?.active) {
         const target = (await placeOf(String(session?.metadata?.path ?? "")))?.target;
         sessionId = await hapi.resume(sessionId, session?.permissionMode ?? target?.permissionMode ?? "default");

@@ -50,8 +50,9 @@ snapshots.
   `/bg` there).
 - **Permission mode.** A Claude Code session always gets one: the **+** form's
   choice, `auto` by default, or for a draft its target's mode when Claude Code
-  has it, else `auto`. A Codex session gets its target's mode. Sending to a
-  stopped hapi session resumes it first with the session's current mode, else
+  has it, else `auto`. For Codex, choose a mode under **+** or keep the workspace's
+  setting. **Yolo (full access)** runs without approval prompts. Click the Codex
+  menu in the composer to change modes during a session. Sending to a stopped hapi session resumes it first with the session's current mode, else
   its target's, else hapi's `default`; hapi may give the resumed session a new
   id. hapi always gets the mode, because its own default may skip approvals.
 - **Conversations started outside hapi** (Claude Code or Codex in a terminal or
@@ -97,7 +98,7 @@ The screen's own routes, same-origin only, writes JSON only:
 
 | Route | Use |
 | --- | --- |
-| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions |
+| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions |
 | `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |
@@ -107,8 +108,8 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot, from its transcript |
 | `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when its transcript changes |
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
-| `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds `permissionModes` and its default `permissionMode` |
-| `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code; `permissionMode` is Claude Code's only |
+| `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
+| `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
 | `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first |
 | `POST /api/conversations/:agent/:id/messages` | Codex `{text}`; Claude Code `{text, requestId}`, answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
@@ -170,8 +171,9 @@ sent the same daemon line), text that starts with `-` (sent after `--`),
 steering during a real prompt, while the user is attached in a terminal, or
 across a Claude Code version skew, and a page that opens a new conversation
 before its transcript exists; send, sending to a Codex conversation outside
-hapi, resume, approve, stop, rename, settings, a new Codex session with a model and
-effort, hapi's machine Codex model list and the terminal against the real hapi;
+hapi, resume, approve, stop, rename, settings, a new Codex session with a chosen
+model, effort and permission mode, hapi's machine Codex model list and the
+terminal against the real hapi;
 typing latency in the terminal inside the Mac client; the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's

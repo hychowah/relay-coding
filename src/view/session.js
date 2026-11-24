@@ -262,8 +262,7 @@ function Composer({ session, blocks, app, busy, stop, initial }) {
         <button type="button" class="primary" disabled=${sending || !text.trim() || wait} onClick=${send}>${stopped ? 'Resume and send' : queues ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    <div class="composer-foot"><span>${wait
-      || (session.choices.permissionModes.find((mode) => mode.id === session.permissionMode)?.label ?? session.permissionMode ?? '')}</span>
+    <div class="composer-foot"><span>${wait}</span>
       <span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span></div>
     ${error ? html`<p class="error" role="status">${error}</p>`
       : queued !== null ? html`<p class="quiet" role="status">Queued — Claude reads it at its next pause.</p>` : ''}
@@ -287,8 +286,8 @@ function SettingsMenu({ session, app }) {
       ${value ? '' : html`<option value="">Default</option>`}
       ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
     </select></label>` : '';
-  // The permission mode shows below the composer.
-  const summary = [session.model, session.effort].filter(Boolean).join(' · ');
+  const mode = permissionModes.find((option) => option.id === session.permissionMode)?.label ?? session.permissionMode;
+  const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : '')].filter(Boolean).join(' · ');
   return html`<div class="settings">
     <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
@@ -304,13 +303,13 @@ function SettingsMenu({ session, app }) {
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
  * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies.
- * Claude Code also gets a permission mode, from its own list, its default first chosen.
+ * Codex inherits the workspace's permission mode unless the user chooses another.
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [text, setText] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [worktree, setWorktree] = useState(''), [agent, setAgent] = useState(''), [model, setModel] = useState(''), [effort, setEffort] = useState('');
   const [permission, setPermission] = useState('');
-  const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes?, permissionMode?}
+  const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes, permissionMode?}
   const chosenAgent = agent || workspace?.agents[0];
   useEffect(() => {
     if (!chosenAgent || choices[chosenAgent]) return;
@@ -325,15 +324,16 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const list = choices[chosenAgent] ?? { models: [], efforts: [] };
   const chosenModel = list.models.find((entry) => entry.id === model);
   const efforts = chosenModel?.efforts ?? list.efforts, chosenEffort = efforts.includes(effort) ? effort : '';
-  const chosenPermission = permission || list.permissionMode;
-  const chooseAgent = (value) => { setAgent(value); setModel(''); setEffort(''); };
-  const select = (label, value, options, onChange, withDefault = true) => html`<label>${label} <select value=${value} onChange=${(event) => onChange(event.target.value)}>
-    ${withDefault ? html`<option value="">Default</option>` : ''}${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
+  const chosenPermission = permission || list.permissionMode || '';
+  const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? workspace.permissionMode;
+  const chooseAgent = (value) => { setAgent(value); setModel(''); setEffort(''); setPermission(''); };
+  const select = (label, value, options, onChange, defaultLabel = 'Default') => html`<label>${label} <select value=${value} onChange=${(event) => onChange(event.target.value)}>
+    ${defaultLabel ? html`<option value="">${defaultLabel}</option>` : ''}${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
   const start = async () => {
     setBusy(true);
     const { body } = await api('/api/sessions', { targetId, agent: chosenAgent, worktree: folder, text,
       ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}),
-      ...(chosenAgent === 'claude' && chosenPermission ? { permissionMode: chosenPermission } : {}) });
+      ...(chosenPermission ? { permissionMode: chosenPermission } : {}) });
     setBusy(false);
     // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
     if (body.agent) { app.reloadBar(); return app.openConversation(body); }
@@ -349,7 +349,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
         ${workspace.agents.map((name) => html`<option value=${name}>${name === 'codex' ? 'Codex' : 'Claude Code'}</option>`)}</select></label>
       ${select('Model', chosenModel?.id ?? '', list.models, setModel)}
       ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), setEffort)}
-      ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, setPermission, false) : ''}
+      ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, setPermission,
+        chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
     </div>
     <div class="composer"><textarea rows="6" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
       placeholder="What should the session do?"></textarea>

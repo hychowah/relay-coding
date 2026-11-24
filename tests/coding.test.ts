@@ -1052,9 +1052,12 @@ test("a Claude Code conversation changes model and effort through its live hapi 
   assert.ok(initial.choices.models.some((model: { id: string }) => model.id === "default"));
   assert.ok(initial.choices.efforts.includes("high"));
   assert.deepEqual(initial.choices.permissionModes, []);
+  assert.equal(initial.hapiSessionId, undefined);
   assert.equal(hapi.calls.length, 0);
   assert.equal((await post(settingsPath, { model: "opus" })).status, 200);
   const configured = await snapshot();
+  assert.equal(configured.hapiSessionId, `opened-${id}`);
+  assert.equal(configured.hapiUrl, `https://hapi.test/sessions/opened-${id}`);
   assert.deepEqual([configured.id, configured.model, configured.effort, configured.permissionMode, configured.settingsUnavailable],
     [id, "opus", null, null, ""]);
   assert.equal((await post(settingsPath, { effort: "high" })).status, 200);

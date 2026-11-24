@@ -475,7 +475,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       ...await header(agent, transcript.folder, session, models, directClaude),
       ...(codex ? sessionActivity(codex) : conversationActivity(transcript)),
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
-      ...(codex ? { hapiSessionId: codex.id, hapiUrl: hapiUrl(codex.id) } : {}),
+      ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
       ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.running, transcript.busy, transcript.blocked) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       canSend: !transcript.terminal, prompt: transcript.prompt,

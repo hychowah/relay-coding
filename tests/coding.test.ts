@@ -770,6 +770,22 @@ test("a running Claude Code background session is steered through its daemon's c
   assert.equal(daemon.requests.splice(0).length, 1);
   assert.deepEqual(claudeAgents.ran(), []);
   assert.ok(seen.every((body) => !body.includes("private-job-setting")));
+  // A group is answered with one reviewed text reply. Changing even its last question invalidates the reply.
+  const questions = ["When?", "Where?", "Which files?", "Ask first?"].map((question) => ({ question, options: [{ label: "Later" }] }));
+  writeJob({ ...state, block: { questions } });
+  const { group } = (await snapshot()).prompt;
+  assert.deepEqual(group.questions.map((q: { text: string; options: object[] }) => [q.text, q.options]),
+    questions.map((q) => [q.question, q.options]));
+  const text = "1. When?\nLater\n\n2. Where?\nHere\n\n3. Which files?\nText files\n\n4. Ask first?\nYes";
+  const groupReply = () => post(path + "/messages", { text, requestId: randomUUID(), answerTo: group.id });
+  writeJob({ ...state, block: { questions: [...questions.slice(0, -1), question] } });
+  assert.match((await (await groupReply()).json()).error, /question changed/);
+  assert.equal(daemon.requests.length, 0);
+  writeJob({ ...state, block: { questions } });
+  daemon.answer(ok);
+  assert.deepEqual(await (await groupReply()).json(), { status: "sent" });
+  assert.equal((await groupReply()).status, 409);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text, auth: key }]);
   // Idle: it starts a turn at once, after the daemon restarts; nothing is stopped or woken.
   listed("idle");
   daemon.answer({ ok: false, code: "ERESPAWNING" }, ok);

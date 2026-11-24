@@ -148,7 +148,7 @@ function Activity({ session, blocks }) {
   }, [status]);
   if (session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
   if (status === 'waiting') return html`<p class="activity waiting">Waiting for your approval</p>`;
-  if (status === 'blocked') return session.prompt?.question && session.canSend ? '' : html`<p class="activity waiting">${session.prompt?.reason || 'Claude Code is waiting for input.'}</p>`;
+  if (status === 'blocked') return (session.prompt?.question || session.prompt?.group) && session.canSend ? '' : html`<p class="activity waiting">${session.prompt?.reason || 'Claude Code is waiting for input.'}</p>`;
   if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
   if (status !== 'running') {
     const reply = blocks.findLast((block) => block.kind !== 'user')?.at;
@@ -227,6 +227,45 @@ function QuestionChoices({ question, selected, choose }) {
       <span>${option.label}${option.description && html`<small id=${group + '-' + index}>${option.description}</small>`}</span>
     </label>`)}
   </div>`;
+}
+
+// Claude's daemon resolves the whole prompt with one string under its first question.
+function GroupReply({ group, session, app }) {
+  const [answers, setAnswers] = useState(() => group.questions.map(() => ''));
+  const [sending, setSending] = useState(false), [sent, setSent] = useState(false), [error, setError] = useState('');
+  const attempt = useRef(null);
+  const complete = answers.every((answer) => answer.trim());
+  const text = group.questions.map((q, i) => `${i + 1}. ${q.text}\n${answers[i]}`).join('\n\n');
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!complete || sending || sent) return;
+    if (attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
+    setSending(true);
+    const { ok, body } = await api(`${base(session)}/messages`, { ...attempt.current, answerTo: group.id });
+    setSending(false);
+    if (ok) setSent(true);
+    setError(ok ? '' : body.error || 'Delivery was not confirmed. Check the conversation before trying again.');
+    app.refresh();
+    app.reloadBar();
+  };
+  if (sent) return html`<p class="quiet" role="status">Answers sent.</p>`;
+  return html`<form class="composer group-reply" onSubmit=${submit}>
+    <strong>Claude has ${group.questions.length} questions</strong>
+    <fieldset disabled=${sending}><div class="group-fields">
+      ${group.questions.map((q, index) => {
+        const edit = (value) => setAnswers((current) => current.map((answer, i) => i === index ? value : answer));
+        return html`<div key=${q.id}>
+          <${QuestionChoices} question=${q} selected=${answers[index]} choose=${edit} />
+          <textarea rows="1" aria-label=${'Your answer to ' + q.text} placeholder="Choose an option or type your answer…"
+            value=${answers[index]} onInput=${(e) => edit(e.target.value)} />
+        </div>`;
+      })}
+      ${complete && html`<details><summary>Review combined reply</summary><pre>${text}</pre></details>`}
+    </div></fieldset>
+    <div class="composer-row"><span class="quiet">Claude receives your answers together in one reply.</span><span class="spacer"></span>
+      <button type="submit" class="primary" disabled=${sending || !complete}>${sending ? 'Sending…' : 'Send answers'}</button></div>
+    ${error && html`<p class="error" role="status">${error}</p>`}
+  </form>`;
 }
 
 function FollowUp({ approval, session, app }) {
@@ -365,6 +404,8 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
       ${session.branch ? html`<span class="chip"><span class="glyph">⑂</span> ${session.branch}</span>` : ''}
       ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
     </div>
+    ${blocked && session.prompt?.group && session.canSend && html`<${GroupReply} key=${session.prompt.group.id}
+      group=${session.prompt.group} session=${session} app=${app} />`}
     ${session.canSend ? html`<div class="composer">
       ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
         <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { setFile(null); setError(''); }}>Remove</button></div>` : ''}
@@ -388,7 +429,7 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
         ${question ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
     ${session.canSend && html`<div class="composer-foot">${closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked

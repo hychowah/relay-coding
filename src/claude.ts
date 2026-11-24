@@ -112,7 +112,8 @@ export async function start(claudePath: string, folder: string, text: string,
 const LIST_WAIT = 5_000; // ms
 
 interface Question { id: string; text: string; options: { label: string; description?: string }[] }
-export interface PendingPrompt { reason: string; question?: Question }
+interface QuestionGroup { id: string; questions: Question[] }
+export interface PendingPrompt { reason: string; question?: Question; group?: QuestionGroup }
 
 /** Read only the selected conversation's prompt. The job file also contains private launch settings. */
 export async function pendingPrompt(id: string, running: Running | undefined, questionTurn: string | undefined): Promise<PendingPrompt | undefined> {
@@ -125,19 +126,21 @@ export async function pendingPrompt(id: string, running: Running | undefined, qu
     const job = JSON.parse(await readFile(join(config, "jobs", short, "state.json"), "utf8"));
     if (job?.sessionId !== id || job.tempo !== "blocked") return fallback;
     const reason = typeof job.needs === "string" && job.needs.trim() ? job.needs.slice(0, 4096) : fallback.reason;
-    // Claude's daemon reply resolver answers one question. Other prompts can still queue a follow-up.
-    const questions = job.block?.questions;
-    if (!Array.isArray(questions) || questions.length !== 1) return { reason };
-    const q = questions[0];
-    if (typeof q?.question !== "string" || !q.question.trim() || q.question.length > 4096 || q.multiSelect) return { reason };
-    if (!Array.isArray(q.options) || q.options.length > 20) return { reason };
-    const options: Question["options"] = [];
-    for (const option of q.options) {
-      if (typeof option?.label !== "string" || !option.label.trim() || option.label.length > 500) return { reason };
-      options.push({ label: option.label, ...(typeof option.description === "string" ? { description: option.description.slice(0, 2048) } : {}) });
-    }
+    const raw = job.block?.questions;
+    if (!Array.isArray(raw) || !raw.length || raw.length > 4) return { reason };
     const key = createHash("sha256").update(JSON.stringify([id, questionTurn, job.block])).digest("hex");
-    return { reason, question: { id: key, text: q.question, options } };
+    const questions: Question[] = [];
+    for (const q of raw) {
+      if (typeof q?.question !== "string" || !q.question.trim() || q.question.length > 4096 || q.multiSelect) return { reason };
+      if (!Array.isArray(q.options) || q.options.length > 20) return { reason };
+      const options: Question["options"] = [];
+      for (const option of q.options) {
+        if (typeof option?.label !== "string" || !option.label.trim() || option.label.length > 500) return { reason };
+        options.push({ label: option.label, ...(typeof option.description === "string" ? { description: option.description.slice(0, 2048) } : {}) });
+      }
+      questions.push({ id: raw.length === 1 ? key : `${key}-${questions.length}`, text: q.question, options });
+    }
+    return questions.length === 1 ? { reason, question: questions[0] } : { reason, group: { id: key, questions } };
   } catch { return fallback; }
 }
 
@@ -156,8 +159,11 @@ const submittedQuestions = new Map<string, string>();
 export async function send(claudePath: string, conversationId: string, folder: string, text: string, answerTo?: string, questionTurn?: string): Promise<"queued" | "sent"> {
   const running = (await roster(claudePath, true)).get(conversationId);
   if (running?.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
-  if (answerTo && (await pendingPrompt(conversationId, running, questionTurn))?.question?.id !== answerTo)
-    throw new Error("The question changed. Check the current prompt before replying");
+  if (answerTo) {
+    const prompt = await pendingPrompt(conversationId, running, questionTurn);
+    if ((prompt?.question?.id ?? prompt?.group?.id) !== answerTo)
+      throw new Error("The question changed. Check the current prompt before replying");
+  }
   if (running) {
     if (answerTo && submittedQuestions.get(conversationId) === answerTo)
       throw new QuestionAlreadySubmitted("A reply to this question was already submitted. Check the conversation.");

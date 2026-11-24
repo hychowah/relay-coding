@@ -88,6 +88,6 @@ const statusLabels = { running: 'Working', reply: 'Waiting for your reply', wait
   blocked: 'Paused at a prompt', idle: 'Idle', unread: 'Unread reply', stopped: 'Stopped' };
 
 export function StatusBadge({ session, unread }) {
-  const status = session.asking ? 'reply' : session.status === 'idle' && unread ? 'unread' : session.status;
+  const status = session.asking || session.prompt?.group || session.prompt?.question ? 'reply' : session.status === 'idle' && unread ? 'unread' : session.status;
   return html`<span class="badge ${status}">${statusLabels[status]}</span>`;
 }

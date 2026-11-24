@@ -700,8 +700,9 @@ test("hapi's events become the sessions that changed, and whether they run", asy
 });
 
 test("a new session from + starts in an existing worktree, with the same outcomes as a draft's Start", async (t) => {
-  const { hapi, post, request, dataFile } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex"] }]);
+  const { hapi, post, request, dataFile } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex"], permissionMode: "read-only" }]);
   const workspace = await (await request("/api/workspaces/repo", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.equal(workspace.permissionMode, "read-only");
   const [main, fix] = workspace.worktrees;
   assert.deepEqual([main.branch, fix.branch], ["main", "fix-x"]);
 
@@ -709,21 +710,24 @@ test("a new session from + starts in an existing worktree, with the same outcome
   const started = await create();
   assert.deepEqual([started.status, await started.json()], [200, { sessionId: "session-1" }]);
   assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn") || c.path.endsWith("/messages")).map((c) => c.body),
-    [{ directory: fix.folder, agent: "codex", permissionMode: "acceptEdits" }, { text: "Fix x." }]);
+    [{ directory: fix.folder, agent: "codex", permissionMode: "read-only" }, { text: "Fix x." }]);
 
-  // A chosen model and effort reach hapi's spawn as Codex's names; Default sends neither (above).
-  await create({ model: "gpt-5-codex", effort: "high" });
+  // The form can override the workspace mode for this session.
+  await create({ model: "gpt-5-codex", effort: "high", permissionMode: "yolo" });
   assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn")).at(-1)!.body,
-    { directory: fix.folder, agent: "codex", permissionMode: "acceptEdits", model: "gpt-5-codex", modelReasoningEffort: "high" });
+    { directory: fix.folder, agent: "codex", permissionMode: "yolo", model: "gpt-5-codex", modelReasoningEffort: "high" });
   // The form's lists: Claude's presets and permission modes, and the machine's Codex models with each one's efforts, or only Default.
   const choices = async (agent: string) => (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const claudeChoices = await choices("claude");
   assert.ok(claudeChoices.models.some((model: { id: string }) => model.id === "opus") && claudeChoices.efforts.includes("max"));
   assert.ok(claudeChoices.permissionMode === "auto" && claudeChoices.permissionModes.some((mode: { id: string }) => mode.id === "plan"));
-  assert.deepEqual(await choices("codex"), { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
+  const { permissionModes, ...codexModels } = await choices("codex");
+  assert.ok(permissionModes.some((mode: { id: string }) => mode.id === "read-only"));
+  assert.ok(permissionModes.some((mode: { id: string }) => mode.id === "yolo"));
+  assert.deepEqual(codexModels, { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
     { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"] });
   hapi.behaviour.machineModelsStatus = 503;
-  assert.deepEqual(await choices("codex"), { models: [], efforts: [] });
+  assert.deepEqual(await choices("codex"), { models: [], efforts: [], permissionModes });
 
   // Created but not sent: the session opens with the reason. Refused: nothing opens, and the reason shows.
   hapi.behaviour.messageStatus = 409;

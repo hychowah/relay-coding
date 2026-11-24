@@ -32,7 +32,7 @@ surface.
   conversation, does not start with `/` or `!`, for **+** and the Changes tab a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission
-  mode from Claude Code's own list, and for a diff a file
+  mode from the chosen agent's list, and for a diff a file
   in that worktree's current change list. Display lookups, such as a session's
   workspace and branch, may use the last listing. The modules behind it trust
   their input.
@@ -47,7 +47,8 @@ surface.
 - Always send a permission mode explicitly. A Claude Code session always gets
   one, `auto` by default: the **+** form's choice, or for a draft its target's
   mode when Claude Code has that mode. hapi's own fallback may skip approvals,
-  so a new Codex session gets its target's mode, and a hapi resume the
+  so a new Codex session gets the **+** form's choice or its target's mode,
+  and a hapi resume the
   session's current mode (the user may have chosen it in the composer), else
   its target's, else hapi's `default`.
 - Operations and their results carry no session data: no hapi address,

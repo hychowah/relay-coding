@@ -131,12 +131,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; for Codex, hapi creates the session in the
-  // target's mode, then gets the text. The answer's sessionId is Claude Code's conversation id or hapi's session
+  // chosen mode, then gets the text. The answer's sessionId is Claude Code's conversation id or hapi's session
   // id. Each reason is a sentence the screen shows.
   async function start(target: Target, agent: Agent, directory: string, text: string, choice: Settings = {}, name?: string) {
+    const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     const outcome = agent === "claude"
-      ? await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode: choice.permissionMode ?? modeOf(target, agent), name })
-      : await hapi.start(directory, agent, target.permissionMode, text, choice);
+      ? await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode, name })
+      : await hapi.start(directory, agent, permissionMode, text, choice);
     if (outcome.kind === "refused") return { kind: outcome.kind, reason: `The session was not created: ${outcome.reason}.` };
     if (outcome.kind === "unknown") return { kind: outcome.kind,
       reason: `${agent === "claude" ? "Claude Code" : "hapi"}'s answer was unclear (${outcome.reason}), so ${unknownOutcome}` };
@@ -185,9 +186,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.json({ draft: view(draft) });
   });
 
-  // A new session from "+", in an existing worktree of the target, with an optional model and effort (each left out
-  // gets the agent's own default) and, for Claude Code, a permission mode, `auto` by default. It keeps no record:
-  // the session is the result, a hapi session or a Claude Code conversation.
+  // A new session from "+" uses the chosen worktree and settings.
   app.post("/api/sessions", async (c) => {
     const input = await body(c);
     const target = typeof input.targetId === "string" ? findWorkspace(input.targetId) : undefined;
@@ -198,8 +197,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (!text) return c.json({ error: "The request is empty." }, 400);
     const choice = chosen(input, ["model", "effort", "permissionMode"]);
     if (!choice) return c.json({ error: "Not a model, effort or permission mode." }, 400);
-    if (choice.permissionMode !== undefined && (agent !== "claude" || !claudeCode.PERMISSION_MODES.includes(choice.permissionMode)))
-      return c.json({ error: "Not a Claude Code permission mode." }, 400);
+    const allowedModes = agent === "claude" ? claudeCode.PERMISSION_MODES : getPermissionModesForFlavor(agent);
+    if (choice.permissionMode !== undefined && !allowedModes.includes(choice.permissionMode))
+      return c.json({ error: `Not a ${agentNames[agent]} permission mode.` }, 400);
     let places: string[];
     try { places = foldersOf(target, await treesOf(target)); }
     catch (error) { return c.json(failed("The worktrees could not be listed", error), 502); }
@@ -287,7 +287,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         Promise.all(trees.map((tree) => lastChange(tree.folder))),
         Promise.all(trees.map((tree) => changes(tree.folder)
           .then((list) => ({ files: list.length, added: sum(list, "added"), removed: sum(list, "removed") }), () => ({}))))]);
-      return c.json({ name: target.name, folder: target.directory, agents: target.agents,
+      return c.json({ name: target.name, folder: target.directory, agents: target.agents, permissionMode: target.permissionMode,
         worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changed[index], ...counts[index] })),
         sessions: rows.filter((row) => branches.has(row.path)).slice(0, LISTED_SESSIONS)
           .map((row) => ({ ...listed(row), worktree: branches.get(row.path) })),
@@ -337,18 +337,18 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     }
   }
 
-  // The models and efforts a new session may choose, from the lists the composer's menu uses, and Claude Code's
-  // permission modes with its default. A Codex model lists its own efforts; `efforts` is for hapi's default model.
-  // hapi lists Codex models per machine; when it cannot, only the defaults are offered.
+  // A Codex model lists its own efforts. The top-level efforts are for the machine's default model.
   const claudeModels = (current?: string | null) => [...new Set([...CLAUDE_MODEL_PRESETS, ...(current ? [current] : [])])]
     .map((id) => ({ id, label: id }));
-  const modes = (ids: string[]) => ids.map((id) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id }));
+  const modes = (agent: string, ids: string[] = getPermissionModesForFlavor(agent)) => ids.map((id) => ({
+    id, label: agent === "codex" && id === "yolo" ? "Yolo (full access)" : PERMISSION_MODE_LABELS[id] ?? id,
+  }));
   app.get("/api/choices/:agent{claude|codex}", async (c) => {
     if (c.req.param("agent") === "claude") return c.json({ models: claudeModels(), efforts: CLAUDE_EFFORT_LEVELS,
-      permissionModes: modes(claudeCode.PERMISSION_MODES), permissionMode: claudeCode.DEFAULT_MODE });
+      permissionModes: modes("claude", claudeCode.PERMISSION_MODES), permissionMode: claudeCode.DEFAULT_MODE });
     const models = await hapi.machineCodexModels();
     return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [] });
+      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: modes("codex") });
   });
 
   // What a session's or a conversation's header and composer show, from hapi's own lists. A Claude Code
@@ -362,7 +362,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       choices: fixed ? { models: [], efforts: [], permissionModes: [] } : {
         models: agent === "codex" ? (models ?? []).map(({ id, label }) => ({ id, label })) : claudeModels(model),
         efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
-        permissionModes: modes(getPermissionModesForFlavor(agent)),
+        permissionModes: modes(agent),
       } };
   }
   // The status line's elapsed time counts from hapi's start of the current turn, when it has one.

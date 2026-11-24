@@ -83,7 +83,10 @@ async function ask(claudePath: string) {
 async function cli(claudePath: string, args: string[], cwd?: string) {
   last = undefined; // the list changes
   try {
-    const { stdout, stderr } = await run(claudePath, args, { cwd, timeout: 30_000, maxBuffer: 1024 * 1024 });
+    const executing = run(claudePath, args, { cwd, timeout: 30_000, maxBuffer: 1024 * 1024 });
+    // Background dispatch also reads piped input. The app passes the whole prompt in argv.
+    executing.child.stdin?.end();
+    const { stdout, stderr } = await executing;
     return { ok: true, late: false, said: `${stdout}\n${stderr}`.trim() };
   } catch (error: any) {
     return { ok: false, late: error.killed === true, said: `${error.stdout ?? ""}\n${error.stderr ?? ""}`.trim() || error.message as string };
@@ -92,9 +95,10 @@ async function cli(claudePath: string, args: string[], cwd?: string) {
 // Claude Code's own words, such as its folder-trust message, as a phrase to show.
 const phrase = (said: string) => said.slice(0, 500).replace(/\.$/, "");
 
-/** `claude --bg` in `folder` with the user's text, and the short id it printed, if any. `--` keeps text that starts with "-" an argument. */
-async function background(claudePath: string, folder: string, args: string[], text: string) {
-  const ran = await cli(claudePath, ["--bg", ...args, ...(text.startsWith("-") ? ["--"] : []), text], folder);
+/** `claude --bg` in `folder`, with a prompt only when the user sent one. */
+async function background(claudePath: string, folder: string, args: string[], text?: string) {
+  const prompt = text === undefined ? [] : text.startsWith("-") ? ["--", text] : [text];
+  const ran = await cli(claudePath, ["--bg", ...args, ...prompt], folder);
   return { ...ran, id: /backgrounded · ([\w-]+)/.exec(ran.said)?.[1] };
 }
 
@@ -131,14 +135,36 @@ export async function start(claudePath: string, folder: string, text: string,
   if (!ran.late && ran.said.startsWith("Workspace not trusted. Run `claude` in "))
     return { kind: "refused", reason: phrase(ran.said), trustDirectory: await trustScope(claudePath, folder) };
   if (!ran.id) return ran.late ? { kind: "unknown", reason: "Claude Code did not answer in time" } : { kind: "refused", reason: phrase(ran.said) };
-  // A new session joins Claude Code's list (with its process id) a moment after `--bg` returns.
-  for (const end = Date.now() + LIST_WAIT; ; await new Promise((resolve) => setTimeout(resolve, 250))) {
-    const listed = [...(await roster(claudePath, true).catch(() => new Map() as Roster))].find(([, running]) => running.id === ran.id);
-    if (listed) return { kind: "started", sessionId: listed[0] };
-    if (Date.now() >= end) return { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
-  }
+  const listed = await waitForBackground(claudePath, ran.id);
+  return listed ? { kind: "started", sessionId: listed[0] }
+    : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
 }
 const LIST_WAIT = 5_000; // ms
+
+// The worker can join the list with its process id a moment after the command returns.
+async function waitForBackground(claudePath: string, short: string, conversationId?: string) {
+  for (const end = Date.now() + LIST_WAIT; ; await new Promise((done) => setTimeout(done, 250))) {
+    const listed = await roster(claudePath, true).catch((): Roster => new Map());
+    const found = [...listed].find(([id, running]) => !running.terminal && running.id === short && (!conversationId || id === conversationId));
+    if (found || Date.now() >= end) return found;
+  }
+}
+
+async function resumeBackground(claudePath: string, conversationId: string, folder: string, text?: string) {
+  // A saved background conversation keeps its launch settings. Extra flags would start a copy.
+  const ran = await background(claudePath, folder, ["--resume", conversationId], text);
+  if (!ran.id) throw new Error(ran.late ? "Claude Code did not answer in time. Check the conversation before trying again" : phrase(ran.said));
+  if (ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
+  return ran.id;
+}
+
+/** Wakes a stopped conversation without adding a turn, then waits until its own worker is listed. */
+export async function wakeForSettings(claudePath: string, conversationId: string, folder: string): Promise<Running> {
+  const short = await resumeBackground(claudePath, conversationId, folder);
+  const listed = await waitForBackground(claudePath, short, conversationId);
+  if (!listed) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
+  return listed[1];
+}
 
 interface Question { id: string; text: string; options: { label: string; description?: string }[] }
 interface QuestionGroup { id: string; questions: Question[] }
@@ -206,10 +232,7 @@ export async function send(claudePath: string, conversationId: string, folder: s
       await halt(claudePath, running.id);
     }
   }
-  const ran = await background(claudePath, folder, ["--resume", conversationId], text);
-  if (!ran.id) throw new Error(ran.late ? "Claude Code did not answer in time; check the conversation before sending again" : phrase(ran.said));
-  // Claude Code's short id is the start of the conversation id.
-  if (ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
+  await resumeBackground(claudePath, conversationId, folder, text);
   return "sent";
 }
 

@@ -453,6 +453,7 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
 function SettingsMenu({ session, app }) {
   const [open, setOpen] = useState(false), [error, setError] = useState(''), [saving, setSaving] = useState(false);
   const directClaude = session.conversation?.agent === 'claude';
+  const resumes = directClaude && session.status === 'stopped';
   const { models, efforts, permissionModes } = session.choices;
   if (!models.length && !efforts.length && !permissionModes.length)
     return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
@@ -462,6 +463,7 @@ function SettingsMenu({ session, app }) {
     const { ok, body } = await api(`${base(session)}/settings`, { [key]: value });
     setError(ok ? '' : body.error || 'The setting could not be changed.');
     await app.refresh();
+    if (resumes) app.reloadBar();
     setSaving(false);
   };
   const select = (label, key, value, options) => options.length ? html`<label>${label}
@@ -472,6 +474,8 @@ function SettingsMenu({ session, app }) {
     </select></label>` : '';
   const mode = permissionModes.find((option) => option.id === session.permissionMode)?.label ?? session.permissionMode;
   const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : '')].filter(Boolean).join(' · ');
+  const note = saving ? 'Applying setting…' : session.settingsUnavailable
+    || (resumes ? 'Choosing a setting resumes Claude Code without sending a message.' : '');
   return html`<div class="settings">
     <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
@@ -479,7 +483,7 @@ function SettingsMenu({ session, app }) {
       ${select('Model', 'model', session.model, models)}
       ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
-      ${saving || session.settingsUnavailable ? html`<p class="quiet" role="status">${saving ? 'Applying setting…' : session.settingsUnavailable}</p>` : ''}
+      ${note ? html`<p class="quiet" role="status">${note}</p>` : ''}
       ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
     </div>
   </div>`;

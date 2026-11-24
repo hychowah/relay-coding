@@ -18,8 +18,9 @@ surface.
   user's send, stop, answer or setting on the screen acts on one. hapi's open
   call attaches to a Codex conversation, or to an idle Claude Code background
   conversation for a model or effort change through its session-only picker.
-  Claude Code gets messages through its daemon, or is stopped and woken through
-  its command.
+  A model or effort choice wakes a stopped Claude Code conversation under its
+  own id without a prompt. Claude Code gets messages through its daemon, or
+  is stopped and woken through its command.
 - Claude Code's daemon control key is read only to send a message, at that
   send, and is never logged, returned or stored.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than

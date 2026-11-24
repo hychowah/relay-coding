@@ -30,7 +30,7 @@ async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { upload: { success: true, path: "/uploads/assigned-by-hapi" } as object, spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
-    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200, settingError: "",
+    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200, settingError: "", pickerNotReady: false,
     // Until this settles, hapi keeps its event stream open.
     eventsHeld: undefined as Promise<void> | undefined };
   const hapi = new Hono();
@@ -83,6 +83,10 @@ async function standInHapi() {
   hapi.post("/api/sessions/:id/permissions/:requestId/:decision", (c) => c.json({ error: "Request not found" }, behaviour.answerStatus as 200));
   hapi.post("/api/sessions/:id/abort", (c) => c.json({ ok: true }));
   hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => {
+    if (behaviour.pickerNotReady) {
+      behaviour.pickerNotReady = false;
+      return c.json({ error: "Finish the terminal prompt or draft before changing settings." }, 409);
+    }
     if (behaviour.settingError) return c.json({ error: behaviour.settingError }, 409);
     const session = behaviour.session[c.req.param("id")], setting = c.req.param("setting");
     if (session?.metadata?.claudeLiveAttachment) {
@@ -161,9 +165,10 @@ if (fs.existsSync("untrusted")) {
   process.exit(0);
 }
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : undefined;
+const promptlessResume = resumed && args.length === 3;
 // A session still running is copied under a new id.
 const sessionId = resumed && !agents.some((agent) => agent.sessionId === resumed) ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
-agents.push({ id, sessionId, kind: "background", cwd: process.cwd(), status: "busy", state: "working",
+agents.push({ id, sessionId, kind: "background", cwd: process.cwd(), status: promptlessResume ? "idle" : "busy", state: promptlessResume ? "done" : "working",
   ...(fs.existsSync("listed-late") ? { late: true } : { pid: process.ppid }) });
 save();
 if (sessionId === resumed) console.log("note: woke session " + id + " with its saved options (--permission-mode, --model).");

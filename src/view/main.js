@@ -140,7 +140,7 @@ function onEvent({ type, sessionId, active }) {
 function go(route, patch = {}) {
   const before = opened();
   // A notice and a composer text belong to the view they were opened with.
-  Object.assign(state, { route, notice: '', text: '', ...patch });
+  Object.assign(state, { route, notice: '', text: '', file: null, ...patch });
   if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '' });
   if (narrow.matches) state.barOpen = false;
   watchConversation();
@@ -156,7 +156,7 @@ const app = {
   markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
   // what its composer starts with, so the user can send that request again.
-  openSession: (sessionId, { notice = '', text = '' } = {}) => byUser({ view: 'session', sessionId }, { notice, text }),
+  openSession: (sessionId, { notice = '', text = '', file = null } = {}) => byUser({ view: 'session', sessionId }, { notice, text, file }),
   openConversation: ({ agent, id }) => byUser({ view: 'conversation', agent, id }),
   chooseSpace(space) {
     byUser({ view: 'home' }, { space, bar: null, barError: '', filter: '' });
@@ -185,6 +185,7 @@ const app = {
     await loadBar();
   },
   showDraft: (draft) => go({ view: 'draft', draft }),
+  sent: () => update({ notice: '', file: null, text: '' }),
   refresh: loadSnapshot,
   // After the user's own start, send or stop.
   reloadBar: loadBar,
@@ -202,7 +203,7 @@ function App() {
   if (opened())
     // A session whose request was not sent shows the reason, so the user can paste the request. Its Changes
     // count comes from the bar until the tab is opened.
-    main = html`<${SessionView} key=${opened()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text}
+    main = html`<${SessionView} key=${opened()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text} file=${state.file}
       tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
       error=${snapshotError || notice || (route.view === 'draft' && route.draft.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = html`<${DraftView} key=${route.draft.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`;

@@ -28,7 +28,7 @@ const targets = parseTargets([
 /** A stand-in for hapi's HTTP interface, recording every call it receives. */
 async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
-  const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
+  const behaviour = { upload: { success: true, path: "/uploads/assigned-by-hapi" } as object, spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
     readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200,
     // Until this settles, hapi keeps its event stream open.
@@ -51,6 +51,8 @@ async function standInHapi() {
     behaviour.session[id] = { id, active: true, agentState: {}, metadata: { path: "/srv/example/notes", flavor: "codex", codexLiveAttachment: true, codexSessionId: sessionId } };
     return c.json({ sessionId: id });
   });
+  hapi.post("/api/sessions/:id/upload", (c) => c.json(behaviour.upload));
+  hapi.post("/api/sessions/:id/upload/delete", (c) => c.json({ success: true }));
   hapi.post("/api/sessions/:id/messages", (c) => behaviour.messageStatus === 200 ? c.json({ ok: true })
     : c.json({ error: `Session is inactive; token ${hapiSettings.cliApiToken}` }, behaviour.messageStatus as 409));
   hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: behaviour.session[c.req.param("id")] })

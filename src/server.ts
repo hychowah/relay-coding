@@ -14,7 +14,7 @@ import * as claudeCode from "./claude.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks, type SessionActivity } from "./conversation.ts";
-import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
+import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type ListedSession, type MessageFile, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { claudeFolder, conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
@@ -39,6 +39,10 @@ const files: Record<string, [string, string]> = {
 const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
 
 const LISTED_SESSIONS = 30;
+const BODY_BYTES = 256 * 1024;
+const FILE_BYTES = 8 * 1024 * 1024;
+const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
+const screenLimit = limit(BODY_BYTES), messageLimit = limit(BODY_BYTES + 4 * Math.ceil(FILE_BYTES / 3) + 1024);
 // hapi's attach answers once the attachment starts, maybe before it marks the session active (ms).
 const ATTACH_WAIT = 5_000;
 // Claude Code sends remembered by the page's requestId.
@@ -109,8 +113,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
-    await next();
-  }, bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "The request is too large." }, 413) }));
+    const acceptsFile = c.req.method === "POST" && /^\/api\/(?:sessions|conversations\/codex)\/[^/]+\/messages$/.test(c.req.path);
+    return (acceptsFile ? messageLimit : screenLimit)(c, next);
+  });
   const body = async (c: Context): Promise<Record<string, unknown>> => {
     const value = await c.req.json().catch(() => null);
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -387,13 +392,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // What a session's or a conversation's header and composer show, from hapi's own lists. A Claude Code
   // conversation keeps the model, effort and permission mode it started with, so its menu offers none.
-  async function header(agent: string, folder: string, session: any, models: CodexModel[] | undefined, fixed: boolean) {
+  async function header(agent: string, folder: string, session: any, models: CodexModel[] | undefined, directClaude: boolean) {
     const place = await placeOf(folder);
     const model: string | null = session?.model ?? null;
     const effort: string | null = (agent === "codex" ? session?.modelReasoningEffort : session?.effort) ?? null;
-    return { agent, agentName: agentNames[agent as Agent] ?? agent, model, effort, permissionMode: session?.permissionMode ?? null,
+    return { agent, agentName: agentNames[agent as Agent] ?? agent, maxAttachmentBytes: directClaude ? 0 : FILE_BYTES, model, effort, permissionMode: session?.permissionMode ?? null,
       folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id } : {}),
-      choices: fixed ? { models: [], efforts: [], permissionModes: [] } : {
+      choices: directClaude ? { models: [], efforts: [], permissionModes: [] } : {
         models: agent === "codex" ? (models ?? []).map(({ id, label }) => ({ id, label })) : claudeModels(model),
         efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
         permissionModes: modes(agent),
@@ -487,13 +492,32 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return sessionId;
   }
 
+  // Only hapi supplies the path used on the agent machine. The screen supplies the bytes.
+  function message(c: Context, input: Record<string, unknown>): Response | { text: string; file?: MessageFile } {
+    const text = typed(input.text);
+    if (typeof input.text === "string" && Buffer.byteLength(input.text) > BODY_BYTES)
+      return c.json({ error: "The message text is too large." }, 413);
+    if (input.file === undefined) return text ? { text } : c.json({ error: "The message is empty." }, 400);
+    if (c.req.param("agent") === "claude") return c.json({ error: "This Claude Code conversation accepts text only." }, 400);
+    if (input.text !== undefined && !text) return c.json({ error: "Add a caption or leave it empty." }, 400);
+    const { filename, mimeType, content } = (input.file ?? {}) as Partial<MessageFile>;
+    if (typeof filename !== "string" || !filename.trim() || filename.length > 255 || /[\/\\\x00-\x1f\x7f]/.test(filename)
+      || filename === "." || filename === ".." || typeof mimeType !== "string" || mimeType.length > 255
+      || !/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(mimeType))
+      return c.json({ error: "Invalid attachment name or file type." }, 400);
+    if (typeof content !== "string" || !content.length || content.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content))
+      return c.json({ error: "The file is empty or its contents are invalid." }, 400);
+    const size = Buffer.byteLength(content, "base64");
+    if (size > FILE_BYTES) return c.json({ error: "Choose a file of 8 MiB or less." }, 413);
+    return { text: text ?? "", file: { filename, mimeType, content, size } };
+  }
+
   // Sends exactly the user's text. A stopped session is started again first, always with an explicit
   // permission mode, since hapi's own fallback may skip approvals: the session's current one (which the
   // user may have chosen in the composer), else its target's, else hapi's "default".
   app.post("/api/sessions/:id/messages", async (c) => {
-    const input = await body(c);
-    const text = typed(input.text);
-    if (!text) return c.json({ error: "The message is empty." }, 400);
+    const parsed = message(c, await body(c));
+    if (parsed instanceof Response) return parsed;
     let sessionId = c.req.param("id");
     try {
       const session = await hapi.summary(sessionId);
@@ -501,9 +525,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         const target = (await placeOf(String(session?.metadata?.path ?? "")))?.target;
         sessionId = await hapi.resume(sessionId, session?.permissionMode ?? target?.permissionMode ?? "default");
       }
-      await hapi.send(sessionId, text);
+      await hapi.send(sessionId, parsed.text, parsed.file);
       return c.json({ sessionId });
-    } catch (error) { return c.json({ ...failed("The message was not sent", error), sessionId }, 502); }
+    } catch (error) { return c.json({ ...failed(parsed.file ? "Attachment send failed" : "The message was not sent", error), sessionId }, 502); }
   });
   // A Codex conversation gets the text through hapi's attachment. A Claude Code one steers or wakes its background
   // session with it, in the conversation's own folder (see claudeCode.send), and answers whether it was queued
@@ -521,11 +545,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   }
   app.post(`${CONVERSATION}/messages`, async (c) => {
     const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
-    const text = typed(input.text);
-    if (!text) return c.json({ error: "The message is empty." }, 400);
+    const parsed = message(c, input);
+    if (parsed instanceof Response) return parsed;
+    const { text, file } = parsed;
     if (c.req.param("agent") === "codex") {
-      try { await hapi.send(await acting(c), text); return c.json({}); }
-      catch (error) { return c.json(failed("The message was not sent", error), 502); }
+      try { await hapi.send(await acting(c), text, file); return c.json({}); }
+      catch (error) { return c.json(failed(file ? "Attachment send failed" : "The message was not sent", error), 502); }
     }
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
     // Claude Code takes commands only in a terminal; its daemon skips them.

@@ -76,8 +76,11 @@ snapshots.
   **Resume and send** starts a new turn in the same stopped conversation. Text starting with `/` or `!` is refused: commands go in
   its terminal. **Stop** runs `claude stop`.
   Its model, effort and permission mode stay those it started with. Claude Code
-  refuses a folder it has not trusted: run `claude` there once and accept the
-  trust prompt. An interactive session takes input only in its terminal (run
+  asks for workspace trust before the first background start. Review the folder
+  shown on the start form and choose **Trust folder and start** to record your
+  decision with Claude Code. A repository grant covers its linked worktrees.
+  With CLI versions that cannot record trust from the screen, run `claude` in
+  the selected folder once to review trust, then press **Start** again. An interactive session takes input only in its terminal (run
   `/bg` there).
 - **Permission mode.** A Claude Code session always gets one: the **+** form's
   choice, `auto` by default, or for a draft its target's mode when Claude Code

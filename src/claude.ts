@@ -9,9 +9,28 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { readUsage, weeklyWindow } from "./usage.ts";
 import type { StartOutcome } from "./hapi.ts";
 
 const run = promisify(execFile);
+
+export function weeklyUsage(command: string) {
+  const request = (id: string, body: object) => ({ type: "control_request", request_id: id, request: body });
+  return readUsage(command, ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "user", "--permission-mode", "default",
+    "--settings", JSON.stringify({ disableAllHooks: true })], request("init", { subtype: "initialize" }), (message, send) => {
+    if (message?.type !== "control_response") return;
+    const response = message.response;
+    if (response?.request_id === "init") {
+      if (response.subtype !== "success") return null;
+      send(request("usage", { subtype: "get_usage", skip_behaviors: true }));
+    }
+    if (response?.request_id !== "usage") return;
+    if (response.subtype !== "success") return null;
+    const week = response.response?.rate_limits?.seven_day;
+    return weeklyWindow(week?.utilization, Date.parse(week?.resets_at));
+  });
+}
 
 /** Claude Code's permission modes, as `claude --help` lists them. A session this app starts always gets one. */
 export const PERMISSION_MODES = ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"];

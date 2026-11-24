@@ -1,5 +1,5 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
-import { AgentMark, Counts, StatusBadge, ago, html, pathOf, useState } from './ui.js';
+import { AgentMark, Counts, StatusBadge, ago, api, html, pathOf, useEffect, useState } from './ui.js';
 
 export function Bar({ app, state, current }) {
   const [menu, setMenu] = useState(false);
@@ -59,7 +59,43 @@ export function Bar({ app, state, current }) {
     </div>
     </div>
     ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
+    <${WeeklyUsage} />
   </aside>`;
+}
+
+// Mount the readers only while the account panel is open. Its snapshot is independent of workspace and sessions.
+function WeeklyUsage() {
+  const [open, setOpen] = useState(false);
+  const [usage, setUsage] = useState(null);
+  useEffect(() => {
+    if (!open) return;
+    let closed = false, loading = false;
+    async function refresh() {
+      if (document.hidden || loading) return;
+      loading = true;
+      const { ok, body } = await api('/api/usage');
+      loading = false;
+      if (!closed) setUsage(ok ? body : {});
+    }
+    refresh();
+    const timer = setInterval(refresh, 120_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [open]);
+
+  return html`<section class="usage">
+    <button type="button" aria-expanded=${open} onClick=${() => { setUsage(null); setOpen(!open); }}>
+      Weekly usage <span aria-hidden="true">${open ? '▾' : '▸'}</span></button>
+    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : ['claude', 'codex'].map((agent) => {
+      const name = agent === 'claude' ? 'Claude Code' : 'Codex', week = usage[agent];
+      return html`<div class="usage-row" key=${agent}>
+        <strong>${name}</strong><span>${week ? week.usedPercent + '% used' : 'Unavailable'}</span>
+        ${week && html`<progress aria-label=${name + ' weekly usage'} value=${week.usedPercent} max="100" />`}
+        ${week?.resetsAt && html`<small>Resets ${new Date(week.resetsAt).toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}
+      </div>`;
+    }))}
+  </section>`;
 }
 
 // Forgets an added folder: the first click turns the button into a red Confirm in place, the second removes it.

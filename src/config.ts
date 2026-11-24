@@ -52,6 +52,7 @@ export interface Settings {
   targets: Target[];
   dataDir: string;
   claudePath: string;
+  codexPath: string;
 }
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
@@ -69,6 +70,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     hapiSettingsFile: env.HAPI_SETTINGS_FILE,
     targets: parseTargets(JSON.parse(readFileSync(env.CODING_TARGETS_FILE ?? "targets.json", "utf8"))),
     dataDir: env.CODING_DATA_DIR ?? "data",
+    codexPath: env.CODEX_PATH ?? "codex",
     claudePath: env.CLAUDE_PATH ?? "claude",
   };
 }

@@ -8,6 +8,43 @@ const STATUS = { running: 'Running', waiting: 'Waiting for approval', blocked: '
 const base = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
+function SessionName({ session, app }) {
+  const [name, setName] = useState(null), [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const input = useRef(null), renameButton = useRef(null);
+  const editing = name !== null;
+  useEffect(() => {
+    if (editing) { input.current.focus(); input.current.select(); }
+  }, [editing]);
+  const close = () => {
+    setName(null);
+    setError('');
+    requestAnimationFrame(() => renameButton.current?.focus());
+  };
+  if (!editing) return html`<h1>${session.title || 'Untitled session'}</h1>
+    <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>Rename</button>`;
+  const save = async (event) => {
+    event.preventDefault();
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    const { ok, body } = await api(`${base(session)}/rename`, { title: name.trim() });
+    if (ok) {
+      app.reloadBar();
+      await app.refresh();
+      close();
+    } else setError(body.error || 'The name could not be saved.');
+    setSaving(false);
+  };
+  return html`<form class="rename-session" onSubmit=${save} onKeyDown=${(event) => {
+    if (event.key === 'Escape' && !saving) close();
+  }}>
+    <input ref=${input} aria-label="Session name" value=${name} maxLength="200" disabled=${saving}
+      onInput=${(event) => setName(event.target.value)} />
+    <button type="submit" disabled=${saving || !name.trim()}>${saving ? 'Saving…' : 'Save'}</button>
+    <button type="button" disabled=${saving} onClick=${close}>Cancel</button>
+    ${error ? html`<span class="error" role="alert">${error}</span>` : ''}
+  </form>`;
+}
+
 export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
   // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
@@ -29,7 +66,7 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
     <header class="session-header">
       <${ShowBar} app=${app} barOpen=${barOpen} />
       <div class="heading">
-        <div class="title-row"><h1>${session.title || 'Untitled session'}</h1><span class="badge ${session.status}">${STATUS[session.status]}</span></div>
+        <div class="title-row"><${SessionName} session=${session} app=${app} /><span class="badge ${session.status}">${STATUS[session.status]}</span></div>
         <div class="where"><span class="glyph">⑂</span> <code>${session.branch || 'no branch'}</code>
           <span class="quiet"> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span></div>
       </div>

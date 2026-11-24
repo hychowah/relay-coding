@@ -105,6 +105,8 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .session-header { display: flex; align-items: flex-start; gap: 12px; padding: 14px 24px 10px; border-bottom: 1px solid var(--line); }
 .heading { flex: 1; min-width: 0; }
 .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rename-session { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.rename-session input { min-width: 0; max-width: 100%; flex: 1 1 14em; font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .badge { font-size: 12px; border-radius: 6px; padding: 1px 8px; background: var(--raised); color: var(--muted); }
 .badge.running { background: var(--tint); color: var(--accent); }

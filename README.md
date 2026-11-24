@@ -25,6 +25,10 @@ snapshots.
   bundles hapi's chat code and transcript readers from `HAPI_SOURCE_DIR` into the ignored `build/`.
   That checkout must be the source the running hub was built from. After either
   changes, rebuild and restart this app.
+- **Rename** beside the session title lets you edit the name shown in the header
+  and sidebar. Hapi sessions save their new name in hapi. For conversations
+  opened from Claude Code or Codex transcripts, this app keeps the name in its
+  data folder. Renaming also works when the session is stopped.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.
@@ -109,6 +113,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code; `permissionMode` is Claude Code's only |
 | `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first |
 | `POST /api/conversations/:agent/:id/messages` | Codex `{text}`; Claude Code `{text, requestId}`, answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
+| `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
 | `POST …/stop`, `…/settings` | Under a session or conversation: stop; `{model?, effort?, permissionMode?}`, not for a Claude Code conversation |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
@@ -135,7 +140,7 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` and `machineId` from it, at startup and at each sign-in. |
 | `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
-| `CODING_DATA_DIR` | Folder for the drafts and the added folders. Defaults to `data`. |
+| `CODING_DATA_DIR` | Folder for drafts, added folders and conversation names. Defaults to `data`. |
 | `CLAUDE_PATH` | The Claude Code command, for its list of sessions and its background sessions. Defaults to `claude` on `PATH`. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. |
 

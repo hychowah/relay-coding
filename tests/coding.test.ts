@@ -9,7 +9,7 @@ import { Server as SocketServer } from "socket.io";
 import { toBlocks } from "../src/conversation.ts";
 import { fromStrings } from "../src/diff.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
-import { DraftStore, FolderStore } from "../src/store.ts";
+import { ConversationNames, DraftStore, FolderStore } from "../src/store.ts";
 import { base, claudeAgents, gitTarget, hapiSettings, parent, secrets, setup } from "./fixture.ts";
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
@@ -283,6 +283,47 @@ const codexLines = (id: string) => [
   { timestamp: at(2), type: "event_msg", payload: { type: "user_message", message: "Add a test." } },
   { timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "Added it." } },
 ];
+
+test("the screen renames a stopped hapi session and both lists reflect hapi's saved name", async (t) => {
+  const { post, request, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const session = { id: "s-1", active: false, metadata: { flavor: "codex", name: "Old", path: join(dir, "repo") } };
+  hapi.behaviour.session[session.id] = session;
+  hapi.behaviour.sessions = [session];
+  const path = "/api/sessions/s-1", title = "<b>Plan review</b>";
+  for (const value of [" ", "x".repeat(201), "two\nlines", 42]) assert.equal((await post(path + "/rename", { title: value })).status, 400);
+  for (const headers of [{ "Sec-Fetch-Site": "cross-site" }, { "Content-Type": "text/plain" }] as Record<string, string>[])
+    assert.equal((await post(path + "/rename", { title }, headers)).status, 403);
+  assert.equal(hapi.calls.length, 0);
+  assert.equal((await post(path + "/rename", { title })).status, 200);
+  assert.deepEqual(hapi.calls.map((call) => call.path), ["/api/auth", path]);
+  assert.deepEqual(hapi.calls.at(-1)?.body, { name: title });
+  assert.equal((await (await request(path)).json()).session.title, title);
+  assert.equal((await (await request("/api/sessions")).json()).groups[0].sessions[0].title, title);
+  assert.equal((await (await request("/api/workspaces/repo")).json()).sessions[0].title, title);
+  assert.equal((await post("/api/sessions/missing/rename", { title })).status, 502);
+});
+
+test("external conversation names persist per agent and leave the transcripts and agents alone", async (t) => {
+  const { dir, post, request, hapi } = await setup(t);
+  const id = randomUUID();
+  for (const agent of ["claude", "codex"] as const) {
+    const path = `/api/conversations/${agent}/${id}`, title = `${agent} plan`;
+    assert.equal((await post(path + "/rename", { title })).status, 404);
+    const file = transcript(dir, agent, id, agent === "claude" ? claudeLines : codexLines(id));
+    const before = readFileSync(file);
+    assert.equal((await post(path + "/rename", { title })).status, 200);
+    assert.deepEqual(before, readFileSync(file));
+    assert.equal((await (await request(path)).json()).session.title, title);
+  }
+  const names = new ConversationNames(join(dir, "data"));
+  const rows = (await (await request("/api/sessions")).json()).groups[0].sessions;
+  for (const agent of ["claude", "codex"] as const) {
+    assert.equal(names.get(agent, id), agent + " plan");
+    assert.ok(rows.some((row: any) => row.conversation.agent === agent && row.title === agent + " plan"));
+  }
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.ok(hapi.calls.every((call) => call.path === "/api/auth" || call.path === "/api/sessions?limit=500"));
+});
 
 test("a conversation outside hapi is read from its transcript, and a new line changes its snapshot and fires its watch", async (t) => {
   const { app, hapi, request, dir } = await setup(t);

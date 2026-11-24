@@ -15,8 +15,8 @@ import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor
 import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { claudeFolder, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
+import { ConversationNames, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
+import { conversationFolder, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
@@ -54,11 +54,12 @@ export interface CodingAppOptions {
   hapiBrowserUrl: string;
   hapi: Hapi;
   store: DraftStore;
+  names: ConversationNames;
   folders: FolderStore; // the folders the user added on the screen
   claudePath: string; // the Claude Code command
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, claudePath }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, names, claudePath }: CodingAppOptions) {
   const app = new Hono();
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
@@ -237,7 +238,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         lastUsedAt: Math.max(session.lastUsedAt, conversation.lastWriteAt) } : session);
     }));
     for (const { agent, id, title, folder, running, lastWriteAt } of outside.values())
-      rows.push({ conversation: { agent, id }, title, path: folder, agent, active: running, lastUsedAt: lastWriteAt });
+      rows.push({ conversation: { agent, id }, title: names.get(agent, id) ?? title, path: folder, agent, active: running, lastUsedAt: lastWriteAt });
     return { rows: rows.sort((a, b) => b.lastUsedAt - a.lastUsedAt), warning };
   }
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
@@ -409,7 +410,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const models = session ? await hapi.models(session.id, session) : undefined;
     const { blocks, contextUsed } = toBlocks(transcript.messages, session?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
     return c.json({ session: {
-      id, conversation: { agent, id }, title: transcript.title || lastName(transcript.folder),
+      id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
       ...await header(agent, transcript.folder, session, models, agent === "claude"),
       status: session ? statusOf(session) : transcript.busy ? "running" : transcript.blocked ? "blocked"
         : transcript.running || agent === "codex" ? "idle" : "stopped",
@@ -500,7 +501,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     let sending = claudeSends.get(requestId);
     if (!sending) {
-      sending = claudeFolder(id).then((folder) => {
+      sending = conversationFolder("claude", id).then((folder) => {
         if (!folder) throw new Error("this conversation has no transcript here");
         return inTurn(id, () => claudeCode.send(claudePath, id, folder, text));
       });
@@ -512,6 +513,22 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     catch (error) { return c.json(failed("The message was not sent", error), 502); }
   });
   for (const base of ["/api/sessions/:id", CONVERSATION]) {
+    app.post(`${base}/rename`, async (c) => {
+      const { title } = await body(c);
+      if (typeof title !== "string" || !title.trim() || title.length > 200 || /[\r\n]/.test(title))
+        return c.json({ error: "Enter a single-line name of up to 200 characters." }, 400);
+      const agent = c.req.param("agent") as Agent | undefined, id = c.req.param("id")!;
+      if (agent) {
+        try {
+          if (!await conversationFolder(agent, id)) return c.json({ error: "This conversation has no transcript here." }, 404);
+          names.set(agent, id, title.trim());
+        } catch { return c.json({ error: "The conversation name could not be saved." }, 500); }
+      } else {
+        try { await hapi.rename(id, title.trim()); }
+        catch (error) { return c.json(failed("The session was not renamed", error), 502); }
+      }
+      return c.json({ ok: true });
+    });
     app.post(`${base}/approvals/:requestId`, async (c) => {
       const { decision } = await body(c);
       if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
@@ -578,7 +595,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const settings = loadSettings();
   readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
   const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
-  const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir) });
+  const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
+    names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));
 }

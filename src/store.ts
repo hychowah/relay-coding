@@ -61,6 +61,26 @@ function save(file: string, value: unknown) {
   renameSync(file + ".tmp", file);
 }
 
+/** Screen names for conversations outside hapi, keyed by agent and transcript id. */
+export class ConversationNames {
+  private readonly file: string;
+  private names: Record<string, string>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "conversation-names.json");
+    this.names = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+  }
+
+  get(agent: Agent, id: string) { return this.names[`${agent}:${id}`]; }
+
+  set(agent: Agent, id: string, title: string) {
+    const names = { ...this.names, [`${agent}:${id}`]: title };
+    save(this.file, names);
+    this.names = names;
+  }
+}
+
 /**
  * The folders the user added as workspaces on the screen, in one small JSON file. Each is a workspace like a target
  * that allows both agents, in hapi's `default` mode for Codex; Claude Code gets the + form's mode.

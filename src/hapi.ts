@@ -247,6 +247,10 @@ export class Hapi {
     } catch { return []; }
   }
 
+  async rename(sessionId: string, title: string) {
+    await this.expect("PATCH", `/api/sessions/${id(sessionId)}`, { name: title });
+  }
+
   /** Sends exactly this text. hapi refuses an inactive session. */
   async send(sessionId: string, text: string) {
     await this.expect("POST", `/api/sessions/${id(sessionId)}/messages`, { text });

@@ -244,7 +244,7 @@ function GroupReply({ group, session, app }) {
     const { ok, body } = await api(`${base(session)}/messages`, { ...attempt.current, answerTo: group.id });
     setSending(false);
     if (ok) setSent(true);
-    setError(ok ? '' : body.error);
+    setError(ok ? '' : body.error || 'Delivery was not confirmed. Check the conversation before trying again.');
     app.refresh();
     app.reloadBar();
   };

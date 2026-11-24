@@ -25,10 +25,8 @@ snapshots.
   bundles hapi's chat code and transcript readers from `HAPI_SOURCE_DIR` into the ignored `build/`.
   That checkout must be the source the running hub was built from. After either
   changes, rebuild and restart this app.
-- **Rename** beside the session title lets you edit the name shown in the header
-  and sidebar. Hapi sessions save their new name in hapi. For conversations
-  opened from Claude Code or Codex transcripts, this app keeps the name in its
-  data folder. Renaming also works when the session is stopped.
+- **Rename** in the session header saves the title in hapi. For conversations
+  opened from transcripts, it saves a display name in this app's data folder.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.
@@ -172,7 +170,7 @@ sent the same daemon line), text that starts with `-` (sent after `--`),
 steering during a real prompt, while the user is attached in a terminal, or
 across a Claude Code version skew, and a page that opens a new conversation
 before its transcript exists; send, sending to a Codex conversation outside
-hapi, resume, approve, stop, settings, a new Codex session with a model and
+hapi, resume, approve, stop, rename, settings, a new Codex session with a model and
 effort, hapi's machine Codex model list and the terminal against the real hapi;
 typing latency in the terminal inside the Mac client; the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the

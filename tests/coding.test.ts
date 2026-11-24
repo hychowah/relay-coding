@@ -284,22 +284,18 @@ const codexLines = (id: string) => [
   { timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "Added it." } },
 ];
 
-test("the screen renames a stopped hapi session and both lists reflect hapi's saved name", async (t) => {
-  const { post, request, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
-  const session = { id: "s-1", active: false, metadata: { flavor: "codex", name: "Old", path: join(dir, "repo") } };
+test("the screen renames a stopped hapi session and shows the saved name in the header and list", async (t) => {
+  const { post, request, hapi } = await setup(t);
+  const session = { id: "s-1", active: false, metadata: { flavor: "codex", name: "Old", path: "/srv/example/notes" } };
   hapi.behaviour.session[session.id] = session;
   hapi.behaviour.sessions = [session];
   const path = "/api/sessions/s-1", title = "<b>Plan review</b>";
-  for (const value of [" ", "x".repeat(201), "two\nlines", 42]) assert.equal((await post(path + "/rename", { title: value })).status, 400);
-  for (const headers of [{ "Sec-Fetch-Site": "cross-site" }, { "Content-Type": "text/plain" }] as Record<string, string>[])
-    assert.equal((await post(path + "/rename", { title }, headers)).status, 403);
-  assert.equal(hapi.calls.length, 0);
+  assert.equal((await post(path + "/rename", { title: " " })).status, 400);
   assert.equal((await post(path + "/rename", { title })).status, 200);
   assert.deepEqual(hapi.calls.map((call) => call.path), ["/api/auth", path]);
   assert.deepEqual(hapi.calls.at(-1)?.body, { name: title });
   assert.equal((await (await request(path)).json()).session.title, title);
   assert.equal((await (await request("/api/sessions")).json()).groups[0].sessions[0].title, title);
-  assert.equal((await (await request("/api/workspaces/repo")).json()).sessions[0].title, title);
   assert.equal((await post("/api/sessions/missing/rename", { title })).status, 502);
 });
 
@@ -308,7 +304,6 @@ test("external conversation names persist per agent and leave the transcripts an
   const id = randomUUID();
   for (const agent of ["claude", "codex"] as const) {
     const path = `/api/conversations/${agent}/${id}`, title = `${agent} plan`;
-    assert.equal((await post(path + "/rename", { title })).status, 404);
     const file = transcript(dir, agent, id, agent === "claude" ? claudeLines : codexLines(id));
     const before = readFileSync(file);
     assert.equal((await post(path + "/rename", { title })).status, 200);

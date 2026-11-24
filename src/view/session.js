@@ -26,7 +26,7 @@ function SessionName({ session, app }) {
     event.preventDefault();
     if (saving || !name.trim()) return;
     setSaving(true);
-    const { ok, body } = await api(`${base(session)}/rename`, { title: name.trim() });
+    const { ok, body } = await api(`${base(session)}/rename`, { title: name });
     if (ok) {
       app.reloadBar();
       await app.refresh();

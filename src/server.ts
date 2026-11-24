@@ -16,7 +16,7 @@ import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { conversationFolder, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
+import { claudeFolder, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
@@ -501,7 +501,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     let sending = claudeSends.get(requestId);
     if (!sending) {
-      sending = conversationFolder("claude", id).then((folder) => {
+      sending = claudeFolder(id).then((folder) => {
         if (!folder) throw new Error("this conversation has no transcript here");
         return inTurn(id, () => claudeCode.send(claudePath, id, folder, text));
       });
@@ -514,17 +514,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   });
   for (const base of ["/api/sessions/:id", CONVERSATION]) {
     app.post(`${base}/rename`, async (c) => {
-      const { title } = await body(c);
-      if (typeof title !== "string" || !title.trim() || title.length > 200 || /[\r\n]/.test(title))
+      const title = typed((await body(c)).title)?.trim();
+      if (!title || title.length > 200 || /[\r\n]/.test(title))
         return c.json({ error: "Enter a single-line name of up to 200 characters." }, 400);
       const agent = c.req.param("agent") as Agent | undefined, id = c.req.param("id")!;
       if (agent) {
         try {
-          if (!await conversationFolder(agent, id)) return c.json({ error: "This conversation has no transcript here." }, 404);
-          names.set(agent, id, title.trim());
+          names.set(agent, id, title);
         } catch { return c.json({ error: "The conversation name could not be saved." }, 500); }
       } else {
-        try { await hapi.rename(id, title.trim()); }
+        try { await hapi.rename(id, title); }
         catch (error) { return c.json(failed("The session was not renamed", error), 502); }
       }
       return c.json({ ok: true });

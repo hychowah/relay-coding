@@ -187,9 +187,9 @@ export async function read(claudePath: string, agent: Agent, id: string): Promis
     messages: read.messages.slice(-MESSAGES_SHOWN), earlier: start > 0 || read.messages.length > MESSAGES_SHOWN };
 }
 
-/** The folder of a root conversation with a readable transcript. */
-export async function conversationFolder(agent: Agent, id: string) {
-  const file = await find(agent, id);
+/** The folder a Claude Code conversation started in, from its transcript, where it is woken again. */
+export async function claudeFolder(id: string) {
+  const file = await find("claude", id);
   return file && (await describe(file, new Map()))?.folder;
 }
 

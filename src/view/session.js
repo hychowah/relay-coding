@@ -203,7 +203,7 @@ function Step({ step, session, app }) {
   return html`<div class="step ${step.state} ${step.diffs ? 'card' : ''} ${open ? 'open' : ''}">
     <button type="button" class="step-line" onClick=${() => body && setOpen(!open)} aria-expanded=${body ? open : undefined}>
       <span class="state">${ICON[step.state]}</span>
-      <span class="step-title">${step.title}</span> <code class="detail">${step.detail}</code>
+      <span class="step-title">${step.title}</span> ${!step.approval?.followUp && html`<code class="detail">${step.detail}</code>`}
       <span class="step-end">${step.diffs ? html`<${Counts} added=${added} removed=${removed} />` : ''}
         ${step.durationMs !== undefined ? duration(step.durationMs) : ''}${body ? html`<span class="chevron" aria-hidden="true"></span>` : ''}</span>
     </button>
@@ -216,8 +216,46 @@ function Step({ step, session, app }) {
   </div>`;
 }
 
+function QuestionChoices({ question, selected, choose }) {
+  const group = 'question-' + encodeURIComponent(question.id);
+  return html`<div class="pending-question" role="radiogroup" aria-labelledby=${group}>
+    <strong id=${group}>${question.text}</strong>
+    ${question.options.map((option, index) => html`<label>
+      <input type="radio" name=${group} value=${option.label} checked=${selected === option.label}
+        aria-label=${option.label} aria-describedby=${option.description ? group + '-' + index : undefined}
+        onChange=${() => choose(option.label)} />
+      <span>${option.label}${option.description && html`<small id=${group + '-' + index}>${option.description}</small>`}</span>
+    </label>`)}
+  </div>`;
+}
+
+function FollowUp({ approval, session, app }) {
+  const [text, edit] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const submit = async (dismiss) => {
+    if (busy || notice || (!dismiss && !text.trim())) return;
+    setBusy(true);
+    const { ok, body } = await api(`${base(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
+    if (ok) setNotice(dismiss ? 'Question dismissed.' : 'Reply submitted.');
+    else setError(body.error || 'The question could not be updated.');
+    await app.refresh();
+    app.reloadBar();
+    setBusy(false);
+  };
+  if (notice) return html`<p class="quiet" role="status">${notice}</p>`;
+  return html`<form class="composer" onSubmit=${(e) => { e.preventDefault(); submit(false); }}>
+    <${QuestionChoices} question=${approval.followUp} selected=${text} choose=${edit} />
+    <textarea rows="2" aria-label="Your answer" placeholder="Choose an option or type your answer…" value=${text}
+      disabled=${busy} onInput=${(e) => edit(e.target.value)} />
+    <div class="composer-row"><span class="spacer"></span>
+      <button type="button" disabled=${busy} onClick=${() => submit(true)}>Dismiss</button>
+      <button type="submit" class="primary" disabled=${busy || !text.trim()}>Send reply</button></div>
+    ${error && html`<p class="error" role="status">${error}</p>`}
+  </form>`;
+}
+
 function Approval({ step, session, app }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  if (step.approval.followUp) return html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} />`;
   if (step.approval.question) return html`<div class="approval"><span>This question waits for your answer.</span>
     <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Answer in hapi ↗</a></div>`;
   const answer = async (decision) => {
@@ -326,15 +364,7 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
     ${session.canSend ? html`<div class="composer">
       ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
         <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { setFile(null); setError(''); }}>Remove</button></div>` : ''}
-      ${question ? html`<div class="pending-question" role="radiogroup" aria-labelledby="pending-question-text">
-        <strong id="pending-question-text">${question.text}</strong>
-        ${question.options.map((option, index) => html`<label>
-          <input type="radio" name="question-option" value=${option.label} checked=${!promptChanged && text === option.label}
-            aria-label=${option.label} aria-describedby=${option.description ? 'option-description-' + index : undefined}
-            onChange=${() => edit(option.label)} />
-          <span>${option.label}${option.description && html`<small id=${'option-description-' + index}>${option.description}</small>`}</span>
-        </label>`)}
-      </div>` : ''}
+      ${question ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea rows="2" value=${text} readOnly=${sending && !!file}
         onPaste=${(event) => {
           if (!session.maxAttachmentBytes || !event.clipboardData?.files.length) return;

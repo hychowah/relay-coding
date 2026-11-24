@@ -1004,6 +1004,36 @@ test("a running Codex session's models are asked for once", async (t) => {
   assert.equal(hapi.calls.filter((c) => c.path.endsWith("/codex-models")).length, 1);
 });
 
+test("a pending optional Codex question accepts a choice, a typed reply or dismissal on the screen", async (t) => {
+  const { hapi, request, post } = await setup(t);
+  const questionId = JSON.stringify(["request_user_input_async", "call-1", 0]);
+  const requestId = "codex-async-question:" + JSON.stringify(["thread", questionId]);
+  const question = { id: questionId, question: "Which action?", isOther: true, options: [{ label: "Keep working", description: "" }] };
+  const pending = { tool: "request_user_input", toolCallId: requestId, arguments: { isBlocking: false, questions: [question] }, createdAt: 1000 };
+  const session = hapi.behaviour.session["s-1"] = { id: "s-1", active: true, metadata: { flavor: "codex" },
+    agentState: { requests: { [requestId]: pending } } };
+  const snapshot = async () => (await (await request("/api/sessions/s-1")).json()).blocks;
+  const card = (await snapshot()).find((b: any) => b.approval?.requestId === requestId);
+  assert.deepEqual(card.approval.followUp, { id: questionId, text: question.question, options: [{ label: "Keep working" }] });
+  const path = "/api/sessions/s-1/questions/" + encodeURIComponent(requestId);
+  const wire = "/api/sessions/s-1/permissions/" + encodeURIComponent(requestId);
+  for (const [input, expected] of [["Keep working", "Keep working"], ["  Something else.\n", "user_note:   Something else.\n"]]) {
+    assert.equal((await post(path, { text: input })).status, 200);
+    assert.equal(hapi.calls.at(-1)!.path, wire + "/approve");
+    assert.deepEqual(hapi.calls.at(-1)!.body, { answers: { [questionId]: { answers: [expected] } } });
+  }
+  assert.equal((await post(path, { dismiss: true })).status, 200);
+  assert.equal(hapi.calls.at(-1)!.path, wire + "/deny");
+  for (const invalid of [{ text: " " }, { text: "yes", dismiss: true }, {}]) assert.equal((await post(path, invalid)).status, 400);
+  const sent = () => hapi.calls.filter(call => call.path.startsWith(wire)).length;
+  session.agentState.requests[requestId].tool = "Bash";
+  assert.equal((await post(path, { text: "yes" })).status, 409);
+  delete session.agentState.requests[requestId];
+  assert.equal((await post(path, { dismiss: true })).status, 409);
+  assert.equal(sent(), 3);
+  assert.ok(!(await snapshot()).some((b: any) => b.approval?.followUp));
+});
+
 test("approve, deny, an approval already answered, and stop", async (t) => {
   const { hapi, post } = await setup(t);
   assert.equal((await post("/api/sessions/s-1/approvals/toolu_bash", { decision: "approve" })).status, 200);

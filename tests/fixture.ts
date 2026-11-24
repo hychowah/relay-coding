@@ -11,7 +11,7 @@ import { stream } from "hono/streaming";
 import { parseTargets, type Target } from "../src/config.ts";
 import { Hapi } from "../src/hapi.ts";
 import { createCodingApp } from "../src/server.ts";
-import { ConversationNames, DraftStore, FolderStore } from "../src/store.ts";
+import { ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
 
 export const base = "http://127.0.0.1:3263";
 export const parent = "https://relay.test";
@@ -36,7 +36,7 @@ async function standInHapi() {
   const hapi = new Hono();
   hapi.use(async (c, next) => {
     const { pathname, search } = new URL(c.req.url);
-    calls.push({ path: pathname + search, auth: c.req.header("Authorization"), body: ["POST", "PATCH"].includes(c.req.method) ? await c.req.json() : undefined });
+    calls.push({ path: pathname + search, auth: c.req.header("Authorization"), body: ["POST", "PATCH", "PUT"].includes(c.req.method) ? await c.req.json() : undefined });
     await next();
   });
   hapi.post("/api/auth", (c) => calls.at(-1)!.body.accessToken === hapiSettings.cliApiToken
@@ -55,6 +55,14 @@ async function standInHapi() {
     : c.json({ error: `Session is inactive; token ${hapiSettings.cliApiToken}` }, behaviour.messageStatus as 409));
   hapi.get("/api/sessions/:id", (c) => behaviour.session[c.req.param("id")] ? c.json({ session: behaviour.session[c.req.param("id")] })
     : c.json({ error: `Session not found; token ${hapiSettings.cliApiToken}` }, 404));
+  hapi.put("/api/sessions/:id/pin", (c) => {
+    const session = behaviour.session[c.req.param("id")];
+    if (!session) return c.json({ error: "Session not found" }, 404);
+    const { mode } = calls.at(-1)!.body;
+    if (!["global", "none"].includes(mode)) return c.json({ error: "Invalid mode" }, 400);
+    session.globalPinned = mode === "global";
+    return c.json({ ok: true });
+  });
   hapi.patch("/api/sessions/:id", (c) => {
     const session = behaviour.session[c.req.param("id")];
     if (!session) return c.json({ error: "Session not found" }, 404);
@@ -149,7 +157,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
     parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client,
-    names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command });
+    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
     const response = await app.request(path.startsWith("http") ? path : base + path, init);

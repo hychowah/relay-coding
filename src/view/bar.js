@@ -12,6 +12,18 @@ export function Bar({ app, state, current }) {
   const sessions = (bar?.sessions ?? []).filter((session) => !filter || session.worktree === filter);
   const groups = !bar ? [] : space === 'all' ? bar.groups : [{ project: '', sessions }];
   const count = groups.reduce((sum, group) => sum + group.sessions.length, 0);
+  const pinned = groups.flatMap((group) => group.sessions.filter((session) => session.pinned))
+    .sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+  const row = (session) => html`<${Row} key=${pathOf(session)} session=${session} current=${current} app=${app} />`;
+  const items = [];
+  if (pinned.length) items.push(html`<h3 key="pinned" class="pinned-heading">Pinned</h3>`, ...pinned.map(row));
+  for (const group of groups) {
+    const recent = group.sessions.filter((session) => !session.pinned);
+    if (!recent.length) continue;
+    if (space === 'all') items.push(html`<h3 key=${'group:' + pathOf(recent[0])}>${group.project || 'Other folder'}</h3>`);
+    else if (pinned.length) items.push(html`<h3 key="recent">Recent</h3>`);
+    items.push(...recent.map(row));
+  }
   const runs = (tree) => (bar?.sessions ?? []).some((session) => session.worktree === treeName(tree) && session.active);
   const here = (bar?.sessions ?? []).find((session) => pathOf(session) === current)?.worktree;
   return html`<aside class="bar">
@@ -41,9 +53,7 @@ export function Bar({ app, state, current }) {
     ${trees.length > 1 ? html`<select class="filter" aria-label="Worktree" value=${filter} onChange=${(event) => app.filterSessions(event.target.value)}>
       <option value="">All worktrees</option>${trees.map((tree) => html`<option value=${treeName(tree)}>${treeName(tree)}</option>`)}</select>` : ''}
     <div class="sessions">
-      ${groups.map((group) => html`
-        ${group.project !== '' || space === 'all' ? html`<h3>${group.project || 'Other folder'}</h3>` : ''}
-        ${group.sessions.map((session) => html`<${Row} session=${session} current=${current} app=${app} />`)}`)}
+      ${items}
       ${bar && !count ? html`<p class="quiet">No sessions yet.</p>` : ''}
       ${!bar && !barError ? html`<p class="quiet">Loading sessions…</p>` : ''}
     </div>
@@ -74,10 +84,30 @@ function TreeCounts({ tree }) {
 function Row({ session, current, app }) {
   const where = session.worktree ?? session.folder;
   const open = session.conversation ? () => app.openConversation(session.conversation) : () => app.openSession(session.sessionId);
-  return html`<button type="button" class="session ${pathOf(session) === current ? 'current' : ''}" onClick=${open}>
-    <${AgentMark} agent=${session.agent} />
-    <span class="title">${session.title || session.folder || 'Untitled session'}</span>
-    <span class="when">${session.active ? html`<span class="dot" title="Running"></span>` : session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span>
-    <span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span>
-  </button>`;
+  const [saving, setSaving] = useState(false);
+  const title = session.title || session.folder || 'Untitled session';
+  const pinLabel = `${session.pinned ? 'Unpin' : 'Pin'} ${title}`;
+  async function pin(event) {
+    if (saving) return;
+    const button = event.currentTarget;
+    setSaving(true);
+    await app.pinSession(session);
+    setSaving(false);
+    if (button.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true });
+  }
+  return html`<div class="session-row ${pathOf(session) === current ? 'current' : ''}">
+    <button type="button" class="session" aria-current=${pathOf(session) === current ? 'page' : undefined} onClick=${open}>
+      <${AgentMark} agent=${session.agent} />
+      <span class="title">${title}</span>
+      <span class="when">${session.active ? html`<span class="dot" title="Running"></span>` : session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span>
+      <span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span>
+    </button>
+    <button type="button" class="pin-session" aria-label=${pinLabel} title=${pinLabel} aria-disabled=${saving}
+      data-pinned=${!!session.pinned} onClick=${pin}>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"
+        stroke-linecap="round" stroke-linejoin="round" fill=${session.pinned ? 'currentColor' : 'none'}>
+        <path d="M8 3h8l-1 7 3 3v2H6v-2l3-3z"/><path d="M12 15v6"/>
+      </svg>
+    </button>
+  </div>`;
 }

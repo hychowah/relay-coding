@@ -36,6 +36,7 @@ export interface ListedSession {
   lastUsedAt: number; // the user's last message, else creation, in milliseconds
   agentSessionId?: string; // its Claude Code or Codex conversation id
   archived: boolean;
+  pinned: boolean; // shown above all projects
 }
 
 /** One session as hapi holds it: its raw summary (metadata, agent state, settings) and its latest messages. */
@@ -208,6 +209,7 @@ export class Hapi {
       // Last use as hapi's own list orders it: updatedAt also moves when hapi's runner reconnects.
       lastUsedAt: Number(session.lastUserMessageAt) || Number(session.createdAt) || 0,
       ...(field(session.metadata?.agentSessionId, 200) ? { agentSessionId: field(session.metadata.agentSessionId, 200) } : {}),
+      pinned: session.globalPinned === true,
       // Archived sessions are closed (hapi sessionLifecycle.ts) and would crowd out the ones in use.
       archived: session.metadata?.lifecycleState === "archived" }));
   }
@@ -245,6 +247,10 @@ export class Hapi {
       const listed = await this.json("GET", `/api/machines/${id(machineId)}/codex-models`);
       return (listed.response.ok && codexModelsOf(listed.body)) || [];
     } catch { return []; }
+  }
+
+  async pin(sessionId: string, pinned: boolean) {
+    await this.expect("PUT", `/api/sessions/${id(sessionId)}/pin`, { mode: pinned ? "global" : "none" });
   }
 
   async rename(sessionId: string, title: string) {

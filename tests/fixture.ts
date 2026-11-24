@@ -30,7 +30,7 @@ async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
-    events: [] as object[], machineModelsStatus: 200,
+    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200,
     // Until this settles, hapi keeps its event stream open.
     eventsHeld: undefined as Promise<void> | undefined };
   const hapi = new Hono();
@@ -69,7 +69,7 @@ async function standInHapi() {
     session.metadata.name = calls.at(-1)!.body.name;
     return c.json({ ok: true });
   });
-  hapi.get("/api/sessions/:id/messages", (c) => c.json({ messages: behaviour.messages, page: { hasMore: true } }));
+  hapi.get("/api/sessions/:id/messages", (c) => c.json({ messages: behaviour.messages, page: { hasMore: true, readThroughRevision: behaviour.readThroughRevision } }));
   // hapi's resume can merge the stopped session into a new one and answers with that id (syncEngine.resumeSession).
   hapi.post("/api/sessions/:id/resume", (c) => c.json({ type: "success", sessionId: `resumed-${c.req.param("id")}` }));
   hapi.post("/api/sessions/:id/permissions/:requestId/:decision", (c) => c.json({ error: "Request not found" }, behaviour.answerStatus as 200));

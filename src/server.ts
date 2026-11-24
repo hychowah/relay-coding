@@ -220,10 +220,10 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // The workspaces, their worktrees and sessions, for the bar. No operation or result carries them; the
   // view context carries only the target id, or the id of a session or conversation the user opened.
-  type Row = SessionActivity & { sessionId?: string; agentSessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number; pinned: boolean };
-  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking, pinned }: Row) => ({
+  type Row = SessionActivity & { replyRevision?: number; sessionId?: string; agentSessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number; pinned: boolean };
+  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking, pinned, replyRevision }: Row) => ({
     ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status,
-    ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
+    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
   // hapi's sessions and the conversations started outside it (in folders `accept`s), most recently used first.
   // A conversation hapi attached to is listed once, as itself; one hapi started has a transcript too, and is listed
   // once, as its hapi session, unless archived. hapi's list does not say which a session is, so its summary does.
@@ -249,7 +249,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       const attached = attachments.get(`${agent}:${id}`);
       // The Codex conversation screen takes status from its live hapi attachment. Claude Code takes it from its daemon.
       const activity = agent === "codex" && attached ? attached : conversationActivity(conversation);
-      rows.push({ status: activity.status, asking: activity.asking, conversation: { agent, id },
+      rows.push({ replyRevision: conversation.replyRevision, status: activity.status, asking: activity.asking, conversation: { agent, id },
         pinned: pins.has(agent, id), title: names.get(agent, id) ?? title, path: folder, agent, active: running || !!attached, lastUsedAt: lastWriteAt });
     }
     const visible: Row[] = [];
@@ -416,7 +416,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const folder: string = typeof meta.path === "string" ? meta.path : "";
     const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
-      id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
+      replyRevision: data.replyRevision, id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
       ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
       ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
     }, blocks, earlier: data.earlier });
@@ -442,7 +442,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const models = session ? await hapi.models(session.id, session) : undefined;
     const { blocks, contextUsed } = toBlocks(transcript.messages, session?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
     return c.json({ session: {
-      id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
+      replyRevision: transcript.replyRevision, id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
       ...await header(agent, transcript.folder, session, models, agent === "claude"),
       ...(session ? sessionActivity(session) : conversationActivity(transcript)),
       startedAt: transcript.startedAt, ...turnOf(session), ...(contextUsed !== undefined ? { contextUsed } : {}),

@@ -34,7 +34,10 @@ snapshots.
   opened from transcripts, it saves a display name in this app's data folder.
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
   Needs terminal input, Idle or Stopped. A pending approval takes priority over
-  a question or ongoing work. Visible rows refresh every 15 seconds.
+  a question or ongoing work. An idle session shows **Unread reply** until you
+  view the latest messages at the bottom of its **Conversation** tab. Read
+  positions are remembered in this browser across tabs and reloads. Visible
+  rows refresh every 15 seconds.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.

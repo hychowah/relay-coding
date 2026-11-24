@@ -107,14 +107,27 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
 
 function Conversation({ session, blocks, earlier, app }) {
   const scroller = useRef(null), stick = useRef(true);
-  const onScroll = ({ currentTarget: el }) => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  const markVisible = () => {
+    const el = scroller.current;
+    if (session.replyRevision && el?.clientHeight && !document.hidden && !el.closest('[inert]') && el.scrollHeight - el.scrollTop - el.clientHeight <= 2)
+      app.markRead(session);
+  };
+  const onScroll = ({ currentTarget: el }) => {
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    markVisible();
+  };
   const items = group(blocks), previousTail = useRef(undefined);
   const boundary = items.findIndex((item) => item.id === previousTail.current);
   const appended = previousTail.current === null || boundary >= 0;
   useLayoutEffect(() => {
     previousTail.current = items.at(-1)?.id ?? null;
     if (stick.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+    markVisible();
   });
+  useEffect(() => {
+    document.addEventListener('visibilitychange', markVisible);
+    return () => document.removeEventListener('visibilitychange', markVisible);
+  }, [session]);
   return html`<div class="conversation" ref=${scroller} onScroll=${onScroll}><div class="column">
     ${!earlier ? '' : session.hapiUrl ? html`<a class="earlier" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Earlier messages in hapi ↗</a>`
       : html`<p class="earlier quiet">Earlier messages are not shown.</p>`}

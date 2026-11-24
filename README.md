@@ -33,7 +33,7 @@ snapshots.
 - **Rename** in the session header saves the title in hapi. For conversations
   opened from transcripts, it saves a display name in this app's data folder.
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
-  Needs terminal input, Idle or Stopped. A pending approval takes priority over
+  Paused at a prompt, Idle or Stopped. A pending approval takes priority over
   a question or ongoing work. An idle session shows **Unread reply** until you
   view the latest messages at the bottom of its **Conversation** tab. Read
   positions are remembered in this browser across tabs and reloads. Visible
@@ -67,8 +67,11 @@ snapshots.
   The daemon's control socket is internal to Claude Code and may break after an
   update; when it is unavailable, an idle session is stopped (`claude stop`)
   and woken, and a working one is refused. A message the daemon took without a
-  clear answer is not sent again. While a prompt waits in its terminal,
-  the composer waits. Text starting with `/` or `!` is refused: commands go in
+  clear answer is not sent again. When a background session waits for a prompt, the composer can **Queue** a follow-up.
+  For a single question in Claude Code’s job state, the composer shows the question and
+  choices. Pick a choice or type an answer and use **Send reply**, or choose **Queue follow-up**
+  to leave the question open. **Stop run** dismisses the pending prompt and keeps your draft.
+  **Resume and send** then starts a new turn in the same conversation. Text starting with `/` or `!` is refused: commands go in
   its terminal. **Stop** runs `claude stop`.
   Its model, effort and permission mode stay those it started with. Claude Code
   refuses a folder it has not trusted: run `claude` there once and accept the
@@ -139,7 +142,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
 | `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
-| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code `{text, requestId}`, answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
+| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code `{text, requestId, answerTo?}` (the current question id for a direct reply), answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |

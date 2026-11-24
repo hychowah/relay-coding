@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
 import { hasUnreadMessageContent } from "../build/hapi-chat.js";
-import { roster, type Roster } from "./claude.ts";
+import { pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
 import type { SessionActivity } from "./conversation.ts";
 import type { Agent } from "./config.ts";
 
@@ -28,6 +28,7 @@ export interface Conversation {
 }
 
 export interface Transcript extends Conversation {
+  prompt?: PendingPrompt;
   startedAt: number;
   messages: unknown[]; // hapi-shaped, oldest first
   earlier: boolean; // the file has older messages than these
@@ -210,8 +211,10 @@ export async function read(claudePath: string, agent: Agent, id: string): Promis
   const about = file && await describe(file, agent === "codex" ? await codexTitles() : new Map());
   if (!file || !about) return;
   const page = await messagePage(file);
-  const listed = conversation(file, about, await asked, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
-  return { ...listed, startedAt: about.startedAt, ...page };
+  const running = await asked;
+  const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
+  const prompt = listed.blocked ? await pendingPrompt(id, running.get(id)) : undefined;
+  return { ...listed, prompt, startedAt: about.startedAt, ...page };
 }
 
 // Both views decode the same window. Codex can suppress a response item when a semantic

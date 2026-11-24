@@ -453,7 +453,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       startedAt: transcript.startedAt, ...turnOf(session), ...(contextUsed !== undefined ? { contextUsed } : {}),
       ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
-      canSend: !transcript.terminal,
+      canSend: !transcript.terminal, prompt: transcript.prompt,
     }, blocks, earlier: transcript.earlier });
   });
   // {type: "conversation-changed"} each time the conversation's transcript changes, while the page shows it.
@@ -531,8 +531,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   });
   // A Codex conversation gets the text through hapi's attachment. A Claude Code one steers or wakes its background
   // session with it, in the conversation's own folder (see claudeCode.send), and answers whether it was queued
-  // behind a working turn or sent. The page keeps one requestId per text; a send is kept by it while it runs and
-  // once it succeeds, so a retried request does not send twice, and a failed one can be tried again.
+  // behind a working turn or sent. The page reuses a requestId for retries of the same text and delivery choice.
+  // Keep accepted and unconfirmed sends so a retried request cannot deliver them twice.
   const claudeSends = new Map<string, Promise<"queued" | "sent">>();
   // Each Claude Code conversation's sends and stops run one after another, so each reads the list the last one left.
   const turns = new Map<string, Promise<void>>();
@@ -553,16 +553,19 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       catch (error) { return c.json(failed(file ? "Attachment send failed" : "The message was not sent", error), 502); }
     }
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
+    const answerTo = input.answerTo;
+    if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
+      return c.json({ error: "Invalid question." }, 400);
     // Claude Code takes commands only in a terminal; its daemon skips them.
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     let sending = claudeSends.get(requestId);
     if (!sending) {
       sending = claudeFolder(id).then((folder) => {
         if (!folder) throw new Error("this conversation has no transcript here");
-        return inTurn(id, () => claudeCode.send(claudePath, id, folder, text));
+        return inTurn(id, () => claudeCode.send(claudePath, id, folder, text, answerTo));
       });
       claudeSends.set(requestId, sending);
-      sending.catch(() => claudeSends.delete(requestId));
+      sending.catch((error) => { if (!(error instanceof claudeCode.UnconfirmedSend)) claudeSends.delete(requestId); });
       if (claudeSends.size > SENDS_KEPT) claudeSends.delete(claudeSends.keys().next().value!);
     }
     try { return c.json({ status: await sending }); }

@@ -1,8 +1,9 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
-import { AgentMark, Counts, StatusBadge, ago, html, pathOf, useState } from './ui.js';
+import { AgentMark, Counts, Fold, StatusBadge, ago, html, pathOf, useEffect, useState } from './ui.js';
 
 export function Bar({ app, state, current }) {
   const [menu, setMenu] = useState(false);
+  useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
   const { workspaces, space, bar, barError } = state;
   const workspace = workspaces.find((entry) => entry.id === space);
   const choose = (id) => { setMenu(false); app.chooseSpace(id); };
@@ -26,20 +27,20 @@ export function Bar({ app, state, current }) {
   }
   const runs = (tree) => (bar?.sessions ?? []).some((session) => session.worktree === treeName(tree) && session.active);
   const here = (bar?.sessions ?? []).find((session) => pathOf(session) === current)?.worktree;
-  return html`<aside class="bar">
+  return html`<aside class="bar" id="session-sidebar" aria-label="Session sidebar" inert=${!state.barOpen}>
     <div class="workspace">
       <span class="logo" aria-hidden="true">${'>_'}</span>
       <div class="workspace-name"><strong>${workspace?.name ?? 'All projects'}</strong>
         <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.folder ?? ''}</small></div>
-      <button type="button" class="icon" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
+      <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
     </div>
     <button type="button" class="row" aria-expanded=${menu} onClick=${() => setMenu(!menu)}><span class="glyph">▭</span> Open workspace…</button>
-    ${menu ? html`<ul class="menu">
+    <${Fold} open=${menu}><ul class="menu">
       ${workspaces.map((entry) => html`<li><button type="button" class=${entry.id === space ? 'chosen' : ''} onClick=${() => choose(entry.id)}>${entry.name}</button>
         ${entry.added ? html`<${Remove} key=${entry.id} onRemove=${() => app.removeWorkspace(entry.id)} />` : ''}</li>`)}
       <li><button type="button" class=${space === 'all' ? 'chosen' : ''} onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
       <li><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
-    </ul>` : ''}
+    </ul></${Fold}>
     <div class="bar-body">
     ${trees.length ? html`<div class="section-title"><span>Worktrees</span><span class="count">${trees.length}</span></div>
       <div class="repo"><span class="glyph">▭</span> <strong>${workspace?.name}</strong>

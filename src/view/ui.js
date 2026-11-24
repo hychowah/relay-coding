@@ -1,7 +1,7 @@
 // Shared drawing: htm bound to Preact, Markdown without HTML, the one diff renderer, and small formats.
 // All session text is untrusted: it is rendered as text, or as Markdown with raw HTML escaped.
-export { html, render, useState, useEffect, useRef } from './preact.js';
-import { html } from './preact.js';
+export { html, render, useState, useEffect, useLayoutEffect, useRef } from './preact.js';
+import { html, useLayoutEffect, useRef, useState } from './preact.js';
 
 const markdown = window.markdownit({ html: false, linkify: true });
 const openLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
@@ -12,6 +12,26 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
 };
 
 export const Markdown = ({ text }) => html`<div class="markdown" dangerouslySetInnerHTML=${{ __html: markdown.render(text) }} />`;
+
+// Keep the outgoing contents just long enough for the grid row to collapse. Closed diffs and
+// nested steps can be large. Release them immediately when there is no transition.
+export function Fold({ open, children }) {
+  const box = useRef(null), last = useRef(null);
+  const [, redraw] = useState(0);
+  if (open) last.current = children;
+  useLayoutEffect(() => {
+    if (open || !last.current) return;
+    let closing = true;
+    const release = () => {
+      if (closing) { last.current = null; redraw((count) => count + 1); }
+    };
+    const transition = box.current.getAnimations().find((item) => item.transitionProperty === 'grid-template-rows');
+    if (transition) transition.finished.then(release, release);
+    else release();
+    return () => { closing = false; };
+  }, [open]);
+  return html`<div class="fold" ref=${box} data-open=${open} inert=${!open}><div class="fold-clip">${last.current}</div></div>`;
+}
 
 /** One file's diff: {file, added, removed, hunks:[{lines:[{kind, text, oldLine?, newLine?}]}]}. */
 export const DiffView = ({ diff }) => html`<div class="diff">

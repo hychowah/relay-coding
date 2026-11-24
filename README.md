@@ -25,6 +25,13 @@ snapshots.
   bundles hapi's chat code and transcript readers from `HAPI_SOURCE_DIR` into the ignored `build/`.
   That checkout must be the source the running hub was built from. After either
   changes, rebuild and restart this app.
+- **Deployment refresh.** Open screens check the running version every 15 seconds
+  and when they return to the foreground. A new build reloads the screen and
+  restores its workspace, open view, worktree filter, session tab and unsent text.
+  Reload waits for screen writes, selected attachments and live terminal streams.
+  If a restart closes a terminal stream, the refreshed session opens on
+  Conversation and you can select Terminal again. Screens that predate this
+  feature need one manual refresh to pick it up.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Hapi sessions use hapi’s
@@ -142,6 +149,7 @@ The screen's own routes, same-origin only, writes JSON only:
 
 | Route | Use |
 | --- | --- |
+| `GET /api/version` | The running build's `{version}` for detecting a deployment |
 | `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions (`?sessions=only` refreshes just the rows) |
 | `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |

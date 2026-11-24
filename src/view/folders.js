@@ -1,18 +1,20 @@
 // "Choose a folder…": a folder browser that adds the chosen folder to the workspace menu. It shows folder names only.
 import { api, html, useEffect, useState } from './ui.js';
 import { ShowBar } from './session.js';
+import { useReloadState } from './refresh.js';
 
 export function FolderPicker({ app, barOpen }) {
-  const [listing, setListing] = useState(null), [typed, setTyped] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [{ folder, typed }, setLocation] = useReloadState('folders', () => ({ folder: '', typed: '' }));
+  const [listing, setListing] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   // The server starts at the home folder when none is given.
-  const open = async (folder) => {
+  const open = async (folder, restoring = false) => {
     const { ok, body } = await api(`/api/folders${folder ? `?${new URLSearchParams({ folder })}` : ''}`);
     if (!ok) return setError(body.error || 'This folder cannot be opened.');
     setListing(body);
-    setTyped(body.folder);
+    setLocation((current) => ({ folder: body.folder, typed: restoring ? current.typed : body.folder }));
     setError('');
   };
-  useEffect(() => { open(''); }, []);
+  useEffect(() => { open(folder, !!folder); }, []);
   const use = async () => {
     setBusy(true);
     const { ok, body } = await api('/api/workspaces', { folder: listing.folder });
@@ -26,7 +28,7 @@ export function FolderPicker({ app, barOpen }) {
     <p class="quiet">Open a folder to use it as a workspace. Sessions you start there run in that folder.</p>
     <div class="path-row">
       <input type="text" value=${typed} aria-label="Folder path" spellcheck="false" placeholder="/path/to/folder"
-        onInput=${(event) => setTyped(event.target.value)} onKeyDown=${(event) => { if (event.key === 'Enter') open(typed.trim()); }} />
+        onInput=${(event) => setLocation({ folder, typed: event.target.value })} onKeyDown=${(event) => { if (event.key === 'Enter') open(typed.trim()); }} />
       <button type="button" disabled=${!typed.trim()} onClick=${() => open(typed.trim())}>Go</button>
     </div>
     ${error ? html`<p class="error" role="status">${error}</p>` : ''}

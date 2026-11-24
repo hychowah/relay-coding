@@ -4,8 +4,10 @@
 // started outside hapi its agent and id, a draft its id; never paths, titles or messages.
 import { api, html, oneAtATime, pathOf, render } from './ui.js';
 import { Bar } from './bar.js';
-import { DraftView, NewSession, SessionView } from './session.js';
+import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { FolderPicker } from './folders.js';
+import { connectBridge } from './bridge.js';
+import { restored, watchVersion } from './refresh.js';
 
 const narrow = matchMedia('(max-width: 760px)');
 const state = {
@@ -14,7 +16,7 @@ const state = {
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
   newSessionNumber: 0, // Each explicit + opens a fresh form, even in the same workspace.
-  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draft}, or {view: 'folders'}
+  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}, or {view: 'folders'}
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches,
 };
@@ -42,7 +44,7 @@ const update = (patch) => { Object.assign(state, patch); draw(); };
 // its Claude Code conversation.
 function opened() {
   const { route } = state;
-  const shown = route.view === 'conversation' ? { conversation: route } : route.view === 'session' ? route : route.view === 'draft' ? route.draft : {};
+  const shown = route.view === 'conversation' ? { conversation: route } : route.view === 'session' ? route : route.draft ?? {};
   return (shown.sessionId || shown.conversation) && pathOf(shown);
 }
 
@@ -50,7 +52,7 @@ function context() {
   const { route, space } = state;
   if (route.view === 'session') return { viewId: 'session', state: { sessionId: route.sessionId } };
   if (route.view === 'conversation') return { viewId: 'conversation', state: { agent: route.agent, id: route.id } };
-  if (route.view === 'draft') return { viewId: 'draft', state: { draftId: route.draft.draftId } };
+  if (route.view === 'draft') return { viewId: 'draft', state: { draftId: route.draftId } };
   return space === 'all' ? { viewId: 'home' } : { viewId: 'home', state: { targetId: space } };
 }
 
@@ -184,7 +186,7 @@ const app = {
     }
     await loadBar();
   },
-  showDraft: (draft) => go({ view: 'draft', draft }),
+  showDraft: (draft) => go({ view: 'draft', draftId: draft.draftId, draft }),
   sent: () => update({ notice: '', file: null, text: '' }),
   refresh: loadSnapshot,
   // After the user's own start, send or stop.
@@ -199,19 +201,21 @@ const app = {
 
 function App() {
   const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
+  const path = opened();
   let main;
-  if (opened())
+  if (path)
     // A session whose request was not sent shows the reason, so the user can paste the request. Its Changes
     // count comes from the bar until the tab is opened.
-    main = html`<${SessionView} key=${opened()} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text} file=${state.file}
+    main = html`<${SessionView} key=${path} path=${path} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text} file=${state.file}
       tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
-      error=${snapshotError || notice || (route.view === 'draft' && route.draft.status === 'failed' ? route.draft.reason : '')} />`;
-  else if (route.view === 'draft') main = html`<${DraftView} key=${route.draft.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`;
+      error=${snapshotError || notice || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
+  else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`
+    : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;
   else if (route.view === 'folders') main = html`<${FolderPicker} app=${app} barOpen=${barOpen} />`;
   else main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
     barError=${barError} barOpen=${barOpen} />`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}">
-    <${Bar} app=${app} state=${state} current=${opened()} />
+    <${Bar} app=${app} state=${state} current=${path} />
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
     <main class="main" inert=${barOpen && narrow.matches}>${main}</main>
   </div>`;
@@ -223,7 +227,20 @@ document.addEventListener('keydown', (event) => {
 const { body: listed } = await api('/api/workspaces');
 state.workspaces = listed.workspaces ?? [];
 state.space = state.workspaces[0]?.id ?? 'all';
+if (restored) {
+  const { space, filter, barOpen, route, text, notice } = restored;
+  if (space === 'all' || state.workspaces.some((workspace) => workspace.id === space)) Object.assign(state, { space, filter });
+  Object.assign(state, { barOpen, route, text, notice });
+  if (route.view === 'draft') {
+    const { ok, body } = await api(`/api/drafts/${encodeURIComponent(route.draftId)}`);
+    if (ok) route.draft = body;
+    else state.snapshotError = body.error || 'This request cannot be opened.';
+  }
+}
 draw();
+watchConversation();
+loadSnapshot();
+loadBar();
 
 const events = new EventSource('/api/events');
 // The bar loads here the first time, and again after a reconnect, since events may have been missed.
@@ -232,9 +249,10 @@ events.onmessage = (event) => onEvent(JSON.parse(event.data));
 
 const settle = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 const params = new URLSearchParams(location.search);
-if (window.parent !== window && typeof RelayApp !== 'undefined') {
-  bridge = RelayApp.connect({
-    token: params.get('token'), parentOrigin: params.get('parentOrigin'), getContext: context,
+if (window.parent !== window) {
+  const previousContext = restored?.relayContext;
+  bridge = connectBridge({
+    token: params.get('token'), parentOrigin: params.get('parentOrigin'), getContext: context, initialGeneration: previousContext?.generation,
     async present(intent, { signal }) {
       if (intent.viewId === 'home') {
         const targetId = intent.state?.targetId;
@@ -256,11 +274,17 @@ if (window.parent !== window && typeof RelayApp !== 'undefined') {
         const { ok, body } = await api(`/api/drafts/${encodeURIComponent(id)}`);
         if (!ok) throw new Error(body.error || 'This request cannot be opened.');
         signal.throwIfAborted();
-        await go({ view: 'draft', draft: body });
+        await go({ view: 'draft', draftId: id, draft: body });
       }
       await settle();
       signal.throwIfAborted();
       return context();
     },
   });
+  if (previousContext && JSON.stringify(previousContext) !== JSON.stringify(bridge.context)) bridge.updateContext();
 }
+
+watchVersion(() => {
+  const { space, filter, barOpen, route: { draft, ...route }, notice, text } = state;
+  return { space, filter, barOpen, route, notice, text, relayContext: bridge?.context };
+});

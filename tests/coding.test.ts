@@ -47,8 +47,21 @@ test("publishes the v2 manifest, operations and view described by the integratio
   assert.equal(view.status, 200);
   assert.match(view.headers.get("content-security-policy")!, /frame-ancestors https:\/\/relay\.test;.*form-action 'none'/);
   assert.doesNotMatch(view.headers.get("content-security-policy")!, /frame-src/);
-  assert.ok((await view.text()).includes(`src="${parent}/app-bridge.js"`));
+  assert.match(await view.text(), /<script type="module" src="\/view\/main.js"><\/script>/);
   assert.equal((await request("/_relay/view?token=t&parentOrigin=https://other.test")).status, 403);
+});
+
+test("the screen checks the running build's version without reaching hapi or Claude Code", async (t) => {
+  const { request, hapi } = await setup(t);
+  const page = await request(`/_relay/view?token=t&parentOrigin=${encodeURIComponent(parent)}`);
+  const version = (await page.text()).match(/<meta name="app-version" content="([a-f0-9]{64})">/)?.[1];
+  assert.ok(version);
+  const response = await request("/api/version", { headers: { "Sec-Fetch-Site": "same-origin" } });
+  assert.deepEqual(await response.json(), { version });
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal((await request("/api/version", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual(claudeAgents.ran(), []);
 });
 
 test("only this app's own host names are served", async (t) => {

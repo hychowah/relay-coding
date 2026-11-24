@@ -234,7 +234,15 @@ function GroupReply({ group, session, app }) {
   const [answers, setAnswers] = useState(() => group.questions.map(() => ''));
   const [sending, setSending] = useState(false), [sent, setSent] = useState(false), [error, setError] = useState('');
   const attempt = useRef(null);
-  const complete = answers.every((answer) => answer.trim());
+  const fields = useRef(null);
+  const answered = answers.filter((answer) => answer.trim()).length;
+  const complete = answered === answers.length;
+  const nextUnanswered = answers.findIndex((answer) => !answer.trim());
+  const showUnanswered = () => {
+    const question = fields.current.children[nextUnanswered];
+    question.querySelector('input, textarea').focus({ preventScroll: true });
+    question.scrollIntoView({ block: 'start', inline: 'nearest' });
+  };
   const text = group.questions.map((q, i) => `${i + 1}. ${q.text}\n${answers[i]}`).join('\n\n');
   const submit = async (event) => {
     event.preventDefault();
@@ -251,7 +259,7 @@ function GroupReply({ group, session, app }) {
   if (sent) return html`<p class="quiet" role="status">Answers sent.</p>`;
   return html`<form class="composer group-reply" onSubmit=${submit}>
     <strong>Claude has ${group.questions.length} questions</strong>
-    <fieldset disabled=${sending}><div class="group-fields">
+    <fieldset disabled=${sending}><div class="group-fields" ref=${fields}>
       ${group.questions.map((q, index) => {
         const edit = (value) => setAnswers((current) => current.map((answer, i) => i === index ? value : answer));
         return html`<div key=${q.id}>
@@ -262,8 +270,9 @@ function GroupReply({ group, session, app }) {
       })}
       ${complete && html`<details><summary>Review combined reply</summary><pre>${text}</pre></details>`}
     </div></fieldset>
-    <div class="composer-row"><span class="quiet">Claude receives your answers together in one reply.</span><span class="spacer"></span>
-      <button type="submit" class="primary" disabled=${sending || !complete}>${sending ? 'Sending…' : 'Send answers'}</button></div>
+    <div class="composer-row"><span class="quiet" role="status">${answered} of ${answers.length} answered</span><span class="spacer"></span>
+      ${complete ? html`<button type="submit" class="primary" disabled=${sending}>${sending ? 'Sending…' : 'Send answers'}</button>`
+        : html`<button type="button" onClick=${showUnanswered}>Go to question ${nextUnanswered + 1}</button>`}</div>
     ${error && html`<p class="error" role="status">${error}</p>`}
   </form>`;
 }

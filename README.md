@@ -72,7 +72,8 @@ snapshots.
   For a single question in Claude Code’s job state, the composer shows the question and
   choices. Pick a choice or type an answer and use **Send reply**, or choose **Queue follow-up**
   to leave the question open. For a group of single-choice questions, choose or type an answer
-  for each, review the combined reply, and use **Send answers**. Claude Code’s daemon accepts
+  for each. **Go to question** takes you to the first missing answer. Once all are answered,
+  review the combined reply and use **Send answers**. Claude Code’s daemon accepts
   one text reply for the group and records it under the first question. Group answers clear when the prompt changes or closes.
   **Stop run** dismisses the prompt and keeps the text in the message box. To use that draft as a follow-up, edit it or click the send button.
   **Resume and send** starts a new turn in the same stopped conversation. Text starting with `/` or `!` is refused: commands go in

@@ -38,6 +38,7 @@ snapshots.
   view the latest messages at the bottom of its **Conversation** tab. Read
   positions are remembered in this browser across tabs and reloads. Visible
   rows refresh every 15 seconds.
+- **Optional Codex questions** in hapi have their own card. Choose an option or type an answer and click **Send reply**. **Dismiss** closes the question and lets the current turn continue.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.
@@ -145,6 +146,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code `{text, requestId, answerTo?}` (the current question id for a direct reply), answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
+| `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
 | `POST …/stop`, `…/settings` | Under a session or conversation: stop; `{model?, effort?, permissionMode?}`, not for a Claude Code conversation |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |

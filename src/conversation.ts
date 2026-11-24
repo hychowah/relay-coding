@@ -15,7 +15,7 @@ export type Block =
   | { kind: "user"; id: string; at: number; text: string; filenames?: string[] }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
-      diffs?: Diff[]; output?: string; approval?: { requestId: string; state: string; question?: true }; steps?: Block[] }
+      diffs?: Diff[]; output?: string; approval?: { requestId: string; state: string; question?: true; followUp?: FollowUp }; steps?: Block[] }
   | { kind: "note"; id: string; at: number; type: "event" | "error" | "thinking"; text: string };
 
 /** What the mapping needs to know about the session: its agent, folder (paths are shown relative to it) and model. */
@@ -23,6 +23,22 @@ export interface About { agent: string; folder: string; model?: string | null }
 
 const OUTPUT_SHOWN = 4000;
 const QUESTION_TOOLS = new Set(["AskUserQuestion", "ask_user_question", "request_user_input"]);
+
+interface FollowUp { id: string; text: string; options: { label: string; description?: string }[] }
+
+/** Hapi gives each optional Codex question its own request and answer key, even in a batch. */
+export function followUpQuestion(requestId: string, tool: string, input: any): FollowUp | undefined {
+  if (tool !== "request_user_input" || !requestId.startsWith("codex-async-question:") || input?.isBlocking !== false
+    || !Array.isArray(input.questions) || input.questions.length !== 1) return;
+  const q = input.questions[0];
+  if (typeof q?.id !== "string" || !q.id || typeof q.question !== "string" || !q.question.trim() || !Array.isArray(q.options)) return;
+  const options: FollowUp["options"] = [];
+  for (const option of q.options) {
+    if (typeof option?.label !== "string" || !option.label.trim()) return;
+    options.push({ label: option.label, ...(typeof option.description === "string" && option.description ? { description: option.description } : {}) });
+  }
+  return { id: q.id, text: q.question, options };
+}
 
 /** The blocks of these hapi messages, and how much of the context window the latest turn used (0 to 1), when known. */
 export function toBlocks(messages: unknown[], agentState: unknown, about: About): { blocks: Block[]; contextUsed?: number } {
@@ -63,7 +79,8 @@ function toStep(block: any, base: { id: string; at: number }, about: About): Blo
     ...(diffs?.length ? { diffs } : {}),
     ...(output ? { output: output.length > OUTPUT_SHOWN ? output.slice(0, OUTPUT_SHOWN) + "\n…" : output } : {}),
     ...(permission ? { approval: { requestId: String(permission.id), state: String(permission.status),
-      ...(QUESTION_TOOLS.has(tool.name) ? { question: true as const } : {}) } } : {}),
+      ...(QUESTION_TOOLS.has(tool.name) ? { question: true as const,
+        followUp: permission.status === "pending" ? followUpQuestion(String(permission.id), tool.name, input) : undefined } : {}) } } : {}),
     ...(block.children.length ? { steps: block.children.map((child: any) => toBlock(child, about)).filter(Boolean) } : {}) };
 }
 

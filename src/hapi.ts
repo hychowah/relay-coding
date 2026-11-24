@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { io } from "socket.io-client";
 import { computePendingRequestKinds } from "../build/hapi-chat.js";
-import type { SessionActivity } from "./conversation.ts";
+import { followUpQuestion, type SessionActivity } from "./conversation.ts";
 import type { Agent } from "./config.ts";
 
 /**
@@ -312,6 +312,21 @@ export class Hapi {
   async answer(sessionId: string, requestId: string, decision: "approve" | "deny") {
     const { response, body, auth } = await this.json("POST", `/api/sessions/${id(sessionId)}/permissions/${id(requestId)}/${decision}`, {});
     if (!response.ok && response.status !== 404 && response.status !== 409) throw new Error(explain(auth.accessToken, body, response.status));
+  }
+
+  /** Hapi dismisses an optional question on deny. Free text uses its user_note format. */
+  async answerFollowUp(sessionId: string, requestId: string, text?: string): Promise<boolean> {
+    const session = await this.summary(sessionId);
+    const request = session?.agentState?.requests?.[requestId];
+    const question = followUpQuestion(requestId, request?.tool, request?.arguments);
+    if (!session?.active || !question) return false;
+    const value = question.options.some((option) => option.label === text) ? text : `user_note: ${text}`;
+    const decision = text === undefined ? "deny" : "approve";
+    const payload = text === undefined ? {} : { answers: { [question.id]: { answers: [value] } } };
+    const { response, body, auth } = await this.json("POST", `/api/sessions/${id(sessionId)}/permissions/${id(requestId)}/${decision}`, payload);
+    if (response.status === 404 || response.status === 409) return false;
+    if (!response.ok) throw new Error(explain(auth.accessToken, body, response.status));
+    return true;
   }
 
   async abort(sessionId: string) {

@@ -600,6 +600,15 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       }
       return c.json({ ok: true });
     });
+    app.post(`${base}/questions/:requestId`, async (c) => {
+      const input = await body(c), text = typed(input.text);
+      const dismiss = input.dismiss === true && input.text === undefined;
+      if (!dismiss && (!text || input.dismiss !== undefined)) return c.json({ error: "Enter a reply or dismiss the question." }, 400);
+      try {
+        const accepted = await hapi.answerFollowUp(await acting(c), c.req.param("requestId"), text);
+        return accepted ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
+      } catch (error) { return c.json(failed("The question could not be updated", error), 502); }
+    });
     app.post(`${base}/approvals/:requestId`, async (c) => {
       const { decision } = await body(c);
       if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);

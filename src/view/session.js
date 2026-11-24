@@ -328,55 +328,68 @@ function SettingsMenu({ session, app }) {
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [text, setText] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [worktree, setWorktree] = useState(''), [agent, setAgent] = useState(''), [model, setModel] = useState(''), [effort, setEffort] = useState('');
-  const [permission, setPermission] = useState('');
+  const storageKey = `coding-sessions:new-session:${targetId}`;
+  const [settings, setSettings] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(storageKey)) ?? {}; }
+    catch { return {}; } // Storage may be unavailable in an embedded browser.
+  });
   const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes, permissionMode?}
-  const chosenAgent = agent || workspace?.agents[0];
+  const chosenAgent = workspace?.agents.includes(settings.agent) ? settings.agent : workspace?.agents[0];
+  const loadChoices = async (agent) => {
+    const { ok, body } = await api(`/api/choices/${agent}`);
+    setChoices((all) => ({ ...all, [agent]: ok ? body : null }));
+  };
   useEffect(() => {
-    if (!chosenAgent || choices[chosenAgent]) return;
-    api(`/api/choices/${chosenAgent}`).then(({ ok, body }) => { if (ok) setChoices((all) => ({ ...all, [chosenAgent]: body })); });
+    if (chosenAgent && !choices[chosenAgent]) loadChoices(chosenAgent);
   }, [chosenAgent]);
   if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
   if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
   // A folder that is not a git worktree has no worktrees; its sessions start in the folder itself.
-  const folder = worktree || workspace.worktrees[0]?.folder || workspace.folder;
+  const folder = workspace.worktrees.find((tree) => tree.folder === settings.worktree)?.folder ?? workspace.worktrees[0]?.folder ?? workspace.folder;
   // A Codex model has its own efforts; the list's efforts are for the default model.
   const list = choices[chosenAgent] ?? { models: [], efforts: [] };
-  const chosenModel = list.models.find((entry) => entry.id === model);
-  const efforts = chosenModel?.efforts ?? list.efforts, chosenEffort = efforts.includes(effort) ? effort : '';
-  const chosenPermission = permission || list.permissionMode || '';
+  const agentSettings = settings.agent === chosenAgent ? settings : {};
+  const chosenModel = list.models.find((entry) => entry.id === agentSettings.model);
+  const efforts = chosenModel?.efforts ?? list.efforts, chosenEffort = efforts.includes(agentSettings.effort) ? agentSettings.effort : '';
+  const chosenPermission = list.permissionModes?.find((mode) => mode.id === agentSettings.permissionMode)?.id ?? list.permissionMode ?? '';
   const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? workspace.permissionMode;
-  const chooseAgent = (value) => { setAgent(value); setModel(''); setEffort(''); setPermission(''); };
-  const select = (label, value, options, onChange, defaultLabel = 'Default') => html`<label>${label} <select value=${value} onChange=${(event) => onChange(event.target.value)}>
+  const change = (key) => (event) => setSettings({ ...agentSettings, worktree: folder, agent: chosenAgent, [key]: event.target.value });
+  const select = (label, value, options, onChange, defaultLabel = 'Default') => html`<label>${label} <select value=${value} onChange=${onChange}>
     ${defaultLabel ? html`<option value="">${defaultLabel}</option>` : ''}${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
   const start = async () => {
     setBusy(true);
-    const { body } = await api('/api/sessions', { targetId, agent: chosenAgent, worktree: folder, text,
+    const selection = { agent: chosenAgent, worktree: folder,
       ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}),
-      ...(chosenPermission ? { permissionMode: chosenPermission } : {}) });
+      ...(chosenPermission ? { permissionMode: chosenPermission } : {}) };
+    const { body } = await api('/api/sessions', { targetId, ...selection, text });
     setBusy(false);
     // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
-    if (body.agent) { app.reloadBar(); return app.openConversation(body); }
-    if (body.sessionId) { app.reloadBar(); return app.openSession(body.sessionId, body.error ? { notice: body.error, text } : {}); }
-    setError(body.error || 'The session was not started.');
+    if (!body.agent && !body.sessionId) return setError(body.error || 'The session was not started.');
+    try { localStorage.setItem(storageKey, JSON.stringify(selection)); }
+    catch { /* The session still opens when the browser cannot save preferences. */ }
+    app.reloadBar();
+    if (body.agent) return app.openConversation(body);
+    return app.openSession(body.sessionId, body.error ? { notice: body.error, text } : {});
   };
   return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
     <h1>New session in ${workspace.name}</h1>
     <div class="fields">
-      ${workspace.worktrees.length ? html`<label>Worktree <select value=${folder} onChange=${(event) => setWorktree(event.target.value)}>
+      ${workspace.worktrees.length ? html`<label>Worktree <select value=${folder} onChange=${change('worktree')}>
         ${workspace.worktrees.map((tree) => html`<option value=${tree.folder}>${tree.branch || tree.folder.split('/').at(-1)}</option>`)}</select></label>` : ''}
-      <label>Agent <select value=${chosenAgent} onChange=${(event) => chooseAgent(event.target.value)}>
+      <label>Agent <select value=${chosenAgent} onChange=${(event) => setSettings({ worktree: folder, agent: event.target.value })}>
         ${workspace.agents.map((name) => html`<option value=${name}>${name === 'codex' ? 'Codex' : 'Claude Code'}</option>`)}</select></label>
-      ${select('Model', chosenModel?.id ?? '', list.models, setModel)}
-      ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), setEffort)}
-      ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, setPermission,
+      ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
+      ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'))}
+      ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),
         chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
     </div>
+    ${choices[chosenAgent] === null ? html`<p class="error" role="status">Could not load the session settings.
+      <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : ''}
     <div class="composer"><textarea rows="6" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
       placeholder="What should the session do?"></textarea>
       <div class="composer-row"><span class="spacer"></span>
-        <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${start}>${busy ? 'Starting…' : 'Start'}</button></div></div>
+        <button type="button" class="primary" disabled=${busy || !choices[chosenAgent] || !text.trim()} onClick=${start}>${busy ? 'Starting…' : 'Start'}</button></div></div>
     ${error ? html`<p class="error" role="status">${error}</p>` : ''}
   </div>`;
 }

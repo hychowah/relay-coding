@@ -38,6 +38,10 @@ snapshots.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.
+- **New-session settings.** After **+** creates a session, this browser remembers
+  its worktree, agent, model, effort and permission choice for that workspace.
+  The next **+** form opens with those choices and a blank request. If a choice
+  is no longer available, the form shows the current default.
 - **Model and effort.** A new session from **+** may choose them from the
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves the agent's own.

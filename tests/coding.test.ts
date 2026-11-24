@@ -189,17 +189,17 @@ test("a draft left starting by a stop is reported as failed when the store reope
 function hapiSessions() {
   const sessions: object[] = Array.from({ length: 35 }, (_, index) => ({
     id: `hapi-session-${index}`, active: index % 2 === 0, createdAt: 500 + index, lastUserMessageAt: 1_000 + index, updatedAt: 99_000 - index,
-    pendingRequests: [], hasConversationContent: true,
+    thinking: true, pendingRequests: [], hasConversationContent: true,
     metadata: { name: `Session ${index}`, path: `/srv/example/repo-${index % 3}`, flavor: "claude", machineId: "machine-from-settings",
       hapiMcpUrl: "http://127.0.0.1:9/mcp", summary: { text: `Summary ${index}` } },
   }));
   sessions.push(
     { id: "hapi-archived", active: false, lastUserMessageAt: 9_000, metadata: { name: "Archived one", path: "/srv/example/old", flavor: "claude", lifecycleState: "archived" } },
-    { id: "hapi-summary", active: true, lastUserMessageAt: 5_000, metadata: { summary: { text: "<script>alert(1)</script> Only a summary" }, path: "/srv/example/notes/", flavor: "codex" } },
-    { id: "hapi-worktree", active: false, lastUserMessageAt: 4_500,
+    { id: "hapi-summary", active: true, thinking: true, pendingRequestsCount: 1, pendingRequestKinds: ["input"], lastUserMessageAt: 5_000, metadata: { summary: { text: "<script>alert(1)</script> Only a summary" }, path: "/srv/example/notes/", flavor: "codex" } },
+    { id: "hapi-worktree", active: false, thinking: true, pendingRequestsCount: 1, lastUserMessageAt: 4_500,
       metadata: { name: "In a worktree", path: "/srv/example/notes/.claude/worktrees/fix-x", flavor: "claude", worktree: { basePath: "/srv/example/notes", branch: "fix-x" } } },
     { id: "hapi-prompt", active: false, createdAt: 4_000, metadata: { promptTitle: "Only a prompt title", path: "/srv/example/planner", flavor: "cursor" } },
-    { id: "hapi-bare", active: true, createdAt: 3_000, metadata: null },
+    { id: "hapi-bare", active: true, pendingRequestsCount: 2, pendingRequestKinds: ["permission", "input"], createdAt: 3_000, metadata: null },
   );
   return sessions;
 }
@@ -216,16 +216,16 @@ test("the home screen lists recent sessions by project and last use, with only t
   assert.deepEqual(groups.map((group: { project: string }) => group.project), ["notes", "planner", "", "repo-1", "repo-0", "repo-2"]);
   assert.deepEqual(groups.slice(0, 3), [
     { project: "notes", sessions: [
-      { sessionId: "hapi-summary", title: "<script>alert(1)</script> Only a summary", folder: "notes", agent: "Codex", active: true, lastUsedAt: 5_000 },
-      { sessionId: "hapi-worktree", title: "In a worktree", folder: "fix-x", agent: "Claude Code", active: false, lastUsedAt: 4_500 },
+      { sessionId: "hapi-summary", title: "<script>alert(1)</script> Only a summary", folder: "notes", agent: "Codex", active: true, lastUsedAt: 5_000, status: "waiting", asking: true },
+      { sessionId: "hapi-worktree", title: "In a worktree", folder: "fix-x", agent: "Claude Code", active: false, lastUsedAt: 4_500, status: "stopped" },
     ] },
     { project: "planner", sessions: [
-      { sessionId: "hapi-prompt", title: "Only a prompt title", folder: "planner", agent: "cursor", active: false, lastUsedAt: 4_000 },
+      { sessionId: "hapi-prompt", title: "Only a prompt title", folder: "planner", agent: "cursor", active: false, lastUsedAt: 4_000, status: "stopped" },
     ] },
-    { project: "", sessions: [{ sessionId: "hapi-bare", title: "", folder: "", agent: "", active: true, lastUsedAt: 3_000 }] },
+    { project: "", sessions: [{ sessionId: "hapi-bare", title: "", folder: "", agent: "", active: true, lastUsedAt: 3_000, status: "waiting" }] },
   ]);
   assert.deepEqual(groups[3].sessions[0],
-    { sessionId: "hapi-session-34", title: "Session 34", folder: "repo-1", agent: "Claude Code", active: true, lastUsedAt: 1_034 });
+    { sessionId: "hapi-session-34", title: "Session 34", folder: "repo-1", agent: "Claude Code", active: true, lastUsedAt: 1_034, status: "running" });
   const titles = groups.slice(3).map((group: { sessions: { title: string }[] }) => group.sessions.map((session) => session.title.replace("Session ", "")).join(" "));
   assert.deepEqual(titles, ["34 31 28 25 22 19 16 13 10", "33 30 27 24 21 18 15 12 9", "32 29 26 23 20 17 14 11"]);
   const listed = groups.flatMap((group: { sessions: { title: string }[] }) => group.sessions);
@@ -353,16 +353,26 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
     assert.equal((await request(path, { headers: same })).status, 404);
 });
 
+async function recentConversation(request: (path: string) => Promise<Response>, id: string) {
+  const { groups } = await (await request("/api/sessions")).json();
+  return groups.flatMap((group: { sessions: unknown[] }) => group.sessions).find((row: { conversation?: { id: string } }) => row.conversation?.id === id);
+}
+
 test("a Claude Code conversation waiting for input in its terminal is blocked", async (t) => {
   const { request, dir } = await setup(t);
   const id = "33333333-3333-4333-8333-333333333333";
   transcript(dir, "claude", id, claudeLines);
-  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "waiting", state: "blocked",
+  const asking = "33333333-3333-4333-8333-333333333334";
+  transcript(dir, "claude", asking, claudeLines);
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: asking, pid: process.pid, status: "idle", state: "blocked" }, { kind: "background", sessionId: id, pid: process.pid, status: "waiting", state: "blocked",
     waitingFor: "permission prompt" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10_000 }); // past the list the test before kept
   const { session } = await (await request(`/api/conversations/claude/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.deepEqual([session.status, session.canSend], ["blocked", true]);
+  assert.equal((await recentConversation(request, id)).status, "blocked");
+  const reply = await recentConversation(request, asking);
+  assert.deepEqual([reply.status, reply.asking], ["idle", true]);
 });
 
 test("a Codex rollout renders through hapi's converter", async (t) => {
@@ -374,13 +384,17 @@ test("a Codex rollout renders through hapi's converter", async (t) => {
   assert.deepEqual(blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]), [["user", "Add a test."], ["agent", "Added it."]]);
   // Just written and its turn not ended, so it works now; hapi decides whether it can attach when the user sends.
   assert.deepEqual([session.title, session.status, session.canSend], ["Add a test.", "running", true]);
+  // The last turn marker can be older than the current tail window.
+  appendFileSync(file, JSON.stringify({ type: "ignored", text: "x".repeat(300_000) }) + "\n");
+  assert.equal((await recentConversation(request, id)).status, "running");
   appendFileSync(file, JSON.stringify({ timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } }) + "\n");
   assert.equal((await snapshot()).session.status, "idle");
+  assert.equal((await recentConversation(request, id)).status, "idle");
 });
 
 test("the list shows each conversation once: attached ones as themselves, ones hapi started as its sessions", async (t) => {
   const { hapi, request, dir } = await setup(t);
-  const attached = "33333333-3333-4333-8333-333333333333", started = "44444444-4444-4444-8444-444444444444";
+  const attached = "33333333-3333-4333-8333-333333333337", started = "44444444-4444-4444-8444-444444444444";
   const archived = "55555555-5555-4555-8555-555555555555";
   transcript(dir, "claude", attached, claudeLines, 9_000_000);
   transcript(dir, "claude", started, claudeLines, 8_000_000);
@@ -394,12 +408,26 @@ test("the list shows each conversation once: attached ones as themselves, ones h
   hapi.behaviour.session["hapi-archived"] = { metadata: { claudeSessionId: archived } };
   const { groups } = await (await request("/api/sessions", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.deepEqual(groups, [{ project: "notes", sessions: [
-    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 9_000_000 },
-    { sessionId: "hapi-started", title: "hapi-started", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 8_000_000 },
+    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 9_000_000, status: "stopped" },
+    { sessionId: "hapi-started", title: "hapi-started", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 8_000_000, status: "idle" },
   ] }]);
   // A tab restored with the attached session's hapi id opens the conversation.
   assert.deepEqual(await (await request("/api/sessions/hapi-attached", { headers: { "Sec-Fetch-Site": "same-origin" } })).json(),
     { conversation: { agent: "claude", id: attached } });
+});
+
+test("a live Codex attachment supplies the question status to both the conversation row and header", async (t) => {
+  const { hapi, request, dir } = await setup(t);
+  const id = "44444444-4444-4444-8444-444444444445", sessionId = "attached-codex";
+  transcript(dir, "codex", id, codexLines(id));
+  hapi.behaviour.sessions = [{ id: sessionId, active: true, thinking: true, pendingRequestsCount: 1, pendingRequestKinds: ["input"],
+    metadata: { flavor: "codex", agentSessionId: id } }];
+  hapi.behaviour.session[sessionId] = { id: sessionId, active: true, thinking: true,
+    agentState: { requests: { question: { tool: "request_user_input" } } },
+    metadata: { flavor: "codex", codexLiveAttachment: true, codexSessionId: id } };
+  const row = await recentConversation(request, id);
+  const { session } = await (await request(`/api/conversations/codex/${id}`)).json();
+  for (const entry of [row, session]) assert.deepEqual([entry.status, entry.asking], ["waiting", true]);
 });
 
 test("sending to a Codex conversation outside hapi attaches through hapi's open first", async (t) => {
@@ -951,6 +979,8 @@ test("+ in an added folder starts in that folder or a worktree git reports for i
   const repo = await workspace(repoId), folder = await workspace(plainId);
   assert.deepEqual([repo.worktrees.map((tree: { branch: string }) => tree.branch), repo.sessions.map((s: { title: string }) => s.title)], [["main", "fix-x"], ["In 0"]]);
   assert.deepEqual([folder.folder, folder.worktrees, folder.sessions.map((s: { title: string }) => s.title)], [plain, [], ["In 1"]]);
+
+  assert.deepEqual(await workspace(repoId + "?sessions=only"), { sessions: repo.sessions });
 
   claudeAgents.ran();
   const create = (targetId: string, worktree: string) => post("/api/sessions", { targetId, agent: "claude", worktree, text: "Fix x." });

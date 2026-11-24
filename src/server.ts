@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 import * as claudeCode from "./claude.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
-import { toBlocks } from "./conversation.ts";
-import { Hapi, outsideOf, readHapiSettings, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
+import { toBlocks, type SessionActivity } from "./conversation.ts";
+import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { claudeFolder, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
+import { claudeFolder, conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
@@ -217,28 +217,35 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // The workspaces, their worktrees and sessions, for the bar. No operation or result carries them; the
   // view context carries only the target id, or the id of a session or conversation the user opened.
-  type Row = { sessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number };
-  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt }: Row) => ({
-    ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt });
+  type Row = SessionActivity & { sessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number };
+  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking }: Row) => ({
+    ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status, ...(asking ? { asking } : {}) });
   // hapi's sessions and the conversations started outside it (in folders `accept`s), most recently used first.
   // A conversation hapi attached to is listed once, as itself; one hapi started has a transcript too, and is listed
   // once, as its hapi session, unless archived. hapi's list does not say which a session is, so its summary does.
   async function sessions(accept?: (folder: string) => boolean) {
     const [own, { conversations, warning }] = await Promise.all([hapi.sessions(), list(claudePath, LISTED_SESSIONS, accept)]);
     const outside = new Map(conversations.map((conversation) => [`${conversation.agent}:${conversation.id}`, conversation]));
+    const attachments = new Map<string, ListedSession>();
     const rows: Row[] = [];
     await Promise.all(own.map(async (session: ListedSession) => {
       const key = `${session.agent}:${session.agentSessionId}`, conversation = outside.get(key);
       if (conversation && outsideOf((await hapi.summary(session.sessionId).catch(() => null))?.metadata)) {
-        conversation.running ||= session.active;
+        if (session.active) attachments.set(key, session);
         return;
       }
       outside.delete(key);
       if (!session.archived) rows.push(conversation ? { ...session, active: session.active || conversation.running,
         lastUsedAt: Math.max(session.lastUsedAt, conversation.lastWriteAt) } : session);
     }));
-    for (const { agent, id, title, folder, running, lastWriteAt } of outside.values())
-      rows.push({ conversation: { agent, id }, title: names.get(agent, id) ?? title, path: folder, agent, active: running, lastUsedAt: lastWriteAt });
+    for (const conversation of outside.values()) {
+      const { agent, id, title, folder, running, lastWriteAt } = conversation;
+      const attached = attachments.get(`${agent}:${id}`);
+      // The Codex conversation screen takes status from its live hapi attachment. Claude Code takes it from its daemon.
+      const activity = agent === "codex" && attached ? attached : conversationActivity(conversation);
+      rows.push({ status: activity.status, asking: activity.asking, conversation: { agent, id },
+        title: names.get(agent, id) ?? title, path: folder, agent, active: running || !!attached, lastUsedAt: lastWriteAt });
+    }
     return { rows: rows.sort((a, b) => b.lastUsedAt - a.lastUsedAt), warning };
   }
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
@@ -282,17 +289,20 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       const trees = await treesOf(target);
       const branches = new Map(foldersOf(target, trees).map((folder) =>
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
+      const sessionRows = async () => {
+        const { rows, warning } = await sessions((folder) => branches.has(folder));
+        return { sessions: rows.filter((row) => branches.has(row.path)).slice(0, LISTED_SESSIONS)
+          .map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), ...(warning ? { warning } : {}) };
+      };
+      // A sidebar status refresh needs the session rows only, without counting git changes.
+      if (c.req.query("sessions") === "only") return c.json(await sessionRows());
       // Each worktree's uncommitted work. One that git cannot read shows no counts rather than hiding the workspace.
       const sum = (list: Change[], key: "added" | "removed") => list.reduce((total, change) => total + change[key], 0);
-      const [{ rows, warning }, changed, counts] = await Promise.all([sessions((folder) => branches.has(folder)),
-        Promise.all(trees.map((tree) => lastChange(tree.folder))),
+      const [listing, changed, counts] = await Promise.all([sessionRows(), Promise.all(trees.map((tree) => lastChange(tree.folder))),
         Promise.all(trees.map((tree) => changes(tree.folder)
           .then((list) => ({ files: list.length, added: sum(list, "added"), removed: sum(list, "removed") }), () => ({}))))]);
       return c.json({ name: target.name, folder: target.directory, agents: target.agents, permissionMode: target.permissionMode,
-        worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changed[index], ...counts[index] })),
-        sessions: rows.filter((row) => branches.has(row.path)).slice(0, LISTED_SESSIONS)
-          .map((row) => ({ ...listed(row), worktree: branches.get(row.path) })),
-        ...(warning ? { warning } : {}) });
+        worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changed[index], ...counts[index] })), ...listing });
     } catch (error) { return c.json(failed("The workspace could not be listed", error), 502); }
   });
   // A worktree's uncommitted changes, or one changed file's diff. The worktree is checked against a fresh
@@ -368,7 +378,6 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   }
   // The status line's elapsed time counts from hapi's start of the current turn, when it has one.
   const turnOf = (session: any) => session?.activeTurnStartedAt ? { turnStartedAt: session.activeTurnStartedAt as number } : {};
-  const statusOf = (session: any) => Object.keys(session.agentState?.requests ?? {}).length ? "waiting" : session.thinking ? "running" : "idle";
 
   // One session as the screen draws it: its header and its latest blocks. A session hapi attached to a
   // conversation outside it, such as one a restored tab names, answers with that conversation instead.
@@ -385,7 +394,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
       id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
-      status: session.active ? statusOf(session) : "stopped", startedAt: session.createdAt ?? 0, ...turnOf(session),
+      ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
       ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
     }, blocks, earlier: data.earlier });
   });
@@ -412,12 +421,11 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.json({ session: {
       id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
       ...await header(agent, transcript.folder, session, models, agent === "claude"),
-      status: session ? statusOf(session) : transcript.busy ? "running" : transcript.blocked ? "blocked"
-        : transcript.running || agent === "codex" ? "idle" : "stopped",
+      ...(session ? sessionActivity(session) : conversationActivity(transcript)),
       startedAt: transcript.startedAt, ...turnOf(session), ...(contextUsed !== undefined ? { contextUsed } : {}),
       ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
-      canSend: !transcript.terminal, ...(transcript.asking ? { asking: true } : {}),
+      canSend: !transcript.terminal,
     }, blocks, earlier: transcript.earlier });
   });
   // {type: "conversation-changed"} each time the conversation's transcript changes, while the page shows it.

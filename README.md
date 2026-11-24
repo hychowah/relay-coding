@@ -27,6 +27,9 @@ snapshots.
   changes, rebuild and restart this app.
 - **Rename** in the session header saves the title in hapi. For conversations
   opened from transcripts, it saves a display name in this app's data folder.
+- **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
+  Needs terminal input, Idle or Stopped. A pending approval takes priority over
+  a question or ongoing work. Visible rows refresh every 15 seconds.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.
@@ -98,7 +101,7 @@ The screen's own routes, same-origin only, writes JSON only:
 
 | Route | Use |
 | --- | --- |
-| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions |
+| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions (`?sessions=only` refreshes just the rows) |
 | `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |

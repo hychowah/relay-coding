@@ -1,9 +1,8 @@
 // The right side: one session (header, conversation, composer), the new-session composer, or a draft.
-import { AgentMark, Counts, DiffView, Markdown, ago, api, duration, html, pathOf, time, useEffect, useRef, useState } from './ui.js';
+import { AgentMark, Counts, DiffView, Markdown, StatusBadge, ago, api, duration, html, pathOf, time, useEffect, useRef, useState } from './ui.js';
 import { Changes } from './changes.js';
 import { TerminalTab } from './terminal.js';
 
-const STATUS = { running: 'Running', waiting: 'Waiting for approval', blocked: 'Waiting in terminal', idle: 'Idle', stopped: 'Stopped' };
 // Where a session's or a conversation's actions go.
 const base = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
@@ -66,7 +65,7 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
     <header class="session-header">
       <${ShowBar} app=${app} barOpen=${barOpen} />
       <div class="heading">
-        <div class="title-row"><${SessionName} session=${session} app=${app} /><span class="badge ${session.status}">${STATUS[session.status]}</span></div>
+        <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} /></div>
         <div class="where"><span class="glyph">⑂</span> <code>${session.branch || 'no branch'}</code>
           <span class="quiet"> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span></div>
       </div>
@@ -113,11 +112,10 @@ function Activity({ session, blocks }) {
     const timer = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [status]);
+  if (session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
   if (status === 'waiting') return html`<p class="activity waiting">Waiting for your approval</p>`;
   if (status === 'blocked') return html`<p class="activity waiting">Waiting for input in its terminal</p>`;
   if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
-  // Idle, but its last reply asks the user something; a message answers it.
-  if (status === 'idle' && session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
   if (status !== 'running') {
     const reply = blocks.findLast((block) => block.kind !== 'user')?.at;
     return html`<p class="activity quiet">Idle${reply ? ` · last reply ${ago(reply)}${ago(reply) === 'just now' ? '' : ' ago'}` : ''}</p>`;

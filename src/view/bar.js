@@ -1,5 +1,5 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
-import { AgentMark, Counts, ago, html, pathOf, useState } from './ui.js';
+import { AgentMark, Counts, StatusBadge, ago, html, pathOf, useState } from './ui.js';
 
 export function Bar({ app, state, current }) {
   const [menu, setMenu] = useState(false);
@@ -77,7 +77,7 @@ function Row({ session, current, app }) {
   return html`<button type="button" class="session ${pathOf(session) === current ? 'current' : ''}" onClick=${open}>
     <${AgentMark} agent=${session.agent} />
     <span class="title">${session.title || session.folder || 'Untitled session'}</span>
-    <span class="when">${session.active ? html`<span class="dot" title="Running"></span>` : session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span>
-    <span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span>
+    <span class="when">${session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span>
+    <span class="session-meta"><${StatusBadge} session=${session} /><span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span></span>
   </button>`;
 }

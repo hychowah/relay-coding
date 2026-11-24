@@ -3,6 +3,11 @@
 import { getContextBudgetTokens, normalizeDecryptedMessage, reduceChatBlocks, renderEventLabel } from "../build/hapi-chat.js";
 import { fromPatch, fromStrings, type Diff } from "./diff.ts";
 
+export interface SessionActivity {
+  status: "running" | "idle" | "waiting" | "blocked" | "stopped";
+  asking?: boolean; // an explicit request for the user's reply
+}
+
 export type StepState = "pending" | "running" | "completed" | "error";
 
 /** All text is untrusted: the page renders `agent` text as Markdown without HTML and everything else as text. */

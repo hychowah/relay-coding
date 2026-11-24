@@ -5,6 +5,7 @@
 import { Terminal } from './xterm.js';
 import { FitAddon } from './addon-fit.js';
 import { api, html, oneAtATime, useEffect, useRef, useState } from './ui.js';
+import { holdReload, useHoldReload } from './refresh.js';
 
 // Relay's theme, through the page's own variables.
 function look() {
@@ -15,6 +16,8 @@ function look() {
 
 export function TerminalTab({ session, hidden }) {
   const box = useRef(null), [opening, setOpening] = useState(true), [message, setMessage] = useState('');
+  const [ended, setEnded] = useState(false);
+  useHoldReload(!ended);
   useEffect(() => {
     const term = new Terminal({ ...look(), fontSize: 13, cursorBlink: true, scrollback: 5000 });
     const fit = new FitAddon();
@@ -42,20 +45,23 @@ export function TerminalTab({ session, hidden }) {
     term.onResize(() => { if (terminalId) resize(); });
 
     (async () => {
+      const release = holdReload();
       const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/terminal`, { cols: term.cols, rows: term.rows });
       if (!ok) {
-        if (!closed) { setOpening(false); setMessage(body.error || 'The terminal could not be opened.'); }
+        release();
+        if (!closed) { setOpening(false); setEnded(true); setMessage(body.error || 'The terminal could not be opened.'); }
         return;
       }
       terminalId = body.terminalId;
       events = new EventSource(`/api/terminals/${encodeURIComponent(terminalId)}/output`);
       // Closed while it opened: open its stream only to close it, which closes the terminal.
-      if (closed) { events.onopen = events.onerror = () => events.close(); return; }
+      if (closed) { events.onopen = events.onerror = () => { events.close(); release(); }; return; }
+      release();
       setOpening(false);
       events.onmessage = (event) => term.write(JSON.parse(event.data));
-      events.addEventListener('close', (event) => { ended = true; events.close(); setMessage(JSON.parse(event.data)); });
+      events.addEventListener('close', (event) => { ended = true; events.close(); setEnded(true); setMessage(JSON.parse(event.data)); });
       // The server closes the terminal when its stream drops, so a reconnect would find nothing.
-      events.onerror = () => { ended = true; events.close(); setMessage('The terminal closed.'); };
+      events.onerror = () => { ended = true; events.close(); setEnded(true); setMessage('The terminal closed.'); };
       term.focus();
       send();
       resize();

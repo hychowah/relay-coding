@@ -2,13 +2,15 @@
 import { AgentMark, Counts, DiffView, Fold, Markdown, StatusBadge, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { Changes } from './changes.js';
 import { TerminalTab } from './terminal.js';
+import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 
 // Where a session's or a conversation's actions go.
 const base = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
 function SessionName({ session, app }) {
-  const [name, setName] = useState(null), [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const [name, setName] = useReloadState(`${base(session)}:name`, () => null);
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const input = useRef(null), renameButton = useRef(null);
   const editing = name !== null;
   useEffect(() => {
@@ -55,19 +57,23 @@ function focusTab(event) {
   tabs[next].focus();
 }
 
-export function SessionView({ app, snapshot, error, text, file, barOpen, tree }) {
-  const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
+export function SessionView({ app, path, snapshot, error, text, file, barOpen, tree }) {
+  const [stopError, setStopError] = useState(''), [changes, setChanges] = useState(null);
+  const [selected, setTab] = useReloadState(`${path}:tab`, () => 'conversation');
   // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
   const [terminalOpened, setTerminalOpened] = useState(false);
+  useHoldReload(!!file && !snapshot);
   const choose = (name) => { setTab(name); if (name === 'terminal') setTerminalOpened(true); };
-  // The open tab's own list, else the bar's count, which is as fresh as the bar.
-  const changeCount = tab === 'changes' && changes ? changes.length : tree?.files;
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p></div>`;
   const { session, blocks, earlier } = snapshot;
   const tabs = [{ name: 'conversation', label: 'Conversation', glyph: '>_' }];
   if (session.worktree) tabs.push({ name: 'changes', label: 'Changes', glyph: '▤' });
   if (!session.conversation) tabs.push({ name: 'terminal', label: 'Terminal', glyph: '$' });
+  // Returning to a session after a reload requires a fresh user click to open a shell.
+  const tab = selected === 'terminal' && !terminalOpened || !tabs.some(({ name }) => name === selected) ? 'conversation' : selected;
+  // The open tab's own list, else the bar's count, which is as fresh as the bar.
+  const changeCount = tab === 'changes' && changes ? changes.length : tree?.files;
   const busy = session.status === 'running' || session.status === 'waiting';
   const stop = async () => {
     const { ok, body } = await api(`${base(session)}/stop`, {});
@@ -106,7 +112,13 @@ export function SessionView({ app, snapshot, error, text, file, barOpen, tree })
 }
 
 function Conversation({ session, blocks, earlier, app }) {
-  const scroller = useRef(null), stick = useRef(true);
+  const key = `${base(session)}:scroll`;
+  const [position] = useState(() => takeReloadValue(key, () => null));
+  const scroller = useRef(null), stick = useRef(position?.stick ?? true);
+  useLayoutEffect(() => {
+    if (position && !stick.current) scroller.current.scrollTop = position.top;
+    return keepForReload(key, () => ({ top: scroller.current.scrollTop, stick: stick.current }));
+  }, [key]);
   const markVisible = () => {
     const el = scroller.current;
     if (session.replyRevision && el?.clientHeight && !document.hidden && !el.closest('[inert]') && el.scrollHeight - el.scrollTop - el.clientHeight <= 2)
@@ -229,11 +241,23 @@ function QuestionChoices({ question, selected, choose }) {
   </div>`;
 }
 
+// Keep the original request ID when the user retries an unconfirmed Claude send after a refresh.
+function useClaudeAttempt(key) {
+  const attempt = useRef(null);
+  useLayoutEffect(() => {
+    attempt.current = takeReloadValue(key, () => null);
+    return keepForReload(key, () => attempt.current);
+  }, [key]);
+  return attempt;
+}
+
 // Claude's daemon resolves the whole prompt with one string under its first question.
 function GroupReply({ group, session, app }) {
-  const [answers, setAnswers] = useState(() => group.questions.map(() => ''));
-  const [sending, setSending] = useState(false), [sent, setSent] = useState(false), [error, setError] = useState('');
-  const attempt = useRef(null);
+  const key = `${base(session)}:group:${group.id}`;
+  const [answers, setAnswers] = useReloadState(key, () => group.questions.map(() => ''));
+  const [sent, setSent] = useReloadState(`${key}:sent`, () => false);
+  const [sending, setSending] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
+  const attempt = useClaudeAttempt(`${key}:attempt`);
   const fields = useRef(null);
   const answered = answers.filter((answer) => answer.trim()).length;
   const complete = answered === answers.length;
@@ -278,7 +302,10 @@ function GroupReply({ group, session, app }) {
 }
 
 function FollowUp({ approval, session, app }) {
-  const [text, edit] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const key = `${base(session)}:answer:${approval.requestId}`;
+  const [text, edit] = useReloadState(key, () => '');
+  const [busy, setBusy] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
+  const [notice, setNotice] = useReloadState(`${key}:notice`, () => '');
   const submit = async (dismiss) => {
     if (busy || notice || (!dismiss && !text.trim())) return;
     setBusy(true);
@@ -335,28 +362,29 @@ function readFile(file) {
 }
 
 function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
+  const key = `${base(session)}:composer`;
   const [file, setFile] = useState(initialFile ?? null), picker = useRef(null);
   const mounted = useRef(true);
   useLayoutEffect(() => () => { mounted.current = false; }, []);
-  const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
+  const [error, setError] = useReloadState(`${key}:error`, () => ''), [sending, setSending] = useState(false);
+  useHoldReload(!!file);
   // The text of a message queued behind a working Claude Code turn, until the conversation shows it.
-  const [queued, setQueued] = useState(null);
+  const [queued, setQueued] = useReloadState(`${key}:queue`, () => null);
   useEffect(() => {
     if (queued !== null && blocks.findLast((block) => block.kind === 'user')?.text.trim() === queued.trim()) setQueued(null);
   }, [blocks, queued]);
   // A retry uses the same request id for the same text and delivery choice.
-  const attempt = useRef(null);
+  const attempt = useClaudeAttempt(`${key}:attempt`);
   const claude = session.conversation?.agent === 'claude';
   const blocked = claude && session.status === 'blocked';
   const question = blocked ? session.prompt?.question : null;
-  const [draftQuestion, setDraftQuestion] = useState(question?.id);
+  const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => ({ text: initial ?? '', draftQuestion: question?.id }));
   const promptChanged = !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
   // A stopped session is resumed, or woken, before the send; a working Claude Code one reads it at its next pause.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
   const edit = (value) => {
-    setDraftQuestion(question?.id);
-    setText(value);
+    setDraft({ text: value, draftQuestion: question?.id });
     if (attempt.current?.text !== value) attempt.current = null;
   };
   const selectFile = (files) => {
@@ -394,7 +422,7 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
     app.sent();
     setQueued(body.status === 'queued' ? sent : null);
     if (attempt.current?.text === sent) attempt.current = null;
-    setText((current) => current === sent ? '' : current);
+    setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     // Resuming can give a hapi session a new id.
     if (body.sessionId && body.sessionId !== session.id) app.openSession(body.sessionId);
@@ -503,10 +531,11 @@ function TrustFolder({ directory, disabled, approve }) {
  * Codex inherits the workspace's permission mode unless the user chooses another.
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
-  const [text, setText] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [text, setText] = useReloadState(`new:${targetId}:text`, () => '');
+  const [error, setError] = useReloadState(`new:${targetId}:error`, () => ''), [busy, setBusy] = useState(false);
   const [trust, setTrust] = useState(null);
   const storageKey = `coding-sessions:new-session:${targetId}`;
-  const [settings, setSettings] = useState(() => {
+  const [settings, setSettings] = useReloadState(`new:${targetId}:settings`, () => {
     try { return JSON.parse(localStorage.getItem(storageKey)) ?? {}; }
     catch { return {}; } // Storage may be unavailable in an embedded browser.
   });
@@ -582,7 +611,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
 
 /** A draft the agent saved: the new-session composer filled in. Nothing starts until the user presses Start. */
 export function DraftView({ app, draft, barOpen }) {
-  const [text, setText] = useState(draft.request), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [text, setText] = useReloadState(`draft:${draft.draftId}`, () => draft.request);
+  const [error, setError] = useReloadState(`draft:${draft.draftId}:error`, () => ''), [busy, setBusy] = useState(false);
   const [directory, setDirectory] = useState(null);
   const act = async (action, trustDirectory) => {
     setDirectory(null);

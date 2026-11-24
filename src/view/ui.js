@@ -2,6 +2,7 @@
 // All session text is untrusted: it is rendered as text, or as Markdown with raw HTML escaped.
 export { html, render, useState, useEffect, useLayoutEffect, useRef } from './preact.js';
 import { html, useLayoutEffect, useRef, useState } from './preact.js';
+import { holdReload } from './refresh.js';
 
 const markdown = window.markdownit({ html: false, linkify: true });
 const openLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
@@ -74,11 +75,15 @@ export const pathOf = ({ sessionId, conversation }) => conversation
 
 /** A call to this app's own API. Answers {ok, body}; a failed call carries the app's or hapi's reason in body.error. */
 export async function api(path, body) {
+  const release = body === undefined ? null : holdReload();
   try {
     const response = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return { ok: response.ok, body: await response.json().catch(() => ({})) };
   } catch {
     return { ok: false, body: { error: 'The coding app did not answer.' } };
+  } finally {
+    // Let the caller apply the outcome to the screen before a reload can save it.
+    if (release) setTimeout(release, 0);
   }
 }
 

@@ -1,12 +1,14 @@
 // The Changes tab: the session's worktree's uncommitted files against HEAD, with one file's diff open at a time.
 // It fetches when it opens and again when the session's snapshot changes (an event or the user's action),
 // one fetch at a time. File names and diff lines are drawn as text.
-import { Counts, DiffView, Fold, api, html, oneAtATime, useEffect, useRef, useState } from './ui.js';
+import { Counts, DiffView, Fold, api, html, oneAtATime, pathOf, useEffect, useRef, useState } from './ui.js';
+import { useReloadState } from './refresh.js';
 
 const STATUS = { modified: 'M', added: 'A', deleted: 'D', untracked: 'U' };
 
 export function Changes({ session, snapshot, list, setList }) {
-  const [open, setOpen] = useState(''), [diff, setDiff] = useState(null), [error, setError] = useState('');
+  const [open, setOpen] = useReloadState(`${pathOf({ sessionId: session.id, conversation: session.conversation })}:file`, () => '');
+  const [diff, setDiff] = useState(null), [error, setError] = useState('');
   const openRef = useRef(''), load = useRef(null);
   openRef.current = open;
   const path = (what, file) => `/api/workspaces/${encodeURIComponent(session.targetId)}/worktrees/${what}?` +

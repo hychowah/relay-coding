@@ -3,8 +3,8 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { html } from "hono/html";
 import { streamSSE } from "hono/streaming";
-import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -23,6 +23,8 @@ import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
 const files: Record<string, [string, string]> = {
   "/view/main.js": ["./view/main.js", "text/javascript"],
+  "/view/refresh.js": ["./view/refresh.js", "text/javascript"],
+  "/view/bridge.js": ["./view/bridge.js", "text/javascript"],
   "/view/bar.js": ["./view/bar.js", "text/javascript"],
   "/view/session.js": ["./view/session.js", "text/javascript"],
   "/view/changes.js": ["./view/changes.js", "text/javascript"],
@@ -37,6 +39,16 @@ const files: Record<string, [string, string]> = {
   "/view/addon-fit.js": ["../node_modules/@xterm/addon-fit/lib/addon-fit.mjs", "text/javascript"],
 };
 const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
+// Take the fingerprint once, with the assets this process serves. A restart of the same build keeps its version.
+const version = (() => {
+  const hash = createHash("sha256");
+  for (const [path, asset] of assets) hash.update(path).update("\0").update(asset.body).update("\0");
+  const serverFiles = readdirSync(new URL(".", import.meta.url)).filter((file) => file.endsWith(".ts")).sort();
+  for (const file of [...serverFiles, "../build/hapi-chat.js", "../build/hapi-cli.js", "../package-lock.json"]) {
+    hash.update(file).update("\0").update(readFileSync(new URL(file, import.meta.url))).update("\0");
+  }
+  return hash.digest("hex");
+})();
 
 const LISTED_SESSIONS = 30;
 const BODY_BYTES = 256 * 1024;
@@ -92,12 +104,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const parent = c.req.query("parentOrigin");
     if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
     // xterm draws its colours and cell sizes with <style> elements it writes, so inline styles are allowed.
-    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' ${parent}; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
+    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
       `img-src 'self'; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>
+<meta name="app-version" content="${version}">
 <link rel="stylesheet" href="/view/xterm.css"><link rel="stylesheet" href="/view/view.css">
-<script defer src="${parent}/app-bridge.js"></script><script defer src="/view/markdown-it.js"></script>
+<script defer src="/view/markdown-it.js"></script>
 <script type="module" src="/view/main.js"></script></head><body><div id="root"></div></body></html>`);
   });
   app.get("/view/:file", (c) => {
@@ -116,6 +129,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const acceptsFile = c.req.method === "POST" && /^\/api\/(?:sessions|conversations\/codex)\/[^/]+\/messages$/.test(c.req.path);
     return (acceptsFile ? messageLimit : screenLimit)(c, next);
   });
+  app.get("/api/version", (c) => c.json({ version }));
   const body = async (c: Context): Promise<Record<string, unknown>> => {
     const value = await c.req.json().catch(() => null);
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { io } from "socket.io-client";
+import { computePendingRequestKinds } from "../build/hapi-chat.js";
+import type { SessionActivity } from "./conversation.ts";
 import type { Agent } from "./config.ts";
 
 /**
@@ -26,8 +28,18 @@ export type StartOutcome =
   | { kind: "unsent"; sessionId: string; reason: string } // created, but the request was not delivered
   | { kind: "started"; sessionId: string };
 
+/** The list has request counts and kinds. A full session has the requests themselves. */
+function activity(active: boolean, thinking: boolean, pending: number, kinds: string[]): SessionActivity {
+  if (!active) return { status: "stopped" };
+  if (pending) return { status: "waiting", ...(kinds.includes("input") && !kinds.includes("permission") ? { asking: true } : {}) };
+  return { status: thinking ? "running" : "idle" };
+}
+
+export const sessionActivity = (session: any) => activity(session.active, session.thinking,
+  Object.keys(session.agentState?.requests ?? {}).length, computePendingRequestKinds(session.agentState));
+
 /** A hapi session as the screen lists it. Titles are untrusted text. */
-export interface ListedSession {
+export interface ListedSession extends SessionActivity {
   sessionId: string;
   title: string;
   path: string; // the session's folder
@@ -204,6 +216,7 @@ export class Hapi {
     if (!list.response.ok || !Array.isArray(list.body?.sessions))
       throw new Error(explain(list.auth.accessToken, list.body, list.response.status));
     return list.body.sessions.filter((session: any) => typeof session?.id === "string" && session.id).map((session: any) => ({
+      ...activity(session.active, session.thinking, session.pendingRequestsCount, session.pendingRequestKinds ?? []),
       sessionId: session.id, title: titleOf(session.metadata),
       path: field(session.metadata?.path, 1000), agent: field(session.metadata?.flavor, 40), active: session.active === true,
       // Last use as hapi's own list orders it: updatedAt also moves when hapi's runner reconnects.

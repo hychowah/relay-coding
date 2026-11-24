@@ -49,6 +49,7 @@ const loadSnapshot = oneAtATime(async () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && WORKING.includes(state.snapshot?.session?.status)) loadSnapshot();
+  refreshRows();
 });
 
 async function readSnapshot() {
@@ -63,8 +64,12 @@ async function readSnapshot() {
   const listed = barSessions().find((session) => pathOf(session) === path);
   if (listed) {
     listed.title = body.session.title;
-    listed.active = body.session.status !== 'stopped';
-    if (listed.sessionId) running.set(listed.sessionId, listed.active);
+    listed.status = body.session.status;
+    listed.asking = body.session.asking;
+    if (listed.sessionId) {
+      listed.active = body.session.status !== 'stopped';
+      running.set(listed.sessionId, listed.active);
+    }
   }
   update({ snapshot: body, snapshotError: '' });
 }
@@ -80,17 +85,27 @@ function watchConversation() {
 }
 
 const barSessions = (bar = state.bar) => !bar ? [] : bar.groups ? bar.groups.flatMap((group) => group.sessions) : bar.sessions;
-let barLoading = false;
-const loadBar = oneAtATime(async () => {
+let barLoading = false, fullBarRequested = false;
+const readBar = oneAtATime(async () => {
   const space = state.space;
   barLoading = true;
-  const { ok, body } = await api(space === 'all' ? '/api/sessions' : `/api/workspaces/${encodeURIComponent(space)}`);
+  const rowsOnly = space !== 'all' && !!state.bar && !fullBarRequested;
+  fullBarRequested = false;
+  const { ok, body } = await api(space === 'all' ? '/api/sessions' : `/api/workspaces/${encodeURIComponent(space)}${rowsOnly ? '?sessions=only' : ''}`);
   barLoading = false;
-  if (space !== state.space) return;
+  if (space !== state.space || (rowsOnly && !state.bar)) return;
   if (!ok) return update({ barError: body.error || 'The sessions could not be listed.' });
   for (const session of barSessions(body)) if (session.sessionId) running.set(session.sessionId, session.active);
-  update({ bar: body, barError: '' });
+  const current = barSessions(body).find((session) => pathOf(session) === opened());
+  const shown = state.snapshot?.session;
+  if (shown && current && (current.status !== shown.status || current.asking !== shown.asking)) loadSnapshot();
+  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, warning: body.warning } : body, barError: '' });
 });
+const loadBar = () => { fullBarRequested = true; return readBar(); };
+// Sessions outside hapi can change without an event, even while a different session is open.
+const refreshRows = () => { if (state.barOpen && !document.hidden && !barLoading) readBar(); };
+setInterval(refreshRows, 15_000);
+
 // Whether each hapi session last ran, as the bar or an event said. hapi repeats session-updated for every running
 // session every few seconds; only a change in this, an added or removed session, or the user's own action reloads
 // the bar, which costs more than a snapshot. A change during a load may be missing from its answer, so it loads
@@ -153,7 +168,7 @@ const app = {
   refresh: loadSnapshot,
   // After the user's own start, send or stop.
   reloadBar: loadBar,
-  toggleBar: () => update({ barOpen: !state.barOpen }),
+  toggleBar() { update({ barOpen: !state.barOpen }); refreshRows(); },
   filterSessions: (filter) => update({ filter }),
 };
 

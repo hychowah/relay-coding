@@ -480,6 +480,14 @@ function SettingsMenu({ session, app }) {
   </div>`;
 }
 
+function TrustFolder({ directory, disabled, approve }) {
+  return html`<div role="group" aria-label="Workspace trust">
+    <p>Trust <code>${directory}</code> for Claude Code? This allows its project settings and hooks to run.
+      For a Git repository, trust includes its linked worktrees.</p>
+    <button type="button" disabled=${disabled} onClick=${approve}>Trust folder and start</button>
+  </div>`;
+}
+
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
  * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies.
@@ -487,6 +495,7 @@ function SettingsMenu({ session, app }) {
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [text, setText] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [trust, setTrust] = useState(null);
   const storageKey = `coding-sessions:new-session:${targetId}`;
   const [settings, setSettings] = useState(() => {
     try { return JSON.parse(localStorage.getItem(storageKey)) ?? {}; }
@@ -516,15 +525,22 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const change = (key) => (event) => setSettings({ ...agentSettings, worktree: folder, agent: chosenAgent, [key]: event.target.value });
   const select = (label, value, options, onChange, defaultLabel = 'Default') => html`<label>${label} <select value=${value} onChange=${onChange}>
     ${defaultLabel ? html`<option value="">${defaultLabel}</option>` : ''}${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
-  const start = async () => {
+  const start = async (trustDirectory) => {
     setBusy(true);
+    setTrust(null);
     const selection = { agent: chosenAgent, worktree: folder,
       ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}),
       ...(chosenPermission ? { permissionMode: chosenPermission } : {}) };
-    const { body } = await api('/api/sessions', { targetId, ...selection, text });
+    const { body } = await api('/api/sessions', { targetId, ...selection, text, trustDirectory });
     setBusy(false);
     // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
-    if (!body.agent && !body.sessionId) return setError(body.error || 'The session was not started.');
+    if (!body.agent && !body.sessionId) {
+      if (body.trustDirectory) {
+        setError('');
+        return setTrust({ folder, directory: body.trustDirectory });
+      }
+      return setError(body.error || 'The session was not started.');
+    }
     try { localStorage.setItem(storageKey, JSON.stringify(selection)); }
     catch { /* The session still opens when the browser cannot save preferences. */ }
     app.reloadBar();
@@ -548,19 +564,24 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     <div class="composer"><textarea rows="6" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
       placeholder="What should the session do?"></textarea>
       <div class="composer-row"><span class="spacer"></span>
-        <button type="button" class="primary" disabled=${busy || !choices[chosenAgent] || !text.trim()} onClick=${start}>${busy ? 'Starting…' : 'Start'}</button></div></div>
-    ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+        <button type="button" class="primary" disabled=${busy || !choices[chosenAgent] || !text.trim()} onClick=${() => start()}>${busy ? 'Starting…' : 'Start'}</button></div></div>
+    ${trust?.folder === folder && chosenAgent === 'claude'
+      ? html`<${TrustFolder} directory=${trust.directory} disabled=${busy || !text.trim()} approve=${() => start(trust.directory)} />`
+      : error ? html`<p class="error" role="status">${error}</p>` : ''}
   </div>`;
 }
 
 /** A draft the agent saved: the new-session composer filled in. Nothing starts until the user presses Start. */
 export function DraftView({ app, draft, barOpen }) {
   const [text, setText] = useState(draft.request), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const act = async (action) => {
+  const [directory, setDirectory] = useState(null);
+  const act = async (action, trustDirectory) => {
+    setDirectory(null);
     setBusy(true);
-    const { body } = await api(`/api/drafts/${encodeURIComponent(draft.draftId)}/${action}`, action === 'start' ? { text } : {});
+    const { body } = await api(`/api/drafts/${encodeURIComponent(draft.draftId)}/${action}`, action === 'start' ? { text, trustDirectory } : {});
     setBusy(false);
     setError(body.error || '');
+    setDirectory(body.trustDirectory);
     if (body.draft) app.showDraft(body.draft);
     if (body.draft?.sessionId || body.draft?.conversation) app.reloadBar();
   };
@@ -576,6 +597,8 @@ export function DraftView({ app, draft, barOpen }) {
     : html`<p class=${draft.status === 'failed' ? 'error' : ''}>${draft.status === 'starting' ? 'Starting the session. Reopen this request to see the result.'
         : draft.status === 'discarded' ? 'This request was discarded. Nothing was started.' : draft.reason}</p>
       <details><summary>Request</summary><pre class="output">${draft.request}</pre></details>`}
-    ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+    ${directory && draft.status === 'draft'
+      ? html`<${TrustFolder} directory=${directory} disabled=${busy || !text.trim()} approve=${() => act('start', directory)} />`
+      : error ? html`<p class="error" role="status">${error}</p>` : ''}
   </div>`;
 }

@@ -79,8 +79,11 @@ snapshots.
   **Resume and send** starts a new turn in the same stopped conversation. Text starting with `/` or `!` is refused: commands go in
   its terminal. **Stop** runs `claude stop`.
   Its model, effort and permission mode stay those it started with. Claude Code
-  refuses a folder it has not trusted: run `claude` there once and accept the
-  trust prompt. An interactive session takes input only in its terminal (run
+  asks for workspace trust before the first background start. Review the folder
+  shown on the start form and choose **Trust folder and start** to record your
+  decision with Claude Code. A repository grant covers its linked worktrees.
+  With CLI versions that cannot record trust from the screen, run `claude` in
+  the selected folder once to review trust, then press **Start** again. An interactive session takes input only in its terminal (run
   `/bg` there).
 - **Permission mode.** A Claude Code session always gets one: the **+** form's
   choice, `auto` by default, or for a draft its target's mode when Claude Code
@@ -145,7 +148,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when its transcript changes |
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
-| `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
+| `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?, trustDirectory?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
 | `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
 | `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code `{text, requestId, answerTo?}` (the current question id for a direct reply), answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
@@ -153,7 +156,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
 | `POST …/stop`, `…/settings` | Under a session or conversation: stop; `{model?, effort?, permissionMode?}`, not for a Claude Code conversation |
-| `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard |
+| `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
 | `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
 | `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
 | `POST /api/terminals/:id/input`, `…/resize` | `{data}` typed keys; `{cols, rows}` |

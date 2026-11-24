@@ -4,21 +4,23 @@
 // control socket instead.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { readUsage, weeklyWindow } from "./usage.ts";
+import { cliControl } from "./cli-control.ts";
+import { weeklyWindow } from "./usage.ts";
 import type { StartOutcome } from "./hapi.ts";
 
 const run = promisify(execFile);
 
+const controlArgs = ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+  "--no-session-persistence", "--strict-mcp-config", "--permission-mode", "default", "--settings", JSON.stringify({ disableAllHooks: true })];
+const request = (id: string, body: object) => ({ type: "control_request", request_id: id, request: body });
+
 export function weeklyUsage(command: string) {
-  const request = (id: string, body: object) => ({ type: "control_request", request_id: id, request: body });
-  return readUsage(command, ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "user", "--permission-mode", "default",
-    "--settings", JSON.stringify({ disableAllHooks: true })], request("init", { subtype: "initialize" }), (message, send) => {
+  return cliControl(command, [...controlArgs, "--setting-sources", "user"], homedir(), request("init", { subtype: "initialize" }), (message, send) => {
     if (message?.type !== "control_response") return;
     const response = message.response;
     if (response?.request_id === "init") {
@@ -96,11 +98,38 @@ async function background(claudePath: string, folder: string, args: string[], te
   return { ...ran, id: /backgrounded · ([\w-]+)/.exec(ran.said)?.[1] };
 }
 
+// The CLI names the scope of its own trust record (a linked worktree can share its repository's root).
+async function trustScope(command: string, cwd: string) {
+  try {
+    const directory = await realpath(cwd);
+    const { stdout } = await run(command, ["workspace-trust", "--json"], { cwd: directory, timeout: 10_000, maxBuffer: 64 * 1024 });
+    const state = JSON.parse(stdout);
+    const root = state.root ?? state.directory;
+    if (state.directory === directory && state.trusted === false && !state.unsafe_path && typeof root === "string" && isAbsolute(root)) return root;
+  } catch { /* Older versions still provide their terminal instructions. */ }
+}
+
+async function recordTrust(command: string, cwd: string, directory: string) {
+  const init = request("trust", { subtype: "initialize", workspaceTrust: { accepted: true, directory } });
+  return cliControl(command, controlArgs, cwd, init, (message) => {
+    if (message?.type !== "control_response" || message.response?.request_id !== "trust") return;
+    return message.response.subtype === "success" && message.response.response?.workspace_trust_recorded === true;
+  });
+}
+
 /** Starts a background session in `folder` and answers its conversation id once Claude Code's list shows it. */
 export async function start(claudePath: string, folder: string, text: string,
-  { permissionMode, model, effort, name }: { permissionMode: string; model?: string; effort?: string; name?: string }): Promise<StartOutcome> {
+  { permissionMode, model, effort, name, acceptedDirectory }: { permissionMode: string; model?: string; effort?: string; name?: string; acceptedDirectory?: string }): Promise<StartOutcome> {
+  if (acceptedDirectory !== undefined) {
+    if (await trustScope(claudePath, folder) !== acceptedDirectory)
+      return { kind: "refused", reason: "The workspace trust status changed. Review the folder and press Start again" };
+    if (!await recordTrust(claudePath, folder, acceptedDirectory).catch(() => false))
+      return { kind: "refused", reason: "Claude Code did not confirm workspace trust. Run `claude` in the selected folder to review trust, then retry" };
+  }
   const ran = await background(claudePath, folder, ["--permission-mode", permissionMode, ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []), ...(name ? ["--name", name] : [])], text);
+  if (!ran.late && ran.said.startsWith("Workspace not trusted. Run `claude` in "))
+    return { kind: "refused", reason: phrase(ran.said), trustDirectory: await trustScope(claudePath, folder) };
   if (!ran.id) return ran.late ? { kind: "unknown", reason: "Claude Code did not answer in time" } : { kind: "refused", reason: phrase(ran.said) };
   // A new session joins Claude Code's list (with its process id) a moment after `--bg` returns.
   for (const end = Date.now() + LIST_WAIT; ; await new Promise((resolve) => setTimeout(resolve, 250))) {

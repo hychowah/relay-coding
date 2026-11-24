@@ -142,12 +142,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // session with the text, always in an explicit permission mode; for Codex, hapi creates the session in the
   // chosen mode, then gets the text. The answer's sessionId is Claude Code's conversation id or hapi's session
   // id. Each reason is a sentence the screen shows.
-  async function start(target: Target, agent: Agent, directory: string, text: string, choice: Settings = {}, name?: string) {
+  async function start(target: Target, agent: Agent, directory: string, text: string, choice: Settings & { name?: string; acceptedDirectory?: string } = {}) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     const outcome = agent === "claude"
-      ? await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode, name })
+      ? await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode })
       : await hapi.start(directory, agent, permissionMode, text, choice);
-    if (outcome.kind === "refused") return { kind: outcome.kind, reason: `The session was not created: ${outcome.reason}.` };
+    if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}.` };
     if (outcome.kind === "unknown") return { kind: outcome.kind,
       reason: `${agent === "claude" ? "Claude Code" : "hapi"}'s answer was unclear (${outcome.reason}), so ${unknownOutcome}` };
     if (outcome.kind === "unsent") return { kind: outcome.kind, sessionId: outcome.sessionId,
@@ -181,13 +181,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (!request) return c.json({ error: "The request is empty.", draft: view(draft) }, 400);
     const target = findTarget(draft.targetId);
     if (!target) return c.json({ error: "This repository is no longer configured.", draft: view(draft) }, 409);
+    const accepted = input.trustDirectory;
+    if (accepted !== undefined && (draft.agent !== "claude" || typeof accepted !== "string" || !isAbsolute(accepted)))
+      return c.json({ error: "Invalid trust directory." }, 400);
     store.update(draft, { status: "starting", request });
     // A draft starts in its repository's own folder.
-    const result = await start(target, draft.agent, target.directory, request, {}, draft.title);
+    const result = await start(target, draft.agent, target.directory, request, { name: draft.title, acceptedDirectory: accepted });
     if (result.kind === "refused") {
       // Nothing was created, so the draft is ready to start again.
       store.update(draft, { status: "draft" });
-      return c.json({ error: `${result.reason} You can press Start again.`, draft: view(draft) }, 502);
+      return c.json({ error: `${result.reason} You can press Start again.`, trustDirectory: result.trustDirectory, draft: view(draft) }, 502);
     }
     if (result.kind === "started") store.update(draft, { status: "started", startedAt: new Date().toISOString(),
       ...(draft.agent === "claude" ? { conversationId: result.sessionId } : { sessionId: result.sessionId }) });
@@ -213,9 +216,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     try { places = foldersOf(target, await treesOf(target)); }
     catch (error) { return c.json(failed("The worktrees could not be listed", error), 502); }
     if (typeof input.worktree !== "string" || !places.includes(input.worktree)) return c.json({ error: "Not a worktree of this workspace." }, 400);
+    const accepted = input.trustDirectory;
+    if (accepted !== undefined && (agent !== "claude" || typeof accepted !== "string" || !isAbsolute(accepted)))
+      return c.json({ error: "Invalid trust directory." }, 400);
     if (agent === "claude") {
-      const result = await start(target, agent, input.worktree, text, { permissionMode: claudeCode.DEFAULT_MODE, ...choice });
-      return result.kind === "started" ? c.json({ agent, id: result.sessionId }) : c.json({ error: result.reason }, 502);
+      const result = await start(target, agent, input.worktree, text, { permissionMode: claudeCode.DEFAULT_MODE, ...choice, acceptedDirectory: accepted });
+      return result.kind === "started" ? c.json({ agent, id: result.sessionId }) : c.json({ error: result.reason, trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
     }
     const result = await start(target, agent, input.worktree, text, choice);
     // A session that was created but did not get the text opens with the reason, so the user can paste it.

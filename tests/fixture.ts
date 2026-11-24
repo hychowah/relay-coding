@@ -98,11 +98,24 @@ async function standInHapi() {
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2), agents = JSON.parse(fs.readFileSync(${JSON.stringify(list)}, "utf8"));
+if (args[0] === "workspace-trust") {
+  if (fs.existsSync("trust-unsupported")) process.exit(1);
+  const root = fs.readFileSync("untrusted", "utf8") || process.cwd();
+  console.log(JSON.stringify({ trusted: false, directory: process.cwd(), root }));
+  process.exit(0);
+}
 if (args[0] === "--print") {
   require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
     const { type, request_id, request } = JSON.parse(line);
     if (type !== "control_request" || !args.includes("--no-session-persistence")) process.exit(1);
-    const response = request.subtype === "initialize" ? { account: "private" }
+    let trust;
+    if (request.subtype === "initialize" && request.workspaceTrust) {
+      const root = fs.readFileSync("untrusted", "utf8") || process.cwd();
+      const recorded = request.workspaceTrust.directory === root && request.workspaceTrust.accepted === true && !fs.existsSync("trust-unconfirmed");
+      if (recorded) fs.unlinkSync("untrusted");
+      trust = { workspace_trust_recorded: recorded };
+    }
+    const response = request.subtype === "initialize" ? trust ?? { account: "private" }
       : request.subtype === "get_usage" && request.skip_behaviors ? {
         rate_limits: { seven_day_opus: { utilization: 90 }, seven_day: { utilization: 0, resets_at: "2031-03-01T12:00:00Z" } }
       } : null;

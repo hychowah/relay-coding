@@ -1181,7 +1181,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
 });
 
 test("Claude Code starts its own background session in the folder, always with an explicit permission mode", async (t) => {
-  const { hapi, post, dir, draft, action, screen } = await setup(t, (dir) => [gitTarget(dir),
+  const { hapi, post, dir, draft, action, screen } = await setup(t, (dir) => [{ ...gitTarget(dir), directory: join(dir, "repo") + "/" },
     { id: "plain", name: "Plain", description: "A target in a mode Claude Code does not have.", directory: dir, agents: ["claude"], permissionMode: "default" }]);
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   claudeAgents.ran();
@@ -1203,13 +1203,42 @@ test("Claude Code starts its own background session in the folder, always with a
   rmSync(join(fix, "listed-late"));
   claudeAgents.ran();
 
-  // A folder Claude Code has not trusted: its own words, and nothing started.
-  writeFileSync(join(fix, "untrusted"), "");
+  // A linked worktree's trust decision covers the root Claude names. The first attempt grants nothing.
+  const repo = join(dir, "repo");
+  const sessionCount = () => JSON.parse(readFileSync(claudeAgents.list, "utf8")).length;
+  const before = sessionCount();
+  writeFileSync(join(fix, "untrusted"), repo);
   const refused = await create();
+  const offer = await refused.json();
   assert.equal(refused.status, 502);
-  assert.match((await refused.json()).error,
-    /^The session was not created: Workspace not trusted\. Run `claude` in \S+ once and accept the trust prompt, then retry\.$/);
-  rmSync(join(fix, "untrusted"));
+  assert.equal(offer.trustDirectory, repo);
+  assert.match(offer.error, /Workspace not trusted/);
+  assert.equal((await create({ trustDirectory: fix })).status, 502);
+  writeFileSync(join(fix, "trust-unconfirmed"), "");
+  assert.equal((await create({ trustDirectory: repo })).status, 502);
+  assert.equal(sessionCount(), before);
+  assert.ok(existsSync(join(fix, "untrusted")));
+  rmSync(join(fix, "trust-unconfirmed"));
+  claudeAgents.ran();
+  assert.equal((await create({ trustDirectory: repo, text: "-edited request", permissionMode: "plan" })).status, 200);
+  assert.equal(sessionCount(), before + 1);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: fix, args: ["--bg", "--permission-mode", "plan", "--", "-edited request"] }]);
+
+  // If the CLI cannot report a trust scope, keep its terminal instructions and the editable draft.
+  writeFileSync(join(repo, "untrusted"), "");
+  writeFileSync(join(repo, "trust-unsupported"), "");
+  const pending = await draft({ targetId: "repo", agent: "claude" });
+  const retryDraft = (fields = {}) => action(pending.draftId, "start", { text: "Edited draft.", ...fields });
+  const fallback = await (await retryDraft()).json();
+  assert.match(fallback.error, /accept the trust prompt/);
+  assert.equal(fallback.trustDirectory, undefined);
+  assert.equal(fallback.draft.status, "draft");
+  rmSync(join(repo, "trust-unsupported"));
+  const prompted = await (await retryDraft()).json();
+  assert.equal(prompted.trustDirectory, repo);
+  assert.equal(prompted.draft.request, "Edited draft.");
+  assert.equal((await (await retryDraft({ trustDirectory: repo })).json()).draft.status, "started");
+  assert.equal((await retryDraft({ trustDirectory: repo })).status, 409);
   claudeAgents.ran();
 
   // A draft starts in its target's folder, named by its title, in its target's mode when Claude Code has it, else auto.

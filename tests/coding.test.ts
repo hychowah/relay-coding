@@ -1165,7 +1165,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
 });
 
 test("Claude Code starts its own background session in the folder, always with an explicit permission mode", async (t) => {
-  const { hapi, post, dir, draft, action, screen } = await setup(t, (dir) => [gitTarget(dir),
+  const { hapi, post, dir, draft, action, screen } = await setup(t, (dir) => [{ ...gitTarget(dir), directory: join(dir, "repo") + "/" },
     { id: "plain", name: "Plain", description: "A target in a mode Claude Code does not have.", directory: dir, agents: ["claude"], permissionMode: "default" }]);
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   claudeAgents.ran();

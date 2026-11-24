@@ -4,7 +4,7 @@
 // control socket instead.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -101,10 +101,11 @@ async function background(claudePath: string, folder: string, args: string[], te
 // The CLI names the scope of its own trust record (a linked worktree can share its repository's root).
 async function trustScope(command: string, cwd: string) {
   try {
-    const { stdout } = await run(command, ["workspace-trust", "--json"], { cwd, timeout: 10_000, maxBuffer: 64 * 1024 });
+    const directory = await realpath(cwd);
+    const { stdout } = await run(command, ["workspace-trust", "--json"], { cwd: directory, timeout: 10_000, maxBuffer: 64 * 1024 });
     const state = JSON.parse(stdout);
     const root = state.root ?? state.directory;
-    if (state.directory === cwd && state.trusted === false && !state.unsafe_path && typeof root === "string" && isAbsolute(root)) return root;
+    if (state.directory === directory && state.trusted === false && !state.unsafe_path && typeof root === "string" && isAbsolute(root)) return root;
   } catch { /* Older versions still provide their terminal instructions. */ }
 }
 

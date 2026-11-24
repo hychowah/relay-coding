@@ -41,6 +41,7 @@ export const sessionActivity = (session: any) => activity(session.active, sessio
 /** A hapi session as the screen lists it. Titles are untrusted text. */
 export interface ListedSession extends SessionActivity {
   sessionId: string;
+  replyRevision?: number;
   title: string;
   path: string; // the session's folder
   agent: string;
@@ -55,6 +56,7 @@ export interface ListedSession extends SessionActivity {
 export interface SessionData {
   session: any;
   messages: unknown[];
+  replyRevision?: number; // the revision covered by this message page
   earlier: boolean; // hapi has older messages than these
   models?: CodexModel[]; // a running Codex session's models
 }
@@ -217,7 +219,7 @@ export class Hapi {
       throw new Error(explain(list.auth.accessToken, list.body, list.response.status));
     return list.body.sessions.filter((session: any) => typeof session?.id === "string" && session.id).map((session: any) => ({
       ...activity(session.active, session.thinking, session.pendingRequestsCount, session.pendingRequestKinds ?? []),
-      sessionId: session.id, title: titleOf(session.metadata),
+      replyRevision: session.contentRevision, sessionId: session.id, title: titleOf(session.metadata),
       path: field(session.metadata?.path, 1000), agent: field(session.metadata?.flavor, 40), active: session.active === true,
       // Last use as hapi's own list orders it: updatedAt also moves when hapi's runner reconnects.
       lastUsedAt: Number(session.lastUserMessageAt) || Number(session.createdAt) || 0,
@@ -239,7 +241,8 @@ export class Hapi {
       this.expect("GET", `/api/sessions/${id(sessionId)}/messages?limit=${MESSAGES_SHOWN}`),
     ]);
     const models = await this.models(sessionId, session);
-    return { session, messages: Array.isArray(page?.messages) ? page.messages : [], earlier: page?.page?.hasMore === true, ...(models ? { models } : {}) };
+    return { session, messages: Array.isArray(page?.messages) ? page.messages : [], replyRevision: page?.page?.readThroughRevision,
+      earlier: page?.page?.hasMore === true, ...(models ? { models } : {}) };
   }
 
   /** A running Codex session's models: hapi lists them only while it runs, and they do not change during the run. */

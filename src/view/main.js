@@ -20,6 +20,22 @@ const state = {
 let bridge;
 
 const draw = () => render(html`<${App} />`, document.getElementById('root'));
+// Read positions belong to this browser, keyed by the same path in every sidebar. Keep
+// them in memory too when the embedding browser doesn't allow persistent storage.
+const readPositions = new Map(), readPrefix = 'coding.read:';
+function readPosition(path) {
+  const here = readPositions.get(path) || 0;
+  try { return Math.max(here, Number(localStorage.getItem(readPrefix + path)) || 0); }
+  catch { return here; }
+}
+function markRead(session) {
+  const path = pathOf({ sessionId: session.id, conversation: session.conversation });
+  if (!(session.replyRevision > readPosition(path))) return;
+  readPositions.set(path, session.replyRevision);
+  try { localStorage.setItem(readPrefix + path, String(session.replyRevision)); } catch { /* memory only */ }
+  queueMicrotask(draw);
+}
+window.addEventListener('storage', (event) => { if (event.key?.startsWith(readPrefix)) draw(); });
 const update = (patch) => { Object.assign(state, patch); draw(); };
 // The API path of what the right side shows, which its bar row shares. A started draft shows its hapi session or
 // its Claude Code conversation.
@@ -66,6 +82,7 @@ async function readSnapshot() {
     listed.title = body.session.title;
     listed.status = body.session.status;
     listed.asking = body.session.asking;
+    listed.replyRevision = Math.max(listed.replyRevision || 0, body.session.replyRevision || 0);
     if (listed.sessionId) {
       listed.active = body.session.status !== 'stopped';
       running.set(listed.sessionId, listed.active);
@@ -98,7 +115,7 @@ const readBar = oneAtATime(async () => {
   for (const session of barSessions(body)) if (session.sessionId) running.set(session.sessionId, session.active);
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
-  if (shown && current && (current.status !== shown.status || current.asking !== shown.asking)) loadSnapshot();
+  if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
   update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, warning: body.warning } : body, barError: '' });
 });
 const loadBar = () => { fullBarRequested = true; return readBar(); };
@@ -134,6 +151,8 @@ const byUser = (route, patch) => { go(route, patch); bridge?.updateContext(conte
 
 /** What the views may do. */
 const app = {
+  unread: (row) => row.replyRevision > readPosition(pathOf(row)),
+  markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
   // what its composer starts with, so the user can send that request again.
   openSession: (sessionId, { notice = '', text = '' } = {}) => byUser({ view: 'session', sessionId }, { notice, text }),

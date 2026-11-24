@@ -85,9 +85,9 @@ export async function api(path, body) {
 export const AgentMark = ({ agent }) => html`<span class="mark ${agent === 'codex' || agent === 'Codex' ? 'codex' : 'claude'}" aria-hidden="true">${agent === 'codex' || agent === 'Codex' ? '>_' : '✱'}</span>`;
 
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',
-  blocked: 'Needs terminal input', idle: 'Idle', stopped: 'Stopped' };
+  blocked: 'Needs terminal input', idle: 'Idle', unread: 'Unread reply', stopped: 'Stopped' };
 
-export function StatusBadge({ session }) {
-  const status = session.asking ? 'reply' : session.status;
+export function StatusBadge({ session, unread }) {
+  const status = session.asking ? 'reply' : session.status === 'idle' && unread ? 'unread' : session.status;
   return html`<span class="badge ${status}">${statusLabels[status]}</span>`;
 }

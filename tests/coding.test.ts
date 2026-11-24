@@ -445,6 +445,44 @@ test("a Codex rollout renders through hapi's converter", async (t) => {
   assert.equal((await recentConversation(request, id)).status, "idle");
 });
 
+test("unread positions follow readable replies for hapi, Claude Code and Codex", async (t) => {
+  const { hapi, request, dir } = await setup(t);
+  const session = runningSession("native", { contentRevision: 8 });
+  hapi.behaviour.sessions = [session];
+  hapi.behaviour.session.native = session;
+  hapi.behaviour.readThroughRevision = 7; // A new reply landed between the summary and message page.
+  const { groups } = await (await request("/api/sessions")).json();
+  assert.equal(groups[0].sessions[0].replyRevision, 8);
+  assert.equal((await (await request("/api/sessions/native")).json()).session.replyRevision, 7);
+
+  for (const agent of ["claude", "codex"] as const) {
+    const id = randomUUID();
+    const lines = agent === "claude" ? claudeLines : codexLines(id);
+    const file = transcript(dir, agent, id, lines.slice(0, -1));
+    const position = async () => {
+      const row = await recentConversation(request, id);
+      const { session } = await (await request(`/api/conversations/${agent}/${id}`)).json();
+      assert.equal(row.replyRevision ?? 0, session.replyRevision);
+      return session.replyRevision;
+    };
+    const append = (record: object) => appendFileSync(file, JSON.stringify(record) + "\n");
+    assert.equal(await position(), 0);
+    append(lines.at(-1)!);
+    const first = await position();
+    assert.ok(first > 0);
+    append(agent === "claude" ? { type: "custom-title", customTitle: "Renamed" }
+      : { timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } });
+    assert.equal(await position(), first);
+    append(agent === "claude" ? said("a2", 5, "assistant", [{ type: "text", text: "Done again." }])
+      : { timestamp: at(5), type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer",
+          content: [{ type: "output_text", text: "Done again." }] } });
+    const next = await position();
+    assert.ok(next > first);
+    append({ timestamp: at(6), type: "event_msg", payload: { type: "task_complete" } });
+    assert.equal(await position(), next);
+  }
+});
+
 test("an unattached Codex question waits for its own output or turn end, even after the rollout ages", async (t) => {
   const { request, dir } = await setup(t);
   const id = randomUUID();
@@ -491,7 +529,8 @@ test("the list shows each conversation once: attached ones as themselves, ones h
   hapi.behaviour.session["hapi-archived"] = { metadata: { claudeSessionId: archived } };
   const { groups } = await (await request("/api/sessions", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.deepEqual(groups, [{ project: "notes", sessions: [
-    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 9_000_000, status: "stopped" },
+    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 9_000_000, status: "stopped",
+      replyRevision: (await (await request(`/api/conversations/claude/${attached}`)).json()).session.replyRevision },
     { sessionId: "hapi-started", title: "hapi-started", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 8_000_000, status: "idle" },
   ] }]);
   // A tab restored with the attached session's hapi id opens the conversation.
@@ -738,7 +777,7 @@ test("a session snapshot has its header and blocks, and nothing from hapi's sett
   hapi.behaviour.messages = claudeMessages;
   const snapshot = await (await request("/api/sessions/s-1", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const { choices, ...header } = snapshot.session;
-  assert.deepEqual(header, { id: "s-1", title: "Fix login", agent: "claude", agentName: "Claude Code", model: "sonnet", effort: "high",
+  assert.deepEqual(header, { replyRevision: 0, id: "s-1", title: "Fix login", agent: "claude", agentName: "Claude Code", model: "sonnet", effort: "high",
     permissionMode: "default", status: "waiting", folder: "/srv/example/notes", branch: "", startedAt: 1_000,
     contextUsed: snapshot.session.contextUsed, hapiUrl: "https://hapi.test/sessions/s-1", canSend: true });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));

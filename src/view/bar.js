@@ -101,7 +101,7 @@ function Row({ session, current, app }) {
       <${AgentMark} agent=${session.agent} />
       <span class="title">${title}</span>
       <span class="when">${session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span>
-      <span class="session-meta"><${StatusBadge} session=${session} /><span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span></span>
+      <span class="session-meta"><${StatusBadge} session=${session} unread=${app.unread(session)} /><span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span></span>
     </button>
     <button type="button" class="pin-session" aria-label=${pinLabel} title=${pinLabel} aria-disabled=${saving}
       data-pinned=${!!session.pinned} onClick=${pin}>

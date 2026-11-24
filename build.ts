@@ -16,7 +16,7 @@ const bundles = {
     "@/chat/reducer": ["reduceChatBlocks"],
     "@/chat/presentation": ["renderEventLabel"],
     "@/chat/modelConfig": ["getContextBudgetTokens"],
-    "@hapi/protocol": ["computePendingRequestKinds", "getPermissionModesForFlavor", "PERMISSION_MODE_LABELS", "CLAUDE_MODEL_PRESETS", "CLAUDE_EFFORT_LEVELS"],
+    "@hapi/protocol": ["hasUnreadMessageContent", "computePendingRequestKinds", "getPermissionModesForFlavor", "PERMISSION_MODE_LABELS", "CLAUDE_MODEL_PRESETS", "CLAUDE_EFFORT_LEVELS"],
   } },
   "hapi-cli": { "@": "cli/src", exports: {
     "@/claude/types": ["RawJSONLinesSchema", "unwrapClaudePastedText"],

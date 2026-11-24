@@ -15,7 +15,7 @@ import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor
 import { toBlocks, type SessionActivity } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { ConversationNames, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
+import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { claudeFolder, conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
@@ -55,11 +55,12 @@ export interface CodingAppOptions {
   hapi: Hapi;
   store: DraftStore;
   names: ConversationNames;
+  pins: ConversationPins;
   folders: FolderStore; // the folders the user added on the screen
   claudePath: string; // the Claude Code command
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, names, claudePath }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, names, pins, claudePath }: CodingAppOptions) {
   const app = new Hono();
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
@@ -217,20 +218,23 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // The workspaces, their worktrees and sessions, for the bar. No operation or result carries them; the
   // view context carries only the target id, or the id of a session or conversation the user opened.
-  type Row = SessionActivity & { sessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number };
-  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking }: Row) => ({
-    ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status, ...(asking ? { asking } : {}) });
+  type Row = SessionActivity & { sessionId?: string; agentSessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number; pinned: boolean };
+  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking, pinned }: Row) => ({
+    ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status,
+    ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
   // hapi's sessions and the conversations started outside it (in folders `accept`s), most recently used first.
   // A conversation hapi attached to is listed once, as itself; one hapi started has a transcript too, and is listed
   // once, as its hapi session, unless archived. hapi's list does not say which a session is, so its summary does.
-  async function sessions(accept?: (folder: string) => boolean) {
-    const [own, { conversations, warning }] = await Promise.all([hapi.sessions(), list(claudePath, LISTED_SESSIONS, accept)]);
+  async function sessions(accept: (folder: string) => boolean = () => true) {
+    const [own, { conversations, older, warning }] = await Promise.all([hapi.sessions(),
+      list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id))]);
+    const isAttachment = async (sessionId: string) => outsideOf((await hapi.summary(sessionId).catch(() => null))?.metadata);
     const outside = new Map(conversations.map((conversation) => [`${conversation.agent}:${conversation.id}`, conversation]));
     const attachments = new Map<string, ListedSession>();
     const rows: Row[] = [];
     await Promise.all(own.map(async (session: ListedSession) => {
       const key = `${session.agent}:${session.agentSessionId}`, conversation = outside.get(key);
-      if (conversation && outsideOf((await hapi.summary(session.sessionId).catch(() => null))?.metadata)) {
+      if (conversation && await isAttachment(session.sessionId)) {
         if (session.active) attachments.set(key, session);
         return;
       }
@@ -244,9 +248,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       // The Codex conversation screen takes status from its live hapi attachment. Claude Code takes it from its daemon.
       const activity = agent === "codex" && attached ? attached : conversationActivity(conversation);
       rows.push({ status: activity.status, asking: activity.asking, conversation: { agent, id },
-        title: names.get(agent, id) ?? title, path: folder, agent, active: running || !!attached, lastUsedAt: lastWriteAt });
+        pinned: pins.has(agent, id), title: names.get(agent, id) ?? title, path: folder, agent, active: running || !!attached, lastUsedAt: lastWriteAt });
     }
-    return { rows: rows.sort((a, b) => b.lastUsedAt - a.lastUsedAt), warning };
+    const visible: Row[] = [];
+    for (const row of rows.filter((row) => accept(row.path)).sort((a, b) => b.lastUsedAt - a.lastUsedAt)) {
+      if (visible.length >= LISTED_SESSIONS && !row.pinned) continue;
+      // An older, unpinned transcript must not reappear as its more recent hapi attachment.
+      if (row.sessionId && older.has(`${row.agent}:${row.agentSessionId}`) && await isAttachment(row.sessionId)) continue;
+      visible.push(row);
+    }
+    return { rows: visible, warning };
   }
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
@@ -291,8 +302,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
         const { rows, warning } = await sessions((folder) => branches.has(folder));
-        return { sessions: rows.filter((row) => branches.has(row.path)).slice(0, LISTED_SESSIONS)
-          .map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), ...(warning ? { warning } : {}) };
+        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), ...(warning ? { warning } : {}) };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
       if (c.req.query("sessions") === "only") return c.json(await sessionRows());
@@ -326,7 +336,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     try {
       const { rows, warning } = await sessions();
       const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
-      for (const row of rows.slice(0, LISTED_SESSIONS)) {
+      for (const row of rows) {
         const project = projectOf(row.path);
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
         groups.get(project)!.sessions.push(listed(row));
@@ -521,6 +531,19 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     catch (error) { return c.json(failed("The message was not sent", error), 502); }
   });
   for (const base of ["/api/sessions/:id", CONVERSATION]) {
+    app.post(`${base}/pin`, async (c) => {
+      const { pinned } = await body(c);
+      if (typeof pinned !== "boolean") return c.json({ error: "Expected a pin state." }, 400);
+      const agent = c.req.param("agent") as Agent | undefined, id = c.req.param("id")!;
+      if (agent) {
+        try { pins.set(agent, id, pinned); }
+        catch { return c.json({ error: "The conversation pin could not be saved." }, 500); }
+      } else {
+        try { await hapi.pin(id, pinned); }
+        catch (error) { return c.json(failed("The session pin could not be saved", error), 502); }
+      }
+      return c.json({ ok: true });
+    });
     app.post(`${base}/rename`, async (c) => {
       const title = typed((await body(c)).title)?.trim();
       if (!title || title.length > 200 || /[\r\n]/.test(title))
@@ -603,7 +626,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
   const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
   const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
-    names: new ConversationNames(settings.dataDir) });
+    pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));
 }

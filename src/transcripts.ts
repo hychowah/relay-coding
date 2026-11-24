@@ -167,16 +167,20 @@ type Description = Awaited<ReturnType<typeof describe>>;
 let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description }>();
 
 /**
- * The `limit` most recently written conversations whose folder `accept`s, newest first. Throws nothing;
+ * The `limit` most recently written conversations whose folder `accept`s, plus older pins, newest first. Throws nothing;
  * `warning` says when Claude Code could not say which of its conversations run.
  */
-export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean = () => true) {
+export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean, isPinned: (agent: Agent, id: string) => boolean) {
   const [claude, codex, titles, running] = await Promise.all([claudeFiles(), codexFiles(), codexTitles(),
     roster(claudePath).then((map) => ({ map }), () => ({ map: new Map(), failed: true }))]);
   const conversations: Conversation[] = [];
   const scanned: typeof descriptions = new Map();
+  const older = new Set<string>();
   for (const file of [...claude, ...codex].sort((a, b) => b.mtime - a.mtime)) {
-    if (conversations.length >= limit) break;
+    if (conversations.length >= limit && !isPinned(file.agent, file.id)) {
+      older.add(`${file.agent}:${file.id}`);
+      continue;
+    }
     const cached = descriptions.get(file.path), indexedTitle = titles.get(file.id);
     const entryMetadata = cached && cached.size === file.size && cached.mtime === file.mtime && cached.indexedTitle === indexedTitle
       ? cached : { size: file.size, mtime: file.mtime, indexedTitle, about: await describe(file, titles).catch(() => undefined) };
@@ -189,7 +193,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     conversations.push(entry);
   }
   descriptions = scanned;
-  return { conversations, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
+  return { conversations, older, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
 }
 
 /** One conversation and its newest visible messages, or nothing when it has no transcript. */

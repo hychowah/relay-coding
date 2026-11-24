@@ -9,7 +9,7 @@ import { Server as SocketServer } from "socket.io";
 import { toBlocks } from "../src/conversation.ts";
 import { fromStrings } from "../src/diff.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
-import { ConversationNames, DraftStore, FolderStore } from "../src/store.ts";
+import { ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
 import { base, claudeAgents, gitTarget, hapiSettings, parent, secrets, setup } from "./fixture.ts";
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
@@ -283,6 +283,57 @@ const codexLines = (id: string) => [
   { timestamp: at(2), type: "event_msg", payload: { type: "user_message", message: "Add a test." } },
   { timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "Added it." } },
 ];
+
+test("sidebar pins survive the recent cutoff in both lists and stay scoped to the workspace", async (t) => {
+  const { post, request, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = randomUUID(), repo = join(dir, "repo");
+  const session = { id: "old", createdAt: 1, metadata: { flavor: "codex", path: repo } };
+  hapi.behaviour.sessions = [session];
+  hapi.behaviour.session.old = session;
+  const outsidePath = `/api/conversations/codex/${id}/pin`, ownPath = "/api/sessions/old/pin";
+  const outsideLines = (id: string) => [{ type: "session_meta", payload: { id, cwd: repo } }];
+  transcript(dir, "codex", id, outsideLines(id), 1_000);
+  assert.equal((await post(outsidePath, { pinned: true }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await post(ownPath, { pinned: "true" })).status, 400);
+  assert.equal((await post(outsidePath, { pinned: true })).status, 200);
+  assert.equal(hapi.calls.length, 0);
+  assert.equal((await post(ownPath, { pinned: true })).status, 200);
+  assert.deepEqual(hapi.calls.at(-1)?.body, { mode: "global" });
+
+  for (let i = 0; i < 30; i++) {
+    const newer = randomUUID();
+    transcript(dir, "codex", newer, outsideLines(newer), 2_000 + i * 1_000);
+  }
+  // The recent hapi attachment is the old transcript's handle. Its pin belongs to the conversation.
+  const attached = { id: "attached", active: true, lastUserMessageAt: 99_000, metadata: { flavor: "codex", path: repo, agentSessionId: id } };
+  hapi.behaviour.sessions.push(attached);
+  hapi.behaviour.session.attached = { ...attached, metadata: { ...attached.metadata, codexLiveAttachment: true, codexSessionId: id } };
+  const saved = new ConversationPins(join(dir, "data"));
+  assert.ok(saved.has("codex", id));
+  assert.ok(!saved.has("claude", id));
+  const list = async (workspace: boolean) => {
+    const body = await (await request(workspace ? "/api/workspaces/repo" : "/api/sessions")).json();
+    return workspace ? body.sessions : body.groups.flatMap((group: any) => group.sessions);
+  };
+  for (const workspace of [false, true]) {
+    const rows = await list(workspace);
+    assert.equal(rows.length, 32);
+    assert.deepEqual(rows.filter((row: any) => row.pinned).map((row: any) => row.conversation?.id ?? row.sessionId), [id, "old"]);
+  }
+  const folder = join(dir, "elsewhere");
+  mkdirSync(folder);
+  const added = await (await post("/api/workspaces", { folder })).json();
+  assert.deepEqual((await (await request(`/api/workspaces/${added.workspace.id}`)).json()).sessions, []);
+
+  assert.equal((await post(outsidePath, { pinned: false })).status, 200);
+  assert.equal((await post(ownPath, { pinned: false })).status, 200);
+  assert.deepEqual(hapi.calls.at(-1)?.body, { mode: "none" });
+  const rows = await list(false);
+  assert.equal(rows.length, 30);
+  assert.ok(rows.every((row: any) => !row.pinned && row.conversation?.id !== id && !row.sessionId));
+  assert.ok(!new ConversationPins(join(dir, "data")).has("codex", id));
+  assert.deepEqual(claudeAgents.ran(), []);
+});
 
 test("the screen renames a stopped hapi session and shows the saved name in the header and list", async (t) => {
   const { post, request, hapi } = await setup(t);

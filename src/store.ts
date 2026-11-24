@@ -61,6 +61,30 @@ function save(file: string, value: unknown) {
   renameSync(file + ".tmp", file);
 }
 
+/** Pins for conversations outside hapi, including ones hapi later attaches to. */
+export class ConversationPins {
+  private readonly file: string;
+  private keys: Set<string>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "conversation-pins.json");
+    this.keys = new Set(existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : []);
+  }
+
+  has(agent: Agent, id: string) { return this.keys.has(`${agent}:${id}`); }
+
+  set(agent: Agent, id: string, pinned: boolean) {
+    const key = `${agent}:${id}`;
+    if (this.keys.has(key) === pinned) return;
+    const keys = new Set(this.keys);
+    if (pinned) keys.add(key);
+    else keys.delete(key);
+    save(this.file, [...keys]);
+    this.keys = keys;
+  }
+}
+
 /** Screen names for conversations outside hapi, keyed by agent and transcript id. */
 export class ConversationNames {
   private readonly file: string;

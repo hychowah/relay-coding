@@ -155,6 +155,15 @@ const app = {
     if (state.space === id) app.chooseSpace(state.workspaces[0]?.id ?? 'all');
     else draw();
   },
+  async pinSession(session) {
+    const space = state.space;
+    const { ok, body } = await api(`${pathOf(session)}/pin`, { pinned: !session.pinned });
+    if (!ok) {
+      if (space === state.space) update({ barError: body.error || 'The pin could not be saved.' });
+      return;
+    }
+    await loadBar();
+  },
   showDraft: (draft) => go({ view: 'draft', draft }),
   refresh: loadSnapshot,
   // After the user's own start, send or stop.

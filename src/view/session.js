@@ -1,5 +1,5 @@
 // The right side: one session (header, conversation, composer), the new-session composer, or a draft.
-import { AgentMark, Counts, DiffView, Fold, Markdown, StatusBadge, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { AgentMark, Counts, DiffView, Fold, Markdown, StatusBadge, WorkingMark, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { Changes } from './changes.js';
 import { TerminalTab } from './terminal.js';
 
@@ -156,7 +156,7 @@ function Activity({ session, blocks }) {
   }
   const since = session.turnStartedAt ?? blocks.findLast((block) => block.kind === 'user')?.at;
   const last = blocks.at(-1), step = last?.kind === 'step' && last.state === 'running' ? last : null;
-  return html`<p class="activity running"><span class="pulse" aria-hidden="true"></span>
+  return html`<p class="activity running"><${WorkingMark} />
     <span>${session.agentName} is working</span>${step ? html`<span class="quiet">·</span> <span class="step-title">${step.title}</span> <code class="detail">${step.detail}</code>` : ''}
     <span class="step-end">${since ? duration(Math.max(0, Math.floor((Date.now() - since) / 1000) * 1000)) : ''}</span></p>`;
 }

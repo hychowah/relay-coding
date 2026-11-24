@@ -3,8 +3,8 @@ import { createInterface } from "node:readline";
 
 /** One bounded CLI control exchange. Close stdin as soon as the requested answer arrives. */
 export async function cliControl<T>(command: string, args: string[], cwd: string, initialize: object,
-  onMessage: (message: any, send: (request: object) => void) => T | null | undefined) {
-  const child = execFile(command, args, { cwd, timeout: 15_000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 });
+  onMessage: (message: any, send: (request: object) => void) => T | null | undefined, env?: NodeJS.ProcessEnv) {
+  const child = execFile(command, args, { cwd, env, timeout: 15_000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 });
   const input = child.stdin!, lines = createInterface({ input: child.stdout! });
   child.once("error", () => lines.close()); // A missing executable closes stdout without an end event.
   input.on("error", () => {}); // The command may exit before it reads the request.

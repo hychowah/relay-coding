@@ -181,7 +181,7 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
 | `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names and conversation pins. Defaults to `data`. |
-| `CODEX_PATH` | Codex CLI for account usage. Defaults to `codex` on `PATH`. |
+| `CODEX_PATH` | Codex CLI for account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. |
 | `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. |
 

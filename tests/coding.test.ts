@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { Server as SocketServer } from "socket.io";
@@ -1464,4 +1465,30 @@ test("weekly usage still reports Claude Code when Codex is unavailable", async (
   const result = await (await request("/api/usage")).json();
   assert.equal(result.claude?.usedPercent, 0);
   assert.equal(result.codex, null);
+});
+
+test("Codex weekly usage finds the user install when the service PATH omits it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "coding-codex-path-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const serviceBin = join(dir, "service-bin"), userBin = join(dir, ".local", "bin");
+  mkdirSync(serviceBin);
+  mkdirSync(userBin, { recursive: true });
+  const usage = new URL("../src/usage.ts", import.meta.url).href;
+  const read = () => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "--eval", `
+    import { codexWeeklyUsage } from ${JSON.stringify(usage)};
+    console.log(JSON.stringify(await codexWeeklyUsage("codex")));
+  `], { env: { HOME: dir, PATH: serviceBin }, encoding: "utf8", timeout: 20_000 }));
+  const standIn = (bin: string, usedPercent: number) => writeFileSync(join(bin, "codex"), `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize") console.log(JSON.stringify({ id, result: {} }));
+  if (method === "account/rateLimits/read") console.log(JSON.stringify({ id, result: {
+    rateLimits: { secondary: { windowDurationMins: 10080, usedPercent: ${usedPercent} } }
+  } }));
+});
+`, { mode: 0o755 });
+  standIn(userBin, 42);
+  assert.deepEqual(read(), { usedPercent: 42, resetsAt: null });
+  standIn(serviceBin, 19);
+  assert.deepEqual(read(), { usedPercent: 19, resetsAt: null });
 });

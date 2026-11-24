@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { Server as SocketServer } from "socket.io";
 import { toBlocks } from "../src/conversation.ts";
 import { fromStrings } from "../src/diff.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
-import { DraftStore } from "../src/store.ts";
+import { DraftStore, FolderStore } from "../src/store.ts";
 import { base, claudeAgents, gitTarget, hapiSettings, parent, secrets, setup } from "./fixture.ts";
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
@@ -839,6 +839,89 @@ test("the Changes routes refuse a worktree or file that git does not report", as
     assert.equal(refused.status, 404);
     assert.doesNotMatch(await refused.text(), /private/);
   }
+});
+
+test("the folder browser lists only subfolders, from the home folder by default", async (t) => {
+  const { request, dir } = await setup(t);
+  const home = process.env.HOME;
+  process.env.HOME = dir;
+  t.after(() => { process.env.HOME = home; });
+  for (const folder of ["b", "a", ".hidden"]) mkdirSync(join(dir, "pick", folder), { recursive: true });
+  writeFileSync(join(dir, "pick", "file.txt"), "private\n");
+  // A link to a folder is listed; a broken link and a link to a file are not.
+  symlinkSync(join(dir, "pick", "a"), join(dir, "pick", "link"));
+  symlinkSync(join(dir, "missing"), join(dir, "pick", "broken"));
+  symlinkSync(join(dir, "pick", "file.txt"), join(dir, "pick", "file-link"));
+  const browse = (folder?: string) => request("/api/folders" + (folder === undefined ? "" : "?" + new URLSearchParams({ folder })));
+  assert.equal((await (await browse()).json()).folder, dir);
+  const listed = await browse(`${dir}/pick/a/..`);
+  assert.deepEqual(await listed.json(), { folder: join(dir, "pick"), parent: dir, folders: ["a", "b", "link", ".hidden"] });
+  assert.equal((await (await browse("/")).json()).parent, null);
+  for (const bad of ["pick", join(dir, "pick", "file.txt"), join(dir, "missing")]) {
+    const refused = await browse(bad);
+    assert.equal(refused.status, 400);
+    assert.doesNotMatch(await refused.text(), /private/);
+  }
+});
+
+test("an added folder joins the workspace menu until removed, and Relay operations never see it", async (t) => {
+  const { request, post, call, dir } = await setup(t, (dir) => {
+    mkdirSync(join(dir, "local"));
+    return [{ id: "local", name: "Local", description: "A target in an existing folder.", directory: join(dir, "local"), agents: ["claude"], permissionMode: "default" }];
+  });
+  mkdirSync(join(dir, "one", "site"), { recursive: true });
+  mkdirSync(join(dir, "two", "site"), { recursive: true });
+  const menu = async () => (await (await request("/api/workspaces")).json()).workspaces;
+  const add = (folder: unknown) => post("/api/workspaces", { folder });
+  const { workspace } = await (await add(join(dir, "one", "site"))).json();
+  assert.match(workspace.id, /^folder-[0-9a-f]{16}$/);
+  assert.deepEqual({ ...workspace, id: "" }, { id: "", name: "site", agents: ["claude", "codex"], added: true });
+  // Another folder of the same name gets its own name; the same folder again, or through a link, is the same workspace.
+  assert.equal((await (await add(join(dir, "two", "site"))).json()).workspace.name, "site (2)");
+  symlinkSync(join(dir, "one", "site"), join(dir, "site-link"));
+  symlinkSync(join(dir, "local"), join(dir, "local-link"));
+  for (const [folder, id] of [[`${dir}/one/site/.`, workspace.id], [join(dir, "site-link"), workspace.id], [`${dir}/local-link/`, "local"]])
+    assert.equal((await (await add(folder)).json()).workspace.id, id);
+  assert.deepEqual((await menu()).map((entry: { name: string }) => entry.name), ["Notes site", "Planner", "Local", "site", "site (2)"]);
+  for (const bad of ["one/site", join(dir, "missing"), join(dir, "data", "folders.json"), 7]) assert.equal((await add(bad)).status, 400);
+
+  // The agent's operations know only the targets file.
+  assert.deepEqual((await call("sessions.targets", {})).result.data.targets.map((target: { id: string }) => target.id), ["notes", "planner", "local"]);
+  assert.match((await call("sessions.draft", { targetId: workspace.id, request: "x" })).message, /Unknown targetId/);
+
+  // It is remembered, and removing it only forgets it.
+  assert.ok(new FolderStore(join(dir, "data")).list().some((target) => target.id === workspace.id));
+  assert.equal((await post(`/api/workspaces/${workspace.id}/remove`, {})).status, 200);
+  assert.ok(!(await menu()).some((entry: { id: string }) => entry.id === workspace.id));
+  assert.ok(existsSync(join(dir, "one", "site")));
+  for (const id of [workspace.id, "notes"]) assert.equal((await post(`/api/workspaces/${id}/remove`, {})).status, 404);
+});
+
+test("+ in an added folder starts in that folder or a worktree git reports for it, and lists its sessions", async (t) => {
+  const { hapi, post, request, dir } = await setup(t);
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  gitTarget(dir);
+  const plain = join(dir, "plain"), fix = join(dir, "repo-fix-x");
+  mkdirSync(plain);
+  const added = async (folder: string) => (await (await post("/api/workspaces", { folder })).json()).workspace.id;
+  const repoId = await added(join(dir, "repo")), plainId = await added(plain);
+  hapi.behaviour.sessions = [fix, plain, dir].map((path, index) =>
+    ({ id: `hapi-${index}`, active: false, createdAt: 1_000 + index, metadata: { name: `In ${index}`, path, flavor: "codex" } }));
+  const workspace = async (id: string) => (await request(`/api/workspaces/${id}`)).json();
+  const repo = await workspace(repoId), folder = await workspace(plainId);
+  assert.deepEqual([repo.worktrees.map((tree: { branch: string }) => tree.branch), repo.sessions.map((s: { title: string }) => s.title)], [["main", "fix-x"], ["In 0"]]);
+  assert.deepEqual([folder.folder, folder.worktrees, folder.sessions.map((s: { title: string }) => s.title)], [plain, [], ["In 1"]]);
+
+  claudeAgents.ran();
+  const create = (targetId: string, worktree: string) => post("/api/sessions", { targetId, agent: "claude", worktree, text: "Fix x." });
+  for (const [id, folder] of [[repoId, fix], [plainId, plain]]) {
+    assert.equal((await create(id, folder)).status, 200);
+    assert.deepEqual(claudeAgents.ran(), [{ cwd: folder, args: ["--bg", "--permission-mode", "auto", "Fix x."] }]);
+  }
+  for (const [id, folder] of [[plainId, dir], [repoId, plain], [plainId, fix]]) assert.equal((await create(id, folder)).status, 400);
+  assert.deepEqual(claudeAgents.ran(), []);
+  // A plain folder has no Changes.
+  assert.equal((await request(`/api/workspaces/${plainId}/worktrees/changes?` + new URLSearchParams({ worktree: plain }))).status, 400);
 });
 
 test("the terminal passes keys to hapi's terminal socket and its output to the screen, and closes with its stream", { timeout: 5000 }, async (t) => {

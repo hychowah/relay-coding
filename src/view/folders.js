@@ -1,0 +1,42 @@
+// "Choose a folder…": a folder browser that adds the chosen folder to the workspace menu. It shows folder names only.
+import { api, html, useEffect, useState } from './ui.js';
+import { ShowBar } from './session.js';
+
+export function FolderPicker({ app, barOpen }) {
+  const [listing, setListing] = useState(null), [typed, setTyped] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  // The server starts at the home folder when none is given.
+  const open = async (folder) => {
+    const { ok, body } = await api(`/api/folders${folder ? `?${new URLSearchParams({ folder })}` : ''}`);
+    if (!ok) return setError(body.error || 'This folder cannot be opened.');
+    setListing(body);
+    setTyped(body.folder);
+    setError('');
+  };
+  useEffect(() => { open(''); }, []);
+  const use = async () => {
+    setBusy(true);
+    const { ok, body } = await api('/api/workspaces', { folder: listing.folder });
+    setBusy(false);
+    if (ok) app.addWorkspace(body.workspace);
+    else setError(body.error || 'The folder was not added.');
+  };
+  const child = (name) => `${listing.folder.replace(/\/$/, '')}/${name}`;
+  return html`<div class="new-session folder-picker"><${ShowBar} app=${app} barOpen=${barOpen} />
+    <h1>Choose a folder</h1>
+    <p class="quiet">Open a folder to use it as a workspace. Sessions you start there run in that folder.</p>
+    <div class="path-row">
+      <input type="text" value=${typed} aria-label="Folder path" spellcheck="false" placeholder="/path/to/folder"
+        onInput=${(event) => setTyped(event.target.value)} onKeyDown=${(event) => { if (event.key === 'Enter') open(typed.trim()); }} />
+      <button type="button" disabled=${!typed.trim()} onClick=${() => open(typed.trim())}>Go</button>
+    </div>
+    ${error ? html`<p class="error" role="status">${error}</p>` : ''}
+    ${listing ? html`<ul class="folders">
+      ${listing.parent ? html`<li><button type="button" onClick=${() => open(listing.parent)}><span class="glyph">↑</span> Up</button></li>` : ''}
+      ${listing.folders.map((name) => html`<li><button type="button" class=${name.startsWith('.') ? 'quiet' : ''} onClick=${() => open(child(name))}>
+        <span class="glyph">▭</span> ${name}</button></li>`)}
+      ${listing.folders.length ? '' : html`<li class="quiet">No folders inside.</li>`}
+    </ul>
+    <div class="composer-row"><code class="chosen-folder">${listing.folder}</code><span class="spacer"></span>
+      <button type="button" class="primary" disabled=${busy} onClick=${use}>Use this folder</button></div>` : ''}
+  </div>`;
+}

@@ -4,8 +4,10 @@ import { bodyLimit } from "hono/body-limit";
 import { html } from "hono/html";
 import { streamSSE } from "hono/streaming";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as claudeCode from "./claude.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
@@ -13,9 +15,9 @@ import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor
 import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, titleOf, type CodexModel, type ListedSession, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { DraftStore, unknownOutcome, type Draft } from "./store.ts";
+import { DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { claudeFolder, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
-import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change } from "./workspace.ts";
+import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
 const files: Record<string, [string, string]> = {
@@ -25,6 +27,7 @@ const files: Record<string, [string, string]> = {
   "/view/changes.js": ["./view/changes.js", "text/javascript"],
   "/view/terminal.js": ["./view/terminal.js", "text/javascript"],
   "/view/ui.js": ["./view/ui.js", "text/javascript"],
+  "/view/folders.js": ["./view/folders.js", "text/javascript"],
   "/view/view.css": ["./view/view.css", "text/css"],
   "/view/preact.js": ["../node_modules/htm/preact/standalone.module.js", "text/javascript"],
   "/view/markdown-it.js": ["../node_modules/markdown-it/dist/markdown-it.min.js", "text/javascript"],
@@ -51,12 +54,21 @@ export interface CodingAppOptions {
   hapiBrowserUrl: string;
   hapi: Hapi;
   store: DraftStore;
+  folders: FolderStore; // the folders the user added on the screen
   claudePath: string; // the Claude Code command
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, claudePath }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, claudePath }: CodingAppOptions) {
   const app = new Hono();
+  // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
+  const workspaces = () => [...targets, ...folders.list()];
+  const findWorkspace = (id: string) => workspaces().find((target) => target.id === id);
+  const isAdded = (target: Target) => !targets.includes(target);
+  // Each target's real folder, so adding it through a symlink or a trailing slash answers the target itself.
+  const realFolders = new Map(targets.map((target): [string, Target] => {
+    try { return [realpathSync(target.directory), target]; } catch { return [resolve(target.directory), target]; }
+  }));
   app.use(async (c, next) => {
     // Only this app's own names, which closes DNS-rebinding paths to Start.
     if (!hosts.includes(new URL(c.req.url).host)) return c.text("Unknown host.", 421);
@@ -178,7 +190,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // the session is the result, a hapi session or a Claude Code conversation.
   app.post("/api/sessions", async (c) => {
     const input = await body(c);
-    const target = typeof input.targetId === "string" ? findTarget(input.targetId) : undefined;
+    const target = typeof input.targetId === "string" ? findWorkspace(input.targetId) : undefined;
     if (!target) return c.json({ error: "Unknown workspace." }, 400);
     const agent = input.agent as Agent;
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
@@ -188,10 +200,10 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (!choice) return c.json({ error: "Not a model, effort or permission mode." }, 400);
     if (choice.permissionMode !== undefined && (agent !== "claude" || !claudeCode.PERMISSION_MODES.includes(choice.permissionMode)))
       return c.json({ error: "Not a Claude Code permission mode." }, 400);
-    let folders: string[];
-    try { folders = (await worktrees(target)).map((worktree) => worktree.folder); }
+    let places: string[];
+    try { places = foldersOf(target, await treesOf(target)); }
     catch (error) { return c.json(failed("The worktrees could not be listed", error), 502); }
-    if (typeof input.worktree !== "string" || !folders.includes(input.worktree)) return c.json({ error: "Not a worktree of this workspace." }, 400);
+    if (typeof input.worktree !== "string" || !places.includes(input.worktree)) return c.json({ error: "Not a worktree of this workspace." }, 400);
     if (agent === "claude") {
       const result = await start(target, agent, input.worktree, text, { permissionMode: claudeCode.DEFAULT_MODE, ...choice });
       return result.kind === "started" ? c.json({ agent, id: result.sessionId }) : c.json({ error: result.reason }, 502);
@@ -228,13 +240,47 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       rows.push({ conversation: { agent, id }, title, path: folder, agent, active: running, lastUsedAt: lastWriteAt });
     return { rows: rows.sort((a, b) => b.lastUsedAt - a.lastUsedAt), warning };
   }
-  app.get("/api/workspaces", (c) => c.json({ workspaces: targets.map(({ id, name, agents }) => ({ id, name, agents })) }));
+  // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
+  // worktrees has none: its sessions run in the folder itself.
+  async function treesOf(target: Target): Promise<Worktree[]> {
+    if (!isAdded(target)) return worktrees(target);
+    const trees = await worktrees(target).catch(() => []);
+    return trees.some((tree) => tree.folder === target.directory) ? trees : [];
+  }
+  const foldersOf = (target: Target, trees: Worktree[]) => trees.length ? trees.map((tree) => tree.folder) : [target.directory];
+  const entry = (target: Target) => ({ id: target.id, name: target.name, agents: target.agents, ...(isAdded(target) ? { added: true } : {}) });
+  app.get("/api/workspaces", (c) => c.json({ workspaces: workspaces().map(entry) }));
+  // "Choose a folder…": one folder's subfolders, by name only, hidden ones last. It starts at the home folder.
+  app.get("/api/folders", async (c) => {
+    const asked = c.req.query("folder") ?? homedir();
+    if (!isAbsolute(asked)) return c.json({ error: "Type an absolute path, starting with /." }, 400);
+    const folder = resolve(asked);
+    try {
+      // A symbolic link to a folder is listed too; a broken one is not.
+      const items = await readdir(folder, { withFileTypes: true });
+      const names = (await Promise.all(items.map(async (item) => (item.isDirectory()
+        || item.isSymbolicLink() && await stat(join(folder, item.name)).then((found) => found.isDirectory(), () => false)) ? [item.name] : [])))
+        .flat().sort((a, b) => Number(a.startsWith(".")) - Number(b.startsWith(".")) || a.localeCompare(b));
+      return c.json({ folder, parent: dirname(folder) === folder ? null : dirname(folder), folders: names });
+    } catch { return c.json({ error: "This folder cannot be opened." }, 400); }
+  });
+  // Adds an existing folder to the workspace menu, or answers the workspace that already has it.
+  app.post("/api/workspaces", async (c) => {
+    const { folder } = await body(c);
+    let directory = "";
+    if (typeof folder === "string" && isAbsolute(folder))
+      directory = await realpath(folder).then(async (path) => (await stat(path)).isDirectory() ? path : "", () => "");
+    if (!directory) return c.json({ error: "Not an existing folder." }, 400);
+    return c.json({ workspace: entry(realFolders.get(directory) ?? folders.add(directory, workspaces().map((target) => target.name))) });
+  });
+  app.post("/api/workspaces/:id/remove", (c) => folders.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "Not an added folder." }, 404));
   app.get("/api/workspaces/:targetId", async (c) => {
-    const target = findTarget(c.req.param("targetId"));
+    const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     try {
-      const trees = await worktrees(target);
-      const branches = new Map(trees.map((tree) => [tree.folder, tree.branch || lastName(tree.folder)]));
+      const trees = await treesOf(target);
+      const branches = new Map(foldersOf(target, trees).map((folder) =>
+        [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       // Each worktree's uncommitted work. One that git cannot read shows no counts rather than hiding the workspace.
       const sum = (list: Change[], key: "added" | "removed") => list.reduce((total, change) => total + change[key], 0);
       const [{ rows, warning }, changed, counts] = await Promise.all([sessions((folder) => branches.has(folder)),
@@ -251,11 +297,11 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // A worktree's uncommitted changes, or one changed file's diff. The worktree is checked against a fresh
   // `git worktree list` and the file against that worktree's current changes; git runs only on what passes.
   app.get("/api/workspaces/:targetId/worktrees/:what{changes|file}", async (c) => {
-    const target = findTarget(c.req.param("targetId"));
+    const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     const folder = c.req.query("worktree");
     try {
-      if (!folder || !(await worktrees(target)).some((tree) => tree.folder === folder)) return c.json({ error: "Not a worktree of this workspace." }, 400);
+      if (!folder || !(await treesOf(target)).some((tree) => tree.folder === folder)) return c.json({ error: "Not a worktree of this workspace." }, 400);
       const list = await changes(folder);
       if (c.req.param("what") === "changes") return c.json({ changes: list });
       const change = list.find((entry) => entry.file === c.req.query("file"));
@@ -279,11 +325,14 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });
 
-  // The configured target and worktree a session's folder belongs to, from the worktrees git last listed
-  // for each target, wherever they are, so a snapshot or a send does not run git.
+  // The workspace and worktree a session's folder belongs to, from the worktrees git last listed for each
+  // workspace, wherever they are, so a snapshot or a send does not run git. An added folder that is not one of
+  // its repository's worktrees has none.
   async function placeOf(folder: string) {
-    for (const target of targets) {
-      const tree = (await knownWorktrees(target)).find((tree) => tree.folder === folder);
+    for (const target of workspaces()) {
+      const trees = await knownWorktrees(target);
+      if (isAdded(target) && !trees.some((tree) => tree.folder === target.directory)) continue;
+      const tree = trees.find((tree) => tree.folder === folder);
       if (tree) return { target, worktree: tree.folder, branch: tree.branch };
     }
   }
@@ -529,7 +578,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const settings = loadSettings();
   readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
   const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
-  const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir) });
+  const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));
 }

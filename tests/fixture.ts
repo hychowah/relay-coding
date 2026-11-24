@@ -11,7 +11,7 @@ import { stream } from "hono/streaming";
 import { parseTargets, type Target } from "../src/config.ts";
 import { Hapi } from "../src/hapi.ts";
 import { createCodingApp } from "../src/server.ts";
-import { DraftStore } from "../src/store.ts";
+import { DraftStore, FolderStore } from "../src/store.ts";
 
 export const base = "http://127.0.0.1:3263";
 export const parent = "https://relay.test";
@@ -142,7 +142,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   process.env.CODEX_HOME = join(dir, "codex");
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
-    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), hapi: client,
+    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client,
     claudePath: claudeAgents.command });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {

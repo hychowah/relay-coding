@@ -5,14 +5,15 @@
 import { api, html, oneAtATime, pathOf, render } from './ui.js';
 import { Bar } from './bar.js';
 import { DraftView, NewSession, SessionView } from './session.js';
+import { FolderPicker } from './folders.js';
 
 const narrow = matchMedia('(max-width: 760px)');
 const state = {
-  workspaces: [], // [{id, name, agents}]
+  workspaces: [], // [{id, name, agents, added?}]: configured targets, then the folders the user added
   space: 'all', // a target id, or 'all' for recent sessions in all projects
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
-  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, or {view: 'draft', draft}
+  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draft}, or {view: 'folders'}
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches,
 };
@@ -127,6 +128,18 @@ const app = {
     loadBar();
   },
   newSession: () => byUser({ view: 'home' }),
+  chooseFolder: () => go({ view: 'folders' }),
+  addWorkspace(workspace) {
+    if (!state.workspaces.some((entry) => entry.id === workspace.id)) state.workspaces = [...state.workspaces, workspace];
+    app.chooseSpace(workspace.id);
+  },
+  async removeWorkspace(id) {
+    const { ok, body } = await api(`/api/workspaces/${encodeURIComponent(id)}/remove`, {});
+    if (!ok) return update({ barError: body.error || 'The folder was not removed.' });
+    state.workspaces = state.workspaces.filter((entry) => entry.id !== id);
+    if (state.space === id) app.chooseSpace(state.workspaces[0]?.id ?? 'all');
+    else draw();
+  },
   showDraft: (draft) => go({ view: 'draft', draft }),
   refresh: loadSnapshot,
   // After the user's own start, send or stop.
@@ -145,6 +158,7 @@ function App() {
       tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
       error=${snapshotError || notice || (route.view === 'draft' && route.draft.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = html`<${DraftView} key=${route.draft.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`;
+  else if (route.view === 'folders') main = html`<${FolderPicker} app=${app} barOpen=${barOpen} />`;
   else main = html`<${NewSession} key=${space} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
     barError=${barError} barOpen=${barOpen} />`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}">

@@ -23,8 +23,10 @@ export function Bar({ app, state, current }) {
     </div>
     <button type="button" class="row" aria-expanded=${menu} onClick=${() => setMenu(!menu)}><span class="glyph">▭</span> Open workspace…</button>
     ${menu ? html`<ul class="menu">
-      ${workspaces.map((entry) => html`<li><button type="button" class=${entry.id === space ? 'chosen' : ''} onClick=${() => choose(entry.id)}>${entry.name}</button></li>`)}
+      ${workspaces.map((entry) => html`<li><button type="button" class=${entry.id === space ? 'chosen' : ''} onClick=${() => choose(entry.id)}>${entry.name}</button>
+        ${entry.added ? html`<${Remove} key=${entry.id} onRemove=${() => app.removeWorkspace(entry.id)} />` : ''}</li>`)}
       <li><button type="button" class=${space === 'all' ? 'chosen' : ''} onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
+      <li><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
     </ul>` : ''}
     <div class="bar-body">
     ${trees.length ? html`<div class="section-title"><span>Worktrees</span><span class="count">${trees.length}</span></div>
@@ -48,6 +50,14 @@ export function Bar({ app, state, current }) {
     </div>
     ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
   </aside>`;
+}
+
+// Forgets an added folder: the first click turns the button into a red Confirm in place, the second removes it.
+// It grows to the left, so the pointer stays on it. Leaving it cancels.
+function Remove({ onRemove }) {
+  const [armed, setArmed] = useState(false);
+  return html`<button type="button" class="remove ${armed ? 'armed' : ''}" title="Remove from this menu"
+    onMouseLeave=${() => setArmed(false)} onClick=${() => armed ? onRemove() : setArmed(true)}>${armed ? 'Confirm' : '✕'}</button>`;
 }
 
 const treeName = (tree) => tree.branch || tree.folder.split('/').filter(Boolean).at(-1);

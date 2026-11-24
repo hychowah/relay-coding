@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { Agent } from "./config.ts";
+import { basename, join } from "node:path";
+import type { Agent, Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
@@ -53,8 +53,51 @@ export class DraftStore {
     this.save();
   }
 
-  private save() {
-    writeFileSync(this.file + ".tmp", JSON.stringify([...this.drafts.values()], null, 1), { mode: 0o600 });
-    renameSync(this.file + ".tmp", this.file);
+  private save() { save(this.file, [...this.drafts.values()]); }
+}
+
+function save(file: string, value: unknown) {
+  writeFileSync(file + ".tmp", JSON.stringify(value, null, 1), { mode: 0o600 });
+  renameSync(file + ".tmp", file);
+}
+
+/**
+ * The folders the user added as workspaces on the screen, in one small JSON file. Each is a workspace like a target
+ * that allows both agents, in hapi's `default` mode for Codex; Claude Code gets the + form's mode.
+ */
+export class FolderStore {
+  private readonly file: string;
+  private readonly folders: { id: string; name: string; directory: string }[] = [];
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "folders.json");
+    if (existsSync(this.file)) this.folders.push(...JSON.parse(readFileSync(this.file, "utf8")));
+  }
+
+  list(): Target[] {
+    return this.folders.map((folder) => ({ ...folder, description: "", agents: ["claude", "codex"], permissionMode: "default" }));
+  }
+
+  /** Adds a resolved folder, named by its last segment and made unique among `names`, or answers it if already added. */
+  add(directory: string, names: string[]): Target {
+    const id = "folder-" + createHash("sha256").update(directory).digest("hex").slice(0, 16);
+    if (!this.folders.some((folder) => folder.id === id)) {
+      const last = basename(directory) || directory;
+      let name = last;
+      for (let count = 2; names.includes(name); count++) name = `${last} (${count})`;
+      this.folders.push({ id, name, directory });
+      save(this.file, this.folders);
+    }
+    return this.list().find((folder) => folder.id === id)!;
+  }
+
+  /** Forgets an added folder. Nothing on disk changes. */
+  remove(id: string) {
+    const index = this.folders.findIndex((folder) => folder.id === id);
+    if (index < 0) return false;
+    this.folders.splice(index, 1);
+    save(this.file, this.folders);
+    return true;
   }
 }

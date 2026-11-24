@@ -6,7 +6,7 @@ import { TerminalTab } from './terminal.js';
 const STATUS = { running: 'Running', waiting: 'Waiting for approval', blocked: 'Waiting in terminal', idle: 'Idle', stopped: 'Stopped' };
 // Where a session's or a conversation's actions go.
 const base = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
-const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
+export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
 export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
@@ -282,7 +282,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
   if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
-  const folder = worktree || workspace.worktrees[0]?.folder;
+  // A folder that is not a git worktree has no worktrees; its sessions start in the folder itself.
+  const folder = worktree || workspace.worktrees[0]?.folder || workspace.folder;
   // A Codex model has its own efforts; the list's efforts are for the default model.
   const list = choices[chosenAgent] ?? { models: [], efforts: [] };
   const chosenModel = list.models.find((entry) => entry.id === model);
@@ -305,8 +306,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
     <h1>New session in ${workspace.name}</h1>
     <div class="fields">
-      <label>Worktree <select value=${folder} onChange=${(event) => setWorktree(event.target.value)}>
-        ${workspace.worktrees.map((tree) => html`<option value=${tree.folder}>${tree.branch || tree.folder.split('/').at(-1)}</option>`)}</select></label>
+      ${workspace.worktrees.length ? html`<label>Worktree <select value=${folder} onChange=${(event) => setWorktree(event.target.value)}>
+        ${workspace.worktrees.map((tree) => html`<option value=${tree.folder}>${tree.branch || tree.folder.split('/').at(-1)}</option>`)}</select></label>` : ''}
       <label>Agent <select value=${chosenAgent} onChange=${(event) => chooseAgent(event.target.value)}>
         ${workspace.agents.map((name) => html`<option value=${name}>${name === 'codex' ? 'Codex' : 'Claude Code'}</option>`)}</select></label>
       ${select('Model', chosenModel?.id ?? '', list.models, setModel)}

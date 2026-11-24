@@ -208,3 +208,15 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .fields label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
 .new-session .composer { margin-top: 12px; }
 .show-bar { align-self: flex-start; }
+
+/* The folder browser, and the menu's remove button that confirms in place */
+.path-row { display: flex; gap: 8px; margin: 16px 0 8px; }
+.path-row input { flex: 1; min-width: 0; font: inherit; font-family: var(--mono); color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.folders { list-style: none; margin: 8px 0 12px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.folders button { display: block; width: 100%; text-align: left; border: none; padding: 6px 8px; overflow-wrap: anywhere; }
+.folders button:hover { background: var(--raised); }
+.folders li.quiet { padding: 6px 8px; }
+.chosen-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.menu li { display: flex; align-items: center; }
+.menu button.remove { width: auto; flex: none; color: var(--muted); }
+.menu button.remove.armed { background: var(--danger); color: var(--bg); font-weight: 600; }

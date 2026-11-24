@@ -17,7 +17,7 @@ import { toBlocks, type SessionActivity } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type ListedSession, type MessageFile, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { claudeFolder, conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
+import { claudeSendContext, conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
@@ -558,18 +558,26 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ error: "Invalid question." }, 400);
     // Claude Code takes commands only in a terminal; its daemon skips them.
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
-    let sending = claudeSends.get(requestId);
+    const key = JSON.stringify([id, requestId]);
+    let sending = claudeSends.get(key);
     if (!sending) {
-      sending = claudeFolder(id).then((folder) => {
-        if (!folder) throw new Error("this conversation has no transcript here");
-        return inTurn(id, () => claudeCode.send(claudePath, id, folder, text, answerTo));
+      sending = inTurn(id, async () => {
+        const context = await claudeSendContext(id, !!answerTo);
+        if (!context) throw new Error("this conversation has no transcript here");
+        return claudeCode.send(claudePath, id, context.folder, text, answerTo, context.questionTurn);
       });
-      claudeSends.set(requestId, sending);
-      sending.catch((error) => { if (!(error instanceof claudeCode.UnconfirmedSend)) claudeSends.delete(requestId); });
+      claudeSends.set(key, sending);
+      sending.catch((error) => {
+        if (!(error instanceof claudeCode.UnconfirmedSend) && claudeSends.get(key) === sending) claudeSends.delete(key);
+      });
       if (claudeSends.size > SENDS_KEPT) claudeSends.delete(claudeSends.keys().next().value!);
     }
     try { return c.json({ status: await sending }); }
-    catch (error) { return c.json(failed("The message was not sent", error), 502); }
+    catch (error) {
+      if (error instanceof claudeCode.QuestionAlreadySubmitted) return c.json({ error: error.message }, 409);
+      if (error instanceof claudeCode.UnconfirmedSend) return c.json({ error: error.message }, 502);
+      return c.json(failed("The message was not sent", error), 502);
+    }
   });
   for (const base of ["/api/sessions/:id", CONVERSATION]) {
     app.post(`${base}/pin`, async (c) => {
@@ -605,7 +613,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       const dismiss = input.dismiss === true && input.text === undefined;
       if (!dismiss && (!text || input.dismiss !== undefined)) return c.json({ error: "Enter a reply or dismiss the question." }, 400);
       try {
-        const accepted = await hapi.answerFollowUp(await acting(c), c.req.param("requestId"), text);
+        const agent = c.req.param("agent"), id = c.req.param("id")!;
+        const sessionId = !agent ? id : agent === "codex" && (await attached(id))?.id;
+        const accepted = sessionId && await hapi.answerFollowUp(sessionId, c.req.param("requestId"), text);
         return accepted ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
       } catch (error) { return c.json(failed("The question could not be updated", error), 502); }
     });

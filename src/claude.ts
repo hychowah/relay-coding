@@ -115,7 +115,7 @@ interface Question { id: string; text: string; options: { label: string; descrip
 export interface PendingPrompt { reason: string; question?: Question }
 
 /** Read only the selected conversation's prompt. The job file also contains private launch settings. */
-export async function pendingPrompt(id: string, running?: Running): Promise<PendingPrompt | undefined> {
+export async function pendingPrompt(id: string, running: Running | undefined, questionTurn: string | undefined): Promise<PendingPrompt | undefined> {
   if (!running?.blocked) return;
   const fallback = { reason: running.waitingFor || "Claude Code is waiting for input." };
   const short = id.slice(0, 8);
@@ -136,12 +136,15 @@ export async function pendingPrompt(id: string, running?: Running): Promise<Pend
       if (typeof option?.label !== "string" || !option.label.trim() || option.label.length > 500) return { reason };
       options.push({ label: option.label, ...(typeof option.description === "string" ? { description: option.description.slice(0, 2048) } : {}) });
     }
-    const key = createHash("sha256").update(JSON.stringify([id, job.block])).digest("hex");
+    const key = createHash("sha256").update(JSON.stringify([id, questionTurn, job.block])).digest("hex");
     return { reason, question: { id: key, text: q.question, options } };
   } catch { return fallback; }
 }
 
 export class UnconfirmedSend extends Error {}
+export class QuestionAlreadySubmitted extends Error {}
+// Sends to one conversation are serialized. Keep its last submitted question while the job file catches up.
+const submittedQuestions = new Map<string, string>();
 
 /**
  * Sends the text to a conversation. A running background session gets it through Claude Code's daemon (see steer):
@@ -150,13 +153,16 @@ export class UnconfirmedSend extends Error {}
  * runs would start a copy). A paused run can accept a follow-up for its next turn or a reply to the displayed question.
  * A refused or unconfirmed reply to a prompt never stops or restarts the run.
  */
-export async function send(claudePath: string, conversationId: string, folder: string, text: string, answerTo?: string): Promise<"queued" | "sent"> {
+export async function send(claudePath: string, conversationId: string, folder: string, text: string, answerTo?: string, questionTurn?: string): Promise<"queued" | "sent"> {
   const running = (await roster(claudePath, true)).get(conversationId);
   if (running?.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
-  if (answerTo && (await pendingPrompt(conversationId, running))?.question?.id !== answerTo)
+  if (answerTo && (await pendingPrompt(conversationId, running, questionTurn))?.question?.id !== answerTo)
     throw new Error("The question changed. Check the current prompt before replying");
   if (running) {
+    if (answerTo && submittedQuestions.get(conversationId) === answerTo)
+      throw new QuestionAlreadySubmitted("A reply to this question was already submitted. Check the conversation.");
     const steered = await steer(running.id, text, !!answerTo);
+    if (answerTo && (steered === "ok" || steered === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
     if (steered === "ok") return !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
     if (steered === "unconfirmed") throw new UnconfirmedSend("Claude Code did not confirm it; check the conversation before sending again");
     if (running.blocked) throw new Error("Claude Code could not accept the message. Check the prompt and try again, or choose Stop run to dismiss it");

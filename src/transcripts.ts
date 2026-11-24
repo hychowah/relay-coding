@@ -213,7 +213,7 @@ export async function read(claudePath: string, agent: Agent, id: string): Promis
   const page = await messagePage(file);
   const running = await asked;
   const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
-  const prompt = listed.blocked ? await pendingPrompt(id, running.get(id)) : undefined;
+  const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeQuestionTurn(page.messages)) : undefined;
   return { ...listed, prompt, startedAt: about.startedAt, ...page };
 }
 
@@ -231,10 +231,29 @@ async function messagePage(file: File) {
   return { replyRevision, messages: page, earlier: start > 0 || messages.length > MESSAGES_SHOWN };
 }
 
-/** The folder a Claude Code conversation started in, from its transcript, where it is woken again. */
-export async function claudeFolder(id: string) {
+// A repeated AskUserQuestion has a new tool-use id even when its wording is identical.
+// For questions shown only in the job file, use the latest assistant message as the turn.
+function claudeQuestionTurn(messages: TranscriptMessage[]) {
+  let latestAssistant: string | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const entry = messages[i].content as ReturnType<typeof projectClaude>;
+    if (latestAssistant && entry.role === "user") break;
+    const line = entry.content;
+    if (line.type !== "output" || line.data?.type !== "assistant") continue;
+    latestAssistant ??= messages[i].id;
+    const parts = line.data.message?.content;
+    const ask = Array.isArray(parts) && parts.findLast((part: any) => part?.type === "tool_use" && part.name === "AskUserQuestion");
+    if (ask?.id) return String(ask.id);
+  }
+  return latestAssistant;
+}
+
+/** The send folder, plus the transcript identity needed to check a direct Claude reply. */
+export async function claudeSendContext(id: string, answering: boolean) {
   const file = await find("claude", id);
-  return file && (await describe(file, new Map()))?.folder;
+  const about = file && await describe(file, new Map());
+  if (!file || !about) return;
+  return { folder: about.folder, questionTurn: answering ? claudeQuestionTurn((await messagePage(file)).messages) : undefined };
 }
 
 /** Calls `onChange` when the conversation's transcript changes, until the returned stop; nothing when there is none. */

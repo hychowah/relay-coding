@@ -697,7 +697,7 @@ async function standInDaemon(t: { after: (fn: () => void) => void }, config: str
 test("a running Claude Code background session is steered through its daemon's control socket", async (t) => {
   const { post, request, dir, seen } = await setup(t);
   const id = "88888888-8888-4888-8888-888888888888", short = id.slice(0, 8), key = "synthetic-control-key";
-  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
   const listed = (status: string) => writeFileSync(claudeAgents.list,
     JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: process.pid, status, state: status === "busy" ? "working" : "done" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
@@ -731,21 +731,37 @@ test("a running Claude Code background session is steered through its daemon's c
   // Reading after a fresh action uses the current roster.
   assert.deepEqual(await send("Separate follow-up."), [200, { status: "queued" }]);
   assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "Separate follow-up.", auth: key, nextTurn: true }]);
+  const askAgain = (callId: string) => appendFileSync(file, JSON.stringify(said(callId, 5, "assistant",
+    [{ type: "tool_use", id: callId, name: "AskUserQuestion", input: { questions: [question] } }])) + "\n");
+  askAgain("ask-1");
   const { prompt } = await snapshot();
-  const answerTo = prompt.question.id;
+  let answerTo = prompt.question.id;
   assert.deepEqual(prompt, { reason: state.needs, question: { id: answerTo, text: question.question, options: question.options } });
   const reply = (requestId = randomUUID()) => post(path + "/messages", { text: "Later", requestId, answerTo });
+  writeJob({ ...state, block: { questions: [{ ...question, question: "Start a different task?" }] } });
+  assert.match((await (await reply()).json()).error, /question changed/);
+  writeJob(state);
   const requestId = randomUUID();
-  assert.deepEqual(await (await reply(requestId)).json(), { status: "sent" });
+  const [first, secondTab] = await Promise.all([reply(requestId), reply()]);
+  assert.deepEqual(await first.json(), { status: "sent" });
+  assert.equal(secondTab.status, 409);
   assert.equal((await reply(requestId)).status, 200);
   assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "Later", auth: key }]);
+  askAgain("ask-2");
+  const repeated = (await snapshot()).prompt.question.id;
+  assert.notEqual(repeated, answerTo);
+  answerTo = repeated;
+  daemon.answer({ ok: false, code: "ENOREPLY" });
+  assert.equal((await reply()).status, 502); // definite refusal leaves the question open
+  daemon.requests.splice(0);
   daemon.answer(null);
   const uncertain = randomUUID();
   assert.equal((await reply(uncertain)).status, 502);
   assert.equal((await reply(uncertain)).status, 502);
+  assert.equal((await reply()).status, 409);
   assert.equal(daemon.requests.splice(0).length, 1);
-  writeJob({ ...state, block: { questions: [{ ...question, question: "Start a different task?" }] } });
-  assert.match((await (await reply()).json()).error, /question changed/);
+  askAgain("ask-3");
+  answerTo = (await snapshot()).prompt.question.id;
   writeJob({ ...state, sessionId: randomUUID() });
   assert.equal((await snapshot()).prompt.question, undefined);
   assert.equal((await reply()).status, 502);
@@ -1031,6 +1047,15 @@ test("a pending optional Codex question accepts a choice, a typed reply or dismi
   assert.equal((await post(path, { dismiss: true })).status, 200);
   assert.equal(hapi.calls.at(-1)!.path, wire + "/deny");
   for (const invalid of [{ text: " " }, { text: "yes", dismiss: true }, {}]) assert.equal((await post(path, invalid)).status, 400);
+  const conversationId = randomUUID(), external = `/api/conversations/codex/${conversationId}/questions/${encodeURIComponent(requestId)}`;
+  hapi.behaviour.sessions = [{ id: "attachment", active: true, metadata: { flavor: "codex", agentSessionId: conversationId } }];
+  hapi.behaviour.session.attachment = { ...session, id: "attachment", metadata: { flavor: "codex", codexLiveAttachment: true, codexSessionId: conversationId } };
+  assert.equal((await post(external, { text: "Keep working" })).status, 200);
+  assert.equal(hapi.calls.at(-1)!.path, wire.replace("/s-1/", "/attachment/") + "/approve");
+  hapi.behaviour.sessions = [];
+  const before = hapi.calls.length;
+  assert.equal((await post(external, { dismiss: true })).status, 409);
+  assert.ok(!hapi.calls.slice(before).some(call => call.path.includes("/open") || call.path.includes("/permissions/")));
   const sent = () => hapi.calls.filter(call => call.path.startsWith(wire)).length;
   session.agentState.requests[requestId].tool = "Bash";
   assert.equal((await post(path, { text: "yes" })).status, 409);

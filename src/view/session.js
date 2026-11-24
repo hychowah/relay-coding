@@ -302,7 +302,8 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
   const blocked = claude && session.status === 'blocked';
   const question = blocked ? session.prompt?.question : null;
   const [draftQuestion, setDraftQuestion] = useState(question?.id);
-  const promptChanged = !!question && !!text && draftQuestion !== question.id;
+  const promptChanged = !!text && draftQuestion !== question?.id;
+  const closedQuestion = promptChanged && !question;
   // A stopped session is resumed, or woken, before the send; a working Claude Code one reads it at its next pause.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
   const edit = (value) => {
@@ -352,7 +353,10 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
     else app.refresh();
   };
   const onKeyDown = (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(question?.id); }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!promptChanged) send(question?.id);
+    }
     if (event.key === 'Escape' && busy) { event.preventDefault(); stop(); }
   };
   const used = session.contextUsed;
@@ -384,10 +388,10 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
         ${question ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || promptChanged} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped ? 'Resume and send' : queues || blocked ? 'Queue' : 'Send'}</button>
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    ${session.canSend && html`<div class="composer-foot">${blocked
+    ${session.canSend && html`<div class="composer-foot">${closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`

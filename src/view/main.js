@@ -13,6 +13,7 @@ const state = {
   space: 'all', // a target id, or 'all' for recent sessions in all projects
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
+  newSessionNumber: 0, // Each explicit + opens a fresh form, even in the same workspace.
   route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draft}, or {view: 'folders'}
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches,
@@ -142,7 +143,7 @@ const app = {
     byUser({ view: 'home' }, { space, bar: null, barError: '', filter: '' });
     loadBar();
   },
-  newSession: () => byUser({ view: 'home' }),
+  newSession: () => byUser({ view: 'home' }, { newSessionNumber: state.newSessionNumber + 1 }),
   chooseFolder: () => go({ view: 'folders' }),
   addWorkspace(workspace) {
     if (!state.workspaces.some((entry) => entry.id === workspace.id)) state.workspaces = [...state.workspaces, workspace];
@@ -187,7 +188,7 @@ function App() {
       error=${snapshotError || notice || (route.view === 'draft' && route.draft.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = html`<${DraftView} key=${route.draft.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`;
   else if (route.view === 'folders') main = html`<${FolderPicker} app=${app} barOpen=${barOpen} />`;
-  else main = html`<${NewSession} key=${space} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
+  else main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
     barError=${barError} barOpen=${barOpen} />`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}">
     <${Bar} app=${app} state=${state} current=${opened()} />

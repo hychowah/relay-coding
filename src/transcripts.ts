@@ -1,6 +1,7 @@
 // Conversations started outside hapi, read from Claude Code's and Codex's own transcript files. Their file
 // formats stay in this module; hapi's own line schema and Codex converter (bundled by build.ts) read them,
 // and the messages come out in hapi's shapes for conversation.ts.
+import { randomUUID } from "node:crypto";
 import { watch as watchFile } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -195,7 +196,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     scanned.set(file.path, entryMetadata);
     if (!accept(about.folder)) continue;
     if (file.agent === "codex") entryMetadata.turn ??= await codexTurn(file).catch(() => undefined);
-    entryMetadata.replyRevision ??= await messagePage(file, true).then((page) => page.replyRevision, () => undefined);
+    entryMetadata.replyRevision ??= await messagePage(file).then((page) => page.replyRevision, () => undefined);
     conversations.push(conversation(file, about, running.map, entryMetadata.replyRevision ?? 0, entryMetadata.turn));
   }
   descriptions = scanned;
@@ -208,23 +209,23 @@ export async function read(claudePath: string, agent: Agent, id: string): Promis
   const file = await find(agent, id);
   const about = file && await describe(file, agent === "codex" ? await codexTitles() : new Map());
   if (!file || !about) return;
-  const page = await messagePage(file, false);
+  const page = await messagePage(file);
   const listed = conversation(file, about, await asked, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
   return { ...listed, startedAt: about.startedAt, ...page };
 }
 
-// The list needs only the position of the latest reply the conversation can show. Stop the tail
-// read as soon as it contains that reply. The snapshot uses the same conversion and page limit.
-async function messagePage(file: File, revisionOnly: boolean) {
-  let start = file.size, messages: TranscriptMessage[] = [], replyRevision = 0;
+// Both views decode the same window. Codex can suppress a response item when a semantic
+// copy appeared earlier in the window, so a shorter read could put the reply on a different line.
+async function messagePage(file: File) {
+  let start = file.size, messages: TranscriptMessage[] = [];
   for (let window = WINDOW; start > 0 && messages.length < MESSAGES_SHOWN; window *= 2) {
     start = Math.max(0, file.size - window);
     const found = await lines(file.path, start, file.size);
     messages = file.agent === "claude" ? claudeMessages(found) : codexMessages(found);
-    replyRevision = messages.slice(-MESSAGES_SHOWN).findLast((message) => hasUnreadMessageContent(message.content))?.position ?? 0;
-    if (revisionOnly && replyRevision) break;
   }
-  return { replyRevision, messages: messages.slice(-MESSAGES_SHOWN), earlier: start > 0 || messages.length > MESSAGES_SHOWN };
+  const page = messages.slice(-MESSAGES_SHOWN);
+  const replyRevision = page.findLast((message) => hasUnreadMessageContent(message.content))?.position ?? 0;
+  return { replyRevision, messages: page, earlier: start > 0 || messages.length > MESSAGES_SHOWN };
 }
 
 /** The folder a Claude Code conversation started in, from its transcript, where it is woken again. */
@@ -307,9 +308,12 @@ async function codexTurn(file: File): Promise<CodexTurn> {
 // becomes a plan tool call. Ids come from the line's place in the file, so they stay the same across reads.
 function codexMessages(found: { at: number; text: string }[]) {
   const convert = createCodexEventConverter(), messages: TranscriptMessage[] = [];
-  let last = { at: 0, createdAt: 0 }, lastAssistantPosition = 0;
-  const add = (actions: any[], at: number | string, createdAt: number, position: number) => actions.forEach((action, index) => {
-    const id = `${at}:${index}`, message = action.message;
+  const responsePositions = new Map<string, number>();
+  let last = { at: 0, createdAt: 0 };
+  const add = (actions: any[], prefix: number | string) => actions.forEach((action, index) => {
+    const id = `${prefix}:${index}`, message = action.message, { at, createdAt } = last;
+    const origin = message?.type === "message" ? responsePositions.get(message.id) : undefined;
+    const position = origin ?? at + 1;
     if (action.type === "user-message")
       messages.push({ position, id, localId: null, createdAt, content: { role: "user", content: { type: "text", text: action.message }, meta: { sentFrom: "cli" } } });
     if (action.type !== "agent-message") return;
@@ -322,13 +326,15 @@ function codexMessages(found: { at: number; text: string }[]) {
   for (const { at, text } of found) {
     const raw = parse(text);
     last = { at, createdAt: Date.parse(raw?.timestamp) || 0 };
-    // A response-only final answer can be flushed by task_complete or at EOF. Both
-    // refer to the assistant line, even when bookkeeping follows it in the file.
-    if (raw?.type === "response_item" && raw.payload?.role === "assistant") lastAssistantPosition = at + 1;
-    const completes = raw?.type === "event_msg" && raw.payload?.type === "task_complete";
-    add(convert(raw), at, last.createdAt, completes ? lastAssistantPosition : at + 1);
+    // The converter carries a response item's id through buffering, including a flush on
+    // user input. Supply the otherwise-generated id here so its source byte stays known.
+    if (raw?.type === "response_item" && raw.payload?.type === "message" && raw.payload.role === "assistant") {
+      if (typeof raw.payload.id !== "string" || !raw.payload.id) raw.payload.id = randomUUID();
+      responsePositions.set(raw.payload.id, at + 1);
+    }
+    add(convert(raw), at);
   }
   // A last answer the converter still holds, as at the end of hapi's own reading.
-  add(convert.finalize(), `${last.at}:end`, last.createdAt, lastAssistantPosition);
+  add(convert.finalize(), `${last.at}:end`);
   return messages;
 }

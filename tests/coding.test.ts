@@ -483,6 +483,39 @@ test("unread positions follow readable replies for hapi, Claude Code and Codex",
   }
 });
 
+test("Codex reply positions agree across tail windows and stay on buffered answers", async (t) => {
+  const { request, dir } = await setup(t);
+  const event = (type: string, message?: string) => ({ type: "event_msg", payload: { type, message } });
+  const final = (text: string) => ({ type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer",
+    content: [{ type: "output_text", text }] } });
+  for (const semanticFirst of [true, false]) {
+    await t.test(semanticFirst ? "semantic reply with a distant echo" : "response-only reply flushed by user input", async () => {
+      const id = randomUUID();
+      const file = transcript(dir, "codex", id, codexLines(id).slice(0, 1));
+      const append = (line: object) => appendFileSync(file, JSON.stringify(line) + "\n");
+      const check = async (texts: string[]) => {
+        const row = await recentConversation(request, id);
+        const { session, blocks } = await (await request(`/api/conversations/codex/${id}`)).json();
+        assert.deepEqual(blocks.filter((block: { kind: string }) => block.kind === "agent").map((block: { text: string }) => block.text), texts);
+        assert.equal(row.replyRevision, session.replyRevision);
+        return session.replyRevision;
+      };
+      append(semanticFirst ? event("agent_message", "Done.") : final("Done."));
+      const read = await check(["Done."]);
+      assert.ok(read > 0);
+      if (semanticFirst) {
+        append({ type: "ignored", padding: "x".repeat(270_000) });
+        append(final("Done."));
+      } else append(event("user_message", "Thanks."));
+      assert.equal(await check(["Done."]), read);
+      append(event("task_complete"));
+      assert.equal(await check(["Done."]), read);
+      append(final("Another reply."));
+      assert.ok(await check(["Done.", "Another reply."]) > read);
+    });
+  }
+});
+
 test("an unattached Codex question waits for its own output or turn end, even after the rollout ages", async (t) => {
   const { request, dir } = await setup(t);
   const id = randomUUID();

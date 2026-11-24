@@ -251,6 +251,11 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .pending-question label:has(:checked) { background: var(--tint); border-color: var(--accent); }
 .pending-question input { accent-color: var(--accent); margin: 0; flex: none; }
 .pending-question small { display: block; color: var(--muted); }
+.group-reply { margin-bottom: 8px; }
+.group-reply fieldset { min-width: 0; margin: 6px 0; padding: 0; border: 0; }
+.group-fields { display: grid; gap: 10px; max-height: 30vh; overflow: auto; }
+.group-fields .pending-question { max-height: none; overflow: visible; margin: 0; }
+.group-fields pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer-foot { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; padding: 6px 4px 0; flex-wrap: wrap; }
 .settings { position: relative; }
 .settings-menu { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; display: grid; gap: 8px; min-width: 240px; padding: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; z-index: 1; }

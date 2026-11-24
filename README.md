@@ -71,7 +71,9 @@ snapshots.
   clear answer is not sent again. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and
   choices. Pick a choice or type an answer and use **Send reply**, or choose **Queue follow-up**
-  to leave the question open. **Stop run** dismisses the pending prompt and keeps your draft.
+  to leave the question open. For a group of single-choice questions, choose or type an answer
+  for each, review the combined reply, and use **Send answers**. Claude Code’s daemon accepts
+  one text reply for the group and records it under the first question. **Stop run** dismisses the pending prompt and keeps your draft.
   If the question closes while you are drafting, edit the draft or click the send button to use it as a follow-up.
   **Resume and send** starts a new turn in the same stopped conversation. Text starting with `/` or `!` is refused: commands go in
   its terminal. **Stop** runs `claude stop`.

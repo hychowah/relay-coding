@@ -74,7 +74,8 @@ snapshots.
   idle one in state `blocked` has asked the user something and still takes a
   message (shown as waiting for your reply). A Codex one counts as
   running while its rollout was written in the last minute, and as working while
-  its newest turn has not ended.
+  its newest turn has not ended. An unanswered synchronous Codex question stays
+  **Waiting for your reply** until its call receives an output or the turn ends.
 
 ## Protocol and screen API
 

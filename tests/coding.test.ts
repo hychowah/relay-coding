@@ -320,6 +320,8 @@ test("sidebar pins survive the recent cutoff in both lists and stay scoped to th
     assert.equal(rows.length, 32);
     assert.deepEqual(rows.filter((row: any) => row.pinned).map((row: any) => row.conversation?.id ?? row.sessionId), [id, "old"]);
   }
+  const refreshed = await (await request("/api/workspaces/repo?sessions=only")).json();
+  assert.deepEqual(refreshed.sessions, await list(true));
   const folder = join(dir, "elsewhere");
   mkdirSync(folder);
   const added = await (await post("/api/workspaces", { folder })).json();
@@ -441,6 +443,36 @@ test("a Codex rollout renders through hapi's converter", async (t) => {
   appendFileSync(file, JSON.stringify({ timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } }) + "\n");
   assert.equal((await snapshot()).session.status, "idle");
   assert.equal((await recentConversation(request, id)).status, "idle");
+});
+
+test("an unattached Codex question waits for its own output or turn end, even after the rollout ages", async (t) => {
+  const { request, dir } = await setup(t);
+  const id = randomUUID();
+  const file = transcript(dir, "codex", id, [...codexLines(id), { type: "event_msg", payload: { type: "task_started" } }]);
+  const append = (type: string, payload: object) => appendFileSync(file, JSON.stringify({ type, payload }) + "\n");
+  const ask = (call_id: string) => append("response_item", { type: "function_call", name: "request_user_input", call_id,
+    arguments: JSON.stringify({ questions: [{ id: "scope", question: "Which workspace?" }] }) });
+  const check = async (status: string, asking = false) => {
+    const row = await recentConversation(request, id);
+    const { session } = await (await request(`/api/conversations/codex/${id}`)).json();
+    for (const entry of [row, session]) assert.deepEqual([entry.status, !!entry.asking], [status, asking]);
+  };
+
+  ask("question-1");
+  await check("waiting", true);
+  append("response_item", { type: "function_call_output", call_id: "other-call", output: "done" });
+  const old = (Date.now() - 61_000) / 1_000;
+  utimesSync(file, old, old);
+  await check("waiting", true);
+  append("response_item", { type: "function_call_output", call_id: "question-1", output: "Both" });
+  await check("running");
+  utimesSync(file, old, old);
+  await check("idle");
+
+  ask("question-2");
+  await check("waiting", true);
+  append("event_msg", { type: "turn_aborted" });
+  await check("idle");
 });
 
 test("the list shows each conversation once: attached ones as themselves, ones hapi started as its sessions", async (t) => {

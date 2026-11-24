@@ -20,7 +20,7 @@ export interface Conversation {
   running: boolean; // Claude Code: in its list of running sessions; Codex: written in the last minute
   busy: boolean; // working now
   blocked: boolean; // Claude Code: a prompt waits for an answer in its own terminal
-  asking: boolean; // Claude Code: idle, and its last reply asks the user something
+  asking: boolean; // Claude Code asks for a reply, or Codex has an unanswered synchronous question
   terminal: boolean; // Claude Code: running interactively in a terminal, which alone takes its input
 }
 
@@ -147,15 +147,19 @@ async function codexTitles() {
   return titles;
 }
 
-function conversation(file: File, about: { folder: string; title: string }, running: Roster): Conversation {
+type CodexTurn = "working" | "asking" | "idle";
+
+function conversation(file: File, about: { folder: string; title: string }, running: Roster, turn?: CodexTurn): Conversation {
   const live = file.agent === "claude" ? running.get(file.id) : undefined;
+  const recent = file.agent === "codex" && Date.now() - file.mtime < CODEX_RECENT;
   return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime,
-    running: !!live || (file.agent === "codex" && Date.now() - file.mtime < CODEX_RECENT),
-    busy: !!live?.busy, blocked: !!live?.blocked, asking: !!live?.asking, terminal: !!live?.terminal };
+    running: !!live || recent, busy: !!live?.busy || (recent && turn === "working"),
+    blocked: !!live?.blocked, asking: !!live?.asking || turn === "asking", terminal: !!live?.terminal };
 }
 
 export function conversationActivity(conversation: Conversation): SessionActivity {
   if (conversation.blocked) return { status: "blocked" };
+  if (conversation.agent === "codex" && conversation.asking) return { status: "waiting", asking: true };
   if (conversation.busy) return { status: "running" };
   return { status: conversation.running || conversation.agent === "codex" ? "idle" : "stopped",
     ...(conversation.asking ? { asking: true } : {}) };
@@ -164,7 +168,7 @@ export function conversationActivity(conversation: Conversation): SessionActivit
 // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their
 // display metadata between listings. The Claude Code roster is applied anew on every request.
 type Description = Awaited<ReturnType<typeof describe>>;
-let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description }>();
+let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description; turn?: CodexTurn }>();
 
 /**
  * The `limit` most recently written conversations whose folder `accept`s, plus older pins, newest first. Throws nothing;
@@ -188,9 +192,8 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     if (!about) continue;
     scanned.set(file.path, entryMetadata);
     if (!accept(about.folder)) continue;
-    const entry = conversation(file, about, running.map);
-    if (entry.agent === "codex" && entry.running) entry.busy = await codexTurnOpen(file).catch(() => false);
-    conversations.push(entry);
+    if (file.agent === "codex") entryMetadata.turn ??= await codexTurn(file).catch(() => undefined);
+    conversations.push(conversation(file, about, running.map, entryMetadata.turn));
   }
   descriptions = scanned;
   return { conversations, older, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
@@ -209,8 +212,7 @@ export async function read(claudePath: string, agent: Agent, id: string): Promis
     const found = await lines(file.path, start, file.size);
     messages = agent === "claude" ? claudeMessages(found) : codexMessages(found);
   }
-  const listed = conversation(file, about, await asked);
-  if (agent === "codex" && listed.running) listed.busy = await codexTurnOpen(file);
+  const listed = conversation(file, about, await asked, agent === "codex" ? await codexTurn(file) : undefined);
   return { ...listed, startedAt: about.startedAt, messages: messages.slice(-MESSAGES_SHOWN), earlier: start > 0 || messages.length > MESSAGES_SHOWN };
 }
 
@@ -260,26 +262,33 @@ function projectClaude(body: any) {
     : { role: "agent", content: { type: "output", data: body }, meta: { sentFrom: "cli" } };
 }
 
-// The last turn marker decides whether a recently written rollout is working. A long turn can
-// start before the most recent window. Find the marker without converting any chat messages.
-async function codexTurnOpen(file: File) {
+// Walk the newest turn backwards. An output encountered after a question answers only that call.
+async function codexTurn(file: File): Promise<CodexTurn> {
+  const answered = new Set<string>();
+  let sawUserMessage = false;
   let end = file.size, size = WINDOW;
   while (end > 0) {
     const start = Math.max(0, end - size);
     const tail = await lines(file.path, start, end);
     for (let i = tail.length - 1; i >= 0; i--) {
       const record = parse(tail[i].text);
+      const payload = record?.payload;
+      if (record?.type === "response_item" && typeof payload?.call_id === "string") {
+        if (payload.type === "function_call_output") answered.add(payload.call_id);
+        if (payload.type === "function_call" && payload.name === "request_user_input" && !answered.has(payload.call_id)) return "asking";
+      }
       if (record?.type !== "event_msg") continue;
-      switch (record.payload?.type) {
-        case "task_started": case "user_message": return true;
-        case "task_complete": case "turn_aborted": case "task_failed": return false;
+      switch (payload?.type) {
+        case "task_started": return "working";
+        case "user_message": sawUserMessage = true; break;
+        case "task_complete": case "turn_aborted": case "task_failed": return sawUserMessage ? "working" : "idle";
       }
     }
     if (!start) break;
     if (tail.length) { end = tail[0].at; size = WINDOW; }
     else size *= 2; // One line spans the entire window.
   }
-  return false;
+  return sawUserMessage ? "working" : "idle";
 }
 
 // hapi's Codex converter, as its local launcher sends it on (cli/src/codex/codexLocalLauncher.ts): a proposed plan

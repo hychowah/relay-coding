@@ -326,9 +326,14 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
     ${session.canSend ? html`<div class="composer">
       ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
         <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { setFile(null); setError(''); }}>Remove</button></div>` : ''}
-      ${question ? html`<div class="pending-question"><strong>${question.text}</strong>
-        ${question.options.map((option) => html`<button type="button" class="ghost" title=${option.description}
-          onClick=${() => edit(option.label)}>${option.label}</button>`)}
+      ${question ? html`<div class="pending-question" role="radiogroup" aria-labelledby="pending-question-text">
+        <strong id="pending-question-text">${question.text}</strong>
+        ${question.options.map((option, index) => html`<label>
+          <input type="radio" name="question-option" value=${option.label} checked=${!promptChanged && text === option.label}
+            aria-label=${option.label} aria-describedby=${option.description ? 'option-description-' + index : undefined}
+            onChange=${() => edit(option.label)} />
+          <span>${option.label}${option.description && html`<small id=${'option-description-' + index}>${option.description}</small>`}</span>
+        </label>`)}
       </div>` : ''}
       <textarea rows="2" value=${text} readOnly=${sending && !!file}
         onPaste=${(event) => {

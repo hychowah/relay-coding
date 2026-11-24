@@ -54,11 +54,11 @@ snapshots.
 - **Model and effort.** A new session from **+** may choose them from the
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves the agent's own.
-  In an idle Claude Code background session, open the **Claude Code** menu in
-  the composer to change either setting for that conversation. This requires
-  hapi's live Claude attachment with native picker support. If Claude Code is stopped,
-  resume it first. A model change clears the displayed effort until you choose
-  a level for that model.
+  Open the **Claude Code** menu in the composer to change either setting for
+  that conversation. Choosing a setting resumes a stopped conversation without
+  sending a message. Apply changes while Claude Code is idle. This requires
+  hapi's live Claude attachment with native picker support. A model change
+  clears the displayed effort until you choose a level for that model.
 - **Attachments.** In an open hapi session or Codex conversation, choose **Attach**
   to select a picture or another file, or paste a screenshot into the message box.
   You can remove or replace the file before pressing **Send**. A caption is optional.
@@ -161,7 +161,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
-| `POST …/stop`, `…/settings` | Under a session or conversation: stop or change `{model?, effort?, permissionMode?}`. An idle Claude Code background conversation accepts one model preset (including `default`) or effort level per request. |
+| `POST …/stop`, `…/settings` | Under a session or conversation: stop or change `{model?, effort?, permissionMode?}`. A Claude Code background conversation accepts one model preset (including `default`) or effort level per request and resumes without a prompt if stopped. |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
 | `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
 | `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |

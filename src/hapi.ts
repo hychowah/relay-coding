@@ -343,6 +343,21 @@ export class Hapi {
     if (settings.permissionMode !== undefined) await this.expect("POST", `${path}/permission-mode`, { mode: settings.permissionMode });
   }
 
+  /** A just-woken worker may be listed before the native picker can read its prompt. */
+  async setNativeClaudeSetting(sessionId: string, settings: Settings, justWoke: boolean) {
+    const setting = settings.model !== undefined ? "model" : "effort";
+    const path = `/api/sessions/${id(sessionId)}/${setting}`, deadline = Date.now() + 4_000;
+    for (;;) {
+      const { response, body, auth } = await this.json("POST", path, { [setting]: settings[setting] });
+      if (response.ok) return;
+      // The live picker gives this refusal before typing anything. Never repeat an unconfirmed operation.
+      if (!justWoke || Date.now() >= deadline || response.status !== 409
+        || body?.error !== "Finish the terminal prompt or draft before changing settings.")
+        throw new Error(explain(auth.accessToken, body, response.status));
+      await new Promise((done) => setTimeout(done, 250));
+    }
+  }
+
   /**
    * The sessions that change, from hapi's event stream, until it ends or `signal` aborts: hapi's event type
    * and, when the event says it, whether the session now runs. hapi repeats session-updated for every

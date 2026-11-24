@@ -385,7 +385,7 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   const { title, status, canSend, conversation, hapiUrl, settingsUnavailable } = first.session;
   assert.deepEqual({ title, status, canSend, conversation, hapiUrl, settingsUnavailable },
     { title: "Login fix", status: "stopped", canSend: true, conversation: { agent: "claude", id }, hapiUrl: undefined,
-      settingsUnavailable: "Resume Claude Code before changing model or effort." });
+      settingsUnavailable: "" });
 
   writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "busy", name: "Fix login" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
@@ -1024,10 +1024,10 @@ test("settings go to hapi's own calls for Claude Code and Codex", async (t) => {
   assert.equal((await post("/api/sessions/s-1/settings", { model: "" })).status, 400);
 });
 
-test("a Claude Code conversation changes model and effort through its live hapi attachment", async (t) => {
+test("Claude settings wake the same conversation without a prompt and use its live hapi attachment", async (t) => {
   const { dir, hapi, post, request } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`, settingsPath = path + "/settings";
-  const file = transcript(dir, "claude", id, claudeLines), original = readFileSync(file);
+  const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir }))), original = readFileSync(file);
   const listed = (status: string, kind = "background") => writeFileSync(claudeAgents.list,
     JSON.stringify([{ id: short, kind, sessionId: id, pid: process.pid, status }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
@@ -1040,9 +1040,7 @@ test("a Claude Code conversation changes model and effort through its live hapi 
   listed("idle", "interactive");
   assert.equal((await post(settingsPath, { model: "opus" })).status, 409);
   writeFileSync(claudeAgents.list, "[]");
-  assert.equal((await post(settingsPath, { effort: "high" })).status, 409);
 
-  listed("idle");
   assert.equal((await post(`/api/conversations/claude/${randomUUID()}/settings`, { model: "opus" })).status, 404);
   for (const input of [{ model: "opus\n/stop" }, { effort: "auto" }, { permissionMode: "plan" }, {}])
     assert.equal((await post(settingsPath, input)).status, 400);
@@ -1053,7 +1051,10 @@ test("a Claude Code conversation changes model and effort through its live hapi 
   assert.ok(initial.choices.efforts.includes("high"));
   assert.deepEqual(initial.choices.permissionModes, []);
   assert.equal(initial.hapiSessionId, undefined);
+  assert.deepEqual(claudeAgents.ran(), []);
   assert.equal(hapi.calls.length, 0);
+  writeFileSync(join(dir, "listed-late"), "");
+  hapi.behaviour.pickerNotReady = true;
   assert.equal((await post(settingsPath, { model: "opus" })).status, 200);
   const configured = await snapshot();
   assert.equal(configured.hapiSessionId, `opened-${id}`);
@@ -1065,6 +1066,7 @@ test("a Claude Code conversation changes model and effort through its live hapi 
   assert.deepEqual([withEffort.effort, withEffort.status], ["high", "idle"]);
   assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== "/api/auth").map((call) => [call.path, call.body]), [
     ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: id }],
+    [`/api/sessions/opened-${id}/model`, { model: "opus" }],
     [`/api/sessions/opened-${id}/model`, { model: "opus" }],
     ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: id }],
     [`/api/sessions/opened-${id}/effort`, { effort: "high" }],
@@ -1079,7 +1081,7 @@ test("a Claude Code conversation changes model and effort through its live hapi 
   assert.match((await refused.json()).error, /Choose this effort level in the terminal/);
   assert.equal((await snapshot()).effort, null);
   assert.deepEqual(readFileSync(file), original);
-  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
   const rows = (await (await request("/api/sessions")).json()).groups.flatMap((group: { sessions: unknown[] }) => group.sessions);
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0].conversation, { agent: "claude", id });

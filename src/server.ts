@@ -403,9 +403,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // Native Claude Code's picker accepts the preset aliases or Default and an explicit effort level.
   const nativeClaudeModels = [{ id: "default", label: "Default" }, ...claudeModels()];
-  const claudeSettingsUnavailable = (running: boolean, busy: boolean, blocked: boolean) =>
-    !running ? "Resume Claude Code before changing model or effort."
-      : blocked ? "Finish the Claude Code prompt before changing model or effort."
+  const claudeSettingsUnavailable = (busy: boolean, blocked: boolean) =>
+    blocked ? "Finish the Claude Code prompt before changing model or effort."
       : busy ? "Wait for Claude Code to finish its turn." : "";
 
   // What a session's or a conversation's header and composer show, from hapi's own lists.
@@ -476,7 +475,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       ...(codex ? sessionActivity(codex) : conversationActivity(transcript)),
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
       ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
-      ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.running, transcript.busy, transcript.blocked) } : {}),
+      ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       canSend: !transcript.terminal, prompt: transcript.prompt,
     }, blocks, earlier: transcript.earlier });
@@ -654,7 +653,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       try { await hapi.answer(await acting(c), c.req.param("requestId"), decision); return c.json({ ok: true }); }
       catch (error) { return c.json(failed("The answer was not sent", error), 502); }
     });
-    // A Claude Code conversation's background session stops; its conversation stays, and a later send wakes it.
+    // A Claude Code conversation's background session stops and its conversation stays.
     app.post(`${base}/stop`, async (c) => {
       try {
         if (c.req.param("agent") === "claude") await inTurn(c.req.param("id")!, () => claudeCode.stop(claudePath, c.req.param("id")!));
@@ -675,17 +674,19 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
           return c.json({ error: "Choose a Claude Code model or effort level." }, 400);
         try {
           return await inTurn(id, async () => {
-            if (!await claudeSendContext(id, false)) return c.json({ error: "This conversation has no transcript here." }, 404);
-            const running = (await claudeCode.roster(claudePath, true)).get(id);
-            if (running?.terminal) return c.json({ error: "Change settings in the Claude Code terminal." }, 409);
-            const reason = claudeSettingsUnavailable(!!running, !!running?.busy, !!running?.blocked);
+            const context = await claudeSendContext(id, false);
+            if (!context) return c.json({ error: "This conversation has no transcript here." }, 404);
+            const live = (await claudeCode.roster(claudePath, true)).get(id);
+            const running = live ?? await claudeCode.wakeForSettings(claudePath, id, context.folder);
+            if (running.terminal) return c.json({ error: "Change settings in the Claude Code terminal." }, 409);
+            const reason = claudeSettingsUnavailable(running.busy, running.blocked);
             if (reason) return c.json({ error: reason }, 409);
             const sessionId = await hapi.attach("claude", id);
             const session = await waitForAttachment(sessionId);
             if (!isLiveClaudeAttachment(session, id))
               return c.json({ error: "hapi could not attach to this running Claude Code conversation." }, 409);
             claudeAttachments.set(id, sessionId);
-            await hapi.setSettings(sessionId, "claude", settings);
+            await hapi.setNativeClaudeSetting(sessionId, settings, !live);
             return c.json({ ok: true });
           });
         } catch (error) { return c.json(failed("The setting was not changed", error), 502); }

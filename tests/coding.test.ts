@@ -879,6 +879,22 @@ test("a file goes to the resumed session and only hapi supplies its path", async
   assert.equal(snapshot.session.maxAttachmentBytes, 8 * 1024 * 1024);
 });
 
+test("blank captions send the attachment alone, and blank text alone sends nothing", async (t) => {
+  const { hapi, post } = await setup(t);
+  hapi.behaviour.session["s-1"] = runningSession("s-1");
+  const path = "/api/sessions/s-1/messages", file = { filename: "photo.png", mimeType: "image/png", content: "YQ==" };
+  for (const text of ["", " ", "\n", " \t\n "]) {
+    assert.equal((await post(path, { text, file })).status, 200);
+    const sent = hapi.calls.at(-1)!;
+    assert.equal(sent.path, path);
+    assert.equal(sent.body.text, "");
+    assert.equal(sent.body.attachments[0].filename, file.filename);
+    const before = hapi.calls.length;
+    assert.equal((await post(path, { text })).status, 400);
+    assert.equal(hapi.calls.length, before);
+  }
+});
+
 test("a Codex file-only message attaches before upload, and an upload failure sends nothing", async (t) => {
   const { hapi, post } = await setup(t);
   const id = randomUUID(), file = { filename: "example.txt", mimeType: "text/plain", content: "YQ==" };

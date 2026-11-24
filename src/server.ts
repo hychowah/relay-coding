@@ -499,7 +499,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ error: "The message text is too large." }, 413);
     if (input.file === undefined) return text ? { text } : c.json({ error: "The message is empty." }, 400);
     if (c.req.param("agent") === "claude") return c.json({ error: "This Claude Code conversation accepts text only." }, 400);
-    if (input.text !== undefined && !text) return c.json({ error: "Add a caption or leave it empty." }, 400);
+    if (input.text !== undefined && typeof input.text !== "string") return c.json({ error: "The caption must be text." }, 400);
     const { filename, mimeType, content } = (input.file ?? {}) as Partial<MessageFile>;
     if (typeof filename !== "string" || !filename.trim() || filename.length > 255 || /[\/\\\x00-\x1f\x7f]/.test(filename)
       || filename === "." || filename === ".." || typeof mimeType !== "string" || mimeType.length > 255

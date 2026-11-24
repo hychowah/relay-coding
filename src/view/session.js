@@ -279,14 +279,14 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
     setFile(selected);
     setError('');
   };
-  const canSend = !!text.trim() || (!!file && !text);
+  const canSend = !!file || !!text.trim();
   const send = async () => {
     if (!canSend || sending || wait) return;
     setSending(true);
     if (claude && attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text;
-    const payload = text ? { text } : {};
+    const payload = { text };
     if (claude) payload.requestId = attempt.current.requestId;
     if (file) {
       try { payload.file = await readFile(file); }

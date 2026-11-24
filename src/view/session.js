@@ -1,11 +1,11 @@
 // The right side: one session (header, conversation, composer), the new-session composer, or a draft.
-import { AgentMark, Counts, DiffView, Markdown, StatusBadge, ago, api, duration, html, pathOf, time, useEffect, useRef, useState } from './ui.js';
+import { AgentMark, Counts, DiffView, Fold, Markdown, StatusBadge, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { Changes } from './changes.js';
 import { TerminalTab } from './terminal.js';
 
 // Where a session's or a conversation's actions go.
 const base = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
-export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
+export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
 function SessionName({ session, app }) {
   const [name, setName] = useState(null), [saving, setSaving] = useState(false), [error, setError] = useState('');
@@ -44,6 +44,17 @@ function SessionName({ session, app }) {
   </form>`;
 }
 
+// Arrow keys explore the tabs. Enter or Space activates the focused tab, including Terminal.
+function focusTab(event) {
+  const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
+  const index = tabs.indexOf(event.target);
+  const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
+    Home: 0, End: tabs.length - 1 }[event.key];
+  if (next === undefined || index < 0) return;
+  event.preventDefault();
+  tabs[next].focus();
+}
+
 export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
   // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
@@ -54,6 +65,9 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p></div>`;
   const { session, blocks, earlier } = snapshot;
+  const tabs = [{ name: 'conversation', label: 'Conversation', glyph: '>_' }];
+  if (session.worktree) tabs.push({ name: 'changes', label: 'Changes', glyph: '▤' });
+  if (!session.conversation) tabs.push({ name: 'terminal', label: 'Terminal', glyph: '$' });
   const busy = session.status === 'running' || session.status === 'waiting';
   const stop = async () => {
     const { ok, body } = await api(`${base(session)}/stop`, {});
@@ -74,14 +88,15 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
         ${busy && session.canSend ? html`<button type="button" onClick=${stop}>Stop</button>` : ''}
       </div>
     </header>
-    <nav class="tabs" role="tablist">
-      <button type="button" role="tab" class="tab ${tab === 'conversation' ? 'current' : ''}" aria-selected=${tab === 'conversation'}
-        onClick=${() => choose('conversation')}><span class="glyph">${'>_'}</span> Conversation</button>
-      ${session.worktree ? html`<button type="button" role="tab" class="tab ${tab === 'changes' ? 'current' : ''}" aria-selected=${tab === 'changes'}
-        onClick=${() => choose('changes')}><span class="glyph">▤</span> Changes <span class="quiet">${changeCount ?? ''}</span></button>` : ''}
-      ${session.conversation ? '' : html`<button type="button" role="tab" class="tab ${tab === 'terminal' ? 'current' : ''}" aria-selected=${tab === 'terminal'}
-        onClick=${() => choose('terminal')}><span class="glyph">$</span> Terminal</button>`}
-      <span class="quiet started">Session started ${session.startedAt ? ago(session.startedAt) + (ago(session.startedAt) === 'just now' ? '' : ' ago') : ''}</span></nav>
+    <nav class="tabs">
+      <div class="tab-track" role="tablist" aria-label="Session views" onKeyDown=${focusTab}
+        style=${{ '--tab-count': tabs.length, '--tab-index': tabs.findIndex((item) => item.name === tab) }}>
+        ${tabs.map(({ name, label, glyph }) => html`<button key=${name} type="button" role="tab" class="tab ${tab === name ? 'current' : ''}"
+          aria-selected=${tab === name} tabIndex=${tab === name ? 0 : -1} onClick=${() => choose(name)}>
+          <span class="glyph" aria-hidden="true">${glyph}</span> ${label}${name === 'changes' && changeCount !== undefined ? html` <span class="quiet">${changeCount}</span>` : ''}</button>`)}
+      </div>
+      <span class="quiet started">Session started ${session.startedAt ? ago(session.startedAt) + (ago(session.startedAt) === 'just now' ? '' : ' ago') : ''}</span>
+    </nav>
     ${error || stopError ? html`<p class="error line" role="status">${error || stopError}</p>` : ''}
     ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
       : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}
@@ -92,13 +107,19 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
 
 function Conversation({ session, blocks, earlier, app }) {
   const scroller = useRef(null), stick = useRef(true);
-  useEffect(() => { if (stick.current) scroller.current.scrollTop = scroller.current.scrollHeight; });
-  const onScroll = () => { const el = scroller.current; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  const onScroll = ({ currentTarget: el }) => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  const items = group(blocks), previousTail = useRef(undefined);
+  const boundary = items.findIndex((item) => item.id === previousTail.current);
+  const appended = previousTail.current === null || boundary >= 0;
+  useLayoutEffect(() => {
+    previousTail.current = items.at(-1)?.id ?? null;
+    if (stick.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  });
   return html`<div class="conversation" ref=${scroller} onScroll=${onScroll}><div class="column">
     ${!earlier ? '' : session.hapiUrl ? html`<a class="earlier" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Earlier messages in hapi ↗</a>`
       : html`<p class="earlier quiet">Earlier messages are not shown.</p>`}
     <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · <code>${session.folder}</code></p>
-    ${group(blocks).map((block, index, all) => html`<${Block} key=${block.id} block=${block} previous=${all[index - 1]} session=${session} app=${app} />`)}
+    ${items.map((block, index, all) => html`<${Block} arriving=${appended && index > boundary} key=${block.id} block=${block} previous=${all[index - 1]} session=${session} app=${app} />`)}
     <${Activity} session=${session} blocks=${blocks} />
   </div></div>`;
 }
@@ -141,9 +162,11 @@ function group(blocks) {
   return out;
 }
 
-function Block({ block, previous, session, app }) {
-  if (block.kind === 'user') return html`<div class="user"><div class="who"><span>You</span><span class="quiet">${time(block.at)}</span></div><p>${block.text}</p></div>`;
-  if (block.kind === 'agent') return html`<div class="agent">
+function Block({ block, previous, session, app, arriving }) {
+  // Only messages appended to an open transcript enter. Restoring a tab draws its history at rest.
+  const arrival = useRef(arriving).current ? ' arriving' : '';
+  if (block.kind === 'user') return html`<div class=${'user' + arrival}><div class="who"><span>You</span><span class="quiet">${time(block.at)}</span></div><p>${block.text}</p></div>`;
+  if (block.kind === 'agent') return html`<div class=${'agent' + arrival}>
     ${!previous || previous.kind === 'user' ? html`<div class="who"><${AgentMark} agent=${session.agent} /> <strong>${session.agentName}</strong>
       ${block.model ? html`<span class="chip">${block.model}</span>` : ''}<span class="quiet">${time(block.at)}</span></div>` : ''}
     <${Markdown} text=${block.text} /></div>`;
@@ -168,13 +191,13 @@ function Step({ step, session, app }) {
       <span class="state">${ICON[step.state]}</span>
       <span class="step-title">${step.title}</span> <code class="detail">${step.detail}</code>
       <span class="step-end">${step.diffs ? html`<${Counts} added=${added} removed=${removed} />` : ''}
-        ${step.durationMs !== undefined ? duration(step.durationMs) : ''}${body ? html`<span class="chevron">${open ? '⌃' : '⌄'}</span>` : ''}</span>
+        ${step.durationMs !== undefined ? duration(step.durationMs) : ''}${body ? html`<span class="chevron" aria-hidden="true"></span>` : ''}</span>
     </button>
-    ${open ? html`<div class="step-body">
+    ${body ? html`<${Fold} open=${open}>${open && html`<div class="step-body">
       ${(step.diffs ?? []).map((diff) => html`${step.diffs.length > 1 ? html`<p class="file">${diff.file}</p>` : ''}<${DiffView} diff=${diff} />`)}
       ${step.output ? html`<pre class="output">${step.output}</pre>` : ''}
       ${step.steps ? html`<div class="children">${step.steps.map((child, index, all) => html`<${Block} key=${child.id} block=${child} previous=${all[index - 1]} session=${session} app=${app} />`)}</div>` : ''}
-    </div>` : ''}
+    </div>`}</${Fold}>` : ''}
     ${step.approval?.state === 'pending' ? html`<${Approval} step=${step} session=${session} app=${app} />` : ''}
   </div>`;
 }
@@ -257,7 +280,7 @@ function Composer({ session, blocks, app, busy, stop, initial }) {
         <${SettingsMenu} session=${session} app=${app} />
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
-        <button type="button" class="primary" disabled=${sending || !text.trim() || wait} onClick=${send}>${stopped ? 'Resume and send' : queues ? 'Queue' : 'Send'}</button>
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !text.trim() || wait} onClick=${send}>${sending ? (queues ? 'Queuing…' : 'Sending…') : stopped ? 'Resume and send' : queues ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
     <div class="composer-foot"><span>${wait}</span>
@@ -289,12 +312,12 @@ function SettingsMenu({ session, app }) {
   return html`<div class="settings">
     <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
-    ${open ? html`<div class="settings-menu">
+    <div class="settings-menu" hidden=${!open} inert=${!open}>
       ${select('Model', 'model', session.model, models)}
       ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
       ${error ? html`<p class="error">${error}</p>` : ''}
-    </div>` : ''}
+    </div>
   </div>`;
 }
 

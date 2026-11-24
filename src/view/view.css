@@ -1,6 +1,10 @@
 /* Relay sets --relay-* on :root (its theme message); without it the screen uses its own palette. */
 :root {
   color-scheme: dark;
+  --press: 100ms;
+  --reveal: 200ms;
+  --slide: 280ms;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
   --bg: var(--relay-background, #15171a);
   --surface: var(--relay-surface, #1b1d21);
   --raised: var(--relay-raised, #23262b);
@@ -55,13 +59,22 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .mark.codex { color: var(--text); font-size: 12px; }
 
 /* Layout: the bar folds away; below 760 px it is an overlay. */
-.app { display: flex; height: 100%; }
-.bar { width: 300px; flex: none; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--line); overflow: hidden; }
+.app { --bar-width: 300px; display: flex; height: 100%; overflow: hidden; }
+.bar {
+  width: var(--bar-width); flex: none; display: flex; flex-direction: column;
+  margin-left: calc(-1 * var(--bar-width)); background: var(--surface);
+  border-right: 1px solid var(--line); overflow: hidden;
+}
+.bar-open .bar { margin-left: 0; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .scrim { display: none; }
 @media (max-width: 760px) {
-  .bar { position: fixed; inset: 0 auto 0 0; width: min(300px, 85vw); z-index: 2; }
-  .bar-open .scrim { display: block; position: fixed; inset: 0; background: rgb(0 0 0 / 0.4); z-index: 1; }
+  .app { --bar-width: min(300px, 85vw); }
+  .bar, .bar-open .bar { position: fixed; inset: 0 auto 0 0; margin-left: 0; z-index: 2; }
+  .bar { transform: translateX(-100%); }
+  .bar-open .bar { transform: translateX(0); }
+  .scrim { display: block; position: fixed; inset: 0; background: rgb(0 0 0 / 0.4); z-index: 1; opacity: 0; pointer-events: none; }
+  .bar-open .scrim { opacity: 1; pointer-events: auto; }
 }
 
 /* The bar */
@@ -122,9 +135,20 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .badge.waiting, .badge.blocked { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
 .where { color: var(--text); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
-.tabs { display: flex; align-items: center; gap: 24px; padding: 0 24px; border-bottom: 1px solid var(--line); }
-.tabs .tab { padding: 10px 4px; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); white-space: nowrap; }
-.tabs .tab.current { border-bottom-color: var(--accent); color: var(--text); }
+.tabs { display: flex; align-items: center; gap: 16px; padding: 8px 24px; border-bottom: 1px solid var(--line); }
+.tab-track {
+  display: grid; grid-template-columns: repeat(var(--tab-count), minmax(0, 1fr)); position: relative;
+  isolation: isolate; max-width: 100%; min-width: 0; flex: none; border: 3px solid var(--surface);
+  background: var(--surface); border-radius: 10px;
+}
+.tab-track::before {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: calc(100% / var(--tab-count));
+  transform: translateX(calc(100% * var(--tab-index))); border-radius: 7px; background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line), 0 1px 3px rgb(0 0 0 / .1); z-index: -1;
+}
+.tabs .tab { min-width: 0; padding: 5px 10px; border: none; border-radius: 7px; color: var(--muted); white-space: nowrap; }
+.tabs .tab.current { color: var(--text); }
+.tab.current .glyph { color: var(--accent); }
 .tabs .started { margin-left: auto; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .changes { flex: 1; overflow-y: auto; }
 .changes .column { padding-top: 18px; padding-bottom: 24px; }
@@ -170,7 +194,12 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .step-title { color: var(--muted); flex: none; font-family: var(--mono); font-size: 13px; }
 .detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step-end { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; flex: none; }
-.chevron { width: 12px; text-align: center; }
+.chevron { width: 12px; display: grid; place-items: center; }
+.chevron::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.step-line[aria-expanded="true"] .chevron { transform: rotate(-180deg); }
+.fold { display: grid; grid-template-rows: 0fr; opacity: 0; }
+.fold[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.fold-clip { overflow: hidden; min-height: 0; }
 .counts { display: inline-flex; gap: 6px; font-family: var(--mono); }
 .added { color: var(--accent); }
 .removed { color: var(--danger); }
@@ -231,3 +260,51 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .menu li { display: flex; align-items: center; }
 .menu button.remove { width: auto; flex: none; color: var(--muted); }
 .menu button.remove.armed { background: var(--danger); color: var(--bg); font-weight: 600; }
+
+
+/* Motion follows the control that changed. Polling and edits reuse the same elements. */
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+:where(button, a, select, input, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tab:focus-visible, .step-line:focus-visible { outline-offset: -2px; }
+.settings-menu { transform-origin: bottom left; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
+.settings-menu[hidden] { display: grid; visibility: hidden; opacity: 0; transform: translateY(4px) scale(.98); }
+@media (hover: hover) {
+  button:enabled:not(.primary, .session, .tab):hover, a.button:hover { background-color: var(--raised); }
+  .menu button:hover, .tabs .tab:hover { color: var(--text); background-color: color-mix(in srgb, var(--text) 5%, transparent); }
+  button.primary:enabled:hover { background-color: color-mix(in srgb, var(--accent) 92%, var(--text)); }
+  .pin-session[data-pinned="true"]:hover { background: var(--tint); }
+  .menu button.remove.armed:hover { background: var(--danger); }
+}
+@media (max-width: 560px) {
+  .tabs { padding: 8px 12px; }
+  .tab-track { flex: 1; }
+  .tabs .tab { padding-inline: 4px; font-size: 13px; }
+  .tabs .started { display: none; }
+  .session-header { padding-inline: 12px; }
+  .column { padding-inline: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button, a.button, select, .session-row, .badge {
+    transition: background-color var(--press) ease-out, color var(--press) ease-out, border-color var(--press) ease-out,
+      opacity var(--press) ease-out, transform var(--press) var(--ease-out);
+  }
+  button:enabled:not([aria-disabled="true"], .step-line):active, a.button:active { transform: translateY(1px) scale(.985); }
+  .step-line[aria-expanded]:active { background-color: var(--raised); }
+  .bar { transition: margin-left var(--slide) var(--ease-out); }
+  .scrim { transition: opacity var(--slide) ease; }
+  .tab-track::before, .chevron, .pin-session svg { transition: transform var(--reveal) var(--ease-out); }
+  .pin-session[data-pinned="true"] svg { transform: rotate(20deg); }
+  .fold { transition: grid-template-rows var(--reveal) var(--ease-out), opacity var(--reveal) ease; }
+  .composer { transition: border-color var(--reveal) ease, box-shadow var(--reveal) ease; }
+  .meter span { transition: width var(--slide) var(--ease-out); }
+  .settings-menu { transition: opacity var(--reveal), transform var(--reveal) var(--ease-out), visibility 0s; }
+  .settings-menu[hidden] { transition-delay: 0s, 0s, var(--reveal); }
+  .new-session, .session-header, .conversation, .changes, .terminal-tab:not([hidden]), .arriving, .rename-session {
+    animation: appear var(--reveal) var(--ease-out);
+  }
+  .approval, .composer-area [role="status"] { animation: appear var(--reveal) var(--ease-out); }
+  @keyframes appear { from { opacity: 0; transform: translateY(4px); } }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  .bar { transition-property: transform; }
+}

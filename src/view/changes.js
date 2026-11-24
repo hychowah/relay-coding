@@ -1,7 +1,7 @@
 // The Changes tab: the session's worktree's uncommitted files against HEAD, with one file's diff open at a time.
 // It fetches when it opens and again when the session's snapshot changes (an event or the user's action),
 // one fetch at a time. File names and diff lines are drawn as text.
-import { Counts, DiffView, api, html, oneAtATime, useEffect, useRef, useState } from './ui.js';
+import { Counts, DiffView, Fold, api, html, oneAtATime, useEffect, useRef, useState } from './ui.js';
 
 const STATUS = { modified: 'M', added: 'A', deleted: 'D', untracked: 'U' };
 
@@ -40,13 +40,13 @@ export function Changes({ session, snapshot, list, setList }) {
         <span class="status ${change.status}" title=${change.status}>${STATUS[change.status]}</span>
         <code class="detail">${change.file}</code>
         <span class="step-end">${change.status === 'untracked' ? 'new' : html`<${Counts} added=${change.added} removed=${change.removed} />`}
-          <span class="chevron">${change.file === open ? '⌃' : '⌄'}</span></span>
+          <span class="chevron" aria-hidden="true"></span></span>
       </button>
-      ${change.file === open ? html`<div class="step-body">${!diff ? html`<p class="quiet file">Loading…</p>`
+      <${Fold} open=${change.file === open}>${change.file === open && html`<div class="step-body">${!diff ? html`<p class="quiet file">Loading…</p>`
         : diff.hunks.length ? html`<${DiffView} diff=${diff} />`
         // The server keeps only the counts of a very large diff.
         : diff.added || diff.removed ? html`<p class="quiet file"><${Counts} added=${diff.added} removed=${diff.removed} /> Too large to show.</p>`
-        : html`<p class="quiet file">No text changes to show.</p>`}</div>` : ''}
+        : html`<p class="quiet file">No text changes to show.</p>`}</div>`}</${Fold}>
     </div>`)}
   </div></div>`;
 }

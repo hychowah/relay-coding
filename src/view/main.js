@@ -168,7 +168,11 @@ const app = {
   refresh: loadSnapshot,
   // After the user's own start, send or stop.
   reloadBar: loadBar,
-  toggleBar() { update({ barOpen: !state.barOpen }); refreshRows(); },
+  toggleBar() {
+    update({ barOpen: !state.barOpen });
+    document.querySelector(state.barOpen ? '.hide-bar' : '.show-bar')?.focus({ preventScroll: true });
+    refreshRows();
+  },
   filterSessions: (filter) => update({ filter }),
 };
 
@@ -186,10 +190,15 @@ function App() {
   else main = html`<${NewSession} key=${space} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
     barError=${barError} barOpen=${barOpen} />`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}">
-    ${barOpen ? html`<${Bar} app=${app} state=${state} current=${opened()} /><div class="scrim" onClick=${app.toggleBar} />` : ''}
-    <main class="main">${main}</main>
+    <${Bar} app=${app} state=${state} current=${opened()} />
+    <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
+    <main class="main" inert=${barOpen && narrow.matches}>${main}</main>
   </div>`;
 }
+narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !event.defaultPrevented && narrow.matches && state.barOpen) app.toggleBar();
+});
 const { body: listed } = await api('/api/workspaces');
 state.workspaces = listed.workspaces ?? [];
 state.space = state.workspaces[0]?.id ?? 'all';

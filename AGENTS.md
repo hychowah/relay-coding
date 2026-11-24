@@ -78,3 +78,5 @@ surface.
   tests at a real hapi, Claude Code or session, and say which behaviour is
   verified only against the stand-ins.
 - Run `npm test` and `npm run check` before handing work over.
+- After merging a worktree's branch into `main`, remove the merged worktree
+  and tell its session agent the merge is complete. Include the merge commit.

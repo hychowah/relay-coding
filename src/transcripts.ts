@@ -308,7 +308,7 @@ async function codexTurn(file: File): Promise<CodexTurn> {
 // becomes a plan tool call. Ids come from the line's place in the file, so they stay the same across reads.
 function codexMessages(found: { at: number; text: string }[]) {
   const convert = createCodexEventConverter(), messages: TranscriptMessage[] = [];
-  const responsePositions = new Map<string, number>();
+  const responsePositions = new Map<string, number>(), generatedIdPrefix = randomUUID();
   let last = { at: 0, createdAt: 0 };
   const add = (actions: any[], prefix: number | string) => actions.forEach((action, index) => {
     const id = `${prefix}:${index}`, message = action.message, { at, createdAt } = last;
@@ -323,18 +323,37 @@ function codexMessages(found: { at: number; text: string }[]) {
     data.forEach((entry, part) => messages.push({ position, id: `${id}:${part}`, localId: null, createdAt,
       content: { role: "agent", content: { type: "codex", data: { ...entry, id: `${id}:${part}` } }, meta: { sentFrom: "cli" } } }));
   });
-  for (const { at, text } of found) {
-    const raw = parse(text);
-    last = { at, createdAt: Date.parse(raw?.timestamp) || 0 };
+  const recordAt = (line: { at: number; text: string }) => {
+    const raw = parse(line.text);
     // The converter carries a response item's id through buffering, including a flush on
     // user input. Supply the otherwise-generated id here so its source byte stays known.
     if (raw?.type === "response_item" && raw.payload?.type === "message" && raw.payload.role === "assistant") {
-      if (typeof raw.payload.id !== "string" || !raw.payload.id) raw.payload.id = randomUUID();
-      responsePositions.set(raw.payload.id, at + 1);
+      if (typeof raw.payload.id !== "string" || !raw.payload.id) raw.payload.id = `${generatedIdPrefix}:${line.at}`;
+      responsePositions.set(raw.payload.id, line.at + 1);
     }
-    add(convert(raw), at);
+    return raw;
+  };
+  let possibleMirror: { index: number; flushedBefore: number; reply: TranscriptMessage } | undefined;
+  for (const [index, line] of found.entries()) {
+    const raw = recordAt(line);
+    last = { at: line.at, createdAt: Date.parse(raw?.timestamp) || 0 };
+    const actions = convert(raw);
+    add(actions, line.at);
+    if (responsePositions.size && raw?.type === "event_msg" && actions.at(-1)?.message?.type === "message" &&
+        (raw.payload?.type === "agent_message" || raw.payload?.type === "item_completed")) {
+      possibleMirror = { index, flushedBefore: actions.length - 1, reply: messages.at(-1)! };
+    }
   }
   // A last answer the converter still holds, as at the end of hapi's own reading.
   add(convert.finalize(), `${last.at}:end`);
+  if (possibleMirror && possibleMirror.reply === messages.findLast((message) => hasUnreadMessageContent(message.content))) {
+    // At the preceding EOF the converter would show all buffered finals, in order. A
+    // semantic event flushes the ones before its match, then emits the semantic copy.
+    // If it instead flushed them all, this is a new reply, even if its text repeats.
+    const prefix = createCodexEventConverter();
+    for (let i = 0; i < possibleMirror.index; i++) prefix(recordAt(found[i]));
+    const matched = prefix.finalize()[possibleMirror.flushedBefore];
+    possibleMirror.reply.position = responsePositions.get(matched?.message.id) ?? found[possibleMirror.index].at + 1;
+  }
   return messages;
 }

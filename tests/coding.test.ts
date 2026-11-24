@@ -488,8 +488,15 @@ test("Codex reply positions agree across tail windows and stay on buffered answe
   const event = (type: string, message?: string) => ({ type: "event_msg", payload: { type, message } });
   const final = (text: string) => ({ type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer",
     content: [{ type: "output_text", text }] } });
-  for (const semanticFirst of [true, false]) {
-    await t.test(semanticFirst ? "semantic reply with a distant echo" : "response-only reply flushed by user input", async () => {
+  const done = event("agent_message", "Done.");
+  for (const { name, first, following, earlier = [] } of [
+    { name: "semantic reply with a distant echo", first: done, following: [{ type: "ignored", padding: "x".repeat(270_000) }, final("Done.")] },
+    { name: "response-only reply flushed by user input", first: final("Done."), following: [event("user_message", "Thanks.")] },
+    { name: "response first, then its semantic mirror", first: final("Done."), following: [done] },
+    { name: "item completion flushes an earlier buffered response before its mirror", earlier: ["Earlier reply."], first: final("Done."),
+      following: [{ type: "event_msg", payload: { type: "item_completed", item: { type: "agentMessage", text: "Done." } } }] },
+  ]) {
+    await t.test(name, async () => {
       const id = randomUUID();
       const file = transcript(dir, "codex", id, codexLines(id).slice(0, 1));
       const append = (line: object) => appendFileSync(file, JSON.stringify(line) + "\n");
@@ -500,18 +507,21 @@ test("Codex reply positions agree across tail windows and stay on buffered answe
         assert.equal(row.replyRevision, session.replyRevision);
         return session.replyRevision;
       };
-      append(semanticFirst ? event("agent_message", "Done.") : final("Done."));
-      const read = await check(["Done."]);
+      for (const text of earlier) append(final(text));
+      append(first);
+      const replies = [...earlier, "Done."];
+      const read = await check(replies);
       assert.ok(read > 0);
-      if (semanticFirst) {
-        append({ type: "ignored", padding: "x".repeat(270_000) });
-        append(final("Done."));
-      } else append(event("user_message", "Thanks."));
-      assert.equal(await check(["Done."]), read);
+      for (const line of following) append(line);
+      assert.equal(await check(replies), read);
       append(event("task_complete"));
-      assert.equal(await check(["Done."]), read);
-      append(final("Another reply."));
-      assert.ok(await check(["Done.", "Another reply."]) > read);
+      assert.equal(await check(replies), read);
+      append({ type: "event_msg", payload: { type: "task_started", turn_id: "next" } });
+      append(final("Done."));
+      const next = await check([...replies, "Done."]);
+      assert.ok(next > read);
+      append(done);
+      assert.equal(await check([...replies, "Done."]), next);
     });
   }
 });

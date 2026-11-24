@@ -245,6 +245,8 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .attached-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; background: var(--raised); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
 .spacer { flex: 1; }
 .stop { color: var(--accent); }
+.pending-question { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; max-height: 30vh; overflow: auto; }
+.pending-question strong { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer-foot { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; padding: 6px 4px 0; flex-wrap: wrap; }
 .settings { position: relative; }
 .settings-menu { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; display: grid; gap: 8px; min-width: 240px; padding: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; z-index: 1; }

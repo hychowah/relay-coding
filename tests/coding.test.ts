@@ -411,13 +411,13 @@ async function recentConversation(request: (path: string) => Promise<Response>, 
   return groups.flatMap((group: { sessions: unknown[] }) => group.sessions).find((row: { conversation?: { id: string } }) => row.conversation?.id === id);
 }
 
-test("a Claude Code conversation waiting for input in its terminal is blocked", async (t) => {
-  const { request, dir } = await setup(t);
+test("a blocked Claude Code run can be stopped and the same conversation resumed with a message", async (t) => {
+  const { request, post, dir } = await setup(t);
   const id = "33333333-3333-4333-8333-333333333333";
-  transcript(dir, "claude", id, claudeLines);
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
   const asking = "33333333-3333-4333-8333-333333333334";
   transcript(dir, "claude", asking, claudeLines);
-  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: asking, pid: process.pid, status: "idle", state: "blocked" }, { kind: "background", sessionId: id, pid: process.pid, status: "waiting", state: "blocked",
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: asking, pid: process.pid, status: "idle", state: "blocked" }, { kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "waiting", state: "blocked",
     waitingFor: "permission prompt" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10_000 }); // past the list the test before kept
@@ -426,6 +426,14 @@ test("a Claude Code conversation waiting for input in its terminal is blocked", 
   assert.equal((await recentConversation(request, id)).status, "blocked");
   const reply = await recentConversation(request, asking);
   assert.deepEqual([reply.status, reply.asking], ["idle", true]);
+
+  const path = `/api/conversations/claude/${id}`;
+  const text = "  Continue with the remaining items.\n";
+  claudeAgents.ran();
+  assert.equal((await post(`${path}/stop`, {})).status, 200);
+  assert.equal((await (await request(path)).json()).session.status, "stopped");
+  assert.equal((await post(`${path}/messages`, { text, requestId: randomUUID() })).status, 200);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", id.slice(0, 8)], ["--bg", "--resume", id, text]]);
 });
 
 test("a Codex rollout renders through hapi's converter", async (t) => {
@@ -639,7 +647,7 @@ test("without Claude Code's daemon channel, a send stops an idle background sess
 
   // Working (as the stand-in left it), a prompt waiting in its terminal, or interactive in a terminal: refused, nothing runs.
   for (const [fields, reason] of [[{}, /steering channel is unavailable \(no key\); send when it is idle/],
-    [{ status: "waiting", state: "blocked", waitingFor: "permission prompt" }, /Waiting for input in its terminal — answer there/],
+    [{ status: "waiting", state: "blocked", waitingFor: "permission prompt" }, /choose Stop run/],
     [{ kind: "interactive", id: undefined, status: "waiting" }, /run \/bg/]] as const) {
     if (Object.keys(fields).length) listed(fields);
     const refused = await send("Go on.");
@@ -687,7 +695,7 @@ async function standInDaemon(t: { after: (fn: () => void) => void }, config: str
 }
 
 test("a running Claude Code background session is steered through its daemon's control socket", async (t) => {
-  const { post, dir, seen } = await setup(t);
+  const { post, request, dir, seen } = await setup(t);
   const id = "88888888-8888-4888-8888-888888888888", short = id.slice(0, 8), key = "synthetic-control-key";
   transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
   const listed = (status: string) => writeFileSync(claudeAgents.list,
@@ -710,6 +718,42 @@ test("a running Claude Code background session is steered through its daemon's c
   assert.deepEqual(await send("  Also check logout.\n"), [200, { status: "queued" }]);
   assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "  Also check logout.\n", auth: key, nextTurn: true }]);
   assert.deepEqual(claudeAgents.ran(), []);
+  // A follow-up waits behind a prompt. Answering the displayed question uses the native reply channel.
+  listed("waiting");
+  const job = join(config, "jobs", short);
+  mkdirSync(job, { recursive: true });
+  const question = { question: "Run a <test>?", options: [{ label: "Later", description: "Leave it for tomorrow." }] };
+  const state = { sessionId: id, tempo: "blocked", providerEnv: "private-job-setting", needs: "Choose a time.", block: { questions: [question] } };
+  const writeJob = (value: object) => writeFileSync(join(job, "state.json"), JSON.stringify(value));
+  writeJob(state);
+  const path = `/api/conversations/claude/${id}`;
+  const snapshot = async () => (await (await request(path)).json()).session;
+  // Reading after a fresh action uses the current roster.
+  assert.deepEqual(await send("Separate follow-up."), [200, { status: "queued" }]);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "Separate follow-up.", auth: key, nextTurn: true }]);
+  const { prompt } = await snapshot();
+  const answerTo = prompt.question.id;
+  assert.deepEqual(prompt, { reason: state.needs, question: { id: answerTo, text: question.question, options: question.options } });
+  const reply = (requestId = randomUUID()) => post(path + "/messages", { text: "Later", requestId, answerTo });
+  const requestId = randomUUID();
+  assert.deepEqual(await (await reply(requestId)).json(), { status: "sent" });
+  assert.equal((await reply(requestId)).status, 200);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "Later", auth: key }]);
+  daemon.answer(null);
+  const uncertain = randomUUID();
+  assert.equal((await reply(uncertain)).status, 502);
+  assert.equal((await reply(uncertain)).status, 502);
+  assert.equal(daemon.requests.splice(0).length, 1);
+  writeJob({ ...state, block: { questions: [{ ...question, question: "Start a different task?" }] } });
+  assert.match((await (await reply()).json()).error, /question changed/);
+  writeJob({ ...state, sessionId: randomUUID() });
+  assert.equal((await snapshot()).prompt.question, undefined);
+  assert.equal((await reply()).status, 502);
+  daemon.answer({ ok: false, code: "ENOREPLY" });
+  assert.equal((await send("Try this later."))[0], 502);
+  assert.equal(daemon.requests.splice(0).length, 1);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.ok(seen.every((body) => !body.includes("private-job-setting")));
   // Idle: it starts a turn at once, after the daemon restarts; nothing is stopped or woken.
   listed("idle");
   daemon.answer({ ok: false, code: "ERESPAWNING" }, ok);

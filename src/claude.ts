@@ -40,7 +40,7 @@ export const DEFAULT_MODE = "auto";
  * A running Claude Code session. `terminal`: an interactive one, which takes input only in its own terminal.
  * `blocked`: a prompt waits for an answer in its terminal. `asking`: idle, its last reply asks the user something.
  */
-export interface Running { id: string; name: string; terminal: boolean; busy: boolean; blocked: boolean; asking: boolean }
+export interface Running { id: string; name: string; terminal: boolean; busy: boolean; blocked: boolean; waitingFor?: string; asking: boolean }
 /** Running sessions by conversation id. */
 export type Roster = Map<string, Running>;
 
@@ -71,7 +71,8 @@ async function ask(claudePath: string) {
     // state "blocked" when its last reply asks something, or after API errors; that one still takes a message.
     const waiting = agent.status === "waiting";
     running.set(agent.sessionId, { id: typeof agent.id === "string" ? agent.id : "", name: typeof agent.name === "string" ? agent.name : "",
-      terminal: agent.kind === "interactive", busy: agent.status === "busy", blocked: waiting, asking: !waiting && agent.state === "blocked" });
+      terminal: agent.kind === "interactive", busy: agent.status === "busy", blocked: waiting,
+      waitingFor: waiting && typeof agent.waitingFor === "string" ? agent.waitingFor.slice(0, 240) : undefined, asking: !waiting && agent.state === "blocked" });
   }
   return running;
 }
@@ -110,22 +111,55 @@ export async function start(claudePath: string, folder: string, text: string,
 }
 const LIST_WAIT = 5_000; // ms
 
-export const BLOCKED = "Waiting for input in its terminal — answer there";
+interface Question { id: string; text: string; options: { label: string; description?: string }[] }
+export interface PendingPrompt { reason: string; question?: Question }
+
+/** Read only the selected conversation's prompt. The job file also contains private launch settings. */
+export async function pendingPrompt(id: string, running?: Running): Promise<PendingPrompt | undefined> {
+  if (!running?.blocked) return;
+  const fallback = { reason: running.waitingFor || "Claude Code is waiting for input." };
+  const short = id.slice(0, 8);
+  if (running.terminal || running.id !== short) return fallback;
+  const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  try {
+    const job = JSON.parse(await readFile(join(config, "jobs", short, "state.json"), "utf8"));
+    if (job?.sessionId !== id || job.tempo !== "blocked") return fallback;
+    const reason = typeof job.needs === "string" && job.needs.trim() ? job.needs.slice(0, 4096) : fallback.reason;
+    // Claude's daemon reply resolver answers one question. Other prompts can still queue a follow-up.
+    const questions = job.block?.questions;
+    if (!Array.isArray(questions) || questions.length !== 1) return { reason };
+    const q = questions[0];
+    if (typeof q?.question !== "string" || !q.question.trim() || q.question.length > 4096 || q.multiSelect) return { reason };
+    if (!Array.isArray(q.options) || q.options.length > 20) return { reason };
+    const options: Question["options"] = [];
+    for (const option of q.options) {
+      if (typeof option?.label !== "string" || !option.label.trim() || option.label.length > 500) return { reason };
+      options.push({ label: option.label, ...(typeof option.description === "string" ? { description: option.description.slice(0, 2048) } : {}) });
+    }
+    const key = createHash("sha256").update(JSON.stringify([id, job.block])).digest("hex");
+    return { reason, question: { id: key, text: q.question, options } };
+  } catch { return fallback; }
+}
+
+export class UnconfirmedSend extends Error {}
 
 /**
  * Sends the text to a conversation. A running background session gets it through Claude Code's daemon (see steer):
  * a busy one reads it at its next pause, an idle one starts a turn. One not running is woken with the text under the
  * same id. When the daemon's channel is unavailable, an idle session is stopped, then woken (waking one that still
- * runs would start a copy), and a busy one is refused. Throws a phrase safe to show.
+ * runs would start a copy). A paused run can accept a follow-up for its next turn or a reply to the displayed question.
+ * A refused or unconfirmed reply to a prompt never stops or restarts the run.
  */
-export async function send(claudePath: string, conversationId: string, folder: string, text: string): Promise<"queued" | "sent"> {
+export async function send(claudePath: string, conversationId: string, folder: string, text: string, answerTo?: string): Promise<"queued" | "sent"> {
   const running = (await roster(claudePath, true)).get(conversationId);
   if (running?.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
-  if (running?.blocked) throw new Error(BLOCKED);
+  if (answerTo && (await pendingPrompt(conversationId, running))?.question?.id !== answerTo)
+    throw new Error("The question changed. Check the current prompt before replying");
   if (running) {
-    const steered = await steer(running.id, text);
-    if (steered === "ok") return running.busy ? "queued" : "sent";
-    if (steered === "unconfirmed") throw new Error("Claude Code did not confirm it; check the conversation before sending again");
+    const steered = await steer(running.id, text, !!answerTo);
+    if (steered === "ok") return !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
+    if (steered === "unconfirmed") throw new UnconfirmedSend("Claude Code did not confirm it; check the conversation before sending again");
+    if (running.blocked) throw new Error("Claude Code could not accept the message. Check the prompt and try again, or choose Stop run to dismiss it");
     if (steered !== "ENOJOB") {
       if (running.busy) throw new Error(`Claude Code's steering channel is unavailable (${steered.slice("unavailable:".length)}); send when it is idle`);
       await halt(claudePath, running.id);
@@ -144,18 +178,19 @@ export async function send(claudePath: string, conversationId: string, folder: s
  * Code 2.1.330 names the socket's folder by the hash of its config folder. The key is read at each send and goes
  * only to the socket. Text starting with "/" or "!" must not come here: the daemon skips commands.
  */
-async function steer(short: string, text: string): Promise<"ok" | "ENOJOB" | "unconfirmed" | `unavailable:${string}`> {
+async function steer(short: string, text: string, answerQuestion: boolean): Promise<"ok" | "ENOJOB" | "unconfirmed" | `unavailable:${string}`> {
   const config = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
   const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(config).digest("hex").slice(0, 8), "control.sock");
   const auth = (await readFile(join(config, "daemon", "control.key"), "utf8").catch(() => "")).trim();
   if (!auth) return "unavailable:no key";
-  const line = JSON.stringify({ proto: 1, op: "reply", short, text, auth, nextTurn: true }) + "\n";
+  // Claude routes a regular reply to its pending question. nextTurn explicitly queues a separate user turn.
+  const line = JSON.stringify({ proto: 1, op: "reply", short, text, auth, nextTurn: answerQuestion ? undefined : true }) + "\n";
   // The daemon is starting, or restarting after an update: `claude` retries these, 200 ms apart.
   for (let tries = 1; ; tries++) {
     const answer = await daemonCall(socket, line);
     if (answer.ok === true && answer.op === "reply") return "ok";
     const code = typeof answer.code === "string" ? answer.code.slice(0, 40) : "no answer";
-    if ((code === "ESTARTING" && tries < 10) || (code === "ERESPAWNING" && tries < 60)) await new Promise((done) => setTimeout(done, 200));
+    if (!answerQuestion && ((code === "ESTARTING" && tries < 10) || (code === "ERESPAWNING" && tries < 60))) await new Promise((done) => setTimeout(done, 200));
     else return code === "ENOJOB" || code === "unconfirmed" ? code : `unavailable:${code}`;
   }
 }

@@ -166,6 +166,7 @@ if (fs.existsSync("untrusted")) {
 }
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : undefined;
 const promptlessResume = resumed && args.length === 3;
+if (promptlessResume && fs.readFileSync(0, "utf8") !== "") process.exit(1);
 // A session still running is copied under a new id.
 const sessionId = resumed && !agents.some((agent) => agent.sessionId === resumed) ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
 agents.push({ id, sessionId, kind: "background", cwd: process.cwd(), status: promptlessResume ? "idle" : "busy", state: promptlessResume ? "done" : "working",

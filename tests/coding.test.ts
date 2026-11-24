@@ -1013,7 +1013,13 @@ test("a pending optional Codex question accepts a choice, a typed reply or dismi
   const session = hapi.behaviour.session["s-1"] = { id: "s-1", active: true, metadata: { flavor: "codex" },
     agentState: { requests: { [requestId]: pending } } };
   const snapshot = async () => (await (await request("/api/sessions/s-1")).json()).blocks;
-  const card = (await snapshot()).find((b: any) => b.approval?.requestId === requestId);
+  // A question stays actionable even when the recent message window has moved past it.
+  hapi.behaviour.messages = [{ ...user("newer", "Another update."), createdAt: 2_000 }];
+  const cards = (await snapshot()).filter((b: any) => b.approval?.requestId === requestId);
+  assert.equal(cards.length, 1);
+  const [card] = cards;
+  hapi.behaviour.messages = [codex("q", { type: "tool-call", callId: requestId, id: "q1", name: pending.tool, input: pending.arguments })];
+  assert.equal((await snapshot()).filter((b: any) => b.approval?.requestId === requestId).length, 1);
   assert.deepEqual(card.approval.followUp, { id: questionId, text: question.question, options: [{ label: "Keep working" }] });
   const path = "/api/sessions/s-1/questions/" + encodeURIComponent(requestId);
   const wire = "/api/sessions/s-1/permissions/" + encodeURIComponent(requestId);

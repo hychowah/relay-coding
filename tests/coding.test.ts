@@ -1118,3 +1118,38 @@ test("the terminal passes keys to hapi's terminal socket and its output to the s
   assert.match(JSON.stringify(await closedTerminal), /"terminalId"/);
   assert.equal((await post(`/api/terminals/${terminalId}/input`, { data: "x" })).status, 404);
 });
+
+test("weekly usage reads only the two account windows and shares concurrent reads", async (t) => {
+  const { request, hapi, dir } = await setup(t);
+  const codexCalls = join(dir, "codex-calls");
+  writeFileSync(join(dir, "codex-cli"), `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv[2] !== "app-server") process.exit(1);
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(codexCalls)}, method + "\\n");
+  if (method === "initialized") return;
+  const result = method === "initialize" ? { home: "private" } : { rateLimitsByLimitId: {
+    codex: { primary: { windowDurationMins: 300, usedPercent: 12 }, secondary: { windowDurationMins: 10080, usedPercent: 100, resetsAt: 1930000000 } }
+  } };
+  console.log(JSON.stringify({ id, result }));
+});
+`, { mode: 0o755 });
+  assert.equal((await request("/api/usage", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.ok(!existsSync(codexCalls));
+  const read = async () => (await request("/api/usage", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  const expected = { claude: { usedPercent: 0, resetsAt: Date.parse("2031-03-01T12:00:00Z") },
+    codex: { usedPercent: 100, resetsAt: 1930000000000 } };
+  assert.deepEqual(await Promise.all([read(), read()]), [expected, expected]);
+  assert.deepEqual(readFileSync(codexCalls, "utf8").trimEnd().split("\n"), ["initialize", "initialized", "account/rateLimits/read"]);
+  rmSync(join(dir, "codex-cli"));
+  assert.deepEqual(await read(), expected);
+  assert.deepEqual(hapi.calls, []);
+});
+
+test("weekly usage still reports Claude Code when Codex is unavailable", async (t) => {
+  const { request } = await setup(t);
+  const result = await (await request("/api/usage")).json();
+  assert.equal(result.claude?.usedPercent, 0);
+  assert.equal(result.codex, null);
+});

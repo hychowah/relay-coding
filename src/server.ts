@@ -9,6 +9,7 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
@@ -57,10 +58,11 @@ export interface CodingAppOptions {
   names: ConversationNames;
   pins: ConversationPins;
   folders: FolderStore; // the folders the user added on the screen
+  codexPath: string;
   claudePath: string; // the Claude Code command
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, names, pins, claudePath }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, names, pins, claudePath, codexPath }: CodingAppOptions) {
   const app = new Hono();
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
@@ -357,6 +359,17 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       if (tree) return { target, worktree: tree.folder, branch: tree.branch };
     }
   }
+
+  // All screens on this server share the same CLI accounts and a one-minute quota snapshot.
+  let usage: { at: number; answer: Promise<Record<Agent, WeeklyUsage | null>> } | undefined;
+  app.get("/api/usage", async (c) => {
+    if (!usage || Date.now() - usage.at >= 60_000) {
+      const answer = Promise.all([claudeCode.weeklyUsage(claudePath).catch(() => null), codexWeeklyUsage(codexPath).catch(() => null)])
+        .then(([claude, codex]) => ({ claude, codex }));
+      usage = { at: Date.now(), answer };
+    }
+    return c.json(await usage.answer);
+  });
 
   // A Codex model lists its own efforts. The top-level efforts are for the machine's default model.
   const claudeModels = (current?: string | null) => [...new Set([...CLAUDE_MODEL_PRESETS, ...(current ? [current] : [])])]

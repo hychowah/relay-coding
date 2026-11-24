@@ -96,6 +96,19 @@ async function standInHapi() {
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2), agents = JSON.parse(fs.readFileSync(${JSON.stringify(list)}, "utf8"));
+if (args[0] === "--print") {
+  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    const { type, request_id, request } = JSON.parse(line);
+    if (type !== "control_request" || !args.includes("--no-session-persistence")) process.exit(1);
+    const response = request.subtype === "initialize" ? { account: "private" }
+      : request.subtype === "get_usage" && request.skip_behaviors ? {
+        rate_limits: { seven_day_opus: { utilization: 90 }, seven_day: { utilization: 0, resets_at: "2031-03-01T12:00:00Z" } }
+      } : null;
+    if (!response) process.exit(1);
+    console.log(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id, response } }));
+  });
+  return;
+}
 if (args[0] === "agents") {
   process.stdout.write(JSON.stringify(agents));
   // A session started in a folder with a \`listed-late\` file gets its process id at the next look, as real ones can.
@@ -157,7 +170,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
     parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client,
-    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command });
+    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli") });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
     const response = await app.request(path.startsWith("http") ? path : base + path, init);

@@ -38,6 +38,11 @@ snapshots.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.
+- Open **Weekly usage** at the foot of the sidebar to see the percentage used and
+  the next reset in local time for each CLI account on the app server. The panel
+  checks again every two minutes while visible. It uses Claude Code’s
+  `get_usage` control request and Codex’s `account/rateLimits/read`. A missing
+  weekly window, unsupported CLI, or failed read shows **Unavailable** for that agent.
 - **Model and effort.** A new session from **+** may choose them from the
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves the agent's own.
@@ -112,6 +117,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |
 | `GET /api/workspaces/:targetId/worktrees/file?worktree=…&file=…` | One changed file's `{diff}` against HEAD; an untracked file is all added, and a patch over 2,000 lines keeps only its counts |
+| `GET /api/usage` | Weekly account usage as `{claude, codex}`. Each value is `{usedPercent, resetsAt}` or `null`. Reset times are epoch milliseconds or `null`. Concurrent reads share a one-minute cache. |
 | `GET /api/sessions` | Recent sessions in all projects |
 | `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages; `{conversation}` for a session hapi attached to a conversation outside it |
 | `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot, from its transcript |
@@ -150,7 +156,8 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
 | `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names and conversation pins. Defaults to `data`. |
-| `CLAUDE_PATH` | The Claude Code command, for its list of sessions and its background sessions. Defaults to `claude` on `PATH`. |
+| `CODEX_PATH` | Codex CLI for account usage. Defaults to `codex` on `PATH`. |
+| `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. |
 
 A target is `{id, name, description, directory, agents, permissionMode?}`.
@@ -171,8 +178,10 @@ device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 ## Checks
 
 `npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
-command and a stand-in daemon socket; `npm run check` runs the type check. Both
+command, a stand-in Codex app server and a stand-in daemon socket; `npm run check` runs the type check. Both
 build the hapi bundle first.
+
+Weekly usage reads and reset times have been verified only with the stand-in CLIs.
 
 Not yet verified: reading real Claude Code and Codex transcripts and
 `claude agents --json`; this app starting, waking, steering and stopping real

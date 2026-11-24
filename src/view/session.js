@@ -449,21 +449,25 @@ function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
   </div></div>`;
 }
 
-// One menu for model, effort and permission mode, from hapi's own lists for this agent. A Claude Code
-// conversation keeps the ones it started with, so the server lists none and the menu is only a label.
+// One menu for model, effort and permission mode, using the choices in the snapshot.
 function SettingsMenu({ session, app }) {
-  const [open, setOpen] = useState(false), [error, setError] = useState('');
+  const [open, setOpen] = useState(false), [error, setError] = useState(''), [saving, setSaving] = useState(false);
+  const directClaude = session.conversation?.agent === 'claude';
   const { models, efforts, permissionModes } = session.choices;
   if (!models.length && !efforts.length && !permissionModes.length)
     return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
   const change = async (key, value) => {
+    setSaving(true);
+    setError('');
     const { ok, body } = await api(`${base(session)}/settings`, { [key]: value });
-    setError(ok ? '' : body.error);
-    app.refresh();
+    setError(ok ? '' : body.error || 'The setting could not be changed.');
+    await app.refresh();
+    setSaving(false);
   };
   const select = (label, key, value, options) => options.length ? html`<label>${label}
-    <select value=${value ?? ''} onChange=${(event) => change(key, event.target.value)}>
-      ${value ? '' : html`<option value="">Default</option>`}
+    <select value=${value ?? ''} disabled=${saving || !!session.settingsUnavailable} onChange=${(event) => change(key, event.target.value)}>
+      ${!value ? html`<option value="" disabled>${directClaude ? `Choose ${label.toLowerCase()}` : 'Default'}</option>`
+        : !options.some((option) => option.id === value) ? html`<option value=${value} disabled>${value}</option>` : ''}
       ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
     </select></label>` : '';
   const mode = permissionModes.find((option) => option.id === session.permissionMode)?.label ?? session.permissionMode;
@@ -475,7 +479,8 @@ function SettingsMenu({ session, app }) {
       ${select('Model', 'model', session.model, models)}
       ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
-      ${error ? html`<p class="error">${error}</p>` : ''}
+      ${saving || session.settingsUnavailable ? html`<p class="quiet" role="status">${saving ? 'Applying setting…' : session.settingsUnavailable}</p>` : ''}
+      ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
     </div>
   </div>`;
 }

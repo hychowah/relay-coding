@@ -54,6 +54,11 @@ snapshots.
 - **Model and effort.** A new session from **+** may choose them from the
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves the agent's own.
+  In an idle Claude Code background session, open the **Claude Code** menu in
+  the composer to change either setting for that conversation. This requires
+  hapi's live Claude attachment with native picker support. If Claude Code is stopped,
+  resume it first. A model change clears the displayed effort until you choose
+  a level for that model.
 - **Attachments.** In an open hapi session or Codex conversation, choose **Attach**
   to select a picture or another file, or paste a screenshot into the message box.
   You can remove or replace the file before pressing **Send**. A caption is optional.
@@ -78,10 +83,9 @@ snapshots.
   **Stop run** dismisses the prompt and keeps the text in the message box. To use that draft as a follow-up, edit it or click the send button.
   **Resume and send** starts a new turn in the same stopped conversation. Text starting with `/` or `!` is refused: commands go in
   its terminal. **Stop** runs `claude stop`.
-  Its model, effort and permission mode stay those it started with. Claude Code
-  asks for workspace trust before the first background start. Review the folder
-  shown on the start form and choose **Trust folder and start** to record your
-  decision with Claude Code. A repository grant covers its linked worktrees.
+  Claude Code asks for workspace trust before the first background start.
+  Review the folder shown on the start form and choose **Trust folder and start**
+  to record your decision with Claude Code. A repository grant covers its linked worktrees.
   With CLI versions that cannot record trust from the screen, run `claude` in
   the selected folder once to review trust, then press **Start** again. An interactive session takes input only in its terminal (run
   `/bg` there).
@@ -95,9 +99,11 @@ snapshots.
 - **Conversations started outside hapi** (Claude Code or Codex in a terminal or
   app) are listed with hapi's sessions and read
   from their own transcript files, with hapi's own readers; reading starts and
-  attaches nothing. hapi attaches to a Codex one only when the user sends, stops,
-  answers or changes a setting, and is then listed once, as the conversation; it
-  needs the Codex app to have it loaded, or shows hapi's reason. Claude Code's
+  attaches nothing. hapi attaches to an idle Claude Code conversation on a
+  model or effort change. It attaches to a Codex conversation when the user
+  sends, stops, answers or changes a setting. An attached conversation is
+  listed once. A Codex conversation needs the Codex app to have it loaded,
+  or shows hapi's reason. Claude Code's
   list (`claude agents`) says which of its sessions run, work, or wait for a
   prompt's answer in their terminal (status `waiting`, shown as blocked); an
   idle one in state `blocked` has asked the user something and still takes a
@@ -155,7 +161,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
-| `POST …/stop`, `…/settings` | Under a session or conversation: stop; `{model?, effort?, permissionMode?}`, not for a Claude Code conversation |
+| `POST …/stop`, `…/settings` | Under a session or conversation: stop or change `{model?, effort?, permissionMode?}`. An idle Claude Code background conversation accepts one model preset (including `default`) or effort level per request. |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
 | `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
 | `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
@@ -207,6 +213,8 @@ command, a stand-in Codex app server and a stand-in daemon socket; `npm run chec
 build the hapi bundle first.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
+Claude Code background settings have been verified with a stand-in Claude Code
+command and hapi server.
 
 Not yet verified: reading real Claude Code and Codex transcripts and
 `claude agents --json`; this app starting, waking, steering and stopping real

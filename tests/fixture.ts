@@ -30,7 +30,7 @@ async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
   const behaviour = { upload: { success: true, path: "/uploads/assigned-by-hapi" } as object, spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
-    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200,
+    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200, settingError: "",
     // Until this settles, hapi keeps its event stream open.
     eventsHeld: undefined as Promise<void> | undefined };
   const hapi = new Hono();
@@ -45,10 +45,16 @@ async function standInHapi() {
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
-  // Attaching to a Codex conversation outside hapi gives a running session that names it (hapi cli/src/codex/shared/existing.ts).
+  // A live attachment points to the existing conversation and is reused on later open calls.
   hapi.post("/api/existing-sessions/open", (c) => {
-    const { sessionId } = calls.at(-1)!.body, id = `opened-${sessionId}`;
-    behaviour.session[id] = { id, active: true, agentState: {}, metadata: { path: "/srv/example/notes", flavor: "codex", codexLiveAttachment: true, codexSessionId: sessionId } };
+    const { sessionId, flavor } = calls.at(-1)!.body, id = `opened-${sessionId}`;
+    if (flavor === "claude") {
+      const session = behaviour.session[id] ??= { id, active: true, agentState: {}, metadata: {
+        path: "/srv/example/notes", flavor, claudeLiveAttachment: true, claudeSessionId: sessionId, agentSessionId: sessionId } };
+      if (!behaviour.sessions.includes(session)) behaviour.sessions.push(session);
+    } else {
+      behaviour.session[id] = { id, active: true, agentState: {}, metadata: { path: "/srv/example/notes", flavor: "codex", codexLiveAttachment: true, codexSessionId: sessionId } };
+    }
     return c.json({ sessionId: id });
   });
   hapi.post("/api/sessions/:id/upload", (c) => c.json(behaviour.upload));
@@ -76,7 +82,15 @@ async function standInHapi() {
   hapi.post("/api/sessions/:id/resume", (c) => c.json({ type: "success", sessionId: `resumed-${c.req.param("id")}` }));
   hapi.post("/api/sessions/:id/permissions/:requestId/:decision", (c) => c.json({ error: "Request not found" }, behaviour.answerStatus as 200));
   hapi.post("/api/sessions/:id/abort", (c) => c.json({ ok: true }));
-  hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => c.json({ ok: true }));
+  hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => {
+    if (behaviour.settingError) return c.json({ error: behaviour.settingError }, 409);
+    const session = behaviour.session[c.req.param("id")], setting = c.req.param("setting");
+    if (session?.metadata?.claudeLiveAttachment) {
+      session[setting] = calls.at(-1)!.body[setting];
+      if (setting === "model") session.effort = null;
+    }
+    return c.json({ ok: true });
+  });
   const codexModels = [{ id: "gpt-5-codex", displayName: "GPT-5 Codex", isDefault: true, supportedReasoningEfforts: ["low", "high"] }];
   hapi.get("/api/sessions/:id/codex-models", (c) => c.json({ success: true, models: codexModels }));
   hapi.get("/api/machines/:id/codex-models", (c) => behaviour.machineModelsStatus === 200

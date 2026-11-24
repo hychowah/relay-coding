@@ -44,7 +44,9 @@ snapshots.
   a question or ongoing work. An idle session shows **Unread reply** until you
   view the latest messages at the bottom of its **Conversation** tab. Read
   positions are remembered in this browser across tabs and reloads. Visible
-  rows refresh every 15 seconds.
+  rows refresh every 15 seconds. Working sessions show animated bars in the
+  sidebar, session header and conversation. The bars stay still when reduced
+  motion is enabled. Collapse **Worktrees** to give the session list more room.
 - **Optional Codex questions** in hapi have their own card. Choose an option or type an answer and click **Send reply**. **Dismiss** closes the question and lets the current turn continue.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is

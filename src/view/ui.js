@@ -92,7 +92,9 @@ export const AgentMark = ({ agent }) => html`<span class="mark ${agent === 'code
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',
   blocked: 'Paused at a prompt', idle: 'Idle', unread: 'Unread reply', stopped: 'Stopped' };
 
+export const WorkingMark = () => html`<span class="working-mark" aria-hidden="true"><i></i><i></i><i></i></span>`;
+
 export function StatusBadge({ session, unread }) {
   const status = session.asking || session.prompt?.group || session.prompt?.question ? 'reply' : session.status === 'idle' && unread ? 'unread' : session.status;
-  return html`<span class="badge ${status}">${statusLabels[status]}</span>`;
+  return html`<span class="badge ${status}">${status === 'running' && html`<${WorkingMark} />`}${statusLabels[status]}</span>`;
 }

@@ -1,6 +1,15 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { AgentMark, Counts, Fold, StatusBadge, ago, api, html, pathOf, useEffect, useState } from './ui.js';
 
+const icons = {
+  folder: 'M2 5h5l2 2h8v8H2z',
+  branch: 'M5 4v12M5 12c5 0 8-2 8-7M11 6l2-2 2 2',
+  sessions: 'M2 3h12v8H7l-4 3v-3H2z M7 14h5l4 3v-3h2V7',
+  usage: 'M2 15h15M4 12V8m5 4V3m5 9V6',
+};
+const BarIcon = ({ name }) => html`<svg class="bar-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
+  fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d=${icons[name]} /></svg>`;
+
 export function Bar({ app, state, current }) {
   const [menu, setMenu] = useState(false);
   useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
@@ -25,16 +34,17 @@ export function Bar({ app, state, current }) {
     else if (pinned.length) items.push(html`<h3 key="recent">Recent</h3>`);
     items.push(...recent.map(row));
   }
-  const runs = (tree) => (bar?.sessions ?? []).some((session) => session.worktree === treeName(tree) && session.active);
+  const activeTrees = new Set((bar?.sessions ?? []).filter((session) => session.active).map((session) => session.worktree));
   const here = (bar?.sessions ?? []).find((session) => pathOf(session) === current)?.worktree;
   return html`<aside class="bar" id="session-sidebar" aria-label="Session sidebar" inert=${!state.barOpen}>
     <div class="workspace">
-      <span class="logo" aria-hidden="true">${'>_'}</span>
-      <div class="workspace-name"><strong>${workspace?.name ?? 'All projects'}</strong>
-        <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.folder ?? ''}</small></div>
+      <button type="button" class="workspace-picker" aria-expanded=${menu} onClick=${() => setMenu(!menu)}>
+        <span class="workspace-name"><span class="picker-label"><${BarIcon} name="folder" />Open workspace…</span>
+          <strong>${workspace?.name ?? 'All projects'}</strong>
+          <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.folder ?? ''}</small></span>
+        <span class="chevron" aria-hidden="true"></span></button>
       <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
     </div>
-    <button type="button" class="row" aria-expanded=${menu} onClick=${() => setMenu(!menu)}><span class="glyph">▭</span> Open workspace…</button>
     <${Fold} open=${menu}><ul class="menu">
       ${workspaces.map((entry) => html`<li><button type="button" class=${entry.id === space ? 'chosen' : ''} onClick=${() => choose(entry.id)}>${entry.name}</button>
         ${entry.added ? html`<${Remove} key=${entry.id} onRemove=${() => app.removeWorkspace(entry.id)} />` : ''}</li>`)}
@@ -42,15 +52,15 @@ export function Bar({ app, state, current }) {
       <li><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
     </ul></${Fold}>
     <div class="bar-body">
-    ${trees.length ? html`<div class="section-title"><span>Worktrees</span><span class="count">${trees.length}</span></div>
-      <div class="repo"><span class="glyph">▭</span> <strong>${workspace?.name}</strong>
-        <span class="active">${trees.filter(runs).length} active</span></div>
-      <ul class="trees">${trees.map((tree) => html`<li class=${treeName(tree) === here ? 'current' : ''}>
-        <span class="tree-line"><span class="glyph">⑂</span> <code>${treeName(tree)}</code>${runs(tree) ? html`<span class="dot" title="Running"></span>` : ''}</span>
+    ${trees.length ? html`<details class="worktrees" open>
+      <summary><${BarIcon} name="branch" />Worktrees <span class="count">${trees.length}</span>
+        <span class="active">${trees.filter((tree) => activeTrees.has(treeName(tree))).length} active</span><span class="chevron" aria-hidden="true"></span></summary>
+      <ul class="trees">${trees.map((tree) => html`<li key=${tree.folder} class=${treeName(tree) === here ? 'current' : ''}>
+        <span class="tree-line"><code title=${treeName(tree)}>${treeName(tree)}</code>${activeTrees.has(treeName(tree)) ? html`<span class="dot" role="img" aria-label="Active session" title="Active session"></span>` : ''}</span>
         <span class="tree-sub"><span>${tree.lastChangeAt ? `Updated ${ago(tree.lastChangeAt)}${ago(tree.lastChangeAt) === 'just now' ? '' : ' ago'}` : ''}</span>
-          <${TreeCounts} tree=${tree} /></span></li>`)}</ul>` : ''}
-    <div class="section-title"><span>Sessions</span><span class="count">${count}</span>
-      ${space !== 'all' ? html`<button type="button" class="icon" title="New session" onClick=${app.newSession}>+</button>` : ''}</div>
+          <${TreeCounts} tree=${tree} /></span></li>`)}</ul></details>` : ''}
+    <div class="section-title"><${BarIcon} name="sessions" /><h2>Sessions</h2><span class="count">${count}</span>
+      ${space !== 'all' ? html`<button type="button" class="new-session-button" aria-label="New session" title="New session" onClick=${app.newSession}>+</button>` : ''}</div>
     ${trees.length > 1 ? html`<select class="filter" aria-label="Worktree" value=${filter} onChange=${(event) => app.filterSessions(event.target.value)}>
       <option value="">All worktrees</option>${trees.map((tree) => html`<option value=${treeName(tree)}>${treeName(tree)}</option>`)}</select>` : ''}
     <div class="sessions">
@@ -86,8 +96,8 @@ function WeeklyUsage({ visible }) {
 
   return html`<section class="usage">
     <button type="button" aria-expanded=${open} onClick=${() => { setUsage(null); setOpen(!open); }}>
-      Weekly usage <span aria-hidden="true">${open ? '▾' : '▸'}</span></button>
-    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : ['claude', 'codex'].map((agent) => {
+      <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
+    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<div class="usage-meters">${['claude', 'codex'].map((agent) => {
       const name = agent === 'claude' ? 'Claude Code' : 'Codex', week = usage[agent];
       return html`<div class="usage-row" key=${agent}>
         <strong>${name}</strong><span>${week ? week.usedPercent + '% used' : 'Unavailable'}</span>
@@ -95,7 +105,7 @@ function WeeklyUsage({ visible }) {
         ${week?.resetsAt && html`<small>Resets ${new Date(week.resetsAt).toLocaleString(undefined, {
           month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}
       </div>`;
-    }))}
+    })}</div>`)}
   </section>`;
 }
 
@@ -120,6 +130,7 @@ function TreeCounts({ tree }) {
 // A hapi session, or a conversation started outside hapi.
 function Row({ session, current, app }) {
   const where = session.worktree ?? session.folder;
+  const source = [session.agent, where, session.conversation && 'outside hapi'].filter(Boolean).join(' · ');
   const open = session.conversation ? () => app.openConversation(session.conversation) : () => app.openSession(session.sessionId);
   const [saving, setSaving] = useState(false);
   const title = session.title || session.folder || 'Untitled session';
@@ -135,9 +146,9 @@ function Row({ session, current, app }) {
   return html`<div class="session-row ${pathOf(session) === current ? 'current' : ''}">
     <button type="button" class="session" aria-current=${pathOf(session) === current ? 'page' : undefined} onClick=${open}>
       <${AgentMark} agent=${session.agent} />
-      <span class="title">${title}</span>
-      <span class="when">${session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span>
-      <span class="session-meta"><${StatusBadge} session=${session} unread=${app.unread(session)} /><span class="sub">${session.agent}${where ? html` · <code>${where}</code>` : ''}${session.conversation ? ' · outside hapi' : ''}</span></span>
+      <span class="title" title=${title}>${title}</span>
+      <span class="session-meta"><${StatusBadge} session=${session} unread=${app.unread(session)} /><span class="sub" title=${source}>${source}</span>
+        <span class="when">${session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span></span>
     </button>
     <button type="button" class="pin-session" aria-label=${pinLabel} title=${pinLabel} aria-disabled=${saving}
       data-pinned=${!!session.pinned} onClick=${pin}>

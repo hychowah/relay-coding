@@ -240,7 +240,9 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .meter span { display: block; height: 100%; background: var(--accent); }
 .composer { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 12px; }
 .composer textarea { width: 100%; border: none; background: transparent; resize: vertical; outline: none; min-height: 44px; }
-.composer-row { display: flex; align-items: center; gap: 8px; }
+.composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.selected-file { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.attached-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; background: var(--raised); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
 .spacer { flex: 1; }
 .stop { color: var(--accent); }
 .composer-foot { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; padding: 6px 4px 0; flex-wrap: wrap; }

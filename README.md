@@ -53,6 +53,12 @@ snapshots.
 - **Model and effort.** A new session from **+** may choose them from the
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves the agent's own.
+- **Attachments.** In an open hapi session or Codex conversation, choose **Attach**
+  to select a picture or another file, or paste a screenshot into the message box.
+  You can remove or replace the file before pressing **Send**. A caption is optional.
+  Each message accepts one nonempty file up to 8 MiB. hapi uploads it to the
+  session machine and gives the agent a file reference. Direct Claude Code
+  conversations use a text-only daemon channel.
 - **Claude Code sessions** start as `claude --bg` in the chosen folder, with the
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is
@@ -132,8 +138,8 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
-| `POST /api/sessions/:id/messages` | `{text}`, resuming a stopped session first |
-| `POST /api/conversations/:agent/:id/messages` | Codex `{text}`; Claude Code `{text, requestId}`, answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
+| `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
+| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code `{text, requestId}`, answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |

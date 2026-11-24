@@ -66,6 +66,8 @@ export interface CodexModel { id: string; label: string; efforts: string[]; defa
 
 export interface Settings { model?: string; effort?: string; permissionMode?: string }
 
+export interface MessageFile { filename: string; mimeType: string; content: string; size: number }
+
 export interface SessionEvent { type: string; sessionId: string; active?: boolean }
 
 /** A shell hapi runs in a session's folder. */
@@ -274,8 +276,26 @@ export class Hapi {
   }
 
   /** Sends exactly this text. hapi refuses an inactive session. */
-  async send(sessionId: string, text: string) {
-    await this.expect("POST", `/api/sessions/${id(sessionId)}/messages`, { text });
+  async send(sessionId: string, text: string, file?: MessageFile) {
+    const base = `/api/sessions/${id(sessionId)}`;
+    if (!file) {
+      await this.expect("POST", `${base}/messages`, { text });
+      return;
+    }
+    const { filename, mimeType, content, size } = file;
+    const upload = await this.json("POST", `${base}/upload`, { filename, mimeType, content });
+    if (!upload.response.ok || upload.body?.success !== true || typeof upload.body.path !== "string" || !upload.body.path)
+      throw new Error("hapi could not upload the file");
+    const path: string = upload.body.path;
+    const attachments = [{ id: randomUUID(), filename, mimeType, size, path }];
+    const sent = await this.json("POST", `${base}/messages`, { text, attachments }).catch(() => null);
+    // Keep the upload when the message might have reached the agent.
+    if (!sent || sent.response.status >= 500)
+      throw new Error("hapi did not confirm delivery. Check the conversation before sending again");
+    if (!sent.response.ok) {
+      await this.json("POST", `${base}/upload/delete`, { path }).catch(() => {});
+      throw new Error(explain(sent.auth.accessToken, sent.body, sent.response.status));
+    }
   }
 
   /**

@@ -55,7 +55,7 @@ function focusTab(event) {
   tabs[next].focus();
 }
 
-export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
+export function SessionView({ app, snapshot, error, text, file, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [tab, setTab] = useState('conversation'), [changes, setChanges] = useState(null);
   // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
   const [terminalOpened, setTerminalOpened] = useState(false);
@@ -101,7 +101,7 @@ export function SessionView({ app, snapshot, error, text, barOpen, tree }) {
     ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
       : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}
     ${terminalOpened ? html`<${TerminalTab} session=${session} hidden=${tab !== 'terminal'} />` : ''}
-    <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} />
+    <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFile=${file} />
   </div>`;
 }
 
@@ -178,7 +178,8 @@ function group(blocks) {
 function Block({ block, previous, session, app, arriving }) {
   // Only messages appended to an open transcript enter. Restoring a tab draws its history at rest.
   const arrival = useRef(arriving).current ? ' arriving' : '';
-  if (block.kind === 'user') return html`<div class=${'user' + arrival}><div class="who"><span>You</span><span class="quiet">${time(block.at)}</span></div><p>${block.text}</p></div>`;
+  if (block.kind === 'user') return html`<div class=${'user' + arrival}><div class="who"><span>You</span><span class="quiet">${time(block.at)}</span></div>${block.text && html`<p>${block.text}</p>`}
+    ${block.filenames?.map((name) => html`<span class="attached-name" title=${name}>${name}</span>`)}</div>`;
   if (block.kind === 'agent') return html`<div class=${'agent' + arrival}>
     ${!previous || previous.kind === 'user' ? html`<div class="who"><${AgentMark} agent=${session.agent} /> <strong>${session.agentName}</strong>
       ${block.model ? html`<span class="chip">${block.model}</span>` : ''}<span class="quiet">${time(block.at)}</span></div>` : ''}
@@ -236,7 +237,21 @@ function Approval({ step, session, app }) {
 const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
   (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 
-function Composer({ session, blocks, app, busy, stop, initial }) {
+// Encode only after Send. Choosing, pasting and removing a file stay local to this composer.
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ filename: file.name, mimeType: file.type || 'application/octet-stream',
+      content: reader.result.slice(reader.result.indexOf(',') + 1) });
+    reader.onerror = () => reject(new Error('The file could not be read. Choose it again.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
+  const [file, setFile] = useState(initialFile ?? null), picker = useRef(null);
+  const mounted = useRef(true);
+  useLayoutEffect(() => () => { mounted.current = false; }, []);
   const [text, setText] = useState(initial ?? ''), [error, setError] = useState(''), [sending, setSending] = useState(false);
   // The text of a message queued behind a working Claude Code turn, until the conversation shows it.
   const [queued, setQueued] = useState(null);
@@ -255,18 +270,37 @@ function Composer({ session, blocks, app, busy, stop, initial }) {
     setText(value);
     if (attempt.current?.text !== value) attempt.current = null;
   };
+  const selectFile = (files) => {
+    if (sending || !files.length) return;
+    const selected = files[0];
+    if (files.length > 1) return setError('Attach one file per message.');
+    if (!selected.size || selected.size > session.maxAttachmentBytes)
+      return setError(`Choose a nonempty file of ${session.maxAttachmentBytes / (1024 * 1024)} MiB or less.`);
+    setFile(selected);
+    setError('');
+  };
+  const canSend = !!file || !!text.trim();
   const send = async () => {
-    if (!text.trim() || sending || wait) return;
+    if (!canSend || sending || wait) return;
     setSending(true);
     if (claude && attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
-    // The box stays editable while a send runs, so only the sent text is cleared.
+    // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text;
-    const { ok, body } = await api(`${base(session)}/messages`, claude ? { text, requestId: attempt.current.requestId } : { text });
+    const payload = { text };
+    if (claude) payload.requestId = attempt.current.requestId;
+    if (file) {
+      try { payload.file = await readFile(file); }
+      catch (error) { setSending(false); setError(error.message); return; }
+    }
+    const { ok, body } = await api(`${base(session)}/messages`, payload);
+    if (!mounted.current) { app.reloadBar(); return; }
     setSending(false);
     // On a failure the error and the typed text stay: here, or on the session a resume moved to.
-    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text });
-    if (!ok) { setError(body.error); return app.refresh(); }
+    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text, file });
+    if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
     setError('');
+    setFile(null);
+    app.sent();
     setQueued(body.status === 'queued' ? sent : null);
     if (attempt.current?.text === sent) attempt.current = null;
     setText((current) => current === sent ? '' : current);
@@ -286,14 +320,26 @@ function Composer({ session, blocks, app, busy, stop, initial }) {
       ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
     </div>
     ${session.canSend ? html`<div class="composer">
-      <textarea rows="2" value=${text} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
+      ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
+        <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { setFile(null); setError(''); }}>Remove</button></div>` : ''}
+      <textarea rows="2" value=${text} readOnly=${sending && !!file}
+        onPaste=${(event) => {
+          if (!session.maxAttachmentBytes || !event.clipboardData?.files.length) return;
+          event.preventDefault();
+          selectFile(event.clipboardData.files);
+        }} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
         placeholder=${`Give ${session.agentName} a follow-up task, or steer the current run…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} />
+        ${session.maxAttachmentBytes ? html`<input ref=${picker} type="file" hidden onChange=${(event) => {
+          selectFile(event.target.files);
+          event.target.value = '';
+        }} />
+        <button type="button" class="ghost" disabled=${sending} title="Attach a picture or file" onClick=${() => picker.current.click()}>Attach</button>` : ''}
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !text.trim() || wait} onClick=${send}>${sending ? (queues ? 'Queuing…' : 'Sending…') : stopped ? 'Resume and send' : queues ? 'Queue' : 'Send'}</button>
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || wait} onClick=${send}>${sending ? (queues ? 'Queuing…' : 'Sending…') : stopped ? 'Resume and send' : queues ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
     <div class="composer-foot"><span>${wait}</span>

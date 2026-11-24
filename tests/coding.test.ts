@@ -822,7 +822,7 @@ test("a session snapshot has its header and blocks, and nothing from hapi's sett
   const { choices, ...header } = snapshot.session;
   assert.deepEqual(header, { replyRevision: 0, id: "s-1", title: "Fix login", agent: "claude", agentName: "Claude Code", model: "sonnet", effort: "high",
     permissionMode: "default", status: "waiting", folder: "/srv/example/notes", branch: "", startedAt: 1_000,
-    contextUsed: snapshot.session.contextUsed, hapiUrl: "https://hapi.test/sessions/s-1", canSend: true });
+    contextUsed: snapshot.session.contextUsed, hapiUrl: "https://hapi.test/sessions/s-1", canSend: true, maxAttachmentBytes: 8 * 1024 * 1024 });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));
   assert.ok(choices.permissionModes.some((mode: { id: string }) => mode.id === "default"));
   assert.deepEqual([snapshot.blocks.length, snapshot.earlier], [4, true]);
@@ -854,6 +854,86 @@ test("Send passes the exact text, and a stopped session is resumed first with an
   await post("/api/sessions/s-3/messages", { text: "Go on." });
   assert.deepEqual(hapi.calls.at(-2)!.body, { permissionMode: "acceptEdits" });
   assert.equal((await post("/api/sessions/s-1/messages", { text: " " })).status, 400);
+});
+
+test("a file goes to the resumed session and only hapi supplies its path", async (t) => {
+  const { hapi, post, request } = await setup(t);
+  hapi.behaviour.session["old"] = runningSession("old", { active: false, permissionMode: "plan" });
+  const text = "  Check this picture.\n", filename = "<example>.png", mimeType = "image/png";
+  const bytes = Buffer.alloc(300 * 1024, 0x80), content = bytes.toString("base64");
+  const response = await post("/api/sessions/old/messages", { text, file: { filename, mimeType, content, path: "/ignored", size: 1 } });
+  assert.deepEqual(await response.json(), { sessionId: "resumed-old" });
+  const [resume, upload, send] = hapi.calls.slice(-3);
+  assert.deepEqual([resume.path, resume.body], ["/api/sessions/old/resume", { permissionMode: "plan" }]);
+  assert.deepEqual([upload.path, upload.body], ["/api/sessions/resumed-old/upload", { filename, mimeType, content }]);
+  const { id } = send.body.attachments[0];
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual([send.path, send.body], ["/api/sessions/resumed-old/messages",
+    { text, attachments: [{ id, filename, mimeType, size: bytes.length, path: "/uploads/assigned-by-hapi" }] }]);
+  const row = user("sent", text);
+  Object.assign(row.content.content, { attachments: send.body.attachments });
+  hapi.behaviour.messages = [row];
+  hapi.behaviour.session["resumed-old"] = runningSession("resumed-old", { agentState: {} });
+  const snapshot = await (await request("/api/sessions/resumed-old")).json();
+  assert.deepEqual(snapshot.blocks, [{ kind: "user", id: "sent", at: 1_000, text, filenames: [filename] }]);
+  assert.equal(snapshot.session.maxAttachmentBytes, 8 * 1024 * 1024);
+});
+
+test("blank captions send the attachment alone, and blank text alone sends nothing", async (t) => {
+  const { hapi, post } = await setup(t);
+  hapi.behaviour.session["s-1"] = runningSession("s-1");
+  const path = "/api/sessions/s-1/messages", file = { filename: "photo.png", mimeType: "image/png", content: "YQ==" };
+  for (const text of ["", " ", "\n", " \t\n "]) {
+    assert.equal((await post(path, { text, file })).status, 200);
+    const sent = hapi.calls.at(-1)!;
+    assert.equal(sent.path, path);
+    assert.equal(sent.body.text, "");
+    assert.equal(sent.body.attachments[0].filename, file.filename);
+    const before = hapi.calls.length;
+    assert.equal((await post(path, { text })).status, 400);
+    assert.equal(hapi.calls.length, before);
+  }
+});
+
+test("a Codex file-only message attaches before upload, and an upload failure sends nothing", async (t) => {
+  const { hapi, post } = await setup(t);
+  const id = randomUUID(), file = { filename: "example.txt", mimeType: "text/plain", content: "YQ==" };
+  const path = `/api/conversations/codex/${id}/messages`, opened = `/api/sessions/opened-${id}`;
+  assert.equal((await post(path, { file })).status, 200);
+  assert.deepEqual(hapi.calls.filter((c) => c.body && c.path !== "/api/auth").map((c) => c.path),
+    ["/api/existing-sessions/open", opened + "/upload", opened + "/messages"]);
+  assert.equal(hapi.calls.at(-1)!.body.text, "");
+  assert.equal(hapi.calls.at(-1)!.body.attachments[0].size, 1);
+  hapi.behaviour.upload = { success: false, error: "upload refused" };
+  const failed = await post(opened + "/messages", { text: "keep this", file });
+  assert.equal(failed.status, 502);
+  assert.match((await failed.json()).error, /upload/);
+  assert.equal(hapi.calls.at(-1)!.path, opened + "/upload");
+  hapi.behaviour.upload = { success: true, path: "/uploads/unused" };
+  hapi.behaviour.messageStatus = 409;
+  assert.equal((await post(opened + "/messages", { file })).status, 502);
+  assert.deepEqual(hapi.calls.slice(-2).map((c) => c.path), [opened + "/messages", opened + "/upload/delete"]);
+  assert.deepEqual(hapi.calls.at(-1)!.body, { path: "/uploads/unused" });
+  hapi.behaviour.messageStatus = 500;
+  const uncertain = await post(opened + "/messages", { file });
+  assert.match((await uncertain.json()).error, /check the conversation before sending again/i);
+  assert.equal(hapi.calls.at(-1)!.path, opened + "/messages");
+});
+
+test("invalid and unsupported files are refused before any session action", async (t) => {
+  const { hapi, post } = await setup(t);
+  const file = { filename: "photo.png", mimeType: "image/png", content: "YQ==" };
+  const path = "/api/sessions/stopped/messages";
+  for (const invalid of [null, { path: "/from-client" }, { ...file, filename: "../photo.png" }, { ...file, mimeType: "bad" },
+    { ...file, content: "" }, { ...file, content: "==YQ" }])
+    assert.equal((await post(path, { text: "caption", file: invalid })).status, 400);
+  assert.equal((await post(path, { file: { ...file, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") } })).status, 413);
+  assert.equal((await post(path, { file }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await post(path, { file }, { "Content-Type": "text/plain" })).status, 403);
+  const unsupported = await post(`/api/conversations/claude/${randomUUID()}/messages`, { file, text: "caption", requestId: randomUUID() });
+  assert.equal(unsupported.status, 400);
+  assert.match((await unsupported.json()).error, /text only/);
+  assert.deepEqual(hapi.calls, []);
 });
 
 test("settings go to hapi's own calls for Claude Code and Codex", async (t) => {

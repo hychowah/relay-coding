@@ -41,10 +41,27 @@ export function followUpQuestion(requestId: string, tool: string, input: any): F
 }
 
 /** The blocks of these hapi messages, and how much of the context window the latest turn used (0 to 1), when known. */
-export function toBlocks(messages: unknown[], agentState: unknown, about: About): { blocks: Block[]; contextUsed?: number } {
+export function toBlocks(messages: unknown[], agentState: { requests?: Record<string, unknown> } | null | undefined, about: About): { blocks: Block[]; contextUsed?: number } {
   const normalized = messages.map(normalizeDecryptedMessage).filter(Boolean);
   const { blocks, latestUsage } = reduceChatBlocks(normalized, agentState);
   const window = latestUsage && (latestUsage.contextWindow ?? getContextBudgetTokens(latestUsage.model ?? about.model, about.agent));
+  // Hapi paginates older questions with their tool calls. This screen only shows the latest page,
+  // so include still-open follow-ups that the reducer left on an earlier page.
+  if (normalized.length && Object.keys(agentState?.requests ?? {}).some((id) => id.startsWith("codex-async-question:"))) {
+    const shown = new Set<string>();
+    const collect = (items: any[]) => {
+      for (const item of items) if (item.kind === "tool-call") {
+        if (item.tool.permission) shown.add(item.tool.permission.id);
+        collect(item.children);
+      }
+    };
+    collect(blocks);
+    for (const card of reduceChatBlocks([], agentState).blocks) {
+      const permission = card.tool?.permission;
+      if (permission?.status === "pending" && !shown.has(permission.id) && followUpQuestion(permission.id, card.tool.name, card.tool.input))
+        blocks.push(card);
+    }
+  }
   return { blocks: blocks.map((block: any) => toBlock(block, about)).filter(Boolean) as Block[],
     ...(window ? { contextUsed: Math.min(1, Math.round(latestUsage.contextSize / window * 100) / 100) } : {}) };
 }

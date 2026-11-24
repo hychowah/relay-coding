@@ -433,13 +433,11 @@ export class Hapi {
   }
 
   /**
-   * Attaches hapi to a Codex conversation started outside it and returns the attached session's id: hapi's session
-   * for it when it has one (attached again when stopped), else a new one. It starts no agent or conversation.
-   * Throws a phrase safe to show.
+   * Opens hapi's attachment to a conversation started outside it. This starts no agent or conversation.
    */
-  async attach(conversationId: string): Promise<string> {
+  async attach(agent: Agent, conversationId: string): Promise<string> {
     const { machineId } = await this.auth();
-    const opened = await this.expect("POST", "/api/existing-sessions/open", { machineId, flavor: "codex", sessionId: conversationId });
+    const opened = await this.expect("POST", "/api/existing-sessions/open", { machineId, flavor: agent, sessionId: conversationId });
     if (typeof opened?.sessionId !== "string" || !opened.sessionId) throw new Error("hapi's answer could not be read");
     return opened.sessionId;
   }

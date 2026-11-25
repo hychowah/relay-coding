@@ -56,7 +56,7 @@ function focusTab(event) {
   tabs[next].focus();
 }
 
-export function SessionView({ app, path, snapshot, error, text, file, barOpen, tree }) {
+export function SessionView({ app, path, snapshot, error, notice, text, file, barOpen, tree }) {
   const [stopError, setStopError] = useState(''), [changes, setChanges] = useState(null);
   const [selected, setTab] = useReloadState(`${path}:tab`, () => 'conversation');
   // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
@@ -64,7 +64,8 @@ export function SessionView({ app, path, snapshot, error, text, file, barOpen, t
   useHoldReload(!!file && !snapshot);
   const choose = (name) => { setTab(name); if (name === 'terminal') setTerminalOpened(true); };
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
-    <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p></div>`;
+    <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
+    ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
   const { session, blocks, earlier } = snapshot;
   const tabs = [{ name: 'conversation', label: 'Conversation', glyph: '>_' }];
   if (session.worktree) tabs.push({ name: 'changes', label: 'Changes', glyph: '▤' });
@@ -102,6 +103,7 @@ export function SessionView({ app, path, snapshot, error, text, file, barOpen, t
       </div>
       <span class="quiet started">Session started ${session.startedAt ? ago(session.startedAt) + (ago(session.startedAt) === 'just now' ? '' : ' ago') : ''}</span>
     </nav>
+    ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error || stopError ? html`<p class="error line" role="status">${error || stopError}</p>` : ''}
     ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
       : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}

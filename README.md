@@ -77,12 +77,10 @@ snapshots.
 - **Claude Code sessions** start as `claude --bg` in the chosen folder, with the
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is
-  queued (**Queue**) and read at its next pause; when idle it starts a turn. One
-  not running is woken with the text (`claude --bg --resume`) under the same id.
-  The daemon's control socket is internal to Claude Code and may break after an
-  update; when it is unavailable, an idle session is stopped (`claude stop`)
-  and woken, and a working one is refused. A message the daemon took without a
-  clear answer is not sent again. When a background session waits for a prompt, the composer can **Queue** a follow-up.
+  queued (**Queue**) and read at its next pause; when idle it starts a turn. A send only uses the selected worker’s daemon socket.
+  If the session is stopped, resume it in Claude Code before sending. If the
+  daemon is unavailable, the composer keeps the draft. A send with a lost
+  acknowledgement keeps its request ID so retrying it does not repeat delivery. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and
   choices. Pick a choice or type an answer and use **Send reply**, or choose **Queue follow-up**
   to leave the question open. For a group of single-choice questions, choose or type an answer
@@ -90,7 +88,7 @@ snapshots.
   review the combined reply and use **Send answers**. Claude Code’s daemon accepts
   one text reply for the group and records it under the first question. Group answers clear when the prompt changes or closes.
   **Stop run** dismisses the prompt and keeps the text in the message box. To use that draft as a follow-up, edit it or click the send button.
-  **Resume and send** starts a new turn in the same stopped conversation. Text starting with `/` or `!` is refused: commands go in
+  Text starting with `/` or `!` is refused: commands go in
   its terminal. **Stop** runs `claude stop`.
   Claude Code asks for workspace trust before the first background start.
   Review the folder shown on the start form and choose **Trust folder and start**
@@ -104,7 +102,8 @@ snapshots.
   setting. **Yolo (full access)** runs without approval prompts. Click the Codex
   menu in the composer to change modes during a session. Sending to a stopped hapi session resumes it first with the session's current mode, else
   its target's, else hapi's `default`; hapi may give the resumed session a new
-  id. hapi always gets the mode, because its own default may skip approvals.
+  id. The screen opens the resulting session and shows both IDs, including when delivery fails after resume. hapi always gets the mode, because its own default may skip approvals.
+- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, hapi, hapi-resume, or none), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
 - **Conversations started outside hapi** (Claude Code or Codex in a terminal or
   app) are listed with hapi's sessions and read
   from their own transcript files, with hapi's own readers; reading starts and

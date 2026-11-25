@@ -19,6 +19,7 @@ import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type Codex
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
+import { withSendLog } from "./send-log.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
@@ -541,16 +542,29 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   app.post("/api/sessions/:id/messages", async (c) => {
     const parsed = message(c, await body(c));
     if (parsed instanceof Response) return parsed;
-    let sessionId = c.req.param("id");
-    try {
-      const session = await hapi.summary(sessionId);
-      if (!session?.active) {
-        const target = (await placeOf(String(session?.metadata?.path ?? "")))?.target;
-        sessionId = await hapi.resume(sessionId, session?.permissionMode ?? target?.permissionMode ?? "default");
+    const targetId = c.req.param("id");
+    let sessionId = targetId;
+    return withSendLog(targetId, async (receipt) => {
+      try {
+        const session = await hapi.summary(targetId);
+        if (!session) throw new Error("hapi could not identify this session");
+        if (outsideOf(session.metadata)?.agent === "claude")
+          return c.json({ error: "Open the Claude Code conversation to send this message." }, 409);
+        if (!session.active) {
+          const target = (await placeOf(String(session.metadata?.path ?? "")))?.target;
+          receipt.method = "hapi-resume";
+          receipt.outcome = "unconfirmed";
+          sessionId = await hapi.resume(targetId, session.permissionMode ?? target?.permissionMode ?? "default");
+        } else receipt.method = "hapi";
+        receipt.resultingSessionId = sessionId;
+        receipt.outcome = "unconfirmed";
+        await hapi.send(sessionId, parsed.text, parsed.file);
+        receipt.outcome = "sent";
+        return c.json({ sessionId });
+      } catch (error) {
+        return c.json({ ...failed(parsed.file ? "Attachment send failed" : "The message was not sent", error), sessionId }, 502);
       }
-      await hapi.send(sessionId, parsed.text, parsed.file);
-      return c.json({ sessionId });
-    } catch (error) { return c.json({ ...failed(parsed.file ? "Attachment send failed" : "The message was not sent", error), sessionId }, 502); }
+    });
   });
   app.post(`${CONVERSATION}/messages`, async (c) => {
     const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
@@ -558,8 +572,17 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (parsed instanceof Response) return parsed;
     const { text, file } = parsed;
     if (c.req.param("agent") === "codex") {
-      try { await hapi.send(await acting(c), text, file); return c.json({}); }
-      catch (error) { return c.json(failed(file ? "Attachment send failed" : "The message was not sent", error), 502); }
+      return withSendLog(id, async (receipt) => {
+        try {
+          const sessionId = await acting(c);
+          receipt.method = "hapi";
+          receipt.resultingSessionId = sessionId;
+          receipt.outcome = "unconfirmed";
+          await hapi.send(sessionId, text, file);
+          receipt.outcome = "sent";
+          return c.json({});
+        } catch (error) { return c.json(failed(file ? "Attachment send failed" : "The message was not sent", error), 502); }
+      });
     }
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
     const answerTo = input.answerTo;

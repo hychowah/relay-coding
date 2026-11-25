@@ -78,7 +78,10 @@ async function readSnapshot() {
   if (path !== opened()) return;
   if (!ok) return update({ snapshotError: body.error || 'The session could not be read.' }); // the last snapshot stays
   // A hapi session attached to a conversation outside hapi shows as that conversation.
-  if (body.conversation) { go({ view: 'conversation', ...body.conversation }); return; } // loads again, after this load
+  if (body.conversation) {
+    go({ view: 'conversation', ...body.conversation }, { notice: state.notice, text: state.text, file: state.file });
+    return;
+  }
   // The open session's title and running state also show in the bar, without reloading it.
   const listed = barSessions().find((session) => pathOf(session) === path);
   if (listed) {
@@ -208,7 +211,7 @@ function App() {
     // count comes from the bar until the tab is opened.
     main = html`<${SessionView} key=${path} path=${path} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text} file=${state.file}
       tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
-      error=${snapshotError || notice || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
+      notice=${notice} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`
     : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;
   else if (route.view === 'folders') main = html`<${FolderPicker} app=${app} barOpen=${barOpen} />`;

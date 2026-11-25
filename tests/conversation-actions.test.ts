@@ -55,7 +55,7 @@ async function standInDaemon(t: { after: (fn: () => void) => void }, config: str
   return { requests, answer: (...list: typeof answers) => answers.splice(0, answers.length, ...list) };
 }
 
-test("a blocked Claude Code run can be stopped and the same conversation resumed with a message", async (t) => {
+test("a stopped Claude Code run keeps its transcript and a send leaves it stopped", async (t) => {
   const { request, post, dir } = await setup(t);
   const id = "33333333-3333-4333-8333-333333333333";
   transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
@@ -76,8 +76,8 @@ test("a blocked Claude Code run can be stopped and the same conversation resumed
   claudeAgents.ran();
   assert.equal((await post(`${path}/stop`, {})).status, 200);
   assert.equal((await (await request(path)).json()).session.status, "stopped");
-  assert.equal((await post(`${path}/messages`, { text, requestId: randomUUID() })).status, 200);
-  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", id.slice(0, 8)], ["--bg", "--resume", id, text]]);
+  assert.match((await (await post(`${path}/messages`, { text, requestId: randomUUID() })).json()).error, /No running worker/);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", id.slice(0, 8)]]);
 });
 
 test("unread positions follow readable replies for hapi, Claude Code and Codex", async (t) => {
@@ -129,56 +129,28 @@ test("sending to a Codex conversation outside hapi attaches through hapi's open 
   ]);
 });
 
-test("without Claude Code's daemon channel, a send stops an idle background session and wakes it under the same id, once per request", async (t) => {
-  const { hapi, post, request, dir } = await setup(t);
-  const id = "77777777-7777-4777-8777-777777777777", short = id.slice(0, 8);
+test("an unreachable, missing or ambiguous Claude worker cannot start a replacement or take a message", async (t) => {
+  const { post, dir } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8);
   transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
-  const listed = (fields: object) => writeFileSync(claudeAgents.list,
-    JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: process.pid, status: "idle", state: "done", ...fields }]));
-  listed({});
+  const worker = { id: short, sessionId: id, kind: "background", pid: process.pid, status: "idle" };
+  const send = () => post(`/api/conversations/claude/${id}/messages`, { text: "Keep this draft.", requestId: randomUUID() });
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   claudeAgents.ran();
-  const send = (text: string, requestId: string = randomUUID()) => post(`/api/conversations/claude/${id}/messages`, { text, requestId });
-  const text = "  Also check the logout path.\n", requestId = randomUUID();
-  assert.equal((await post(`/api/conversations/claude/${id}/messages`, { text })).status, 400);
-
-  assert.deepEqual([(await send(text, requestId)).status, claudeAgents.ran()],
-    [200, [{ cwd: process.cwd(), args: ["stop", short] }, { cwd: dir, args: ["--bg", "--resume", id, text] }]]);
-  // A retried request runs nothing new.
-  assert.deepEqual([(await send(text, requestId)).status, claudeAgents.ran()], [200, []]);
-
-  // Idle with its last reply asking something: the status line says so, and a send answers it.
-  listed({ status: "idle", state: "blocked" });
-  const { session } = await (await request(`/api/conversations/claude/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
-  assert.deepEqual([session.status, session.asking, session.canSend], ["idle", true, true]);
-  assert.equal((await send("Yes, go ahead.")).status, 200);
-  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short], ["--bg", "--resume", id, "Yes, go ahead."]]);
-
-  // Two sends at once run one after another: the second finds it working, and with no channel it is refused.
-  listed({});
-  const both = await Promise.all([send("First."), send("Second.")]);
-  assert.deepEqual(both.map((response) => response.status).sort(), [200, 502]);
-  assert.deepEqual(claudeAgents.ran().map((call) => call.args[0]), ["stop", "--bg"]);
-
-  // Working (as the stand-in left it), a prompt waiting in its terminal, or interactive in a terminal: refused, nothing runs.
-  for (const [fields, reason] of [[{}, /steering channel is unavailable \(no key\); send when it is idle/],
-    [{ status: "waiting", state: "blocked", waitingFor: "permission prompt" }, /choose Stop run/],
-    [{ kind: "interactive", id: undefined, status: "waiting" }, /run \/bg/]] as const) {
-    if (Object.keys(fields).length) listed(fields);
-    const refused = await send("Go on.");
+  assert.equal((await post(`/api/conversations/claude/${id}/messages`, { text: "Missing request ID." })).status, 400);
+  for (const [roster, reason] of [
+    [[worker], /daemon could not deliver/], [[], /No running worker/],
+    [[{ ...worker, pid: undefined }], /No running worker/],
+    [[{ ...worker, kind: "interactive" }], /run \/bg/],
+    [[{ ...worker, id: "other" }], /uniquely identify/],
+    [[worker, { ...worker, sessionId: short + randomUUID().slice(8) }], /uniquely identify/],
+  ] as const) {
+    writeFileSync(claudeAgents.list, JSON.stringify(roster));
+    const refused = await send();
     assert.equal(refused.status, 502);
     assert.match((await refused.json()).error, reason);
+    assert.deepEqual(claudeAgents.ran(), []);
   }
-  assert.deepEqual(claudeAgents.ran(), []);
-
-  // Not running: only woken. Text that starts with "-" stays one argument.
-  writeFileSync(claudeAgents.list, "[]");
-  assert.equal((await send("- and the docs")).status, 200);
-  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["--bg", "--resume", id, "--", "- and the docs"]]);
-  // Stop stops its background session; the conversation stays.
-  assert.equal((await post(`/api/conversations/claude/${id}/stop`, {})).status, 200);
-  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short]]);
-  assert.equal(hapi.calls.length, 0);
 });
 
 test("a running Claude Code background session is steered through its daemon's control socket", async (t) => {
@@ -199,12 +171,15 @@ test("a running Claude Code background session is steered through its daemon's c
   };
   const ok = { ok: true, op: "reply" };
 
+  const log = t.mock.method(console, "info", () => {});
+  const receipts = () => log.mock.calls.map(({ arguments: args }) => JSON.parse(args[0]));
   // Working: one reply line with the exact text, read at its next pause. No command runs.
   listed("busy");
   daemon.answer(ok);
   assert.deepEqual(await send("  Also check logout.\n"), [200, { status: "queued" }]);
   assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "  Also check logout.\n", auth: key, nextTurn: true }]);
   assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(receipts(), [{ at: receipts()[0].at, event: "session-send", targetSessionId: id, method: "socket", resultingSessionId: id, outcome: "queued" }]);
   // A follow-up waits behind a prompt. Answering the displayed question uses the native reply channel.
   listed("waiting");
   const job = join(config, "jobs", short);
@@ -244,7 +219,10 @@ test("a running Claude Code background session is steered through its daemon's c
   daemon.answer(null);
   const uncertain = randomUUID();
   assert.equal((await reply(uncertain)).status, 502);
+  const logged = receipts().length;
+  assert.deepEqual(receipts().at(-1), { at: receipts().at(-1).at, event: "session-send", targetSessionId: id, method: "socket", resultingSessionId: null, outcome: "unconfirmed" });
   assert.equal((await reply(uncertain)).status, 502);
+  assert.equal(receipts().length, logged);
   assert.equal((await reply()).status, 409);
   assert.equal(daemon.requests.splice(0).length, 1);
   askAgain("ask-3");
@@ -279,19 +257,18 @@ test("a running Claude Code background session is steered through its daemon's c
   assert.deepEqual(await send("Next."), [200, { status: "sent" }]);
   assert.equal(daemon.requests.splice(0).length, 2);
   assert.deepEqual(claudeAgents.ran(), []);
-  // The daemon has no such job (here it ended after the list was read): it is woken.
+  // A daemon can lose a job while its worker still runs. A send must never launch a copy.
+  daemon.answer({ ok: false, code: "ENOJOB" });
+  assert.equal((await send("Keep the original."))[0], 502);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(JSON.parse(readFileSync(claudeAgents.list, "utf8")).map((worker: any) => worker.sessionId), [id]);
+  // Even if the worker disappears during delivery, a send cannot wake a new worker.
   daemon.answer(() => { writeFileSync(claudeAgents.list, "[]"); return { ok: false, code: "ENOJOB" }; });
-  assert.deepEqual(await send("Wake."), [200, { status: "sent" }]);
-  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["--bg", "--resume", id, "Wake."]]);
-  // Any other failure: an idle session is stopped and woken; a working one is refused.
-  listed("idle");
-  daemon.answer({ ok: false, code: "EAUTH" });
-  assert.deepEqual(await send("Again."), [200, { status: "sent" }]);
-  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short], ["--bg", "--resume", id, "Again."]]);
+  assert.equal((await send("Wake."))[0], 502);
+  assert.deepEqual(claudeAgents.ran(), []);
   listed("busy");
-  const [status, { error }] = await send("More.");
-  assert.equal(status, 502);
-  assert.match(error, /steering channel is unavailable \(EAUTH\); send when it is idle/);
+  daemon.answer({ ok: false, code: "EAUTH" });
+  assert.equal((await send("More."))[0], 502);
   assert.deepEqual(claudeAgents.ran(), []);
   // Taken but not answered: it may have arrived, so nothing sends it again.
   listed("idle");
@@ -383,6 +360,26 @@ test("Send passes the exact text, and a stopped session is resumed first with an
   await post("/api/sessions/s-3/messages", { text: "Go on." });
   assert.deepEqual(hapi.calls.at(-2)!.body, { permissionMode: "acceptEdits" });
   assert.equal((await post("/api/sessions/s-1/messages", { text: " " })).status, 400);
+});
+
+test("a hapi replacement id is recorded even if the message fails, and a native Claude attachment cannot resume through hapi", async (t) => {
+  const { hapi, post } = await setup(t);
+  const log = t.mock.method(console, "info", () => {});
+  const missing = randomUUID();
+  assert.equal((await post(`/api/conversations/claude/${missing}/messages`, { text: "Private message.", requestId: randomUUID() })).status, 502);
+  const refused = JSON.parse(log.mock.calls[0].arguments[0]);
+  assert.deepEqual(refused, { at: refused.at, event: "session-send", targetSessionId: missing, method: "none", resultingSessionId: null, outcome: "refused" });
+  hapi.behaviour.session.old = runningSession("old", { active: false });
+  hapi.behaviour.messageStatus = 409;
+  const failed = await post("/api/sessions/old/messages", { text: "Private message." });
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).sessionId, "resumed-old");
+  const receipt = JSON.parse(log.mock.calls.at(-1)!.arguments[0]);
+  assert.deepEqual(receipt, { at: receipt.at, event: "session-send", targetSessionId: "old", method: "hapi-resume", resultingSessionId: "resumed-old", outcome: "unconfirmed" });
+  hapi.behaviour.session.old.metadata = { claudeLiveAttachment: true, claudeSessionId: randomUUID() };
+  const count = hapi.calls.length;
+  assert.equal((await post("/api/sessions/old/messages", { text: "Private message." })).status, 409);
+  assert.deepEqual(hapi.calls.slice(count).map((call) => call.path), ["/api/sessions/old"]);
 });
 
 test("a file goes to the resumed session and only hapi supplies its path", async (t) => {

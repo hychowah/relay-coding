@@ -19,8 +19,8 @@ surface.
   call attaches to a Codex conversation, or to an idle Claude Code background
   conversation for a model or effort change through its session-only picker.
   A model or effort choice wakes a stopped Claude Code conversation under its
-  own id without a prompt. Claude Code gets messages through its daemon, or
-  is stopped and woken through its command.
+  own id without a prompt. A send delivers only through the selected Claude Code worker’s daemon socket.
+  A missing worker or a refused send keeps the draft for the user.
 - Claude Code's daemon control key is read only to send a message, at that
   send, and is never logged, returned or stored.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than

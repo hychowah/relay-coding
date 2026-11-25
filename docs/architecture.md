@@ -6,7 +6,7 @@ Update this map when a change adds, moves or removes an area.
 
 | Area | Files | Owns | Uses |
 |---|---|---|---|
-| HTTP and screen actions | `src/server.ts` | HTTP routes, input validation, session start and action coordination, screen snapshots, event streams and asset serving | Relay operations, app modules and the generated hapi bundle |
+| HTTP and screen actions | `src/server.ts`, `src/send-log.ts` | HTTP routes, input validation, session start and action coordination, identifier-only send records, screen snapshots, event streams and asset serving | Relay operations, app modules and the generated hapi bundle |
 | Claude Code conversation actions | `src/claude-conversations.ts` | Ordering for send, stop and settings changes, send retries and known live attachments | Claude Code and hapi adapters and transcript lookup |
 | Relay operations | `src/relay.ts` | Manifest, operation inputs, configured target summaries and draft creation and status | Target types and the draft store interface |
 | Agent connections | `src/hapi.ts`, `src/claude.ts`, `src/usage.ts`, `src/cli-control.ts` | hapi HTTP and sockets, Claude Code commands and daemon, account usage and CLI control transport | Agent configuration types, conversation helpers and the generated hapi bundle |

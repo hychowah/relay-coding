@@ -1,5 +1,6 @@
 import * as claudeCode from "./claude.ts";
 import { isLiveClaudeAttachment, type Hapi, type Settings } from "./hapi.ts";
+import { withSendLog } from "./send-log.ts";
 import { claudeSendContext } from "./transcripts.ts";
 
 const SENDS_KEPT = 64;
@@ -43,11 +44,11 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi) {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
-    const sending: Promise<SendOutcome> = inTurn(id, async () => {
+    const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, async (receipt) => {
       const context = await claudeSendContext(id, !!answerTo);
       if (!context) throw new Error("this conversation has no transcript here");
-      return claudeCode.send(claudePath, id, context.folder, text, answerTo, context.questionTurn);
-    }).then<SendOutcome, SendOutcome>(
+      return claudeCode.send(claudePath, id, text, receipt, answerTo, context.questionTurn);
+    })).then<SendOutcome, SendOutcome>(
       (status) => ({ kind: "accepted", status }),
       (error) => {
         if (error instanceof claudeCode.UnconfirmedSend) return { kind: "unconfirmed", reason: error.message };

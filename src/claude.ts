@@ -1,5 +1,5 @@
-// Claude Code's own command: its list of running sessions, and the background sessions this app starts, wakes with
-// the user's message and stops, only on the user's action. Every call is execFile with an argument list, never a
+// Claude Code's own command: its list of running sessions, and the background sessions this app starts, wakes for
+// settings and stops, only on the user's action. Every call is execFile with an argument list, never a
 // shell, and the user's text is one argument. A running background session gets the message through its daemon's
 // control socket instead.
 import { execFile } from "node:child_process";
@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { cliControl } from "./cli-control.ts";
+import type { SendReceipt } from "./send-log.ts";
 import { weeklyWindow } from "./usage.ts";
 import type { StartOutcome } from "./hapi.ts";
 
@@ -150,18 +151,13 @@ async function waitForBackground(claudePath: string, short: string, conversation
   }
 }
 
-async function resumeBackground(claudePath: string, conversationId: string, folder: string, text?: string) {
+/** Wakes a stopped conversation for a settings change, without giving a possible copy a user turn. */
+export async function wakeForSettings(claudePath: string, conversationId: string, folder: string): Promise<Running> {
   // A saved background conversation keeps its launch settings. Extra flags would start a copy.
-  const ran = await background(claudePath, folder, ["--resume", conversationId], text);
+  const ran = await background(claudePath, folder, ["--resume", conversationId]);
   if (!ran.id) throw new Error(ran.late ? "Claude Code did not answer in time. Check the conversation before trying again" : phrase(ran.said));
   if (ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
-  return ran.id;
-}
-
-/** Wakes a stopped conversation without adding a turn, then waits until its own worker is listed. */
-export async function wakeForSettings(claudePath: string, conversationId: string, folder: string): Promise<Running> {
-  const short = await resumeBackground(claudePath, conversationId, folder);
-  const listed = await waitForBackground(claudePath, short, conversationId);
+  const listed = await waitForBackground(claudePath, ran.id, conversationId);
   if (!listed) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
   return listed[1];
 }
@@ -204,58 +200,62 @@ export class QuestionAlreadySubmitted extends Error {}
 // Sends to one conversation are serialized. Keep its last submitted question while the job file catches up.
 const submittedQuestions = new Map<string, string>();
 
-/**
- * Sends the text to a conversation. A running background session gets it through Claude Code's daemon (see steer):
- * a busy one reads it at its next pause, an idle one starts a turn. One not running is woken with the text under the
- * same id. When the daemon's channel is unavailable, an idle session is stopped, then woken (waking one that still
- * runs would start a copy). A paused run can accept a follow-up for its next turn or a reply to the displayed question.
- * A refused or unconfirmed reply to a prompt never stops or restarts the run.
- */
-export async function send(claudePath: string, conversationId: string, folder: string, text: string, answerTo?: string, questionTurn?: string): Promise<"queued" | "sent"> {
-  const running = (await roster(claudePath, true)).get(conversationId);
-  if (running?.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
+/** Resolves the selected conversation to one address on the daemon socket, immediately before delivery. */
+async function workerForSend(claudePath: string, conversationId: string, answerTo?: string, questionTurn?: string) {
+  const workers = await roster(claudePath, true);
+  const running = workers.get(conversationId);
+  if (!running) throw new Error("No running worker was found. Check this conversation in Claude Code before sending");
+  if (running.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
+  if (running.id !== conversationId.slice(0, 8) || [...workers.values()].some((other) => other !== running && other.id === running.id))
+    throw new Error("Claude Code could not uniquely identify this background session");
   if (answerTo) {
     const prompt = await pendingPrompt(conversationId, running, questionTurn);
     if ((prompt?.question?.id ?? prompt?.group?.id) !== answerTo)
       throw new Error("The question changed. Check the current prompt before replying");
-  }
-  if (running) {
-    if (answerTo && submittedQuestions.get(conversationId) === answerTo)
+    if (submittedQuestions.get(conversationId) === answerTo)
       throw new QuestionAlreadySubmitted("A reply to this question was already submitted. Check the conversation.");
-    const steered = await steer(running.id, text, !!answerTo);
-    if (answerTo && (steered === "ok" || steered === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
-    if (steered === "ok") return !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
-    if (steered === "unconfirmed") throw new UnconfirmedSend("Claude Code did not confirm it; check the conversation before sending again");
-    if (running.blocked) throw new Error("Claude Code could not accept the message. Check the prompt and try again, or choose Stop run to dismiss it");
-    if (steered !== "ENOJOB") {
-      if (running.busy) throw new Error(`Claude Code's steering channel is unavailable (${steered.slice("unavailable:".length)}); send when it is idle`);
-      await halt(claudePath, running.id);
-    }
   }
-  await resumeBackground(claudePath, conversationId, folder, text);
-  return "sent";
+  return running;
+}
+
+/** A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume is safe. */
+export async function send(claudePath: string, conversationId: string, text: string, receipt: SendReceipt, answerTo?: string, questionTurn?: string) {
+  const running = await workerForSend(claudePath, conversationId, answerTo, questionTurn);
+  receipt.method = "socket";
+  const reply = await steer(running.id, text, !!answerTo);
+  if (answerTo && (reply === "ok" || reply === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
+  if (reply === "ok") {
+    const status = !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
+    receipt.resultingSessionId = conversationId;
+    receipt.outcome = status;
+    return status;
+  }
+  receipt.outcome = reply === "unconfirmed" ? "unconfirmed" : "refused";
+  if (reply === "unconfirmed") throw new UnconfirmedSend("Claude Code did not confirm it; check the conversation before sending again");
+  if (running.blocked) throw new Error("Claude Code could not accept the message. Check the prompt and try again, or choose Stop run to dismiss it");
+  throw new Error("Claude Code's daemon could not deliver to this session. Check the session in Claude Code before trying again");
 }
 
 /**
  * Gives a running background session the text through the control socket of Claude Code's daemon, as `claude` does
- * for a reply. It is Claude Code's internal channel, so any answer this does not know means "unavailable". Claude
+ * for a reply. A lost or unexpected acknowledgement can follow delivery and must suppress a retry. Claude
  * Code 2.1.330 names the socket's folder by the hash of its config folder. The key is read at each send and goes
  * only to the socket. Text starting with "/" or "!" must not come here: the daemon skips commands.
  */
-async function steer(short: string, text: string, answerQuestion: boolean): Promise<"ok" | "ENOJOB" | "unconfirmed" | `unavailable:${string}`> {
+async function steer(short: string, text: string, answerQuestion: boolean): Promise<"ok" | "unavailable" | "unconfirmed"> {
   const config = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
   const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(config).digest("hex").slice(0, 8), "control.sock");
   const auth = (await readFile(join(config, "daemon", "control.key"), "utf8").catch(() => "")).trim();
-  if (!auth) return "unavailable:no key";
+  if (!auth) return "unavailable";
   // Claude routes a regular reply to its pending question. nextTurn explicitly queues a separate user turn.
   const line = JSON.stringify({ proto: 1, op: "reply", short, text, auth, nextTurn: answerQuestion ? undefined : true }) + "\n";
   // The daemon is starting, or restarting after an update: `claude` retries these, 200 ms apart.
   for (let tries = 1; ; tries++) {
     const answer = await daemonCall(socket, line);
-    if (answer.ok === true && answer.op === "reply") return "ok";
+    if (answer.ok === true) return answer.op === "reply" ? "ok" : "unconfirmed";
     const code = typeof answer.code === "string" ? answer.code.slice(0, 40) : "no answer";
     if (!answerQuestion && ((code === "ESTARTING" && tries < 10) || (code === "ERESPAWNING" && tries < 60))) await new Promise((done) => setTimeout(done, 200));
-    else return code === "ENOJOB" || code === "unconfirmed" ? code : `unavailable:${code}`;
+    else return code === "unconfirmed" ? "unconfirmed" : "unavailable";
   }
 }
 
@@ -285,7 +285,7 @@ function daemonCall(socket: string, line: string): Promise<{ ok?: unknown; op?: 
 }
 const STEER_WAIT = 5_000; // ms
 
-/** Stops a conversation's background session; its conversation stays, and a later send wakes it. */
+/** Stops a conversation's background session; its transcript remains readable. */
 export async function stop(claudePath: string, conversationId: string) {
   const running = (await roster(claudePath, true)).get(conversationId);
   if (running?.terminal) throw new Error("it runs in a terminal; stop it there");

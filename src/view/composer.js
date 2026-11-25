@@ -137,7 +137,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => ({ text: initial ?? '', draftQuestion: question?.id }));
   const promptChanged = !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
-  // A stopped session is resumed, or woken, before the send; a working Claude Code one reads it at its next pause.
+  // hapi can resume on send. A native Claude conversation needs its own running background worker.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
   const edit = (value) => {
     setDraft({ text: value, draftQuestion: question?.id });
@@ -171,7 +171,9 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!mounted.current) { app.reloadBar(); return; }
     setSending(false);
     // On a failure the error and the typed text stay: here, or on the session a resume moved to.
-    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text, file });
+    const moved = body.sessionId && body.sessionId !== session.id
+      ? `Session ${session.id} resumed as ${body.sessionId}.` : '';
+    if (!ok && moved) return app.openSession(body.sessionId, { notice: `${moved} ${body.error || 'Delivery was not confirmed.'}`, text, file });
     if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
     setError('');
     setFile(null);
@@ -181,7 +183,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     // Resuming can give a hapi session a new id.
-    if (body.sessionId && body.sessionId !== session.id) app.openSession(body.sessionId);
+    if (moved) app.openSession(body.sessionId, { notice: moved });
     else app.refresh();
   };
   const onKeyDown = (event) => {
@@ -222,10 +224,10 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
         ${question ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped && !claude ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    ${session.canSend && html`<div class="composer-foot">${closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+    ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Send checks for a running worker. If this conversation is stopped, resume it in Claude Code first.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`

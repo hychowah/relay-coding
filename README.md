@@ -218,6 +218,12 @@ device, include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`, and set
 
 ## Checks
 
+Install the repository's pre-commit hook once per clone with
+`git config core.hooksPath tools/hooks`. It requires Python 3.8 or later and
+checks staged file sizes and import boundaries. Run
+`python3 tools/check_structure.py` to check the working tree. See the
+[architecture map](docs/architecture.md) for where code belongs.
+
 `npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
 command, a stand-in Codex app server and a stand-in daemon socket; `npm run check` runs the type check. Both
 build the hapi bundle first.

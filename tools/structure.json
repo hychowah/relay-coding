@@ -1,0 +1,50 @@
+{
+  "map": "docs/architecture.md",
+  "include": [
+    "build.ts",
+    "src/**/*.ts",
+    "src/**/*.js",
+    "src/**/*.css",
+    "tests/**/*.ts"
+  ],
+  "exclude": [],
+  "maxLines": 800,
+  "growth": 50,
+  "sizes": {
+    "tests/coding.test.ts": 1573
+  },
+  "rules": [
+    {
+      "name": "Relay operations stay draft-only",
+      "files": [
+        "src/relay.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\./|\\./(?!(?:config|store)\\.ts[\"']))",
+      "why": "Relay operations only list configured targets and create or read drafts.",
+      "fix": "Keep session actions in the screen API. Use the target types and draft store interface here.",
+      "allow": []
+    },
+    {
+      "name": "Browser modules use local browser imports",
+      "files": [
+        "src/view/**/*.js"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:(?!\\./)|\\./(?:[^\"']*/)?\\.\\.(?:/|[\"']))",
+      "why": "The screen loads modules served under /view/ and reads server data through the screen API.",
+      "fix": "Import a browser module served with the screen, or fetch the data through the same-origin API.",
+      "allow": []
+    },
+    {
+      "name": "App and build code stay independent of tests",
+      "files": [
+        "build.ts",
+        "src/**/*.ts",
+        "src/**/*.js"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)+tests(?:/|[\"'])",
+      "why": "Test fixtures and stand-ins belong to the test suite.",
+      "fix": "Import app code from tests and keep the dependency in that direction.",
+      "allow": []
+    }
+  ]
+}

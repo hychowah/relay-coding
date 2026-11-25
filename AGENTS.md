@@ -76,6 +76,10 @@ surface.
 
 ## Working rules
 
+- Read [the architecture map](docs/architecture.md) before adding code and use
+  it to choose where the code belongs.
+- The pre-commit hook runs the structure check. Fix failures by moving code
+  and keep recorded sizes at or below their current values.
 - Build the smallest thing a current requirement needs.
 - Test with a stand-in hapi server and a stand-in `claude` command. Never point
   tests at a real hapi, Claude Code or session, and say which behaviour is

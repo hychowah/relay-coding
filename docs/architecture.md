@@ -1,0 +1,46 @@
+# Architecture
+
+Update this map when a change adds, moves or removes an area.
+
+## Areas
+
+| Area | Files | Owns | Uses |
+|---|---|---|---|
+| HTTP and screen actions | `src/server.ts` | HTTP routes, input validation, session start and action coordination, screen snapshots, event streams and asset serving | Relay operations, app modules and the generated hapi bundle |
+| Relay operations | `src/relay.ts` | Manifest, operation inputs, configured target summaries and draft creation and status | Target types and the draft store interface |
+| Agent connections | `src/hapi.ts`, `src/claude.ts`, `src/usage.ts`, `src/cli-control.ts` | hapi HTTP and sockets, Claude Code commands and daemon, account usage and CLI control transport | Agent configuration types, conversation helpers and the generated hapi bundle |
+| Conversation data | `src/conversation.ts`, `src/transcripts.ts`, `src/diff.ts` | hapi message conversion into screen blocks, external transcript decoding and watches, diff formatting | Generated hapi adapters and Claude Code roster and prompt state |
+| Workspaces and local data | `src/workspace.ts`, `src/config.ts`, `src/store.ts` | Git worktree discovery and changes, app settings, drafts, added folders, names and pins | Git, the file system and shared diff formatting |
+| Browser screen | `src/view/` | Navigation and refresh in `main.js` and `refresh.js`, Relay presentation in `bridge.js`, and rendering and interaction in the feature modules | Same-origin screen API, browser modules and libraries served by `server.ts` |
+| Build and tests | `build.ts`, `tests/` | Generated hapi bundles under `build/`, stand-in integrations and app tests | hapi source at build time, the app and shared test fixtures |
+
+## Where new code goes
+
+- Keep screen input validation, authorization and route wiring in `src/server.ts`. Give stateful workflows a module that receives checked input. Keep draft Start and **+** on the shared start path.
+- Extend the matching agent adapter for new protocol calls. Decode hapi messages in `src/conversation.ts` and transcript formats in `src/transcripts.ts`.
+- Put a screen feature with its own state in `src/view/` and register its assets in `src/server.ts`. Draw from the server's snapshots and keep terminal I/O in its tab.
+- Add tests to a focused `tests/*.test.ts` and put common stand-ins in `tests/fixture.ts`.
+
+## Import boundaries
+
+The rules in `tools/structure.json` check conventional import statements line
+by line. Keep the module path on the same line as `from` for the check to see it.
+
+- Relay operations use `config.ts` and `store.ts` for their local dependencies. Session actions and terminal access belong to the screen API.
+- Browser modules import other browser modules served under `/view/`. They get server data through the same-origin API.
+- Tests can import app code. Test fixtures and helpers stay in `tests/`.
+
+## Known debt
+
+| File | What to move when extending it |
+|---|---|
+| `src/server.ts` | Move lifecycle state and sequencing for session actions into feature modules behind the checked routes. |
+| `src/view/session.js` | Give conversation blocks and the composer their own modules as they grow. |
+| `tests/coding.test.ts` | Move related cases into focused files for drafts, conversation actions, workspaces, terminal and usage. Keep common setup in `tests/fixture.ts`. |
+
+## Checks
+
+The pre-commit hook runs `python3 tools/check_structure.py --staged`. Run
+`python3 tools/check_structure.py --report` to see large files and their growth
+allowance. After a split reduces a recorded size, run the check with `--update`
+and include the resulting config change in the same commit.

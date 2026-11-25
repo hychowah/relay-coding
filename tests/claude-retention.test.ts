@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { claudeAgents, claudeLines, setup, transcript } from "./fixture.ts";
+
+test("the native idle setting preserves other pins, including concurrent updates, without waking either job", async (t) => {
+  const { post, request, dir } = await setup(t);
+  const jobs = join(dir, "claude/jobs"), pins = join(jobs, "pins.json");
+  const ids = [randomUUID(), randomUUID()], shorts = ids.map(id => id.slice(0, 8));
+  const base = (id: string) => `/api/conversations/claude/${id}`;
+  const set = (id: string, enabled: boolean) => post(base(id) + "/keep-running", { enabled });
+  for (const id of ids) {
+    const folder = join(jobs, id.slice(0, 8));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "state.json"), JSON.stringify({ sessionId: id, template: "bg" }));
+    transcript(dir, "claude", id, claudeLines.map(line => ({ ...line, cwd: dir })));
+  }
+  const snapshot = async () => (await (await request(base(ids[0]))).json()).session;
+  assert.equal((await snapshot()).keepRunningWhenIdle, false);
+  assert.equal(existsSync(pins), false);
+  assert.equal((await post(base(ids[0]) + "/pin", { pinned: true })).status, 200);
+  assert.equal(existsSync(pins), false);
+  assert.equal((await post(base(ids[0]) + "/keep-running", { enabled: true }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await post(base(ids[0]) + "/keep-running", { enabled: 1 })).status, 400);
+  writeFileSync(pins, JSON.stringify(["another-job"]));
+  const updates = await Promise.all(ids.map(id => set(id, true)));
+  assert.deepEqual(updates.map(r => r.status), [200, 200]);
+  const stored = () => new Set(JSON.parse(readFileSync(pins, "utf8")));
+  assert.deepEqual(stored(), new Set(["another-job", ...shorts]));
+  assert.equal((await snapshot()).keepRunningWhenIdle, true);
+  const order = join(jobs, shorts[0], "order");
+  writeFileSync(order, "5");
+  assert.equal((await set(ids[0], false)).status, 200);
+  assert.equal(existsSync(order), false);
+  assert.deepEqual(stored(), new Set(["another-job", shorts[1]]));
+  assert.equal((await snapshot()).keepRunningWhenIdle, false);
+  assert.deepEqual(claudeAgents.ran(), []);
+});
+
+test("the app refuses unknown native formats, mismatched jobs and damaged pin data", async (t) => {
+  const { post, request, dir } = await setup(t);
+  const id = randomUUID(), jobs = join(dir, "claude/jobs"), folder = join(jobs, id.slice(0, 8));
+  const state = join(folder, "state.json"), pins = join(jobs, "pins.json");
+  const set = () => post(`/api/conversations/claude/${id}/keep-running`, { enabled: true });
+  mkdirSync(folder, { recursive: true });
+  transcript(dir, "claude", id, claudeLines);
+  writeFileSync(state, JSON.stringify({ sessionId: id, resumeSessionId: randomUUID() }));
+  assert.equal((await set()).status, 409);
+  assert.equal(existsSync(pins), false);
+  writeFileSync(state, JSON.stringify({ sessionId: id }));
+  writeFileSync(pins, "invalid pin data");
+  assert.equal((await set()).status, 409);
+  assert.equal(readFileSync(pins, "utf8"), "invalid pin data");
+  const full = JSON.stringify(["a".repeat(8 * 1024 * 1024 - 4)]);
+  writeFileSync(pins, full);
+  assert.equal((await set()).status, 409);
+  assert.ok(readFileSync(pins, "utf8") === full);
+  writeFileSync(claudeAgents.list + ".version", "2.1.999 (Claude Code)");
+  writeFileSync(pins, "[]");
+  assert.equal((await set()).status, 409);
+  assert.equal(readFileSync(pins, "utf8"), "[]");
+  assert.equal((await (await request(`/api/conversations/claude/${id}`)).json()).session.keepRunningWhenIdle, undefined);
+});

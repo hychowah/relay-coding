@@ -142,6 +142,8 @@ test("an unreachable, missing or ambiguous Claude worker cannot start a replacem
     [[worker], /daemon could not deliver/], [[], /No running worker/],
     [[{ ...worker, pid: undefined }], /No running worker/],
     [[{ ...worker, kind: "interactive" }], /run \/bg/],
+    [[{ ...worker, kind: "interactive" }, worker], /uniquely identify/],
+    [[worker, { ...worker, kind: "interactive" }], /uniquely identify/],
     [[{ ...worker, id: "other" }], /uniquely identify/],
     [[worker, { ...worker, sessionId: short + randomUUID().slice(8) }], /uniquely identify/],
   ] as const) {
@@ -257,6 +259,10 @@ test("a running Claude Code background session is steered through its daemon's c
   assert.deepEqual(await send("Next."), [200, { status: "sent" }]);
   assert.equal(daemon.requests.splice(0).length, 2);
   assert.deepEqual(claudeAgents.ran(), []);
+  daemon.answer(() => { writeFileSync(claudeAgents.list, "[]"); return { ok: false, code: "ERESPAWNING" }; }, ok);
+  assert.equal((await send("Wait for the original worker."))[0], 502);
+  assert.equal(daemon.requests.splice(0).length, 1);
+  listed("idle");
   // A daemon can lose a job while its worker still runs. A send must never launch a copy.
   daemon.answer({ ok: false, code: "ENOJOB" });
   assert.equal((await send("Keep the original."))[0], 502);

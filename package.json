@@ -22,10 +22,12 @@
     "hono": "4.13.18",
     "htm": "3.1.1",
     "markdown-it": "14.2.0",
+    "proper-lockfile": "4.1.2",
     "socket.io-client": "4.8.3"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
+    "@types/proper-lockfile": "4.1.4",
     "esbuild": "0.28.2",
     "socket.io": "4.8.3",
     "typescript": "7.0.2"

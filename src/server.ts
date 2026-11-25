@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
+import { keepRunningWhenIdle, setKeepRunningWhenIdle } from "./claude-retention.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
@@ -480,10 +481,21 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       ...(codex ? sessionActivity(codex) : conversationActivity(transcript)),
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
       ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
-      ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked) } : {}),
+      ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
+        keepRunningWhenIdle: await keepRunningWhenIdle(claudePath, id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       canSend: !transcript.terminal, prompt: transcript.prompt,
     }, blocks, earlier: transcript.earlier });
+  });
+  app.post(`${CONVERSATION}/keep-running`, async (c) => {
+    if (c.req.param("agent") !== "claude") return c.json({ error: "This setting belongs to Claude Code." }, 400);
+    const { enabled } = await body(c);
+    if (typeof enabled !== "boolean") return c.json({ error: "Choose whether to keep the session running." }, 400);
+    try {
+      if (!await setKeepRunningWhenIdle(claudePath, c.req.param("id")!, enabled))
+        return c.json({ error: "This Claude Code version does not have a verified native pin format." }, 409);
+    } catch { return c.json({ error: "Could not update the native pin. Refresh the conversation and try again." }, 409); }
+    return c.json({ ok: true });
   });
   // {type: "conversation-changed"} each time the conversation's transcript changes, while the page shows it.
   app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {

@@ -116,6 +116,10 @@ async function standInHapi() {
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2), agents = JSON.parse(fs.readFileSync(${JSON.stringify(list)}, "utf8"));
+if (args[0] === "--version") {
+  console.log(fs.existsSync(${JSON.stringify(list)} + ".version") ? fs.readFileSync(${JSON.stringify(list)} + ".version", "utf8") : "2.1.332 (Claude Code)");
+  process.exit(0);
+}
 if (args[0] === "workspace-trust") {
   if (fs.existsSync("trust-unsupported")) process.exit(1);
   const root = fs.readFileSync("untrusted", "utf8") || process.cwd();

@@ -56,6 +56,11 @@ snapshots.
   checks again every two minutes while visible. It uses Claude Code’s
   `get_usage` control request and Codex’s `account/rateLimits/read`. A missing
   weekly window, unsupported CLI, or failed read shows **Unavailable** for that agent.
+- **Keep running when idle.** Open the Claude Code settings in the composer and check
+  **Keep running when idle**. This sets Claude’s native pin for that background job,
+  which prevents its normal idle shutdown. Pinning a stopped job takes effect the
+  next time it runs. The sidebar pin controls where the conversation appears.
+  The native pin writer currently supports Claude Code 2.1.332 on Linux.
 - **New-session settings.** After **+** creates a session, this browser remembers
   its worktree, agent, model, effort and permission choice for that workspace.
   The next **+** form opens with those choices and a blank request. If a choice
@@ -166,6 +171,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?, trustDirectory?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
 | `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
 | `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code `{text, requestId, answerTo?}` (the current question id for a direct reply), answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
+| `POST /api/conversations/claude/:id/keep-running` | Sets the native idle-retention pin with `{enabled: boolean}`. |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |

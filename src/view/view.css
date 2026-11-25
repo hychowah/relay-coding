@@ -281,6 +281,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .settings { position: relative; }
 .settings-menu { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; display: grid; gap: 8px; min-width: 240px; padding: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; z-index: 1; }
 .settings-menu label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.settings-menu label.retention-choice { display: flex; align-items: center; gap: 6px; }
 .settings-menu select { color: var(--text); }
 
 /* The new-session composer and drafts */

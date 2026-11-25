@@ -43,7 +43,7 @@ export const DEFAULT_MODE = "auto";
  * A running Claude Code session. `terminal`: an interactive one, which takes input only in its own terminal.
  * `blocked`: a prompt waits for an answer in its terminal. `asking`: idle, its last reply asks the user something.
  */
-export interface Running { id: string; name: string; terminal: boolean; busy: boolean; blocked: boolean; waitingFor?: string; asking: boolean }
+export interface Running { pid: number; ambiguous?: boolean; id: string; name: string; terminal: boolean; busy: boolean; blocked: boolean; waitingFor?: string; asking: boolean }
 /** Running sessions by conversation id. */
 export type Roster = Map<string, Running>;
 
@@ -67,17 +67,36 @@ export function roster(claudePath: string, fresh = false): Promise<Roster> {
 async function ask(claudePath: string) {
   const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
   const running: Roster = new Map();
+  const addresses = new Map<string, Running>();
   for (const agent of JSON.parse(stdout)) {
     if ((agent?.kind !== "background" && agent?.kind !== "interactive") || typeof agent.sessionId !== "string" || !Number.isInteger(agent.pid)) continue;
     try { process.kill(agent.pid, 0); } catch { continue; }
     // Only status "waiting" (with `waitingFor`) is a prompt in the terminal. Claude Code also marks an idle session's
     // state "blocked" when its last reply asks something, or after API errors; that one still takes a message.
     const waiting = agent.status === "waiting";
-    running.set(agent.sessionId, { id: typeof agent.id === "string" ? agent.id : "", name: typeof agent.name === "string" ? agent.name : "",
+    const row: Running = { pid: agent.pid, id: typeof agent.id === "string" ? agent.id : "", name: typeof agent.name === "string" ? agent.name : "",
       terminal: agent.kind === "interactive", busy: agent.status === "busy", blocked: waiting,
-      waitingFor: waiting && typeof agent.waitingFor === "string" ? agent.waitingFor.slice(0, 240) : undefined, asking: !waiting && agent.state === "blocked" });
+      waitingFor: waiting && typeof agent.waitingFor === "string" ? agent.waitingFor.slice(0, 240) : undefined, asking: !waiting && agent.state === "blocked" };
+    const previous = addresses.get(row.id);
+    if (previous) previous.ambiguous = true;
+    row.ambiguous = !!previous || running.has(agent.sessionId);
+    running.set(agent.sessionId, row);
+    addresses.set(row.id, row);
   }
   return running;
+}
+
+let pinSupport: { command: string; checkedAt: number; supported: Promise<boolean> } | undefined;
+
+/** Share the CLI version check across transcript updates. A native settings write checks again. */
+export function supportsNativePins(command: string, fresh = false): Promise<boolean> {
+  if (process.platform !== "linux") return Promise.resolve(false);
+  if (!pinSupport || fresh || pinSupport.command !== command || Date.now() - pinSupport.checkedAt > 60_000) {
+    const supported = run(command, ["--version"], { timeout: 5_000, maxBuffer: 4096 })
+      .then(({ stdout }) => /^2\.1\.332(?: \(Claude Code\))?$/.test(stdout.trim()), () => false);
+    pinSupport = { command, checkedAt: Date.now(), supported };
+  }
+  return pinSupport.supported;
 }
 
 /** Runs Claude Code and answers what it printed. `late`: it was ended for taking too long, so it may have acted. */
@@ -204,9 +223,10 @@ const submittedQuestions = new Map<string, string>();
 async function workerForSend(claudePath: string, conversationId: string, answerTo?: string, questionTurn?: string) {
   const workers = await roster(claudePath, true);
   const running = workers.get(conversationId);
-  if (!running) throw new Error("No running worker was found. Check this conversation in Claude Code before sending");
+  if (!running) throw new Error("No running worker was found. Your draft is still here");
+  if (running.ambiguous) throw new Error("Claude Code could not uniquely identify this background session");
   if (running.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
-  if (running.id !== conversationId.slice(0, 8) || [...workers.values()].some((other) => other !== running && other.id === running.id))
+  if (running.id !== conversationId.slice(0, 8))
     throw new Error("Claude Code could not uniquely identify this background session");
   if (answerTo) {
     const prompt = await pendingPrompt(conversationId, running, questionTurn);
@@ -222,7 +242,10 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
 export async function send(claudePath: string, conversationId: string, text: string, receipt: SendReceipt, answerTo?: string, questionTurn?: string) {
   const running = await workerForSend(claudePath, conversationId, answerTo, questionTurn);
   receipt.method = "socket";
-  const reply = await steer(running.id, text, !!answerTo);
+  const reply = await steer(running.id, text, !!answerTo, async () => {
+    const current = await workerForSend(claudePath, conversationId);
+    return current.pid === running.pid;
+  });
   if (answerTo && (reply === "ok" || reply === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
   if (reply === "ok") {
     const status = !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
@@ -242,7 +265,7 @@ export async function send(claudePath: string, conversationId: string, text: str
  * Code 2.1.330 names the socket's folder by the hash of its config folder. The key is read at each send and goes
  * only to the socket. Text starting with "/" or "!" must not come here: the daemon skips commands.
  */
-async function steer(short: string, text: string, answerQuestion: boolean): Promise<"ok" | "unavailable" | "unconfirmed"> {
+async function steer(short: string, text: string, answerQuestion: boolean, stillCurrent: () => Promise<boolean>): Promise<"ok" | "unavailable" | "unconfirmed"> {
   const config = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
   const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(config).digest("hex").slice(0, 8), "control.sock");
   const auth = (await readFile(join(config, "daemon", "control.key"), "utf8").catch(() => "")).trim();
@@ -250,12 +273,16 @@ async function steer(short: string, text: string, answerQuestion: boolean): Prom
   // Claude routes a regular reply to its pending question. nextTurn explicitly queues a separate user turn.
   const line = JSON.stringify({ proto: 1, op: "reply", short, text, auth, nextTurn: answerQuestion ? undefined : true }) + "\n";
   // The daemon is starting, or restarting after an update: `claude` retries these, 200 ms apart.
-  for (let tries = 1; ; tries++) {
+  const startedAt = Date.now();
+  for (;;) {
     const answer = await daemonCall(socket, line);
     if (answer.ok === true) return answer.op === "reply" ? "ok" : "unconfirmed";
     const code = typeof answer.code === "string" ? answer.code.slice(0, 40) : "no answer";
-    if (!answerQuestion && ((code === "ESTARTING" && tries < 10) || (code === "ERESPAWNING" && tries < 60))) await new Promise((done) => setTimeout(done, 200));
-    else return code === "unconfirmed" ? "unconfirmed" : "unavailable";
+    const waitMs = code === "ESTARTING" ? 2_000 : code === "ERESPAWNING" ? 12_000 : 0;
+    if (answerQuestion || !waitMs || Date.now() - startedAt >= waitMs)
+      return code === "unconfirmed" ? "unconfirmed" : "unavailable";
+    await new Promise(done => setTimeout(done, 200));
+    if (!await stillCurrent()) return "unavailable";
   }
 }
 

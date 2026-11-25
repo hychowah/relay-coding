@@ -21,6 +21,8 @@ surface.
   A model or effort choice wakes a stopped Claude Code conversation under its
   own id without a prompt. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
+- The composer's **Keep running when idle** writes Claude's native pin under its
+  own pin-file lock, for the checked saved background job. The sidebar pin is separate.
 - Claude Code's daemon control key is read only to send a message, at that
   send, and is never logged, returned or stored.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than

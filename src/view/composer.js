@@ -227,7 +227,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped && !claude ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Send checks for a running worker. If this conversation is stopped, resume it in Claude Code first.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+    ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Send checks for a running worker. Your draft stays here if the session is unavailable.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
@@ -237,23 +237,26 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
 
 // One menu for model, effort and permission mode, using the choices in the snapshot.
 function SettingsMenu({ session, app }) {
-  const [open, setOpen] = useState(false), [error, setError] = useState(''), [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false), [error, setError] = useState(''), [saving, setSaving] = useState(null);
   const directClaude = session.conversation?.agent === 'claude';
   const resumes = directClaude && session.status === 'stopped';
   const { models, efforts, permissionModes } = session.choices;
-  if (!models.length && !efforts.length && !permissionModes.length)
+  if (!models.length && !efforts.length && !permissionModes.length && session.keepRunningWhenIdle === undefined)
     return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
   const change = async (key, value) => {
-    setSaving(true);
+    setSaving({ key, value });
     setError('');
-    const { ok, body } = await api(`${sessionPath(session)}/settings`, { [key]: value });
+    const retention = key === 'keepRunningWhenIdle';
+    const { ok, body } = retention
+      ? await api(`${sessionPath(session)}/keep-running`, { enabled: value })
+      : await api(`${sessionPath(session)}/settings`, { [key]: value });
     setError(ok ? '' : body.error || 'The setting could not be changed.');
     await app.refresh();
-    if (resumes) app.reloadBar();
-    setSaving(false);
+    if (resumes && !retention) app.reloadBar();
+    setSaving(null);
   };
   const select = (label, key, value, options) => options.length ? html`<label>${label}
-    <select value=${value ?? ''} disabled=${saving || !!session.settingsUnavailable} onChange=${(event) => change(key, event.target.value)}>
+    <select value=${value ?? ''} disabled=${!!saving || !!session.settingsUnavailable} onChange=${(event) => change(key, event.target.value)}>
       ${!value ? html`<option value="" disabled>${directClaude ? `Choose ${label.toLowerCase()}` : 'Default'}</option>`
         : !options.some((option) => option.id === value) ? html`<option value=${value} disabled>${value}</option>` : ''}
       ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
@@ -261,7 +264,7 @@ function SettingsMenu({ session, app }) {
   const mode = permissionModes.find((option) => option.id === session.permissionMode)?.label ?? session.permissionMode;
   const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : '')].filter(Boolean).join(' · ');
   const note = saving ? 'Applying setting…' : session.settingsUnavailable
-    || (resumes ? 'Choosing a setting resumes Claude Code without sending a message.' : '');
+    || (resumes ? 'Changing model or effort resumes Claude Code without sending a message.' : '');
   return html`<div class="settings">
     <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
@@ -269,6 +272,10 @@ function SettingsMenu({ session, app }) {
       ${select('Model', 'model', session.model, models)}
       ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
+      ${typeof session.keepRunningWhenIdle === 'boolean' && html`<label class="retention-choice">
+        <input type="checkbox" checked=${saving?.key === 'keepRunningWhenIdle' ? saving.value : session.keepRunningWhenIdle} disabled=${!!saving}
+          onChange=${(event) => change('keepRunningWhenIdle', event.target.checked)} />Keep running when idle</label>`}
+      ${resumes && typeof session.keepRunningWhenIdle === 'boolean' && html`<small>Idle protection applies the next time this session runs.</small>`}
       ${note ? html`<p class="quiet" role="status">${note}</p>` : ''}
       ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
     </div>

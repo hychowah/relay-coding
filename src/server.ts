@@ -11,13 +11,14 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
+import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks, type SessionActivity } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type ListedSession, type MessageFile, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { claudeSendContext, conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
+import { conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
@@ -55,10 +56,6 @@ const BODY_BYTES = 256 * 1024;
 const FILE_BYTES = 8 * 1024 * 1024;
 const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
 const screenLimit = limit(BODY_BYTES), messageLimit = limit(BODY_BYTES + 4 * Math.ceil(FILE_BYTES / 3) + 1024);
-// hapi's attach answers once the attachment starts, maybe before it marks the session active (ms).
-const ATTACH_WAIT = 5_000;
-// Claude Code sends remembered by the page's requestId.
-const SENDS_KEPT = 64;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
@@ -80,6 +77,7 @@ export interface CodingAppOptions {
 
 export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, names, pins, claudePath, codexPath }: CodingAppOptions) {
   const app = new Hono();
+  const claudeConversations = createClaudeConversations(claudePath, hapi);
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
   const workspaces = () => [...targets, ...folders.list()];
@@ -249,8 +247,6 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking, pinned, replyRevision }: Row) => ({
     ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status,
     ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
-  // Read settings only for known Claude attachments so unopened conversations need only the native transcript.
-  const claudeAttachments = new Map<string, string>();
   // hapi's sessions and the conversations started outside it (in folders `accept`s), most recently used first.
   // A conversation hapi attached to is listed once, as itself; one hapi started has a transcript too, and is listed
   // once, as its hapi session, unless archived. hapi's list does not say which a session is, so its summary does.
@@ -266,7 +262,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       if (conversation && await isAttachment(session.sessionId)) {
         if (session.active) {
           attachments.set(key, session);
-          if (conversation.agent === "claude") claudeAttachments.set(conversation.id, session.sessionId);
+          if (conversation.agent === "claude") claudeConversations.rememberAttachment(conversation.id, session.sessionId);
         }
         return;
       }
@@ -417,9 +413,6 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   // Native Claude Code's picker accepts the preset aliases or Default and an explicit effort level.
   const nativeClaudeModels = [{ id: "default", label: "Default" }, ...claudeModels()];
-  const claudeSettingsUnavailable = (busy: boolean, blocked: boolean) =>
-    blocked ? "Finish the Claude Code prompt before changing model or effort."
-      : busy ? "Wait for Claude Code to finish its turn." : "";
 
   // What a session's or a conversation's header and composer show, from hapi's own lists.
   async function header(agent: string, folder: string, session: any, models: CodexModel[] | undefined, directClaude: boolean) {
@@ -470,17 +463,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       if (outsideOf(session?.metadata)) return session;
     }
   }
-  const isLiveClaudeAttachment = (session: any, id: string) =>
-    session?.active === true && session.metadata?.claudeLiveAttachment === true && session.metadata.claudeSessionId === id;
 
   app.get(CONVERSATION, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id");
     const [transcript, codex] = await Promise.all([read(claudePath, agent, id), agent === "codex" ? attached(id) : undefined]);
     if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
     const directClaude = agent === "claude";
-    const claudeSessionId = directClaude && transcript.running && !transcript.terminal ? claudeAttachments.get(id) : undefined;
-    const claude = claudeSessionId ? await hapi.summary(claudeSessionId).catch(() => null) : undefined;
-    const session = isLiveClaudeAttachment(claude, id) ? claude : codex;
+    const session = directClaude && transcript.running && !transcript.terminal ? await claudeConversations.readAttachment(id) : codex;
     const models = codex ? await hapi.models(codex.id, codex) : undefined;
     const { blocks, contextUsed } = toBlocks(transcript.messages, codex?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
     return c.json({ session: {
@@ -521,17 +510,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (agent === "claude") throw new Error("Claude Code takes this only in its own terminal");
     const running = await attached(id);
     if (running) return running.id as string;
-    const sessionId = await hapi.attach("codex", id);
-    await waitForAttachment(sessionId);
+    const { sessionId } = await hapi.attach("codex", id);
     return sessionId;
-  }
-  // The open call returns an id before hapi necessarily marks the attachment active.
-  async function waitForAttachment(sessionId: string) {
-    for (const end = Date.now() + ATTACH_WAIT; Date.now() < end;) {
-      const session = await hapi.summary(sessionId).catch(() => null);
-      if (session?.active) return session;
-      await new Promise((done) => setTimeout(done, 250));
-    }
   }
 
   // Only hapi supplies the path used on the agent machine. The screen supplies the bytes.
@@ -571,20 +551,6 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ sessionId });
     } catch (error) { return c.json({ ...failed(parsed.file ? "Attachment send failed" : "The message was not sent", error), sessionId }, 502); }
   });
-  // A Codex conversation gets the text through hapi's attachment. A Claude Code one steers or wakes its background
-  // session with it, in the conversation's own folder (see claudeCode.send), and answers whether it was queued
-  // behind a working turn or sent. The page reuses a requestId for retries of the same text and delivery choice.
-  // Keep accepted and unconfirmed sends so a retried request cannot deliver them twice.
-  const claudeSends = new Map<string, Promise<"queued" | "sent">>();
-  // Claude Code actions run one after another for each conversation.
-  const turns = new Map<string, Promise<void>>();
-  function inTurn<T>(id: string, work: () => Promise<T>) {
-    const done = (turns.get(id) ?? Promise.resolve()).then(work);
-    const settled = done.then(() => {}, () => {});
-    turns.set(id, settled);
-    settled.then(() => { if (turns.get(id) === settled) turns.delete(id); });
-    return done;
-  }
   app.post(`${CONVERSATION}/messages`, async (c) => {
     const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
     const parsed = message(c, input);
@@ -600,26 +566,11 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ error: "Invalid question." }, 400);
     // Claude Code takes commands only in a terminal; its daemon skips them.
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
-    const key = JSON.stringify([id, requestId]);
-    let sending = claudeSends.get(key);
-    if (!sending) {
-      sending = inTurn(id, async () => {
-        const context = await claudeSendContext(id, !!answerTo);
-        if (!context) throw new Error("this conversation has no transcript here");
-        return claudeCode.send(claudePath, id, context.folder, text, answerTo, context.questionTurn);
-      });
-      claudeSends.set(key, sending);
-      sending.catch((error) => {
-        if (!(error instanceof claudeCode.UnconfirmedSend) && claudeSends.get(key) === sending) claudeSends.delete(key);
-      });
-      if (claudeSends.size > SENDS_KEPT) claudeSends.delete(claudeSends.keys().next().value!);
-    }
-    try { return c.json({ status: await sending }); }
-    catch (error) {
-      if (error instanceof claudeCode.QuestionAlreadySubmitted) return c.json({ error: error.message }, 409);
-      if (error instanceof claudeCode.UnconfirmedSend) return c.json({ error: error.message }, 502);
-      return c.json(failed("The message was not sent", error), 502);
-    }
+    try {
+      const result = await claudeConversations.send(id, requestId, text, answerTo);
+      if (result.kind === "accepted") return c.json({ status: result.status });
+      return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
+    } catch (error) { return c.json(failed("The message was not sent", error), 502); }
   });
   for (const base of ["/api/sessions/:id", CONVERSATION]) {
     app.post(`${base}/pin`, async (c) => {
@@ -670,7 +621,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     // A Claude Code conversation's background session stops and its conversation stays.
     app.post(`${base}/stop`, async (c) => {
       try {
-        if (c.req.param("agent") === "claude") await inTurn(c.req.param("id")!, () => claudeCode.stop(claudePath, c.req.param("id")!));
+        if (c.req.param("agent") === "claude") await claudeConversations.stop(c.req.param("id")!);
         else await hapi.abort(await acting(c));
         return c.json({ ok: true });
       }
@@ -687,22 +638,10 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
           || effort !== undefined && !CLAUDE_EFFORT_LEVELS.includes(effort))
           return c.json({ error: "Choose a Claude Code model or effort level." }, 400);
         try {
-          return await inTurn(id, async () => {
-            const context = await claudeSendContext(id, false);
-            if (!context) return c.json({ error: "This conversation has no transcript here." }, 404);
-            const live = (await claudeCode.roster(claudePath, true)).get(id);
-            const running = live ?? await claudeCode.wakeForSettings(claudePath, id, context.folder);
-            if (running.terminal) return c.json({ error: "Change settings in the Claude Code terminal." }, 409);
-            const reason = claudeSettingsUnavailable(running.busy, running.blocked);
-            if (reason) return c.json({ error: reason }, 409);
-            const sessionId = await hapi.attach("claude", id);
-            const session = await waitForAttachment(sessionId);
-            if (!isLiveClaudeAttachment(session, id))
-              return c.json({ error: "hapi could not attach to this running Claude Code conversation." }, 409);
-            claudeAttachments.set(id, sessionId);
-            await hapi.setNativeClaudeSetting(sessionId, settings, !live);
-            return c.json({ ok: true });
-          });
+          const result = await claudeConversations.setSetting(id, settings);
+          if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
+          if (result.kind === "unavailable") return c.json({ error: result.reason }, 409);
+          return c.json({ ok: true });
         } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
       }
       try {

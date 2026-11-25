@@ -7,6 +7,7 @@ Update this map when a change adds, moves or removes an area.
 | Area | Files | Owns | Uses |
 |---|---|---|---|
 | HTTP and screen actions | `src/server.ts` | HTTP routes, input validation, session start and action coordination, screen snapshots, event streams and asset serving | Relay operations, app modules and the generated hapi bundle |
+| Claude Code conversation actions | `src/claude-conversations.ts` | Ordering for send, stop and settings changes, send retries and known live attachments | Claude Code and hapi adapters and transcript lookup |
 | Relay operations | `src/relay.ts` | Manifest, operation inputs, configured target summaries and draft creation and status | Target types and the draft store interface |
 | Agent connections | `src/hapi.ts`, `src/claude.ts`, `src/usage.ts`, `src/cli-control.ts` | hapi HTTP and sockets, Claude Code commands and daemon, account usage and CLI control transport | Agent configuration types, conversation helpers and the generated hapi bundle |
 | Conversation data | `src/conversation.ts`, `src/transcripts.ts`, `src/diff.ts` | hapi message conversion into screen blocks, external transcript decoding and watches, diff formatting | Generated hapi adapters and Claude Code roster and prompt state |
@@ -34,7 +35,7 @@ by line. Keep the module path on the same line as `from` for the check to see it
 
 | File | What to move when extending it |
 |---|---|
-| `src/server.ts` | Move lifecycle state and sequencing for session actions into feature modules behind the checked routes. |
+| `src/server.ts` | Give sidebar session reconciliation and snapshot assembly their own modules when those features grow. |
 | `src/view/session.js` | Give conversation blocks and the composer their own modules as they grow. |
 | `tests/coding.test.ts` | Move related cases into focused files for drafts, conversation actions, workspaces, terminal and usage. Keep common setup in `tests/fixture.ts`. |
 

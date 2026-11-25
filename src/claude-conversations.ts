@@ -1,0 +1,87 @@
+import * as claudeCode from "./claude.ts";
+import { isLiveClaudeAttachment, type Hapi, type Settings } from "./hapi.ts";
+import { claudeSendContext } from "./transcripts.ts";
+
+const SENDS_KEPT = 64;
+
+type SettingOutcome = { kind: "applied" } | { kind: "missing" } | { kind: "unavailable"; reason: string };
+type SendOutcome = { kind: "accepted"; status: "queued" | "sent" } | { kind: "question-closed" | "unconfirmed"; reason: string };
+
+export function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
+  return blocked ? "Finish the Claude Code prompt before changing model or effort."
+    : busy ? "Wait for Claude Code to finish its turn." : "";
+}
+
+/** Coordinates checked screen actions and known Claude Code attachments for one app instance. */
+export function createClaudeConversations(claudePath: string, hapi: Hapi) {
+  const attachments = new Map<string, string>();
+  const sends = new Map<string, Promise<SendOutcome>>();
+  const turns = new Map<string, Promise<void>>();
+
+  // Send, stop and settings share one queue per conversation, even when an earlier action fails.
+  function inTurn<T>(id: string, work: () => Promise<T>) {
+    const done = (turns.get(id) ?? Promise.resolve()).then(work);
+    const settled = done.then(() => {}, () => {});
+    turns.set(id, settled);
+    settled.then(() => { if (turns.get(id) === settled) turns.delete(id); });
+    return done;
+  }
+
+  function rememberAttachment(id: string, sessionId: string) {
+    attachments.set(id, sessionId);
+  }
+
+  // Reading a snapshot can query a known attachment without opening one or waking Claude Code.
+  async function readAttachment(id: string) {
+    const sessionId = attachments.get(id);
+    const session = sessionId ? await hapi.summary(sessionId).catch(() => null) : undefined;
+    return isLiveClaudeAttachment(session, id) ? session : undefined;
+  }
+
+  // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
+  function send(id: string, requestId: string, text: string, answerTo?: string): Promise<SendOutcome> {
+    const key = JSON.stringify([id, requestId]);
+    const existing = sends.get(key);
+    if (existing) return existing;
+    const sending: Promise<SendOutcome> = inTurn(id, async () => {
+      const context = await claudeSendContext(id, !!answerTo);
+      if (!context) throw new Error("this conversation has no transcript here");
+      return claudeCode.send(claudePath, id, context.folder, text, answerTo, context.questionTurn);
+    }).then<SendOutcome, SendOutcome>(
+      (status) => ({ kind: "accepted", status }),
+      (error) => {
+        if (error instanceof claudeCode.UnconfirmedSend) return { kind: "unconfirmed", reason: error.message };
+        if (sends.get(key) === sending) sends.delete(key);
+        if (error instanceof claudeCode.QuestionAlreadySubmitted) return { kind: "question-closed", reason: error.message };
+        throw error;
+      },
+    );
+    sends.set(key, sending);
+    if (sends.size > SENDS_KEPT) sends.delete(sends.keys().next().value!);
+    return sending;
+  }
+
+  function stop(id: string) {
+    return inTurn(id, () => claudeCode.stop(claudePath, id));
+  }
+
+  function setSetting(id: string, settings: Pick<Settings, "model" | "effort">): Promise<SettingOutcome> {
+    return inTurn(id, async () => {
+      const context = await claudeSendContext(id, false);
+      if (!context) return { kind: "missing" };
+      const live = (await claudeCode.roster(claudePath, true)).get(id);
+      const running = live ?? await claudeCode.wakeForSettings(claudePath, id, context.folder);
+      if (running.terminal) return { kind: "unavailable", reason: "Change settings in the Claude Code terminal." };
+      const reason = claudeSettingsUnavailable(running.busy, running.blocked);
+      if (reason) return { kind: "unavailable", reason };
+      const { sessionId, session } = await hapi.attach("claude", id);
+      if (!isLiveClaudeAttachment(session, id))
+        return { kind: "unavailable", reason: "hapi could not attach to this running Claude Code conversation." };
+      rememberAttachment(id, sessionId);
+      await hapi.setNativeClaudeSetting(sessionId, settings, !live);
+      return { kind: "applied" };
+    });
+  }
+
+  return { send, stop, setSetting, rememberAttachment, readAttachment };
+}

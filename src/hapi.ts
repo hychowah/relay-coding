@@ -82,6 +82,7 @@ export interface Terminal {
 const MESSAGES_SHOWN = 200; // hapi's largest page
 const TERMINAL_BACKLOG = 1_000_000; // characters of unread output kept; older ones are dropped
 const TERMINAL_OPEN_LIMIT = 30_000; // ms for hapi to open a terminal
+const ATTACH_WAIT = 5_000; // ms to wait for hapi to mark a new attachment active
 
 // hapi text shown to the user: short, and without the token in case it is echoed.
 const shown = (accessToken: string, text: string) => text.replaceAll(accessToken, "[hidden]").slice(0, 300);
@@ -109,6 +110,10 @@ export function outsideOf(metadata: any): { agent: Agent; id: string } | undefin
     : metadata?.claudeLiveAttachment || metadata?.nativeSessionConnectRequired ? metadata.claudeSessionId : undefined;
   return typeof id === "string" && id ? { agent: metadata.codexLiveAttachment ? "codex" : "claude", id } : undefined;
 }
+
+/** A running hapi attachment backed by the given native Claude Code conversation. */
+export const isLiveClaudeAttachment = (session: any, id: string) =>
+  session?.active === true && session.metadata?.claudeLiveAttachment === true && session.metadata.claudeSessionId === id;
 
 export class Hapi {
   private readonly url: string;
@@ -448,13 +453,20 @@ export class Hapi {
   }
 
   /**
-   * Opens hapi's attachment to a conversation started outside it. This starts no agent or conversation.
+   * Opens hapi's attachment to an outside conversation and polls for an active summary.
+   * Always returns the attachment ID after a successful open. This starts no agent or conversation.
    */
-  async attach(agent: Agent, conversationId: string): Promise<string> {
+  async attach(agent: Agent, conversationId: string): Promise<{ sessionId: string; session?: any }> {
     const { machineId } = await this.auth();
     const opened = await this.expect("POST", "/api/existing-sessions/open", { machineId, flavor: agent, sessionId: conversationId });
     if (typeof opened?.sessionId !== "string" || !opened.sessionId) throw new Error("hapi's answer could not be read");
-    return opened.sessionId;
+    const { sessionId } = opened;
+    for (const end = Date.now() + ATTACH_WAIT; Date.now() < end;) {
+      const session = await this.summary(sessionId).catch(() => null);
+      if (session?.active) return { sessionId, session };
+      await new Promise((done) => setTimeout(done, 250));
+    }
+    return { sessionId };
   }
 }
 

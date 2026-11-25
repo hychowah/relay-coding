@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { claudeAgents, claudeLines, setup, transcript } from "./fixture.ts";
 
-test("the native idle setting preserves other pins, including concurrent updates, without waking either job", async (t) => {
+test("the native idle setting preserves other pins, including concurrent updates, without waking either job", {
+  skip: process.platform !== "linux" && "native Claude pins require Linux",
+}, async (t) => {
   const { post, request, dir } = await setup(t);
   const jobs = join(dir, "claude/jobs"), pins = join(jobs, "pins.json");
   const ids = [randomUUID(), randomUUID()], shorts = ids.map(id => id.slice(0, 8));
@@ -20,10 +22,6 @@ test("the native idle setting preserves other pins, including concurrent updates
   const snapshot = async () => (await (await request(base(ids[0]))).json()).session;
   assert.equal((await snapshot()).keepRunningWhenIdle, false);
   assert.equal(existsSync(pins), false);
-  assert.equal((await post(base(ids[0]) + "/pin", { pinned: true })).status, 200);
-  assert.equal(existsSync(pins), false);
-  assert.equal((await post(base(ids[0]) + "/keep-running", { enabled: true }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
-  assert.equal((await post(base(ids[0]) + "/keep-running", { enabled: 1 })).status, 400);
   writeFileSync(pins, JSON.stringify(["another-job"]));
   const updates = await Promise.all(ids.map(id => set(id, true)));
   assert.deepEqual(updates.map(r => r.status), [200, 200]);
@@ -43,9 +41,14 @@ test("the app refuses unknown native formats, mismatched jobs and damaged pin da
   const { post, request, dir } = await setup(t);
   const id = randomUUID(), jobs = join(dir, "claude/jobs"), folder = join(jobs, id.slice(0, 8));
   const state = join(folder, "state.json"), pins = join(jobs, "pins.json");
-  const set = () => post(`/api/conversations/claude/${id}/keep-running`, { enabled: true });
+  const base = `/api/conversations/claude/${id}`;
+  const set = () => post(base + "/keep-running", { enabled: true });
   mkdirSync(folder, { recursive: true });
   transcript(dir, "claude", id, claudeLines);
+  assert.equal((await post(base + "/pin", { pinned: true })).status, 200);
+  assert.equal(existsSync(pins), false);
+  assert.equal((await post(base + "/keep-running", { enabled: true }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await post(base + "/keep-running", { enabled: 1 })).status, 400);
   writeFileSync(state, JSON.stringify({ sessionId: id, resumeSessionId: randomUUID() }));
   assert.equal((await set()).status, 409);
   assert.equal(existsSync(pins), false);
@@ -61,5 +64,5 @@ test("the app refuses unknown native formats, mismatched jobs and damaged pin da
   writeFileSync(pins, "[]");
   assert.equal((await set()).status, 409);
   assert.equal(readFileSync(pins, "utf8"), "[]");
-  assert.equal((await (await request(`/api/conversations/claude/${id}`)).json()).session.keepRunningWhenIdle, undefined);
+  assert.equal((await (await request(base)).json()).session.keepRunningWhenIdle, undefined);
 });

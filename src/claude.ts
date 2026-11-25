@@ -67,9 +67,14 @@ export function roster(claudePath: string, fresh = false): Promise<Roster> {
 async function ask(claudePath: string) {
   const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
   const running: Roster = new Map();
-  const addresses = new Map<string, Running>();
+  const sessionClaims = new Map<string, number>(), addressClaims = new Map<string, number>();
   for (const agent of JSON.parse(stdout)) {
-    if ((agent?.kind !== "background" && agent?.kind !== "interactive") || typeof agent.sessionId !== "string" || !Number.isInteger(agent.pid)) continue;
+    if (agent?.kind !== "background" && agent?.kind !== "interactive") continue;
+    // The daemon can list a job's address before it lists the worker's PID.
+    if (typeof agent.id === "string") addressClaims.set(agent.id, (addressClaims.get(agent.id) ?? 0) + 1);
+    if (typeof agent.sessionId !== "string") continue;
+    sessionClaims.set(agent.sessionId, (sessionClaims.get(agent.sessionId) ?? 0) + 1);
+    if (!Number.isInteger(agent.pid) || agent.pid <= 0) continue;
     try { process.kill(agent.pid, 0); } catch { continue; }
     // Only status "waiting" (with `waitingFor`) is a prompt in the terminal. Claude Code also marks an idle session's
     // state "blocked" when its last reply asks something, or after API errors; that one still takes a message.
@@ -77,12 +82,10 @@ async function ask(claudePath: string) {
     const row: Running = { pid: agent.pid, id: typeof agent.id === "string" ? agent.id : "", name: typeof agent.name === "string" ? agent.name : "",
       terminal: agent.kind === "interactive", busy: agent.status === "busy", blocked: waiting,
       waitingFor: waiting && typeof agent.waitingFor === "string" ? agent.waitingFor.slice(0, 240) : undefined, asking: !waiting && agent.state === "blocked" };
-    const previous = addresses.get(row.id);
-    if (previous) previous.ambiguous = true;
-    row.ambiguous = !!previous || running.has(agent.sessionId);
     running.set(agent.sessionId, row);
-    addresses.set(row.id, row);
   }
+  for (const [sessionId, row] of running)
+    row.ambiguous = (sessionClaims.get(sessionId) ?? 0) > 1 || (addressClaims.get(row.id) ?? 0) > 1;
   return running;
 }
 
@@ -276,37 +279,35 @@ async function steer(short: string, text: string, answerQuestion: boolean, still
   const startedAt = Date.now();
   for (;;) {
     const answer = await daemonCall(socket, line);
-    if (answer.ok === true) return answer.op === "reply" ? "ok" : "unconfirmed";
-    const code = typeof answer.code === "string" ? answer.code.slice(0, 40) : "no answer";
-    const waitMs = code === "ESTARTING" ? 2_000 : code === "ERESPAWNING" ? 12_000 : 0;
-    if (answerQuestion || !waitMs || Date.now() - startedAt >= waitMs)
-      return code === "unconfirmed" ? "unconfirmed" : "unavailable";
+    if (typeof answer === "string") return answer;
+    const waitMs = answer.code === "ESTARTING" ? 2_000 : answer.code === "ERESPAWNING" ? 12_000 : 0;
+    if (answerQuestion || !waitMs || Date.now() - startedAt >= waitMs) return "unavailable";
     await new Promise(done => setTimeout(done, 200));
     if (!await stillCurrent()) return "unavailable";
   }
 }
 
 /**
- * One request line to the socket, and its one answer line; a failure answers only a code. Once the line is written,
- * no clear answer is "unconfirmed": the daemon may have taken it, so nothing may send it again.
+ * Only an explicit refusal supplies a retry code. After writing, an unclear answer can mean delivery.
  */
-function daemonCall(socket: string, line: string): Promise<{ ok?: unknown; op?: unknown; code?: unknown }> {
+function daemonCall(socket: string, line: string): Promise<"ok" | "unavailable" | "unconfirmed" | { code: string }> {
   return new Promise((answer) => {
     let got = "", written = false;
     const connection = createConnection(socket, () => { written = true; connection.write(line); });
-    const end = (value: any) => {
+    const end = (value?: { ok?: unknown; op?: unknown; code?: unknown }) => {
       connection.destroy();
-      answer(value && typeof value === "object" && (value.ok === true || typeof value.code === "string" && value.code !== "timeout")
-        ? value : { code: written ? "unconfirmed" : "no answer" });
+      if (value?.ok === true && value.op === "reply") answer("ok");
+      else if (value?.ok === false && typeof value.code === "string" && value.code.length) answer({ code: value.code });
+      else answer(written ? "unconfirmed" : "unavailable");
     };
-    connection.setTimeout(STEER_WAIT, () => end({ code: "timeout" }));
-    connection.on("error", (error: NodeJS.ErrnoException) => end(written ? undefined : { code: error.code ?? "no answer" }));
-    connection.on("end", () => end(undefined));
+    connection.setTimeout(STEER_WAIT, () => end());
+    connection.on("error", () => end());
+    connection.on("end", () => end());
     connection.on("data", (chunk) => {
       got += chunk;
       const newline = got.indexOf("\n");
       if (newline < 0) return;
-      try { end(JSON.parse(got.slice(0, newline))); } catch { end(undefined); }
+      try { end(JSON.parse(got.slice(0, newline))); } catch { end(); }
     });
   });
 }

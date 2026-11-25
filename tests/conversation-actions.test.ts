@@ -138,8 +138,19 @@ test("an unreachable, missing or ambiguous Claude worker cannot start a replacem
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   claudeAgents.ran();
   assert.equal((await post(`/api/conversations/claude/${id}/messages`, { text: "Missing request ID." })).status, 400);
+  writeFileSync(claudeAgents.list, JSON.stringify([worker]));
+  assert.match((await (await send()).json()).error, /daemon could not deliver/);
+  const config = join(dir, "claude");
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key");
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: true, op: "reply" });
+  const pending = { id: short, sessionId: short + randomUUID().slice(8), kind: "background" };
   for (const [roster, reason] of [
-    [[worker], /daemon could not deliver/], [[], /No running worker/],
+    [[worker, pending], /uniquely identify/], [[pending, worker], /uniquely identify/],
+    [[worker, { ...pending, sessionId: id, id: "other" }], /uniquely identify/],
+    [[], /No running worker/], [[{ ...worker, pid: 0 }], /No running worker/],
+    [[{ ...worker, pid: -1 }], /No running worker/],
     [[{ ...worker, pid: undefined }], /No running worker/],
     [[{ ...worker, kind: "interactive" }], /run \/bg/],
     [[{ ...worker, kind: "interactive" }, worker], /uniquely identify/],
@@ -149,6 +160,7 @@ test("an unreachable, missing or ambiguous Claude worker cannot start a replacem
   ] as const) {
     writeFileSync(claudeAgents.list, JSON.stringify(roster));
     const refused = await send();
+    assert.equal(daemon.requests.length, 0);
     assert.equal(refused.status, 502);
     assert.match((await refused.json()).error, reason);
     assert.deepEqual(claudeAgents.ran(), []);
@@ -167,8 +179,8 @@ test("a running Claude Code background session is steered through its daemon's c
   writeFileSync(join(config, "daemon", "control.key"), `${key}\n`, { mode: 0o600 });
   const daemon = await standInDaemon(t, config);
   claudeAgents.ran();
-  const send = async (text: string) => {
-    const response = await post(`/api/conversations/claude/${id}/messages`, { text, requestId: randomUUID() });
+  const send = async (text: string, requestId = randomUUID()) => {
+    const response = await post(`/api/conversations/claude/${id}/messages`, { text, requestId });
     return [response.status, await response.json()];
   };
   const ok = { ok: true, op: "reply" };
@@ -284,6 +296,19 @@ test("a running Claude Code background session is steered through its daemon's c
   assert.match(notConfirmed, /Claude Code did not confirm it; check the conversation before sending again/);
   assert.deepEqual(claudeAgents.ran(), []);
   daemon.requests.splice(0);
+
+  // A code alone cannot establish whether the daemon accepted the line.
+  for (const acknowledgement of [{ code: "ESTARTING" }, { ok: "false", code: "ERESPAWNING" }]) {
+    const requestId = randomUUID();
+    daemon.answer(acknowledgement, ok);
+    const result = await send("No replay.", requestId);
+    assert.equal(daemon.requests.length, 1);
+    assert.equal(result[0], 502);
+    assert.match(result[1].error, /did not confirm/);
+    assert.equal(receipts().at(-1).outcome, "unconfirmed");
+    assert.deepEqual(await send("No replay.", requestId), result);
+    assert.equal(daemon.requests.splice(0).length, 1);
+  }
 
   // Commands are refused before anything is sent.
   for (const text of ["/compact", "!ls", "  /compact", "\n!ls"]) assert.deepEqual(await send(text), [400, { error: "Type commands in its terminal." }]);

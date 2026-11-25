@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after } from "node:test";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -243,4 +243,35 @@ export function gitTarget(dir: string): Target {
   git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "--allow-empty", "-m", "Start");
   git("worktree", "add", "-q", "-b", "fix-x", join(dir, "repo-fix-x"));
   return { id: "repo", name: "Repo", description: "Synthetic repository.", directory: repo, agents: ["claude"], permissionMode: "acceptEdits" };
+}
+
+// Synthetic transcripts in the tools' own formats, under the folders setup() points them to.
+export const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+export const said = (uuid: string, second: number, role: "user" | "assistant", content: unknown, fields: object = {}) =>
+  ({ type: role, uuid, sessionId: "x", cwd: "/srv/example/notes", timestamp: at(second), message: { role, content }, ...fields });
+export function transcript(dir: string, agent: "claude" | "codex", id: string, lines: object[], mtime?: number) {
+  const file = agent === "claude" ? join(dir, "claude", "projects", "-srv-example-notes", `${id}.jsonl`)
+    : join(dir, "codex", "sessions", "2026", "01", "01", `rollout-2026-01-01T00-00-00-${id}.jsonl`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+  if (mtime !== undefined) utimesSync(file, mtime / 1000, mtime / 1000);
+  return file;
+}
+export const claudeLines = [
+  { type: "ai-title", aiTitle: "Login fix", sessionId: "x" },
+  said("u1", 1, "user", "Fix the login check."),
+  said("m1", 2, "user", "<command-name>/model</command-name>", { isMeta: true }),
+  said("s1", 3, "assistant", [{ type: "text", text: "A subagent's line." }], { isSidechain: true }),
+  said("a1", 4, "assistant", [{ type: "text", text: "I will **fix** it." }]),
+];
+export const codexLines = (id: string) => [
+  { timestamp: at(1), type: "session_meta", payload: { id, cwd: "/srv/example/notes", timestamp: at(1), source: "cli" } },
+  { timestamp: at(2), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Add a test." }] } },
+  { timestamp: at(2), type: "event_msg", payload: { type: "user_message", message: "Add a test." } },
+  { timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "Added it." } },
+];
+
+export async function recentConversation(request: (path: string) => Promise<Response>, id: string) {
+  const { groups } = await (await request("/api/sessions")).json();
+  return groups.flatMap((group: { sessions: unknown[] }) => group.sessions).find((row: { conversation?: { id: string } }) => row.conversation?.id === id);
 }

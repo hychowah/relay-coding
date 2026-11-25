@@ -10,9 +10,7 @@
   "exclude": [],
   "maxLines": 800,
   "growth": 50,
-  "sizes": {
-    "tests/coding.test.ts": 1573
-  },
+  "sizes": {},
   "rules": [
     {
       "name": "Relay operations stay draft-only",

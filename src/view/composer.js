@@ -1,0 +1,274 @@
+// Replies and follow-ups for an existing session, including drafts restored after a reload.
+import { AgentMark, api, html, sessionPath, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
+
+function QuestionChoices({ question, selected, choose }) {
+  const group = 'question-' + encodeURIComponent(question.id);
+  return html`<div class="pending-question" role="radiogroup" aria-labelledby=${group}>
+    <strong id=${group}>${question.text}</strong>
+    ${question.options.map((option, index) => html`<label>
+      <input type="radio" name=${group} value=${option.label} checked=${selected === option.label}
+        aria-label=${option.label} aria-describedby=${option.description ? group + '-' + index : undefined}
+        onChange=${() => choose(option.label)} />
+      <span>${option.label}${option.description && html`<small id=${group + '-' + index}>${option.description}</small>`}</span>
+    </label>`)}
+  </div>`;
+}
+
+// Keep the original request ID when the user retries an unconfirmed Claude send after a refresh.
+function useClaudeAttempt(key) {
+  const attempt = useRef(null);
+  useLayoutEffect(() => {
+    attempt.current = takeReloadValue(key, () => null);
+    return keepForReload(key, () => attempt.current);
+  }, [key]);
+  return attempt;
+}
+
+// Claude's daemon resolves the whole prompt with one string under its first question.
+function GroupReply({ group, session, app }) {
+  const key = `${sessionPath(session)}:group:${group.id}`;
+  const [answers, setAnswers] = useReloadState(key, () => group.questions.map(() => ''));
+  const [sent, setSent] = useReloadState(`${key}:sent`, () => false);
+  const [sending, setSending] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
+  const attempt = useClaudeAttempt(`${key}:attempt`);
+  const fields = useRef(null);
+  const answered = answers.filter((answer) => answer.trim()).length;
+  const complete = answered === answers.length;
+  const nextUnanswered = answers.findIndex((answer) => !answer.trim());
+  const showUnanswered = () => {
+    const question = fields.current.children[nextUnanswered];
+    question.querySelector('input, textarea').focus({ preventScroll: true });
+    question.scrollIntoView({ block: 'start', inline: 'nearest' });
+  };
+  const text = group.questions.map((q, i) => `${i + 1}. ${q.text}\n${answers[i]}`).join('\n\n');
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!complete || sending || sent) return;
+    if (attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
+    setSending(true);
+    const { ok, body } = await api(`${sessionPath(session)}/messages`, { ...attempt.current, answerTo: group.id });
+    setSending(false);
+    if (ok) setSent(true);
+    setError(ok ? '' : body.error || 'Delivery was not confirmed. Check the conversation before trying again.');
+    app.refresh();
+    app.reloadBar();
+  };
+  if (sent) return html`<p class="quiet" role="status">Answers sent.</p>`;
+  return html`<form class="composer group-reply" onSubmit=${submit}>
+    <strong>Claude has ${group.questions.length} questions</strong>
+    <fieldset disabled=${sending}><div class="group-fields" ref=${fields}>
+      ${group.questions.map((q, index) => {
+        const edit = (value) => setAnswers((current) => current.map((answer, i) => i === index ? value : answer));
+        return html`<div key=${q.id}>
+          <${QuestionChoices} question=${q} selected=${answers[index]} choose=${edit} />
+          <textarea rows="1" aria-label=${'Your answer to ' + q.text} placeholder="Choose an option or type your answer…"
+            value=${answers[index]} onInput=${(e) => edit(e.target.value)} />
+        </div>`;
+      })}
+      ${complete && html`<details><summary>Review combined reply</summary><pre>${text}</pre></details>`}
+    </div></fieldset>
+    <div class="composer-row"><span class="quiet" role="status">${answered} of ${answers.length} answered</span><span class="spacer"></span>
+      ${complete ? html`<button type="submit" class="primary" disabled=${sending}>${sending ? 'Sending…' : 'Send answers'}</button>`
+        : html`<button type="button" onClick=${showUnanswered}>Go to question ${nextUnanswered + 1}</button>`}</div>
+    ${error && html`<p class="error" role="status">${error}</p>`}
+  </form>`;
+}
+
+export function FollowUp({ approval, session, app }) {
+  const key = `${sessionPath(session)}:answer:${approval.requestId}`;
+  const [text, edit] = useReloadState(key, () => '');
+  const [busy, setBusy] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
+  const [notice, setNotice] = useReloadState(`${key}:notice`, () => '');
+  const submit = async (dismiss) => {
+    if (busy || notice || (!dismiss && !text.trim())) return;
+    setBusy(true);
+    const { ok, body } = await api(`${sessionPath(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
+    if (ok) setNotice(dismiss ? 'Question dismissed.' : 'Reply submitted.');
+    else setError(body.error || 'The question could not be updated.');
+    await app.refresh();
+    app.reloadBar();
+    setBusy(false);
+  };
+  if (notice) return html`<p class="quiet" role="status">${notice}</p>`;
+  return html`<form class="composer" onSubmit=${(e) => { e.preventDefault(); submit(false); }}>
+    <${QuestionChoices} question=${approval.followUp} selected=${text} choose=${edit} />
+    <textarea rows="2" aria-label="Your answer" placeholder="Choose an option or type your answer…" value=${text}
+      disabled=${busy} onInput=${(e) => edit(e.target.value)} />
+    <div class="composer-row"><span class="spacer"></span>
+      <button type="button" disabled=${busy} onClick=${() => submit(true)}>Dismiss</button>
+      <button type="submit" class="primary" disabled=${busy || !text.trim()}>Send reply</button></div>
+    ${error && html`<p class="error" role="status">${error}</p>`}
+  </form>`;
+}
+
+// crypto.randomUUID needs a secure context, which a remote client over plain HTTP is not.
+const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
+  (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+
+// Encode only after Send. Choosing, pasting and removing a file stay local to this composer.
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ filename: file.name, mimeType: file.type || 'application/octet-stream',
+      content: reader.result.slice(reader.result.indexOf(',') + 1) });
+    reader.onerror = () => reject(new Error('The file could not be read. Choose it again.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
+  const key = `${sessionPath(session)}:composer`;
+  const [file, setFile] = useState(initialFile ?? null), picker = useRef(null);
+  const mounted = useRef(true);
+  useLayoutEffect(() => () => { mounted.current = false; }, []);
+  const [error, setError] = useReloadState(`${key}:error`, () => ''), [sending, setSending] = useState(false);
+  useHoldReload(!!file);
+  // The text of a message queued behind a working Claude Code turn, until the conversation shows it.
+  const [queued, setQueued] = useReloadState(`${key}:queue`, () => null);
+  useEffect(() => {
+    if (queued !== null && blocks.findLast((block) => block.kind === 'user')?.text.trim() === queued.trim()) setQueued(null);
+  }, [blocks, queued]);
+  // A retry uses the same request id for the same text and delivery choice.
+  const attempt = useClaudeAttempt(`${key}:attempt`);
+  const claude = session.conversation?.agent === 'claude';
+  const blocked = claude && session.status === 'blocked';
+  const question = blocked ? session.prompt?.question : null;
+  const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => ({ text: initial ?? '', draftQuestion: question?.id }));
+  const promptChanged = !!text && draftQuestion !== question?.id;
+  const closedQuestion = promptChanged && !question;
+  // A stopped session is resumed, or woken, before the send; a working Claude Code one reads it at its next pause.
+  const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
+  const edit = (value) => {
+    setDraft({ text: value, draftQuestion: question?.id });
+    if (attempt.current?.text !== value) attempt.current = null;
+  };
+  const selectFile = (files) => {
+    if (sending || !files.length) return;
+    const selected = files[0];
+    if (files.length > 1) return setError('Attach one file per message.');
+    if (!selected.size || selected.size > session.maxAttachmentBytes)
+      return setError(`Choose a nonempty file of ${session.maxAttachmentBytes / (1024 * 1024)} MiB or less.`);
+    setFile(selected);
+    setError('');
+  };
+  const canSend = !!file || !!text.trim();
+  const send = async (answerTo) => {
+    if (!canSend || sending || (answerTo && promptChanged)) return;
+    setSending(true);
+    if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
+      attempt.current = { text, answerTo, requestId: uuid() };
+    // A text-only send leaves the editor open, so clear only the submitted text.
+    const sent = text;
+    const payload = { text };
+    if (answerTo) payload.answerTo = answerTo;
+    if (claude) payload.requestId = attempt.current.requestId;
+    if (file) {
+      try { payload.file = await readFile(file); }
+      catch (error) { setSending(false); setError(error.message); return; }
+    }
+    const { ok, body } = await api(`${sessionPath(session)}/messages`, payload);
+    if (!mounted.current) { app.reloadBar(); return; }
+    setSending(false);
+    // On a failure the error and the typed text stay: here, or on the session a resume moved to.
+    if (!ok && body.sessionId && body.sessionId !== session.id) return app.openSession(body.sessionId, { notice: body.error, text, file });
+    if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
+    setError('');
+    setFile(null);
+    app.sent();
+    setQueued(body.status === 'queued' ? sent : null);
+    if (attempt.current?.text === sent) attempt.current = null;
+    setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
+    app.reloadBar();
+    // Resuming can give a hapi session a new id.
+    if (body.sessionId && body.sessionId !== session.id) app.openSession(body.sessionId);
+    else app.refresh();
+  };
+  const onKeyDown = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!promptChanged) send(question?.id);
+    }
+    if (event.key === 'Escape' && busy) { event.preventDefault(); stop(); }
+  };
+  const used = session.contextUsed;
+  return html`<div class="composer-area"><div class="column">
+    <div class="composer-meta">
+      ${session.branch ? html`<span class="chip"><span class="glyph">⑂</span> ${session.branch}</span>` : ''}
+      ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
+    </div>
+    ${blocked && session.prompt?.group && session.canSend && html`<${GroupReply} key=${session.prompt.group.id}
+      group=${session.prompt.group} session=${session} app=${app} />`}
+    ${session.canSend ? html`<div class="composer">
+      ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
+        <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { setFile(null); setError(''); }}>Remove</button></div>` : ''}
+      ${question ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
+      <textarea rows="2" value=${text} readOnly=${sending && !!file}
+        onPaste=${(event) => {
+          if (!session.maxAttachmentBytes || !event.clipboardData?.files.length) return;
+          event.preventDefault();
+          selectFile(event.clipboardData.files);
+        }} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
+        placeholder=${question ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
+        aria-label="Message"></textarea>
+      <div class="composer-row">
+        <${SettingsMenu} session=${session} app=${app} />
+        ${session.maxAttachmentBytes ? html`<input ref=${picker} type="file" hidden onChange=${(event) => {
+          selectFile(event.target.files);
+          event.target.value = '';
+        }} />
+        <button type="button" class="ghost" disabled=${sending} title="Attach a picture or file" onClick=${() => picker.current.click()}>Attach</button>` : ''}
+        <span class="spacer"></span>
+        ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
+        ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
+        ${question ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+      </div>
+    </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
+    ${session.canSend && html`<div class="composer-foot">${closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+      ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
+      : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
+    ${error ? html`<p class="error" role="status">${error}</p>`
+      : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}
+  </div></div>`;
+}
+
+// One menu for model, effort and permission mode, using the choices in the snapshot.
+function SettingsMenu({ session, app }) {
+  const [open, setOpen] = useState(false), [error, setError] = useState(''), [saving, setSaving] = useState(false);
+  const directClaude = session.conversation?.agent === 'claude';
+  const resumes = directClaude && session.status === 'stopped';
+  const { models, efforts, permissionModes } = session.choices;
+  if (!models.length && !efforts.length && !permissionModes.length)
+    return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
+  const change = async (key, value) => {
+    setSaving(true);
+    setError('');
+    const { ok, body } = await api(`${sessionPath(session)}/settings`, { [key]: value });
+    setError(ok ? '' : body.error || 'The setting could not be changed.');
+    await app.refresh();
+    if (resumes) app.reloadBar();
+    setSaving(false);
+  };
+  const select = (label, key, value, options) => options.length ? html`<label>${label}
+    <select value=${value ?? ''} disabled=${saving || !!session.settingsUnavailable} onChange=${(event) => change(key, event.target.value)}>
+      ${!value ? html`<option value="" disabled>${directClaude ? `Choose ${label.toLowerCase()}` : 'Default'}</option>`
+        : !options.some((option) => option.id === value) ? html`<option value=${value} disabled>${value}</option>` : ''}
+      ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
+    </select></label>` : '';
+  const mode = permissionModes.find((option) => option.id === session.permissionMode)?.label ?? session.permissionMode;
+  const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : '')].filter(Boolean).join(' · ');
+  const note = saving ? 'Applying setting…' : session.settingsUnavailable
+    || (resumes ? 'Choosing a setting resumes Claude Code without sending a message.' : '');
+  return html`<div class="settings">
+    <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+      <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
+    <div class="settings-menu" hidden=${!open} inert=${!open}>
+      ${select('Model', 'model', session.model, models)}
+      ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
+      ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
+      ${note ? html`<p class="quiet" role="status">${note}</p>` : ''}
+      ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
+    </div>
+  </div>`;
+}

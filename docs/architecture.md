@@ -13,6 +13,7 @@ Update this map when a change adds, moves or removes an area.
 | Conversation data | `src/conversation.ts`, `src/transcripts.ts`, `src/diff.ts` | hapi message conversion into screen blocks, external transcript decoding and watches, diff formatting | Generated hapi adapters and Claude Code roster and prompt state |
 | Workspaces and local data | `src/workspace.ts`, `src/config.ts`, `src/store.ts` | Git worktree discovery and changes, app settings, drafts, added folders, names and pins | Git, the file system and shared diff formatting |
 | Browser screen | `src/view/` | Navigation and refresh in `main.js` and `refresh.js`, Relay presentation in `bridge.js`, and rendering and interaction in the feature modules | Same-origin screen API, browser modules and libraries served by `server.ts` |
+| Existing-session composer | `src/view/composer.js` | Draft text, attachments, replies to questions, retry state and session settings controls | Screen snapshots, the same-origin API and reload state |
 | Build | `build.ts` | Generated hapi bundles under `build/` | hapi source at build time |
 | Tests | `tests/fixture.ts`, `tests/*.test.ts` | Stand-ins and focused suites for the screen, drafts, transcripts, conversation actions, workspaces, terminal and usage | App entry points and shared test fixtures |
 
@@ -37,7 +38,7 @@ by line. Keep the module path on the same line as `from` for the check to see it
 | File | What to move when extending it |
 |---|---|
 | `src/server.ts` | Give sidebar session reconciliation and snapshot assembly their own modules when those features grow. |
-| `src/view/session.js` | Give conversation blocks and the composer their own modules as they grow. |
+| `src/view/session.js` | Give conversation block rendering its own module as it grows. |
 
 ## Checks
 

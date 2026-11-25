@@ -73,6 +73,9 @@ export function oneAtATime(load) {
 export const pathOf = ({ sessionId, conversation }) => conversation
   ? `/api/conversations/${conversation.agent}/${encodeURIComponent(conversation.id)}` : `/api/sessions/${encodeURIComponent(sessionId)}`;
 
+/** The action path for the session in a screen snapshot. */
+export const sessionPath = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
+
 /** A call to this app's own API. Answers {ok, body}; a failed call carries the app's or hapi's reason in body.error. */
 export async function api(path, body) {
   const release = body === undefined ? null : holdReload();

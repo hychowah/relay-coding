@@ -48,6 +48,9 @@ test("publishes the v2 manifest, operations and view described by the integratio
   assert.match(view.headers.get("content-security-policy")!, /frame-ancestors https:\/\/relay\.test;.*form-action 'none'/);
   assert.doesNotMatch(view.headers.get("content-security-policy")!, /frame-src/);
   assert.match(await view.text(), /<script type="module" src="\/view\/main.js"><\/script>/);
+  const composer = await request("/view/composer.js");
+  assert.equal(composer.status, 200);
+  assert.match(composer.headers.get("content-type")!, /^text\/javascript/);
   assert.equal((await request("/_relay/view?token=t&parentOrigin=https://other.test")).status, 403);
 });
 

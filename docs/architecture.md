@@ -16,6 +16,7 @@ Update this map when a change adds, moves or removes an area.
 | Code reads | `src/code-browser.ts` | Bounded directory/file reads, no-follow path access, protected-file exclusion, literal filename/text search | File system and Git file listing; checked roots/paths from the server |
 | Browser screen | `src/view/` | Navigation and refresh in `main.js` and `refresh.js`, Relay presentation in `bridge.js`, and rendering and interaction in the feature modules | Same-origin screen API, browser modules and libraries served by `server.ts` |
 | Code browser and layout | `src/view/code-browser.js`, `src/view/code-view.js`, `src/view/workbench.js`, `src/view/code.css` | Worktree-owned tabs/search/explorer and file presentation state, Markdown preview, read-only CodeMirror view, controlled pane layout and explicit session terminal activation | Screen API, local code library, safe document Markdown policy in `ui.js`, existing diff renderer, composer insertion callback; `main.js` owns layout selection and sidebar Focus navigation |
+| Conversation history | `src/view/conversation.js` | The visible message range, scroll restoration, conversation blocks and tool controls | Screen snapshots, shared Markdown and diff rendering, composer follow-ups |
 | Existing-session composer | `src/view/composer.js` | Draft text, attachments, replies to questions, retry state and session settings controls and explicit selected-code draft insertion | Screen snapshots, the same-origin API and reload state |
 | Session controls | `src/view/session-controls.js` | Session heading and rename; one Stop callback with confirmation and errors scoped to the current navigation lifetime, shared by the header and composer | Same-origin screen API, snapshots and reload state; `main.js` coordinates the shared controls and `workbench.js` composes the single header |
 | Build | `build.ts` | Generated hapi bundles and browser code library under `build/` | hapi source and pinned CodeMirror packages at build time |
@@ -42,7 +43,6 @@ by line. Keep the module path on the same line as `from` for the check to see it
 | File | What to move when extending it |
 |---|---|
 | `src/server.ts` | Give snapshot assembly its own module when that feature grows. Sidebar reconciliation now lives in `session-list.ts`. |
-| `src/view/session.js` | Give conversation block rendering its own module as it grows. |
 
 ## Checks
 

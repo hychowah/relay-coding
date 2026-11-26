@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
@@ -27,7 +27,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   const conversationId = '88888888-8888-4888-8888-888888888888';
   const lines = codexLines(conversationId);
   if (lines[0].payload.cwd !== undefined) lines[0].payload.cwd = root;
-  transcript(dir, 'codex', conversationId, lines, Date.now());
+  const nativeTranscript = transcript(dir, 'codex', conversationId, lines, Date.now());
   const addedFolder = join(dir, 'added-folder'); mkdirSync(addedFolder);
   writeFileSync(join(addedFolder, 'added.txt'), 'An independent folder');
   const nativeId = '77777777-7777-4777-8777-777777777777';
@@ -124,6 +124,70 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
     await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
+  });
+  await t.test('long conversations follow the tail, reveal history in place and restore the reading position', async () => {
+    const endpoint = `**/api/conversations/codex/${conversationId}`;
+    let length = 55, pending = false;
+    await page.route(endpoint, async (route) => {
+      const response = await route.fetch(), body = await response.json();
+      body.blocks = Array.from({ length }, (_, i) => ({ kind: 'agent', id: String(i), at: i,
+        text: `Message ${i}\n\nA paragraph for the reader.\n\nAnother paragraph.` }));
+      if (pending) body.blocks[2] = { kind: 'step', id: 'approval', at: 2, title: 'Read', state: 'pending',
+        approval: { requestId: 'test', state: 'pending' } };
+      await route.fulfill({ json: body });
+    });
+    const native = page.locator('.session-row .session').filter({ hasText: 'Add a test.' });
+    const regular = page.locator('.session-row .session').filter({ hasText: 'Browser session' });
+    const conversation = page.locator('.conversation');
+    const reveal = page.getByRole('button', { name: 'Show earlier messages' });
+    const revision = () => appendFileSync(nativeTranscript, '{"type":"ignored"}\n');
+    const bottom = () => conversation.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    const firstVisible = () => conversation.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const entry = Array.from(el.querySelectorAll('.agent')).find((row) => row.getBoundingClientRect().bottom > top)!;
+      return { text: entry.querySelector('.markdown p')!.textContent, offset: Math.round(entry.getBoundingClientRect().top - top) };
+    });
+    await native.click();
+    await conversation.getByText('Message 54', { exact: true }).waitFor();
+    assert.equal(await conversation.locator('.agent').count(), 20);
+    assert.ok(await bottom() <= 2);
+    length++; revision();
+    await conversation.getByText('Message 55', { exact: true }).waitFor();
+    assert.equal(await conversation.locator('.agent').count(), 20);
+    assert.ok(await bottom() <= 2);
+
+    await reveal.scrollIntoViewIfNeeded();
+    const before = await firstVisible();
+    const offset = () => conversation.evaluate((el, label) => {
+      const entry = Array.from(el.querySelectorAll('.agent')).find((row) => row.querySelector('.markdown p')?.textContent === label)!;
+      return Math.round(entry.getBoundingClientRect().top - el.getBoundingClientRect().top);
+    }, before.text);
+    await reveal.click();
+    assert.equal(await conversation.locator('.agent').count(), 40);
+    assert.ok(Math.abs(await offset() - before.offset) <= 1);
+    length++; revision();
+    await conversation.getByText('Message 56', { exact: true }).waitFor();
+    assert.ok(Math.abs(await offset() - before.offset) <= 1);
+    const place = await firstVisible();
+    await page.getByRole('button', { name: 'Code only', exact: true }).click();
+    await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });
+    await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
+    await page.getByRole('button', { name: 'Focus', exact: true }).click();
+    await conversation.getByText('Message 56', { exact: true }).waitFor();
+    assert.deepEqual(await firstVisible(), place);
+    await reveal.focus(); await page.keyboard.press('Enter');
+    assert.equal(await conversation.getByText('Message 0', { exact: true }).count(), 1);
+    assert.equal(await reveal.count(), 0);
+
+    await regular.click();
+    pending = true;
+    await native.click();
+    await conversation.getByRole('button', { name: 'Approve', exact: true }).waitFor();
+    assert.equal(await conversation.locator('.agent').count(), 20);
+    await reveal.focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.locator(':focus .markdown p').first().textContent(), 'Message 17');
+    await regular.click();
+    await page.unroute(endpoint);
   });
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
   await page.locator('.session-id code').waitFor();

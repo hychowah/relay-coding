@@ -26,6 +26,10 @@ points elsewhere, a separate **Code:** label shows that worktree's branch and pa
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
 On smaller screens, Build stacks code above the conversation.
 
+Long conversations open at the newest 20 entries. **Show earlier messages** reveals
+another 20 from the loaded snapshot. Pending approvals and questions keep their
+entries available. Browser Find searches the entries currently shown.
+
 Selecting a session in the sidebar opens **Focus** and reveals its worktree, including
 when reselecting the current session from **Code only**. Browsing a different worktree or workspace
 keeps the conversation and its draft open; the header identifies the code's worktree,

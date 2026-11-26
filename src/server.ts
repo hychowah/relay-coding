@@ -36,6 +36,7 @@ const files: Record<string, [string, string]> = {
   "/view/refresh.js": ["./view/refresh.js", "text/javascript"],
   "/view/bridge.js": ["./view/bridge.js", "text/javascript"],
   "/view/bar.js": ["./view/bar.js", "text/javascript"],
+  "/view/conversation.js": ["./view/conversation.js", "text/javascript"],
   "/view/session.js": ["./view/session.js", "text/javascript"],
   "/view/session-controls.js": ["./view/session-controls.js", "text/javascript"],
   "/view/composer.js": ["./view/composer.js", "text/javascript"],

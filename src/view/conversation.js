@@ -1,0 +1,199 @@
+// The scrollable session history, including tool steps and their approval controls.
+import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, sessionPath, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { FollowUp } from './composer.js';
+import { keepForReload, takeReloadValue } from './refresh.js';
+
+const HISTORY_BATCH = 20;
+const needsAnswer = (item) => item.approval?.state === 'pending' || item.steps?.some(needsAnswer);
+
+// Only mounted items have layout boxes. Save the visible item's offset so prepending history
+// or restoring a snapshot with a different tail leaves the reader on the same message.
+function visibleAnchor(scroller, history) {
+  if (!scroller.clientHeight) return;
+  const top = scroller.getBoundingClientRect().top;
+  for (const item of history.children) {
+    const box = item.getBoundingClientRect();
+    if (box.bottom > top) return { id: item.dataset.id, offset: box.top - top };
+  }
+}
+
+const entryById = (history, id) => Array.from(history.children).find((item) => item.dataset.id === id);
+
+function restoreAnchor(scroller, history, anchor) {
+  const item = anchor && entryById(history, anchor.id);
+  if (!item) return false;
+  scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+  return true;
+}
+
+export function Conversation({ session, blocks, earlier, app }) {
+  const key = `${sessionPath(session)}:scroll`;
+  const [position] = useState(() => takeReloadValue(key, () => null));
+  // Old deployment checkpoints measured scrollTop in a fully mounted transcript.
+  const [count, setCount] = useState(position?.count ?? (position?.stick === false ? Infinity : HISTORY_BATCH));
+  const scroller = useRef(null), history = useRef(null), stick = useRef(position?.stick ?? true);
+  const first = useRef(position?.first), restore = useRef(position), focusHistory = useRef(null);
+  const items = group(blocks);
+  let start = Math.max(0, items.length - count);
+  if (!stick.current && first.current !== undefined) {
+    // A missing boundary has rolled off the server's page. Keep its remaining history visible.
+    start = Math.min(start, Math.max(0, items.findIndex((item) => item.id === first.current)));
+  }
+  const shown = items.flatMap((block, index) => index >= start || needsAnswer(block) ? [{ block, index }] : []);
+  const lastPosition = useRef(position);
+  const remember = () => {
+    const el = scroller.current;
+    if (el.clientHeight) lastPosition.current = { top: el.scrollTop,
+      anchor: !stick.current && visibleAnchor(el, history.current) };
+    return { ...lastPosition.current, stick: stick.current, first: first.current,
+      count: Number.isFinite(count) ? count : items.length };
+  };
+  useLayoutEffect(() => keepForReload(key, remember));
+  const markVisible = () => {
+    const el = scroller.current;
+    if (session.replyRevision && el?.clientHeight && !document.hidden && !el.closest('[inert]') && el.scrollHeight - el.scrollTop - el.clientHeight <= 2)
+      app.markRead(session);
+  };
+  const onScroll = ({ currentTarget: el }) => {
+    if (!el.clientHeight) return;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    remember();
+    markVisible();
+  };
+  const previousTail = useRef(undefined);
+  const boundary = items.findIndex((item) => item.id === previousTail.current);
+  const appended = previousTail.current === null || boundary >= 0;
+  useLayoutEffect(() => {
+    previousTail.current = items.at(-1)?.id ?? null;
+    first.current = items[start]?.id;
+    const el = scroller.current;
+    if (!el.clientHeight) return;
+    if (stick.current) el.scrollTop = el.scrollHeight;
+    else if (restore.current && !restoreAnchor(el, history.current, restore.current.anchor)) el.scrollTop = restore.current.top;
+    restore.current = null;
+    if (focusHistory.current !== null) entryById(history.current, focusHistory.current)?.focus();
+    focusHistory.current = null;
+    remember();
+    markVisible();
+  });
+  useEffect(() => {
+    document.addEventListener('visibilitychange', markVisible);
+    return () => document.removeEventListener('visibilitychange', markVisible);
+  }, [session]);
+  const reveal = (event) => {
+    const el = scroller.current;
+    stick.current = false;
+    restore.current = { top: el.scrollTop, anchor: visibleAnchor(el, history.current) };
+    const hidden = items.slice(0, start).filter((item) => !needsAnswer(item));
+    const next = hidden[Math.max(0, hidden.length - HISTORY_BATCH)];
+    focusHistory.current = event.detail === 0 ? next.id : null;
+    setCount(items.length - items.indexOf(next));
+  };
+  return html`<div class="conversation" ref=${scroller} onScroll=${onScroll}><div class="column">
+    ${!earlier ? '' : session.hapiUrl ? html`<a class="earlier" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Earlier messages in hapi ↗</a>`
+      : html`<p class="earlier quiet">Earlier messages are not shown.</p>`}
+    <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · <code>${session.folder}</code></p>
+    ${shown.length < items.length && html`<button type="button" class="earlier" onClick=${reveal}>Show earlier messages</button>`}
+    <div ref=${history}>${shown.map(({ block, index }, i) => html`<div key=${block.id} data-id=${block.id} tabindex="-1">
+      <${Block} arriving=${appended && index > boundary} block=${block} previous=${shown[i - 1]?.index === index - 1 ? items[index - 1] : undefined} session=${session} app=${app} />
+    </div>`)}</div>
+    <${Activity} session=${session} blocks=${blocks} />
+  </div></div>`;
+}
+
+// The last line of the conversation: whether the agent still works, and for how long. The page refetches a
+// working snapshot (main.js); this only ticks the elapsed time from the turn's start.
+function Activity({ session, blocks }) {
+  const { status } = session, [, tick] = useState(0);
+  useEffect(() => {
+    if (status !== 'running') return;
+    const timer = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [status]);
+  if (session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
+  if (status === 'waiting') return html`<p class="activity waiting">Waiting for your approval</p>`;
+  if (status === 'blocked') return (session.prompt?.question || session.prompt?.group) && session.canSend ? '' : html`<p class="activity waiting">${session.prompt?.reason || 'Claude Code is waiting for input.'}</p>`;
+  if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
+  if (status !== 'running') {
+    const reply = blocks.findLast((block) => block.kind !== 'user')?.at;
+    return html`<p class="activity quiet">Idle${reply ? ` · last reply ${ago(reply)}${ago(reply) === 'just now' ? '' : ' ago'}` : ''}</p>`;
+  }
+  const since = session.turnStartedAt ?? blocks.findLast((block) => block.kind === 'user')?.at;
+  const last = blocks.at(-1), step = last?.kind === 'step' && last.state === 'running' ? last : null;
+  return html`<p class="activity running"><${WorkingMark} />
+    <span>${session.agentName} is working</span>${step ? html`<span class="quiet">·</span> <span class="step-title">${step.title}</span> <code class="detail">${step.detail}</code>` : ''}
+    <span class="step-end">${since ? duration(Math.max(0, Math.floor((Date.now() - since) / 1000) * 1000)) : ''}</span></p>`;
+}
+
+// Finished neighbouring steps of the same kind fold into one line. Steps with diffs, approvals or child steps stay apart.
+function group(blocks) {
+  const out = [];
+  const plain = (block) => block.kind === 'step' && block.state === 'completed' && !block.diffs && !block.approval && !block.steps;
+  for (const block of blocks) {
+    const last = out.at(-1);
+    if (plain(block) && last && (last.kind === 'group' || plain(last)) && last.title === block.title) {
+      if (last.kind === 'group') last.members.push(block);
+      else out[out.length - 1] = { kind: 'group', id: last.id, title: last.title, members: [last, block] };
+    } else out.push(block);
+  }
+  return out;
+}
+
+function Block({ block, previous, session, app, arriving }) {
+  // Only messages appended to an open transcript enter. Restoring a tab draws its history at rest.
+  const arrival = useRef(arriving).current ? ' arriving' : '';
+  if (block.kind === 'user') return html`<div class=${'user' + arrival}><div class="who"><span>You</span><span class="quiet">${time(block.at)}</span></div>${block.text && html`<p>${block.text}</p>`}
+    ${block.filenames?.map((name) => html`<span class="attached-name" title=${name}>${name}</span>`)}</div>`;
+  if (block.kind === 'agent') return html`<div class=${'agent' + arrival}>
+    ${!previous || previous.kind === 'user' ? html`<div class="who"><${AgentMark} agent=${session.agent} /> <strong>${session.agentName}</strong>
+      ${block.model ? html`<span class="chip">${block.model}</span>` : ''}<span class="quiet">${time(block.at)}</span></div>` : ''}
+    <${Markdown} text=${block.text} /></div>`;
+  if (block.kind === 'note') {
+    if (block.type === 'thinking') return html`<details class="note thinking"><summary>Thinking</summary><p>${block.text}</p></details>`;
+    return html`<p class="note ${block.type}">${block.text}</p>`;
+  }
+  if (block.kind === 'group') return html`<${Step} step=${{ ...block.members[0], detail: `${block.members[0].detail} and ${block.members.length - 1} more`,
+    durationMs: block.members.reduce((sum, member) => sum + (member.durationMs ?? 0), 0), output: undefined, steps: block.members }} session=${session} app=${app} />`;
+  return html`<${Step} step=${block} session=${session} app=${app} />`;
+}
+
+const ICON = { completed: '✓', running: '•', pending: '◦', error: '✕' };
+
+function Step({ step, session, app }) {
+  const lines = (step.diffs ?? []).reduce((sum, diff) => sum + diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0);
+  const [open, setOpen] = useState(lines > 0 && lines <= 30);
+  const body = step.diffs || step.output || step.steps;
+  const added = (step.diffs ?? []).reduce((sum, diff) => sum + diff.added, 0), removed = (step.diffs ?? []).reduce((sum, diff) => sum + diff.removed, 0);
+  return html`<div class="step ${step.state} ${step.diffs ? 'card' : ''} ${open ? 'open' : ''}">
+    <button type="button" class="step-line" onClick=${() => body && setOpen(!open)} aria-expanded=${body ? open : undefined}>
+      <span class="state">${ICON[step.state]}</span>
+      <span class="step-title">${step.title}</span> ${!step.approval?.followUp && html`<code class="detail">${step.detail}</code>`}
+      <span class="step-end">${step.diffs ? html`<${Counts} added=${added} removed=${removed} />` : ''}
+        ${step.durationMs !== undefined ? duration(step.durationMs) : ''}${body ? html`<span class="chevron" aria-hidden="true"></span>` : ''}</span>
+    </button>
+    ${body ? html`<${Fold} open=${open}>${open && html`<div class="step-body">
+      ${(step.diffs ?? []).map((diff) => html`${step.diffs.length > 1 ? html`<p class="file">${diff.file}</p>` : ''}<${DiffView} diff=${diff} />`)}
+      ${step.output ? html`<pre class="output">${step.output}</pre>` : ''}
+      ${step.steps ? html`<div class="children">${step.steps.map((child, index, all) => html`<${Block} key=${child.id} block=${child} previous=${all[index - 1]} session=${session} app=${app} />`)}</div>` : ''}
+    </div>`}</${Fold}>` : ''}
+    ${step.approval?.state === 'pending' ? html`<${Approval} step=${step} session=${session} app=${app} />` : ''}
+  </div>`;
+}
+
+function Approval({ step, session, app }) {
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  if (step.approval.followUp) return html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} />`;
+  if (step.approval.question) return html`<div class="approval"><span>This question waits for your answer.</span>
+    <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Answer in hapi ↗</a></div>`;
+  const answer = async (decision) => {
+    setBusy(true);
+    const { ok, body } = await api(`${sessionPath(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
+    setBusy(false);
+    setError(ok ? '' : body.error);
+    app.refresh();
+  };
+  return html`<div class="approval"><span>${session.agentName} asks to ${step.title.toLowerCase()} ${step.detail}.</span>
+    <button type="button" class="primary" disabled=${busy} onClick=${() => answer('approve')}>Approve</button>
+    <button type="button" disabled=${busy} onClick=${() => answer('deny')}>Deny</button>
+    ${error ? html`<p class="error">${error}</p>` : ''}</div>`;
+}

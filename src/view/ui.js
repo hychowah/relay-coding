@@ -1,7 +1,7 @@
 // Shared drawing: htm bound to Preact, Markdown without HTML, the one diff renderer, and small formats.
 // All session text is untrusted: it is rendered as text, or as Markdown with raw HTML escaped.
 export { html, render, useState, useEffect, useLayoutEffect, useRef } from './preact.js';
-import { html, useLayoutEffect, useRef, useState } from './preact.js';
+import { html, useLayoutEffect, useMemo, useRef, useState } from './preact.js';
 import { holdReload } from './refresh.js';
 
 const markdown = window.markdownit({ html: false, linkify: true });
@@ -22,7 +22,10 @@ const renderImage = markdown.renderer.rules.image;
 markdown.renderer.rules.image = (tokens, index, options, env, self) => env.document
   ? markdown.utils.escapeHtml(tokens[index].content) : renderImage(tokens, index, options, env, self);
 
-export const Markdown = ({ text, document = false }) => html`<div class="markdown" dangerouslySetInnerHTML=${{ __html: markdown.render(text, { document }) }} />`;
+export function Markdown({ text, document = false }) {
+  const contents = useMemo(() => ({ __html: markdown.render(text, { document }) }), [text, document]);
+  return html`<div class="markdown" dangerouslySetInnerHTML=${contents} />`;
+}
 
 // Keep the outgoing contents just long enough for the grid row to collapse. Closed diffs and
 // nested steps can be large. Release them immediately when there is no transition.

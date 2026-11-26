@@ -55,6 +55,7 @@ export interface ListedSession extends SessionActivity {
 /** One session as hapi holds it: its raw summary (metadata, agent state, settings) and its latest messages. */
 export interface SessionData {
   session: any;
+  nativeSessionId?: string; // current native conversation ID; unavailable before the agent initializes
   messages: unknown[];
   replyRevision?: number; // the revision covered by this message page
   earlier: boolean; // hapi has older messages than these
@@ -248,7 +249,10 @@ export class Hapi {
       this.expect("GET", `/api/sessions/${id(sessionId)}/messages?limit=${MESSAGES_SHOWN}`),
     ]);
     const models = await this.models(sessionId, session);
+    const meta = session?.metadata;
+    const nativeId = meta?.flavor === "claude" ? meta.claudeSessionId : meta?.flavor === "codex" ? meta.codexSessionId : undefined;
     return { session, messages: Array.isArray(page?.messages) ? page.messages : [], replyRevision: page?.page?.readThroughRevision,
+      ...(typeof nativeId === "string" && nativeId.trim() ? { nativeSessionId: nativeId } : {}),
       earlier: page?.page?.hasMore === true, ...(models ? { models } : {}) };
   }
 

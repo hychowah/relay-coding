@@ -67,6 +67,7 @@ export function SessionView({ app, path, snapshot, error, notice, text, file, ba
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
   const { session, blocks, earlier } = snapshot;
+  const nativeId = session.conversation?.id || session.nativeSessionId;
   const tabs = [{ name: 'conversation', label: 'Conversation', glyph: '>_' }];
   if (session.worktree) tabs.push({ name: 'changes', label: 'Changes', glyph: '▤' });
   if (!session.conversation) tabs.push({ name: 'terminal', label: 'Terminal', glyph: '$' });
@@ -86,6 +87,7 @@ export function SessionView({ app, path, snapshot, error, notice, text, file, ba
       <${ShowBar} app=${app} barOpen=${barOpen} />
       <div class="heading">
         <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} /></div>
+        <div class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></div>
         <div class="where"><span class="glyph">⑂</span> <code>${session.branch || 'no branch'}</code>
           <span class="quiet"> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span></div>
       </div>

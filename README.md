@@ -39,6 +39,8 @@ snapshots.
   app’s data folder.
 - **Rename** in the session header saves the title in hapi. For conversations
   opened from transcripts, it saves a display name in this app's data folder.
+- The session header shows the full, selectable Claude Code or Codex session ID.
+  If the native ID is unavailable, it shows the **hapi session ID** instead.
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
   Paused at a prompt, Idle or Stopped. A pending approval takes priority over
   a question or ongoing work. An idle session shows **Unread reply** until you

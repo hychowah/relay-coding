@@ -1,79 +1,19 @@
-// The right side: one session (header, conversation, composer), the new-session composer, or a draft.
-import { AgentMark, Counts, DiffView, Fold, Markdown, StatusBadge, WorkingMark, ago, api, duration, html, sessionPath, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+// The conversation pane: one session (conversation and composer), the new-session composer, or a draft.
+import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, sessionPath, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { Composer, FollowUp } from './composer.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
-function SessionName({ session, app }) {
-  const [name, setName] = useReloadState(`${sessionPath(session)}:name`, () => null);
-  const [saving, setSaving] = useState(false), [error, setError] = useState('');
-  const input = useRef(null), renameButton = useRef(null);
-  const editing = name !== null;
-  useEffect(() => {
-    if (editing) { input.current.focus(); input.current.select(); }
-  }, [editing]);
-  const close = () => {
-    setName(null);
-    setError('');
-    requestAnimationFrame(() => renameButton.current?.focus());
-  };
-  if (!editing) return html`<h1>${session.title || 'Untitled session'}</h1>
-    <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>Rename</button>`;
-  const save = async (event) => {
-    event.preventDefault();
-    if (saving || !name.trim()) return;
-    setSaving(true);
-    const { ok, body } = await api(`${sessionPath(session)}/rename`, { title: name });
-    if (ok) {
-      app.reloadBar();
-      await app.refresh();
-      close();
-    } else setError(body.error || 'The name could not be saved.');
-    setSaving(false);
-  };
-  return html`<form class="rename-session" onSubmit=${save} onKeyDown=${(event) => {
-    if (event.key === 'Escape' && !saving) close();
-  }}>
-    <input ref=${input} aria-label="Session name" value=${name} maxLength="200" disabled=${saving}
-      onInput=${(event) => setName(event.target.value)} />
-    <button type="submit" disabled=${saving || !name.trim()}>${saving ? 'Saving…' : 'Save'}</button>
-    <button type="button" disabled=${saving} onClick=${close}>Cancel</button>
-    ${error ? html`<span class="error" role="alert">${error}</span>` : ''}
-  </form>`;
-}
-
-export function SessionView({ app, snapshot, error, notice, text, file, barOpen }) {
-  const [stopError, setStopError] = useState('');
+export function SessionView({ app, snapshot, error, notice, text, file, barOpen, busy, stop }) {
   useHoldReload(!!file && !snapshot);
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
   const { session, blocks, earlier } = snapshot;
-  const nativeId = session.conversation?.id || session.nativeSessionId;
-  const busy = session.status === 'running' || session.status === 'waiting';
-  const stop = async () => {
-    const { ok, body } = await api(`${sessionPath(session)}/stop`, {});
-    setStopError(ok ? '' : body.error);
-    app.refresh();
-    app.reloadBar();
-  };
   return html`<div class="session-view">
-    <header class="session-header">
-      <${ShowBar} app=${app} barOpen=${barOpen} />
-      <div class="heading">
-        <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} /></div>
-        <div class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></div>
-        <div class="where"><span class="glyph">⑂</span> <code>${session.branch || 'no branch'}</code>
-          <span class="quiet"> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span></div>
-      </div>
-      <div class="header-actions">
-        ${session.hapiUrl ? html`<a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>` : ''}
-        ${busy && session.canSend ? html`<button type="button" onClick=${stop}>Stop</button>` : ''}
-      </div>
-    </header>
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
-    ${error || stopError ? html`<p class="error line" role="status">${error || stopError}</p>` : ''}
+    ${error ? html`<p class="error line" role="status">${error}</p>` : ''}
     <${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFile=${file} />
   </div>`;

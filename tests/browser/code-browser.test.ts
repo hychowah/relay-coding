@@ -31,7 +31,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   const addedFolder = join(dir, 'added-folder'); mkdirSync(addedFolder);
   writeFileSync(join(addedFolder, 'added.txt'), 'An independent folder');
   const nativeId = '77777777-7777-4777-8777-777777777777';
-  const session = { id: 'browser-session', active: true, createdAt: Date.now(), metadata: { name: 'Browser session', path: root, flavor: 'codex', codexSessionId: nativeId }, agentState: {} };
+  const session = { id: 'browser-session', active: true, thinking: false, createdAt: Date.now(), metadata: { name: 'Browser session', path: root, flavor: 'codex', codexSessionId: nativeId }, agentState: {} };
   hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
   let releaseEvents!: () => void;
   hapi.behaviour.eventsHeld = new Promise<void>((done) => { releaseEvents = done; });
@@ -128,9 +128,22 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.locator('.session-id code').waitFor();
   assert.equal(await page.locator('.session-id code').innerText(), nativeId);
   assert.equal(await page.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
-  assert.ok((await page.locator('.session-id').boundingBox())!.y > (await page.locator('.session-header h1').boundingBox())!.y);
+  assert.ok((await page.locator('.session-id').boundingBox())!.y > (await page.locator('.workbench-header h1').boundingBox())!.y);
   assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.getByRole('button', { name: 'Build', exact: true }).click();
+  await t.test('one compact header retains identity and controls through all layouts', async () => {
+    const header = page.locator('.workbench-header');
+    for (const mode of ['Focus', 'Build', 'Code only']) {
+      await page.getByRole('button', { name: mode, exact: true }).click();
+      assert.equal(await page.locator('.main header').count(), 1);
+      assert.equal(await header.locator('h1').innerText(), 'Browser session');
+      assert.equal(await header.locator('.session-id code').innerText(), nativeId);
+      assert.ok(await header.getByRole('button', { name: 'Rename', exact: true }).isVisible());
+      assert.ok(await header.getByRole('link', { name: 'Open in hapi ↗', exact: true }).isVisible());
+      assert.ok((await header.boundingBox())!.height <= 115);
+    }
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+  });
   await message.fill('Explain this code:');
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+Home'); await page.keyboard.press('Control+Shift+End');
@@ -202,7 +215,9 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });
   await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
   await page.locator('.cm-content').waitFor();
-  assert.match(await page.locator('.branch-label').innerText(), /fix-x/);
+  assert.match(await page.locator('.code-context').innerText(), /Code:\s*fix-x/);
+  assert.match(await page.locator('.session-location').innerText(), /Session:.*main/);
+  assert.ok((await page.locator('.code-context').innerText()).includes(fix));
   assert.equal(await message.inputValue(), draft);
   assert.ok(await page.locator('.cm-scroller').evaluate((element) => element.scrollTop) > 1000);
   assert.deepEqual(terminalEvents.slice(), []);
@@ -253,9 +268,58 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   });
   assert.equal(await message.inputValue(), draft);
   assert.deepEqual(terminalEvents.slice(), ['create']);
-  // Leaving the session through + closes its stream; selecting code alone never did.
-  await page.getByRole('button', { name: 'New session', exact: true }).click();
-  for (let i = 0; i < 20 && !terminalEvents.includes('close'); i++) await page.waitForTimeout(20);
+  await t.test('combined header keeps rename and shared Stop actions, rejecting late responses', async () => {
+    hapi.behaviour.listStatus = 200;
+    session.thinking = true;
+    const header = page.locator('.workbench-header');
+    await header.getByRole('button', { name: 'Rename', exact: true }).click();
+    const title = 'A long session title about readable documentation and a compact conversation header';
+    await page.getByRole('textbox', { name: 'Session name', exact: true }).fill(title);
+    await header.getByRole('button', { name: 'Save', exact: true }).click();
+    await header.getByRole('heading', { name: title, exact: true }).waitFor();
+    assert.equal(session.metadata.name, title);
+    assert.equal(await message.inputValue(), draft);
+    await page.getByRole('button', { name: 'Focus', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.workbench-header .show-bar').waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(await header.locator('.session-id code').innerText(), nativeId);
+    await page.setViewportSize({ width: 1500, height: 950 });
+    await header.getByRole('button', { name: 'Rename', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Session name', exact: true }).fill('Browser session');
+    await header.getByRole('button', { name: 'Save', exact: true }).click();
+    await header.getByRole('heading', { name: 'Browser session', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Code only', exact: true }).click();
+    await page.route('**/api/sessions/browser-session/stop', (route) => route.fulfill({ status: 503, json: { error: 'Synthetic Stop refused' } }), { times: 1 });
+    await header.getByRole('button', { name: 'Stop', exact: true }).click();
+    await header.getByRole('status').filter({ hasText: 'Synthetic Stop refused' }).waitFor();
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), message.press('Escape')]);
+    await header.getByText('Synthetic Stop refused', { exact: true }).waitFor({ state: 'hidden' });
+    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), header.getByRole('button', { name: 'Stop', exact: true }).click()]);
+    assert.equal(hapi.calls.filter((call) => call.path === '/api/sessions/browser-session/abort').length, 2);
+    assert.equal(await message.inputValue(), draft);
+    assert.deepEqual(terminalEvents.slice(), ['create']);
+    let releaseLate!: () => Promise<void>;
+    await page.route('**/api/sessions/browser-session/stop', (route) => { releaseLate = () => route.fulfill({ status: 503, json: { error: 'Stale Stop response' } }); }, { times: 1 });
+    await Promise.all([page.waitForRequest('**/api/sessions/browser-session/stop'), header.getByRole('button', { name: 'Stop', exact: true }).click()]);
+    await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
+    await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
+    await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
+    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), releaseLate()]);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await page.getByText('Stale Stop response', { exact: true }).count(), 0);
+  });
+  // Switching conversations closed the first shell; + must also close a live shell itself.
   assert.deepEqual(terminalEvents.slice(), ['create', 'close']);
+  await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
+  await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
+  await page.getByRole('button', { name: 'Build', exact: true }).click();
+  await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
+  await page.getByText('Opening the terminal…', { exact: true }).waitFor({ state: 'hidden' });
+  assert.deepEqual(terminalEvents.slice(), ['create', 'close', 'create']);
+  await page.getByRole('button', { name: 'New session', exact: true }).click();
+  for (let i = 0; i < 20 && terminalEvents.filter((event) => event === 'close').length < 2; i++) await page.waitForTimeout(20);
+  assert.deepEqual(terminalEvents.slice(), ['create', 'close', 'create', 'close']);
   assert.deepEqual(failures, []);
 });

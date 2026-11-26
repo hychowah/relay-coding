@@ -14,6 +14,10 @@ between **Files** and **Sessions**; code and diffs open in center tabs, with the
 conversation on the right. **Focus** shows the conversation, **Build** shows code and
 conversation together, and **Code only** shows files and the terminal dock. The layout
 buttons show pane icons, descriptions and an outlined active choice.
+One shared header holds the session title, status, Rename, Open in hapi, Stop,
+layout controls and Review changes. The full selectable session ID stays below
+the title. Session branch/folder details remain labeled; when the code browser
+points elsewhere, a separate **Code:** label shows that worktree's branch and path.
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
 On smaller screens, Build stacks code above the conversation.
 

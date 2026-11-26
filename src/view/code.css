@@ -1,7 +1,19 @@
 /* The worktree browser composes with the existing conversation; its panes own their scrolling. */
 [hidden] { display: none !important; }
 .workbench { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.workbench-header { min-height: 72px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.workbench-header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.workbench-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.session-heading { flex: 1 1 440px; min-width: 0; }
+.session-heading h1 { flex: 1; min-width: 140px; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-heading .title-row { gap: 6px; }
+.session-heading .header-actions { margin-left: auto; gap: 6px; }
+.session-heading button, .session-heading .button { font-size: 11px; padding: 4px 7px; }
+.session-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 5px; font-size: 11px; }
+.session-location { overflow-wrap: anywhere; }
+.session-stop-error { margin: 4px 0 0; font-size: 12px; }
+.code-context { flex-basis: 100%; flex-wrap: wrap; font-size: 11px; }
+.code-folder { overflow-wrap: anywhere; color: var(--muted); }
+.code-context small { color: var(--muted); }
 .branch-label { display: flex; gap: 10px; align-items: center; color: var(--accent); min-width: 0; }
 .branch-label code { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .view-modes { display: flex; gap: 4px; background: var(--bg); padding: 4px; border: 1px solid var(--line); border-radius: 9px; }
@@ -20,9 +32,6 @@
 .code-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .chat-panel { width: min(var(--chat-width), 60%); flex: none; min-width: 300px; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
 .chat-panel .session-view { flex: 1; min-height: 0; }
-.chat-panel .session-header { padding: 16px; flex-wrap: wrap; gap: 8px; }
-.chat-panel .session-header h1 { font-size: 17px; }
-.chat-panel .session-header .header-actions { margin-left: auto; font-size: 11px; }
 .chat-panel .column { width: 100%; max-width: none; padding-left: 18px; padding-right: 18px; }
 .chat-panel .composer-area { padding-top: 10px; }
 .chat-panel .composer-row { flex-wrap: wrap; }
@@ -106,7 +115,9 @@
   .workbench-header > button { font-size: 11px; }
 }
 @media (max-width: 760px) {
-  .view-modes { width: 100%; order: 1; }
+  .workbench-controls { width: 100%; }
+  .workbench-controls > button { margin-left: auto; font-size: 11px; }
+  .view-modes { width: 100%; }
   .view-modes button { flex: 1; justify-content: center; padding: 6px 4px; gap: 5px; }
   .layout-icon { width: 20px; }
   .app > .pane-resizer { display: none; }

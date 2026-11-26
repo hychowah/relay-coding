@@ -8,6 +8,7 @@ import { ResizeHandle, Workbench } from './workbench.js';
 import { useReloadState } from './refresh.js';
 import { Bar } from './bar.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
+import { SessionHeading, useSessionStop } from './session-controls.js';
 import { FolderPicker } from './folders.js';
 import { connectBridge } from './bridge.js';
 import { restored, watchVersion } from './refresh.js';
@@ -234,6 +235,9 @@ function App() {
   const path = opened();
   const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
   const [mode, setMode] = useReloadState('code-layout-mode', () => 'build');
+  const session = snapshot?.session;
+  const busy = session?.status === 'running' || session?.status === 'waiting';
+  const { stop, stopError } = useSessionStop(path, session, app);
   // Only a sidebar selection requests Focus; redirects and restored routes retain the user's layout.
   const sidebarApp = { ...app,
     openSession: (...args) => { setMode('focus'); app.openSession(...args); },
@@ -248,7 +252,7 @@ function App() {
   if (path)
     // A session whose request was not sent shows the reason and retains the request in its composer.
     main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} file=${state.file}
-      notice=${notice} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
+      notice=${notice} busy=${busy} stop=${stop} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
     : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;
   else if (route.view === 'new') main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
@@ -260,6 +264,7 @@ function App() {
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
     <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} path=${path} mode=${mode} onModeChange=${setMode}
+      sessionHeader=${session && html`<${SessionHeading} key=${path} session=${session} app=${app} busy=${busy} stop=${stop} stopError=${stopError} />`}
       special=${route.view === 'new' || (route.view === 'draft' && !path)} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
   </div>`;

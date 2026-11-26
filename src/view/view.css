@@ -146,8 +146,6 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 
 /* The session */
 .session-view { display: flex; flex-direction: column; height: 100%; }
-.session-header { display: flex; align-items: flex-start; gap: 12px; padding: 14px 24px 10px; border-bottom: 1px solid var(--line); }
-.heading { flex: 1; min-width: 0; }
 .session-id { margin-top: 2px; font-size: 12px; overflow-wrap: anywhere; user-select: text; }
 .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rename-session { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
@@ -158,7 +156,6 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .badge.unread { color: var(--on-accent); background: var(--accent); }
 .badge.reply { color: var(--text); background: var(--raised); box-shadow: inset 0 0 0 1px var(--muted); }
 .badge.waiting, .badge.blocked { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
-.where { color: var(--text); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
 .terminal-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .terminal-tab[hidden] { display: none; }
@@ -300,7 +297,6 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
   .menu button.remove.armed:hover { background: var(--danger); }
 }
 @media (max-width: 560px) {
-  .session-header { padding-inline: 12px; }
   .column { padding-inline: 12px; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -323,7 +319,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
   .meter span { transition: width var(--slide) var(--ease-out); }
   .settings-menu { transition: opacity var(--reveal), transform var(--reveal) var(--ease-out), visibility 0s; }
   .settings-menu[hidden] { transition-delay: 0s, 0s, var(--reveal); }
-  .new-session, .session-header, .conversation, .terminal-tab:not([hidden]), .arriving, .rename-session {
+  .new-session, .conversation, .terminal-tab:not([hidden]), .arriving, .rename-session {
     animation: appear var(--reveal) var(--ease-out);
   }
   .approval, .composer-area [role="status"] { animation: appear var(--reveal) var(--ease-out); }

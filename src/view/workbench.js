@@ -33,7 +33,7 @@ function TerminalDock({ session }) {
 }
 
 // Layout is controlled by App so explicit sidebar navigation can reveal the conversation.
-export function Workbench({ browser, session, path, children, special, app, barOpen, mode, onModeChange }) {
+export function Workbench({ browser, session, path, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const shown = special ? 'focus' : mode;
   const canAsk = !!session?.canSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
@@ -43,11 +43,12 @@ export function Workbench({ browser, session, path, children, special, app, barO
   };
   // An explicit request from Ask agent also reveals the conversation on narrow layouts.
   const root = browser.root;
+  const differentRoot = session && root && (root.targetId !== session.targetId || root.folder !== session.worktree);
   return html`<div class="workbench mode-${shown}">
     <header class="workbench-header">
       ${!barOpen && html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`}
-      <span class="branch-label">⑂ <code>${root?.branch || (root ? 'Files' : 'No worktree selected')}</code></span>
-      <span class="spacer"></span>
+      ${sessionHeader || html`<span class="branch-label">⑂ <code>${root?.branch || (root ? 'Files' : 'No worktree selected')}</code></span>`}
+      <div class="workbench-controls">
       <div class="view-modes" role="group" aria-label="Layout">${[
         ['focus', 'Focus', 'Conversation'], ['build', 'Build', 'Code + conversation'], ['code', 'Code only', 'Files + terminal'],
       ].map(([name, label, description]) => html`<button type="button" aria-label=${label} aria-pressed=${shown === name} aria-describedby=${`layout-${name}`}
@@ -55,6 +56,9 @@ export function Workbench({ browser, session, path, children, special, app, barO
         <span class=${`layout-icon layout-${name}`} aria-hidden="true"><i></i><i></i></span>
         <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
       ${root?.git && html`<button type="button" onClick=${() => { browser.update({ review: true }); onModeChange('build'); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
+      </div>
+      ${differentRoot && html`<div class="code-context branch-label"><span>Code:</span><code>${root.branch || 'Files'}</code>
+        <span class="code-folder">${root.folder}</span><small>Review changes applies here</small></div>`}
     </header>
     <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
       <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />

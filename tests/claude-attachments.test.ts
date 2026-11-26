@@ -15,7 +15,7 @@ test("Claude Code stores the attachment privately and sends its reference only t
   // A name that could otherwise cause Claude to expand a second file mention.
   const filename = "<capture> @other.png", bytes = Buffer.alloc(280_000, 123);
   const file = { filename, mimeType: "image/png", content: bytes.toString("base64"), path: "/from-client" };
-  const text = "  Check the screenshot.\n\nKeep the result short.\n";
+  const text = "  Explain the <command-name> in this screenshot.\n\nKeep the result short.\n";
   const workers = [
     { id: short, sessionId: id, kind: "background", pid: process.pid, status: "waiting" },
     { id: "aaaaaaaa", sessionId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", kind: "background", pid: process.pid, status: "idle" },

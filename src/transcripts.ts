@@ -298,7 +298,7 @@ function projectClaude(body: any, attachmentRoot?: string) {
   const text = unwrapClaudePastedText(typed);
   const displayed = attachmentRoot ? displayedClaudeAttachment(attachmentRoot, text) : undefined;
   return { role: "user", content: { type: "text", text: displayed?.text ?? text },
-    meta: { sentFrom: "cli", ...(displayed ? { screenAttachment: displayed.attachment } : {}) } };
+    meta: displayed ? { sentFrom: "webapp", screenAttachment: displayed.attachment } : { sentFrom: "cli" } };
 }
 
 // Walk the newest turn backwards. An output encountered after a question answers only that call.

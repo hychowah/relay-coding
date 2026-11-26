@@ -72,6 +72,17 @@ test('Claude Code composer selects files, pastes screenshots and retains refused
   assert.equal(Buffer.from(submitted[2].file.content, 'base64').toString(), 'different bytes');
 
   await selected.getByRole('button', { name: 'Remove test.txt' }).click();
+  await page.addInitScript(() => {
+    const fields = history.state?.['coding-sessions:reload']?.fields;
+    if (!fields) return;
+    const retry = Object.entries(fields).find(([key]) => key.endsWith(':composer:attempt'))?.[1];
+    sessionStorage.setItem('test:attachment-retry-cleared', String(retry === null));
+  });
+  await page.waitForTimeout(1100); // A version check waits for one second without input.
+  await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => window.dispatchEvent(new Event('online')))]);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('test:attachment-retry-cleared')), 'true');
+  assert.equal(await message.inputValue(), 'Review this.');
   await message.fill('');
   // Synthetic clipboard event with a PNG, equivalent to the file exposed by a native screenshot paste.
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2sAAAAASUVORK5CYII=';

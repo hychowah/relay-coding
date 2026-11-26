@@ -133,7 +133,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       : blocks.some((block) => block.kind === 'user' && block.attachmentId === queued.attachmentId);
     if (shown) setQueued(null);
   }, [blocks, queued]);
-  // A retry uses the same request id for the same text and delivery choice.
+  // A retry uses the same request ID until the draft or delivery choice changes.
   const attempt = useClaudeAttempt(`${key}:attempt`);
   const claude = session.conversation?.agent === 'claude';
   const blocked = claude && session.status === 'blocked';
@@ -154,21 +154,27 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     edit(text ? `${text}\n\n${reference}` : reference);
     requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
   }), [app, session.id, text, question?.id]);
+  // Keep the file in composer state and the reload checkpoint limited to retry metadata.
+  const changeFile = (selected) => {
+    if (selected === file) return;
+    attempt.current = null;
+    setFile(selected);
+  };
   const selectFile = (files) => {
     if (sending || !files.length) return;
     const selected = files[0];
     if (files.length > 1) return setError('Attach one file per message.');
     if (!selected.size || selected.size > session.maxAttachmentBytes)
       return setError(`Choose a nonempty file of ${session.maxAttachmentBytes / (1024 * 1024)} MiB or less.`);
-    setFile(selected);
+    changeFile(selected);
     setError('');
   };
   const canSend = !!file || !!text.trim();
   const send = async (answerTo) => {
     if (!canSend || sending || (answerTo && promptChanged)) return;
     setSending(true);
-    if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo || (attempt.current?.file ?? null) !== file))
-      attempt.current = { text, answerTo, ...(file ? { file } : {}), requestId: uuid() };
+    if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
+      attempt.current = { text, answerTo, requestId: uuid() };
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text;
     const payload = { text };
@@ -187,7 +193,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!ok && moved) return app.openSession(body.sessionId, { notice: `${moved} ${body.error || 'Delivery was not confirmed.'}`, text, file });
     if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
     setError('');
-    setFile(null);
+    changeFile(null);
     app.sent();
     setQueued(body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
     if (attempt.current?.text === sent) attempt.current = null;
@@ -214,7 +220,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${session.canSend ? html`<div class="composer">
       ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
-        <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { setFile(null); setError(''); }}>Remove</button></div>` : ''}
+        <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { changeFile(null); setError(''); }}>Remove</button></div>` : ''}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea rows="2" value=${text} readOnly=${sending && !!file}
         onPaste=${(event) => {

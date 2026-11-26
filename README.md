@@ -7,17 +7,49 @@ request. The user reads the draft on the screen, edits it if needed and presses
 **Start**. Only then does the app start a session in the target's folder with
 the request as its first message.
 
-The screen shows a workspace (a configured target, or a folder the user added
-with **Open workspace… › Choose a folder…**), its worktrees with their
-uncommitted work against HEAD, its sessions, and one session's conversation,
-with approvals and a composer, its worktree's changes, and a terminal in its
-folder; **+** starts a session in an existing worktree, or in an added folder
-outside git. An added folder allows both agents, is kept in the data folder and
-is the screen's alone: Relay operations and drafts use only the targets file.
-**✕** then **Confirm** in the menu forgets it. The server owns the
-session model: hapi web's own chat normalizer and reducer, bundled from hapi's
-source, turn hapi's messages into blocks, and the page draws the server's
-snapshots.
+The screen combines a read-only code browser with coding sessions. Select a workspace
+(a configured target, or a folder added through **Open workspace… › Choose a folder…**)
+and a worktree to browse files without opening a session. The left sidebar switches
+between **Files** and **Sessions**; code and diffs open in center tabs, with the selected
+conversation on the right. **Focus**, **Build**, and **Code only** control which panes
+are visible. Drag the dividers, or focus one and use arrow keys, to resize the panes.
+On smaller screens, Build stacks code above the conversation.
+
+Selecting a session reveals its worktree. Browsing a different worktree or workspace
+keeps the conversation and its draft open; the header identifies the code's worktree,
+and the conversation and terminal retain their own branch labels. Open file tabs,
+expanded folders and reading positions are retained per worktree while the screen is
+open. **Review changes** shows uncommitted changes against HEAD; a changed file's
+**Code / Diff** buttons switch views. There are no file writes, staging, accept or
+revert controls. Unsupported languages remain plain text.
+
+Search the selected worktree by filename or literal text (case-insensitive), then open
+a result at its line. Git searches cover tracked and unignored files; ignored files
+can still be opened in the explorer. Non-Git added folders use a bounded directory
+walk. Git metadata is hidden, symlinks are listed but never followed, and binary,
+non-UTF-8 or files larger than 512 KiB show placeholders. Directories show at most
+2,000 entries. Searches examine at most 10,000 candidates, 16 MiB of text and five
+seconds, and return at most 200 results; partial results are labeled. The configured
+hapi settings file, including hard links to it, is excluded from text reads and search.
+
+**Find in file** searches the current document. Select code and choose **Ask agent**
+to append its relative filename, line range and exact displayed text to the current
+conversation's draft. This requires a send-capable session in that same worktree and
+a selection of at most 20,000 characters. Review or edit the draft, then explicitly
+press **Send**. Nothing is sent by browsing, searching or choosing Ask agent.
+Open files and their changes refresh every five seconds while visible; **↻** refreshes
+the explorer. A changed file keeps its reading position where possible and clears its
+old selection. The terminal remains the user's shell, opened only by clicking
+**Terminal** at the bottom of the code pane for a hapi session. It stays open when
+collapsed or while browsing elsewhere, and closes when that session is replaced or
+its stream ends. Native transcript conversations retain their existing terminal limitation.
+
+**+** starts a session in an existing worktree, or in an added folder outside Git.
+An added folder allows both agents, is kept in the data folder and is the screen's
+alone: Relay operations and drafts use only the targets file. **✕** then **Confirm**
+in the workspace menu forgets it. The server owns the session model: hapi web's chat
+normalizer and reducer, bundled from hapi's source, turn messages into blocks, and
+the page draws the server's snapshots.
 
 ## Facts worth knowing
 
@@ -27,10 +59,9 @@ snapshots.
   changes, rebuild and restart this app.
 - **Deployment refresh.** Open screens check the running version every 15 seconds
   and when they return to the foreground. A new build reloads the screen and
-  restores its workspace, open view, worktree filter, session tab and unsent text.
+  restores its workspace, open view, worktree filter, code tabs, pane layout and unsent text.
   Reload waits for screen writes, selected attachments and live terminal streams.
-  If a restart closes a terminal stream, the refreshed session opens on
-  Conversation and you can select Terminal again. Screens that predate this
+  If a restart closes a terminal stream, the refreshed session leaves the terminal closed until you select Terminal again. Screens that predate this
   feature need one manual refresh to pick it up.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
@@ -42,7 +73,7 @@ snapshots.
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
   Paused at a prompt, Idle or Stopped. A pending approval takes priority over
   a question or ongoing work. An idle session shows **Unread reply** until you
-  view the latest messages at the bottom of its **Conversation** tab. Read
+  view the latest messages at the bottom of its visible conversation pane. Read
   positions are remembered in this browser across tabs and reloads. Visible
   rows refresh every 15 seconds. Working sessions show animated bars in the
   sidebar, session header and conversation. The bars stay still when reduced
@@ -161,6 +192,9 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |
 | `GET /api/workspaces/:targetId/worktrees/file?worktree=…&file=…` | One changed file's `{diff}` against HEAD; an untracked file is all added, and a patch over 2,000 lines keeps only its counts |
+| `GET /api/workspaces/:targetId/browser/directory?worktree=…&path=…` | Relative directory entries `{entries:[{name,kind}],truncated}`; an empty path is the root. |
+| `GET /api/workspaces/:targetId/browser/text?worktree=…&path=…` | One relative file's `{text}` or `{unavailable}` placeholder. |
+| `GET /api/workspaces/:targetId/browser/search?worktree=…&mode=names\|text&q=…` | Literal search, 1–200 characters: `{results:[{file,line?,text?}],truncated,skipped}`. |
 | `GET /api/usage` | Weekly account usage as `{claude, codex}`. Each value is `{usedPercent, resetsAt}` or `null`. Reset times are epoch milliseconds or `null`. Concurrent reads share a one-minute cache. |
 | `GET /api/sessions` | Recent sessions in all projects |
 | `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages; `{conversation}` for a session hapi attached to a conversation outside it |
@@ -232,6 +266,12 @@ checks staged file sizes and import boundaries. Run
 `npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
 command, a stand-in Codex app server and a stand-in daemon socket; `npm run check` runs the type check. Both
 build the hapi bundle first.
+
+`npm run test:browser` runs the read-only browser regression in headless Chromium
+against the same local stand-ins, including a stand-in terminal socket. Install its
+browser once with `npx playwright install chromium`. This separate suite covers
+selection-to-draft, search navigation, read-only input, resize, deployment restoration,
+and terminal lifetime without slowing the default API suite.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
 Claude Code background settings have been verified with a stand-in Claude Code

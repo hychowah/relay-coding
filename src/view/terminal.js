@@ -1,6 +1,6 @@
-// The Terminal tab: a shell hapi runs in the session's folder, drawn by xterm. It opens the first time the tab
-// is chosen, stays (hidden behind other tabs) while the session is shown, and closes when the session view
-// closes: the server closes it when its output stream closes. Hidden, it keeps its size; shown, it fits again.
+// The workbench's Terminal tab: a user shell in the selected session's folder, drawn by xterm.
+// It opens only when chosen and stays mounted when the panel or code pane is collapsed.
+// Replacing the session closes its output stream, which closes the shell. Resizing fits it again.
 // Keys go one request at a time, so they arrive in order; xterm draws the output as terminal text.
 import { Terminal } from './xterm.js';
 import { FitAddon } from './addon-fit.js';

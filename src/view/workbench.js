@@ -1,0 +1,64 @@
+// Layout owns pane sizes and visibility. Session content remains mounted when chat is collapsed;
+// terminal activation is local to the displayed session and is never restored after a reload.
+import { html, useRef, useState } from './ui.js';
+import { useReloadState } from './refresh.js';
+import { TerminalTab } from './terminal.js';
+import { CodePane } from './code-browser.js';
+
+export function ResizeHandle({ label, value, onChange, min, max, vertical = false, reverse = false }) {
+  const drag = useRef(null);
+  const axis = (event) => vertical ? event.clientY : event.clientX;
+  const adjust = (next) => onChange(Math.max(min, Math.min(max, next)));
+  return html`<div class="pane-resizer ${vertical ? 'horizontal' : ''}" role="separator" tabIndex="0" aria-label=${label}
+    aria-orientation=${vertical ? 'horizontal' : 'vertical'} aria-valuenow=${Math.round(value)} aria-valuemin=${min} aria-valuemax=${max}
+    onKeyDown=${(event) => {
+      const delta = (vertical ? { ArrowUp: 20, ArrowDown: -20 } : { ArrowLeft: -20, ArrowRight: 20 })[event.key];
+      if (delta) { event.preventDefault(); adjust(value + delta * (reverse ? -1 : 1)); }
+    }} onPointerDown=${(event) => { drag.current = { at: axis(event), value }; event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }}
+    onPointerMove=${(event) => { if (drag.current) adjust(drag.current.value + (axis(event) - drag.current.at) * (reverse ? -1 : 1)); }}
+    onPointerUp=${() => { drag.current = null; }} onLostPointerCapture=${() => { drag.current = null; }}></div>`;
+}
+
+function TerminalDock({ session }) {
+  const [opened, setOpened] = useState(false), [visible, setVisible] = useState(false);
+  const [height, setHeight] = useReloadState('code-terminal-height', () => 240);
+  if (!session || session.conversation) return null;
+  return html`<section class="terminal-dock" style=${{ height: visible ? `${height}px` : '39px' }}>
+    ${visible && html`<${ResizeHandle} label="Terminal height" value=${height} onChange=${setHeight} min=${120} max=${600} vertical reverse />`}
+    <div class="terminal-dock-bar"><button type="button" role="tab" aria-selected=${visible}
+      onClick=${() => { setVisible(!visible); setOpened(true); }}>Terminal</button><code class="quiet">${session.branch || session.folder.split('/').at(-1)}</code>
+      <span class="spacer"></span><span class="quiet">Your shell</span></div>
+    ${opened && html`<${TerminalTab} session=${session} hidden=${!visible} />`}
+  </section>`;
+}
+
+export function Workbench({ browser, session, path, children, special, app, barOpen }) {
+  const [mode, setMode] = useReloadState('code-layout-mode', () => 'build');
+  const [width, setWidth] = useReloadState('code-chat-width', () => 430);
+  const shown = special ? 'focus' : mode;
+  const canAsk = !!session?.canSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
+  const onAsk = (selection) => {
+    if (!canAsk) return;
+    setMode('build'); app.askCode(selection);
+  };
+  // An explicit request from Ask agent also reveals the conversation on narrow layouts.
+  const root = browser.root;
+  return html`<div class="workbench mode-${shown}">
+    <header class="workbench-header">
+      ${!barOpen && html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`}
+      <span class="branch-label">⑂ <code>${root?.branch || (root ? 'Files' : 'No worktree selected')}</code></span>
+      <span class="spacer"></span>
+      <div class="view-modes" aria-label="Layout">${['focus', 'build', 'code'].map((name) => html`<button type="button" aria-pressed=${shown === name}
+        disabled=${special} onClick=${() => setMode(name)}>${{ focus: 'Focus', build: 'Build', code: 'Code only' }[name]}</button>`)}</div>
+      ${root?.git && html`<button type="button" onClick=${() => { browser.update({ review: true }); setMode('build'); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
+    </header>
+    <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
+      <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />
+        <${TerminalDock} key=${path || 'none'} session=${session} /></div>
+      <${ResizeHandle} label="Conversation width" value=${width} onChange=${setWidth} min=${300} max=${900} reverse />
+      <section class="chat-panel" hidden=${shown === 'code'} aria-label="Agent conversation">
+        ${children}
+      </section>
+    </div>
+  </div>`;
+}

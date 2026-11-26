@@ -7,14 +7,17 @@ Update this map when a change adds, moves or removes an area.
 | Area | Files | Owns | Uses |
 |---|---|---|---|
 | HTTP and screen actions | `src/server.ts`, `src/send-log.ts` | HTTP routes, input validation, session start and action coordination, identifier-only send records, screen snapshots, event streams and asset serving | Relay operations, app modules and the generated hapi bundle |
+| Session listings | `src/session-list.ts` | Reconcile hapi sessions and native transcripts, pins, live attachments and recent cutoff | hapi, transcript reader, names and pins |
 | Claude Code conversation actions | `src/claude-conversations.ts` | Ordering for send, stop and settings changes, send retries and known live attachments | Claude Code and hapi adapters and transcript lookup |
 | Relay operations | `src/relay.ts` | Manifest, operation inputs, configured target summaries and draft creation and status | Target types and the draft store interface |
 | Agent connections | `src/hapi.ts`, `src/claude.ts`, `src/claude-retention.ts`, `src/usage.ts`, `src/cli-control.ts` | hapi HTTP and sockets, Claude Code commands and daemon, native background job pins, account usage and CLI control transport | Agent configuration types, conversation helpers and the generated hapi bundle |
 | Conversation data | `src/conversation.ts`, `src/transcripts.ts`, `src/diff.ts` | hapi message conversion into screen blocks, external transcript decoding and watches, diff formatting | Generated hapi adapters and Claude Code roster and prompt state |
 | Workspaces and local data | `src/workspace.ts`, `src/config.ts`, `src/store.ts` | Git worktree discovery and changes, app settings, drafts, added folders, names and pins | Git, the file system and shared diff formatting |
+| Code reads | `src/code-browser.ts` | Bounded directory/file reads, no-follow path access, protected-file exclusion, literal filename/text search | File system and Git file listing; checked roots/paths from the server |
 | Browser screen | `src/view/` | Navigation and refresh in `main.js` and `refresh.js`, Relay presentation in `bridge.js`, and rendering and interaction in the feature modules | Same-origin screen API, browser modules and libraries served by `server.ts` |
-| Existing-session composer | `src/view/composer.js` | Draft text, attachments, replies to questions, retry state and session settings controls | Screen snapshots, the same-origin API and reload state |
-| Build | `build.ts` | Generated hapi bundles under `build/` | hapi source at build time |
+| Code browser and layout | `src/view/code-browser.js`, `src/view/code-view.js`, `src/view/workbench.js`, `src/view/code.css` | Worktree-owned tabs/search/explorer state, read-only CodeMirror view, pane layout and explicit session terminal activation | Screen API, local code library, existing diff renderer, composer insertion callback |
+| Existing-session composer | `src/view/composer.js` | Draft text, attachments, replies to questions, retry state and session settings controls and explicit selected-code draft insertion | Screen snapshots, the same-origin API and reload state |
+| Build | `build.ts` | Generated hapi bundles and browser code library under `build/` | hapi source and pinned CodeMirror packages at build time |
 | Tests | `tests/fixture.ts`, `tests/*.test.ts` | Stand-ins and focused suites for the screen, drafts, transcripts, conversation actions, workspaces, terminal and usage | App entry points and shared test fixtures |
 
 ## Where new code goes
@@ -37,7 +40,7 @@ by line. Keep the module path on the same line as `from` for the check to see it
 
 | File | What to move when extending it |
 |---|---|
-| `src/server.ts` | Give sidebar session reconciliation and snapshot assembly their own modules when those features grow. |
+| `src/server.ts` | Give snapshot assembly its own module when that feature grows. Sidebar reconciliation now lives in `session-list.ts`. |
 | `src/view/session.js` | Give conversation block rendering its own module as it grows. |
 
 ## Checks

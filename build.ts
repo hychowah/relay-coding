@@ -42,3 +42,24 @@ for (const [name, { "@": source, exports }] of Object.entries(bundles)) {
   // hapi's types stay in hapi; the modules that use these check the shapes they read.
   writeFileSync(resolve(out, `${name}.d.ts`), Object.values(exports).flat().map((name) => `export declare const ${name}: any;`).join("\n") + "\n");
 }
+
+// Read-only code surface: serve one local browser bundle; no remote scripts or editor services.
+await build({
+  stdin: { contents: `
+    export { EditorState } from '@codemirror/state';
+    export { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
+    export { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
+    export { standardKeymap } from '@codemirror/commands';
+    export { tags } from '@lezer/highlight';
+    export { search, searchKeymap, openSearchPanel } from '@codemirror/search';
+    export { javascript } from '@codemirror/lang-javascript';
+    export { json } from '@codemirror/lang-json';
+    export { python } from '@codemirror/lang-python';
+    export { html } from '@codemirror/lang-html';
+    export { css } from '@codemirror/lang-css';
+    export { markdown } from '@codemirror/lang-markdown';
+    export { rust } from '@codemirror/lang-rust';
+  `, resolveDir: here },
+  bundle: true, platform: 'browser', format: 'esm', target: 'es2022', minify: true,
+  outfile: resolve(out, 'code-library.js'), logLevel: 'warning',
+});

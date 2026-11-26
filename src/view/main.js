@@ -3,6 +3,9 @@
 // stream says it changed. Context: home reports its workspace's target id, a session its hapi id, a conversation
 // started outside hapi its agent and id, a draft its id; never paths, titles or messages.
 import { api, html, oneAtATime, pathOf, render } from './ui.js';
+import { useCodeBrowser } from './code-browser.js';
+import { ResizeHandle, Workbench } from './workbench.js';
+import { useReloadState } from './refresh.js';
 import { Bar } from './bar.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { FolderPicker } from './folders.js';
@@ -18,9 +21,10 @@ const state = {
   newSessionNumber: 0, // Each explicit + opens a fresh form, even in the same workspace.
   route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}, or {view: 'folders'}
   snapshot: null, snapshotError: '', notice: '', text: '',
-  barOpen: !narrow.matches,
+  barOpen: !narrow.matches, browserRoot: null, alignedPath: '',
 };
 let bridge;
+const codeDrafts = new Map();
 
 const draw = () => render(html`<${App} />`, document.getElementById('root'));
 // Read positions belong to this browser, keyed by the same path in every sidebar. Keep
@@ -94,6 +98,15 @@ async function readSnapshot() {
       running.set(listed.sessionId, listed.active);
     }
   }
+  if (state.alignedPath !== path) {
+    state.alignedPath = path;
+    const session = body.session;
+    state.browserRoot = session.targetId && session.worktree
+      ? { targetId: session.targetId, folder: session.worktree, branch: session.branch, git: session.hasGit !== false } : null;
+    if (session.targetId && state.space !== session.targetId) {
+      Object.assign(state, { space: session.targetId, bar: null, filter: '' }); loadBar();
+    }
+  }
   update({ snapshot: body, snapshotError: '' });
 }
 
@@ -146,7 +159,7 @@ function go(route, patch = {}) {
   const before = opened();
   // A notice and a composer text belong to the view they were opened with.
   Object.assign(state, { route, notice: '', text: '', file: null, ...patch });
-  if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '' });
+  if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '', browserRoot: null });
   if (narrow.matches) state.barOpen = false;
   watchConversation();
   draw();
@@ -161,13 +174,23 @@ const app = {
   markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
   // what its composer starts with, so the user can send that request again.
-  openSession: (sessionId, { notice = '', text = '', file = null } = {}) => byUser({ view: 'session', sessionId }, { notice, text, file }),
-  openConversation: ({ agent, id }) => byUser({ view: 'conversation', agent, id }),
+  openSession: (sessionId, { notice = '', text = '', file = null } = {}) => byUser({ view: 'session', sessionId }, { notice, text, file, alignedPath: '' }),
+  openConversation: ({ agent, id }) => byUser({ view: 'conversation', agent, id }, { alignedPath: '' }),
   chooseSpace(space) {
-    byUser({ view: 'home' }, { space, bar: null, barError: '', filter: '' });
+    const patch = { space, bar: null, barError: '', filter: '', browserRoot: null, alignedPath: opened() || '' };
+    if (opened()) update(patch);
+    else byUser({ view: 'home' }, patch);
     loadBar();
   },
-  newSession: () => byUser({ view: 'home' }, { newSessionNumber: state.newSessionNumber + 1 }),
+  newSession: () => byUser({ view: 'new' }, { newSessionNumber: state.newSessionNumber + 1 }),
+  chooseWorktree(tree) {
+    update({ browserRoot: { targetId: state.space, folder: tree.folder, branch: tree.branch, git: true }, alignedPath: opened() || '' });
+  },
+  registerCodeDraft(path, insert) {
+    codeDrafts.set(path, insert);
+    return () => { if (codeDrafts.get(path) === insert) codeDrafts.delete(path); };
+  },
+  askCode(selection) { codeDrafts.get(opened())?.(selection); },
   chooseFolder: () => go({ view: 'folders' }),
   addWorkspace(workspace) {
     if (!state.workspaces.some((entry) => entry.id === workspace.id)) state.workspaces = [...state.workspaces, workspace];
@@ -205,22 +228,30 @@ const app = {
 function App() {
   const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
   const path = opened();
+  const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
+  const root = state.browserRoot ?? (space !== 'all' && bar ? {
+    targetId: space, folder: bar.worktrees?.[0]?.folder ?? bar.folder,
+    branch: bar.worktrees?.[0]?.branch ?? '', git: !!bar.worktrees?.length,
+  } : null);
+  const browser = useCodeBrowser(root);
   let main;
   if (path)
-    // A session whose request was not sent shows the reason, so the user can paste the request. Its Changes
-    // count comes from the bar until the tab is opened.
-    main = html`<${SessionView} key=${path} path=${path} app=${app} snapshot=${snapshot} barOpen=${barOpen} text=${text} file=${state.file}
-      tree=${bar?.worktrees?.find((tree) => tree.folder === snapshot?.session.worktree)}
+    // A session whose request was not sent shows the reason and retains the request in its composer.
+    main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} file=${state.file}
       notice=${notice} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
-  else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${barOpen} />`
+  else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
     : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;
-  else if (route.view === 'folders') main = html`<${FolderPicker} app=${app} barOpen=${barOpen} />`;
-  else main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
-    barError=${barError} barOpen=${barOpen} />`;
-  return html`<div class="app ${barOpen ? 'bar-open' : ''}">
-    <${Bar} app=${app} state=${state} current=${path} />
+  else if (route.view === 'folders') main = html`<${FolderPicker} app=${app} barOpen=${true} />`;
+  else if (route.view === 'new') main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
+    barError=${barError} barOpen=${true} />`;
+  else main = html`<div class="code-empty"><h2>Choose a session</h2><p>Browse files freely, or select a session from the sidebar to discuss the code.</p>
+    ${space !== 'all' && html`<button type="button" onClick=${app.newSession}>New session</button>`}</div>`;
+  return html`<div class="app ${barOpen ? 'bar-open' : ''}" style=${{ '--bar-width': `${barWidth}px` }}>
+    <${Bar} app=${app} state=${state} current=${path} browser=${browser} />
+    ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
-    <main class="main" inert=${barOpen && narrow.matches}>${main}</main>
+    <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} path=${path}
+      special=${['new', 'folders'].includes(route.view) || (route.view === 'draft' && !path)} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
   </div>`;
 }
 narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));
@@ -231,9 +262,10 @@ const { body: listed } = await api('/api/workspaces');
 state.workspaces = listed.workspaces ?? [];
 state.space = state.workspaces[0]?.id ?? 'all';
 if (restored) {
-  const { space, filter, barOpen, route, text, notice } = restored;
+  const { space, filter, barOpen, route, text, notice, browserRoot } = restored;
   if (space === 'all' || state.workspaces.some((workspace) => workspace.id === space)) Object.assign(state, { space, filter });
-  Object.assign(state, { barOpen, route, text, notice });
+  Object.assign(state, { barOpen, route, text, notice, browserRoot });
+  state.alignedPath = opened() || ''; // Restore browser selection independently of the open conversation.
   if (route.view === 'draft') {
     const { ok, body } = await api(`/api/drafts/${encodeURIComponent(route.draftId)}`);
     if (ok) route.draft = body;
@@ -260,7 +292,7 @@ if (window.parent !== window) {
       if (intent.viewId === 'home') {
         const targetId = intent.state?.targetId;
         const space = state.workspaces.some((workspace) => workspace.id === targetId) ? targetId : state.space;
-        if (space !== state.space) Object.assign(state, { space, bar: null, filter: '' });
+        if (space !== state.space) Object.assign(state, { space, bar: null, filter: '', browserRoot: null });
         go({ view: 'home' });
         loadBar();
       } else if (intent.viewId === 'session' || intent.viewId === 'conversation') {
@@ -289,5 +321,5 @@ if (window.parent !== window) {
 
 watchVersion(() => {
   const { space, filter, barOpen, route: { draft, ...route }, notice, text } = state;
-  return { space, filter, barOpen, route, notice, text, relayContext: bridge?.context };
+  return { space, filter, barOpen, route, notice, text, browserRoot: state.browserRoot, relayContext: bridge?.context };
 });

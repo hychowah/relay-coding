@@ -1,0 +1,133 @@
+// Worktree-owned navigation survives session changes. Every request captures its root; late replies cannot
+// replace the next worktree. Only relative paths and UI preferences are retained, never file contents.
+import { api, DiffView, html, useEffect, useState } from './ui.js';
+import { useReloadState } from './refresh.js';
+import { Changes } from './changes.js';
+import { CodeView } from './code-view.js';
+
+export function useCodeBrowser(root) {
+  const id = root ? `${root.targetId}:${root.folder}` : '';
+  const [saved, setSaved] = useReloadState('code-browser', () => ({}));
+  const [contents, setContents] = useState(null), [changed, setChanged] = useState([]), [error, setError] = useState('');
+  const [revision, refresh] = useState(0);
+  const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, review: false };
+  const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...current, ...patch } }));
+  const base = root && `/api/workspaces/${encodeURIComponent(root.targetId)}`;
+  const url = (what, params = {}) => `${base}/browser/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
+  const gitUrl = (what, params = {}) => `${base}/worktrees/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
+  const open = (file, line, diff = false) => {
+    update({ tabs: current.tabs.includes(file) ? current.tabs : [...current.tabs, file], active: file, review: false,
+      diff, jump: line ? { line, nonce: Date.now() } : null });
+  };
+  const close = (file) => {
+    const tabs = current.tabs.filter((item) => item !== file);
+    update({ tabs, active: current.active === file ? tabs.at(-1) ?? '' : current.active });
+  };
+  useEffect(() => {
+    let closed = false, loading = false;
+    setContents(null); setChanged([]); setError('');
+    if (!root) return;
+    const load = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      const [files, doc] = await Promise.all([
+        root.git ? api(gitUrl('changes')) : Promise.resolve({ ok: true, body: { changes: [] } }),
+        current.active ? api(current.diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active })) : Promise.resolve(null),
+      ]);
+      loading = false;
+      if (closed) return;
+      setChanged(files.ok ? files.body.changes : []);
+      setError(files.ok ? '' : files.body.error);
+      if (doc) setContents(doc.ok ? { ...doc.body, file: current.active, root: id }
+        : { unavailable: doc.body.error, file: current.active, root: id });
+    };
+    load();
+    const timer = setInterval(load, 5_000);
+    document.addEventListener('visibilitychange', load);
+    return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', load); };
+  }, [id, current.active, current.diff, revision]);
+  const remember = (file, position) => setSaved((all) => {
+    const previous = all[id];
+    return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: position } } } : all;
+  });
+  return { root, id, ...current, contents: contents?.root === id && contents.file === current.active ? contents : null,
+    changed, error, revision, url, update, open, close, remember, refresh: () => refresh((value) => value + 1) };
+}
+
+export function Explorer({ browser }) {
+  const [query, setQuery] = useState(''), [scope, setScope] = useState('names');
+  const [result, setResult] = useState(null), [error, setError] = useState('');
+  useEffect(() => { setQuery(''); setResult(null); setError(''); }, [browser.id]);
+  useEffect(() => {
+    let closed = false;
+    setResult(null); setError('');
+    if (!query.trim() || !browser.root) return;
+    const timer = setTimeout(async () => {
+      const { ok, body } = await api(browser.url('search', { q: query, mode: scope }));
+      if (!closed) { if (ok) setResult(body); else setError(body.error); }
+    }, 300);
+    return () => { closed = true; clearTimeout(timer); };
+  }, [query, scope, browser.id, browser.revision]);
+  if (!browser.root) return html`<p class="quiet explorer-note">Select a workspace and worktree to browse code.</p>`;
+  return html`<div class="explorer">
+    <div class="file-search"><input aria-label="Search worktree" placeholder="Search this worktree…" value=${query} maxLength="200"
+      onInput=${(event) => setQuery(event.target.value)} /><select aria-label="Search scope" value=${scope} onChange=${(event) => setScope(event.target.value)}>
+      <option value="names">Filenames</option><option value="text">Text in files</option></select>
+      <button type="button" class="ghost" title="Refresh files" aria-label="Refresh files" onClick=${browser.refresh}>↻</button></div>
+    ${query.trim() ? html`<div class="search-results">
+      <small class="quiet">${browser.root.git ? 'Tracked and unignored files' : 'Files in this folder'} · literal, case-insensitive</small>
+      ${error ? html`<p class="error" role="status">${error}</p>` : !result ? html`<p class="quiet" role="status">Searching…</p>`
+        : html`<p class="quiet" role="status">${result.results.length} results${result.truncated ? ' · partial results; narrow your search' : ''}${result.skipped ? ` · ${result.skipped} files unavailable` : ''}</p>
+          ${result.results.map((match) => html`<button class="search-result" type="button" onClick=${() => browser.open(match.file, match.line)}>
+            <span>${match.file}${match.line ? `:${match.line}` : ''}</span>${match.text !== undefined && html`<code>${match.text}</code>`}</button>`)}`}
+    </div>` : html`<${Directory} key=${browser.id} browser=${browser} folder="" depth=${0} />`}
+  </div>`;
+}
+
+function Directory({ browser, folder, depth }) {
+  const [list, setList] = useState(null), [error, setError] = useState('');
+  const open = browser.expanded.includes(folder);
+  useEffect(() => {
+    let closed = false;
+    if (open) api(browser.url('directory', { path: folder })).then(({ ok, body }) => {
+      if (!closed) { setList(ok ? body : null); setError(ok ? '' : body.error); }
+    });
+    return () => { closed = true; };
+  }, [open, browser.id, browser.revision]);
+  const toggle = () => browser.update({ expanded: open ? browser.expanded.filter((path) => path !== folder) : [...browser.expanded, folder] });
+  return html`<div class="file-directory">
+    ${folder && html`<button type="button" class="file-entry folder-entry" style=${{ paddingLeft: `${12 + (depth - 1) * 14}px` }} aria-expanded=${open} onClick=${toggle}>
+      <span class="quiet">${open ? '⌄' : '›'}</span><span>▱</span>${folder.split('/').at(-1)}</button>`}
+    ${open && html`<div>${error ? html`<p class="error explorer-note" role="status">${error}</p>` : !list ? html`<p class="quiet explorer-note">Loading…</p>`
+      : html`${list.entries.map((entry) => {
+        const file = folder ? `${folder}/${entry.name}` : entry.name;
+        if (entry.kind === 'directory') return html`<${Directory} key=${file} browser=${browser} folder=${file} depth=${depth + 1} />`;
+        const change = browser.changed.find((item) => item.file === file);
+        return html`<button type="button" key=${file} class="file-entry ${browser.active === file ? 'current' : ''}"
+          style=${{ paddingLeft: `${24 + depth * 14}px` }} disabled=${entry.kind !== 'file'}
+          title=${entry.kind === 'link' ? 'Symbolic links are not followed.' : file} onClick=${() => browser.open(file)}>
+          <span class="file-glyph">${entry.kind === 'link' ? '↗' : '·'}</span><span class="filename">${entry.name}</span>
+          ${change && html`<span class="file-status">${change.status === 'untracked' ? 'U' : change.status[0].toUpperCase()}</span>`}</button>`;
+      })}${!list.entries.length && html`<p class="quiet explorer-note">Empty folder.</p>`}
+      ${list.truncated && html`<p class="quiet explorer-note">Showing the first 2,000 entries.</p>`}`}</div>`}
+  </div>`;
+}
+
+export function CodePane({ browser, canAsk, onAsk }) {
+  const { active, contents, root } = browser;
+  if (!root) return html`<div class="code-empty"><span class="code-empty-icon">⌘</span><h2>Browse your code</h2><p>Select a workspace to explore its files.</p></div>`;
+  return html`<div class="code-pane">
+    <div class="file-tabs" aria-label="Open files">${browser.tabs.map((file) => html`<div class="file-tab ${active === file ? 'current' : ''}" key=${file}>
+      <button type="button" title=${file} aria-pressed=${active === file} onClick=${() => browser.open(file)}>${file.split('/').at(-1)}</button>
+      <button type="button" aria-label=${`Close ${file}`} onClick=${() => browser.close(file)}>×</button></div>`)}</div>
+    ${browser.review ? html`<${Changes} changes=${browser.changed} error=${browser.error} open=${browser.open} />`
+      : !active ? html`<div class="code-empty"><span class="code-empty-icon">{ }</span><h2>${root.branch || 'Files'}</h2><p>Open a file from the sidebar, or search this worktree.</p><small>Read only · Your files stay unchanged</small></div>`
+      : html`<div class="breadcrumbs"><span>${active.split('/').join(' › ')}</span><span class="spacer"></span>
+          <button type="button" aria-pressed=${!browser.diff} onClick=${() => browser.update({ diff: false })}>Code</button>
+          ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${!!browser.diff} onClick=${() => browser.update({ diff: true })}>Diff</button>`}</div>
+        ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>` : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
+          : contents.diff ? html`<div class="code-diff"><${DiffView} diff=${contents.diff} />${!contents.diff.hunks.length && html`<p class="quiet explorer-note">${contents.diff.added || contents.diff.removed ? 'This diff is too large to display.' : 'No text changes to show.'}</p>`}</div>`
+          : html`<${CodeView} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} file=${active} text=${contents.text} jump=${browser.jump} position=${browser.positions[active]}
+            remember=${(position) => browser.remember(active, position)} canAsk=${canAsk} onAsk=${onAsk} />`}`}
+  </div>`;
+}

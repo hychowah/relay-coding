@@ -143,6 +143,12 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setDraft({ text: value, draftQuestion: question?.id });
     if (attempt.current?.text !== value) attempt.current = null;
   };
+  // A screen-only insertion appends to the current draft. It never invokes send or chooses a session.
+  useLayoutEffect(() => app.registerCodeDraft(sessionPath(session), (selection) => {
+    const reference = `Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`;
+    edit(text ? `${text}\n\n${reference}` : reference);
+    requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
+  }), [app, session.id, text, question?.id]);
   const selectFile = (files) => {
     if (sending || !files.length) return;
     const selected = files[0];

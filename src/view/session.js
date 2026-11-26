@@ -1,8 +1,6 @@
 // The right side: one session (header, conversation, composer), the new-session composer, or a draft.
 import { AgentMark, Counts, DiffView, Fold, Markdown, StatusBadge, WorkingMark, ago, api, duration, html, sessionPath, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { Composer, FollowUp } from './composer.js';
-import { Changes } from './changes.js';
-import { TerminalTab } from './terminal.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
@@ -45,35 +43,13 @@ function SessionName({ session, app }) {
   </form>`;
 }
 
-// Arrow keys explore the tabs. Enter or Space activates the focused tab, including Terminal.
-function focusTab(event) {
-  const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
-  const index = tabs.indexOf(event.target);
-  const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
-    Home: 0, End: tabs.length - 1 }[event.key];
-  if (next === undefined || index < 0) return;
-  event.preventDefault();
-  tabs[next].focus();
-}
-
-export function SessionView({ app, path, snapshot, error, notice, text, file, barOpen, tree }) {
-  const [stopError, setStopError] = useState(''), [changes, setChanges] = useState(null);
-  const [selected, setTab] = useReloadState(`${path}:tab`, () => 'conversation');
-  // Once opened, the terminal stays while this session is shown, hidden behind the other tabs, so its shell keeps running.
-  const [terminalOpened, setTerminalOpened] = useState(false);
+export function SessionView({ app, snapshot, error, notice, text, file, barOpen }) {
+  const [stopError, setStopError] = useState('');
   useHoldReload(!!file && !snapshot);
-  const choose = (name) => { setTab(name); if (name === 'terminal') setTerminalOpened(true); };
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
   const { session, blocks, earlier } = snapshot;
-  const tabs = [{ name: 'conversation', label: 'Conversation', glyph: '>_' }];
-  if (session.worktree) tabs.push({ name: 'changes', label: 'Changes', glyph: '▤' });
-  if (!session.conversation) tabs.push({ name: 'terminal', label: 'Terminal', glyph: '$' });
-  // Returning to a session after a reload requires a fresh user click to open a shell.
-  const tab = selected === 'terminal' && !terminalOpened || !tabs.some(({ name }) => name === selected) ? 'conversation' : selected;
-  // The open tab's own list, else the bar's count, which is as fresh as the bar.
-  const changeCount = tab === 'changes' && changes ? changes.length : tree?.files;
   const busy = session.status === 'running' || session.status === 'waiting';
   const stop = async () => {
     const { ok, body } = await api(`${sessionPath(session)}/stop`, {});
@@ -94,20 +70,9 @@ export function SessionView({ app, path, snapshot, error, notice, text, file, ba
         ${busy && session.canSend ? html`<button type="button" onClick=${stop}>Stop</button>` : ''}
       </div>
     </header>
-    <nav class="tabs">
-      <div class="tab-track" role="tablist" aria-label="Session views" onKeyDown=${focusTab}
-        style=${{ '--tab-count': tabs.length, '--tab-index': tabs.findIndex((item) => item.name === tab) }}>
-        ${tabs.map(({ name, label, glyph }) => html`<button key=${name} type="button" role="tab" class="tab ${tab === name ? 'current' : ''}"
-          aria-selected=${tab === name} tabIndex=${tab === name ? 0 : -1} onClick=${() => choose(name)}>
-          <span class="glyph" aria-hidden="true">${glyph}</span> ${label}${name === 'changes' && changeCount !== undefined ? html` <span class="quiet">${changeCount}</span>` : ''}</button>`)}
-      </div>
-      <span class="quiet started">Session started ${session.startedAt ? ago(session.startedAt) + (ago(session.startedAt) === 'just now' ? '' : ' ago') : ''}</span>
-    </nav>
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error || stopError ? html`<p class="error line" role="status">${error || stopError}</p>` : ''}
-    ${tab === 'changes' ? html`<${Changes} session=${session} snapshot=${snapshot} list=${changes} setList=${setChanges} />`
-      : tab === 'conversation' ? html`<${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />` : ''}
-    ${terminalOpened ? html`<${TerminalTab} session=${session} hidden=${tab !== 'terminal'} />` : ''}
+    <${Conversation} session=${session} blocks=${blocks} earlier=${earlier} app=${app} />
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFile=${file} />
   </div>`;
 }

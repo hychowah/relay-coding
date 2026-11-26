@@ -34,11 +34,15 @@ surface.
   only subfolder names), for adding a folder an existing directory, resolved,
   a conversation id that is a UUID, text that
   is not blank (the body limit bounds it) and, sent to a Claude Code
-  conversation, does not start with `/` or `!`, for **+** and the Changes tab a
+  conversation, does not start with `/` or `!`, for **+** and the Review changes a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission
   mode from the chosen agent's list, and for a diff a file
-  in that worktree's current change list. Display lookups, such as a session's
+  in that worktree's current change list. Code browsing checks the workspace and
+  fresh worktree (or added non-Git folder), normalized relative file/folder path
+  and bounded search query here too. File reads and search never follow symlinks,
+  expose Git metadata or read hapi's settings file, including its hard links.
+  Display lookups, such as a session's
   workspace and branch, may use the last listing. The modules behind it trust
   their input.
 - A draft's Start and a new session from **+** share one start path, with its

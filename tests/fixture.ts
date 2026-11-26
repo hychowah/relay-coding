@@ -208,7 +208,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   process.env.CODEX_HOME = join(dir, "codex");
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
-    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client,
+    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
     pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli") });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {

@@ -15,16 +15,23 @@ import { keepRunningWhenIdle, setKeepRunningWhenIdle } from "./claude-retention.
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
-import { toBlocks, type SessionActivity } from "./conversation.ts";
-import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type ListedSession, type MessageFile, type Settings, type Terminal } from "./hapi.ts";
+import { toBlocks } from "./conversation.ts";
+import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { conversationActivity, CONVERSATION_ID, list, read, watch } from "./transcripts.ts";
+import { conversationActivity, CONVERSATION_ID, read, watch } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
+import * as codeBrowser from "./code-browser.ts";
+import { createSessionList, listed } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
 const files: Record<string, [string, string]> = {
+  "/view/code-browser.js": ["./view/code-browser.js", "text/javascript"],
+  "/view/code-view.js": ["./view/code-view.js", "text/javascript"],
+  "/view/workbench.js": ["./view/workbench.js", "text/javascript"],
+  "/view/code-library.js": ["../build/code-library.js", "text/javascript"],
+  "/view/code.css": ["./view/code.css", "text/css"],
   "/view/main.js": ["./view/main.js", "text/javascript"],
   "/view/refresh.js": ["./view/refresh.js", "text/javascript"],
   "/view/bridge.js": ["./view/bridge.js", "text/javascript"],
@@ -54,7 +61,6 @@ const version = (() => {
   return hash.digest("hex");
 })();
 
-const LISTED_SESSIONS = 30;
 const BODY_BYTES = 256 * 1024;
 const FILE_BYTES = 8 * 1024 * 1024;
 const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
@@ -70,6 +76,7 @@ export interface CodingAppOptions {
   parentOrigins: string[];
   hapiBrowserUrl: string;
   hapi: Hapi;
+  hapiSettingsFile: string; // excluded from code reads, including hard links
   store: DraftStore;
   names: ConversationNames;
   pins: ConversationPins;
@@ -78,7 +85,7 @@ export interface CodingAppOptions {
   claudePath: string; // the Claude Code command
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, store, folders, names, pins, claudePath, codexPath }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath }: CodingAppOptions) {
   const app = new Hono();
   const claudeConversations = createClaudeConversations(claudePath, hapi);
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
@@ -110,7 +117,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>
 <meta name="app-version" content="${version}">
-<link rel="stylesheet" href="/view/xterm.css"><link rel="stylesheet" href="/view/view.css">
+<link rel="stylesheet" href="/view/xterm.css"><link rel="stylesheet" href="/view/view.css"><link rel="stylesheet" href="/view/code.css">
 <script defer src="/view/markdown-it.js"></script>
 <script type="module" src="/view/main.js"></script></head><body><div id="root"></div></body></html>`);
   });
@@ -244,52 +251,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       result.kind === "started" ? 200 : 502);
   });
 
-  // The workspaces, their worktrees and sessions, for the bar. No operation or result carries them; the
-  // view context carries only the target id, or the id of a session or conversation the user opened.
-  type Row = SessionActivity & { replyRevision?: number; sessionId?: string; agentSessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number; pinned: boolean };
-  const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking, pinned, replyRevision }: Row) => ({
-    ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status,
-    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
-  // hapi's sessions and the conversations started outside it (in folders `accept`s), most recently used first.
-  // A conversation hapi attached to is listed once, as itself; one hapi started has a transcript too, and is listed
-  // once, as its hapi session, unless archived. hapi's list does not say which a session is, so its summary does.
-  async function sessions(accept: (folder: string) => boolean = () => true) {
-    const [own, { conversations, older, warning }] = await Promise.all([hapi.sessions(),
-      list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id))]);
-    const isAttachment = async (sessionId: string) => outsideOf((await hapi.summary(sessionId).catch(() => null))?.metadata);
-    const outside = new Map(conversations.map((conversation) => [`${conversation.agent}:${conversation.id}`, conversation]));
-    const attachments = new Map<string, ListedSession>();
-    const rows: Row[] = [];
-    await Promise.all(own.map(async (session: ListedSession) => {
-      const key = `${session.agent}:${session.agentSessionId}`, conversation = outside.get(key);
-      if (conversation && await isAttachment(session.sessionId)) {
-        if (session.active) {
-          attachments.set(key, session);
-          if (conversation.agent === "claude") claudeConversations.rememberAttachment(conversation.id, session.sessionId);
-        }
-        return;
-      }
-      outside.delete(key);
-      if (!session.archived) rows.push(conversation ? { ...session, active: session.active || conversation.running,
-        lastUsedAt: Math.max(session.lastUsedAt, conversation.lastWriteAt) } : session);
-    }));
-    for (const conversation of outside.values()) {
-      const { agent, id, title, folder, running, lastWriteAt } = conversation;
-      const attached = attachments.get(`${agent}:${id}`);
-      // The Codex conversation screen takes status from its live hapi attachment. Claude Code takes it from its daemon.
-      const activity = agent === "codex" && attached ? attached : conversationActivity(conversation);
-      rows.push({ replyRevision: conversation.replyRevision, status: activity.status, asking: activity.asking, conversation: { agent, id },
-        pinned: pins.has(agent, id), title: names.get(agent, id) ?? title, path: folder, agent, active: running || !!attached, lastUsedAt: lastWriteAt });
-    }
-    const visible: Row[] = [];
-    for (const row of rows.filter((row) => accept(row.path)).sort((a, b) => b.lastUsedAt - a.lastUsedAt)) {
-      if (visible.length >= LISTED_SESSIONS && !row.pinned) continue;
-      // An older, unpinned transcript must not reappear as its more recent hapi attachment.
-      if (row.sessionId && older.has(`${row.agent}:${row.agentSessionId}`) && await isAttachment(row.sessionId)) continue;
-      visible.push(row);
-    }
-    return { rows: visible, warning };
-  }
+  const sessions = createSessionList(hapi, claudePath, pins, names, claudeConversations.rememberAttachment);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
   async function treesOf(target: Target): Promise<Worktree[]> {
@@ -358,8 +320,36 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       if (c.req.param("what") === "changes") return c.json({ changes: list });
       const change = list.find((entry) => entry.file === c.req.query("file"));
       if (!change) return c.json({ error: "This file has no uncommitted changes." }, 404);
+      // The protected settings inode must not be exposed through an untracked-file diff either.
+      const protectedFile = await stat(hapiSettingsFile), candidate = await stat(join(folder, change.file)).catch(() => null);
+      if (resolve(folder, change.file) === resolve(hapiSettingsFile) || candidate?.dev === protectedFile.dev && candidate?.ino === protectedFile.ino)
+        return c.json({ error: "This file is not available in the code browser." }, 403);
       return c.json({ diff: await fileDiff(folder, change) });
     } catch (error) { return c.json(failed("The changes could not be read", error), 502); }
+  });
+  // File browsing is screen-only. Each root is checked against a fresh worktree listing;
+  // paths are normalized relative names, never paths provided by a session or Relay.
+  app.get("/api/workspaces/:targetId/browser/:what{directory|text|search}", async (c) => {
+    const target = findWorkspace(c.req.param("targetId"));
+    if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    try {
+      const trees = await treesOf(target), folder = c.req.query("worktree");
+      if (!folder || !foldersOf(target, trees).includes(folder)) return c.json({ error: "Not a worktree of this workspace." }, 400);
+      const root = await realpath(folder), what = c.req.param("what");
+      if (root !== folder) return c.json({ error: "The workspace folder has moved or become a symbolic link." }, 404);
+      const scope = { root, protectedFile: await stat(hapiSettingsFile) };
+      if (what === "search") {
+        const query = c.req.query("q") ?? "", mode = c.req.query("mode");
+        if (!query.trim() || query.length > 200 || /[\x00-\x1f]/.test(query) || !["names", "text"].includes(mode ?? ""))
+          return c.json({ error: "Search needs 1–200 characters and a names or text scope." }, 400);
+        return c.json(await codeBrowser.search(scope, query, mode as "names" | "text", trees.length > 0));
+      }
+      const path = c.req.query("path") ?? "";
+      if (path.length > 4096 || isAbsolute(path) || /[\x00-\x1f\\]/.test(path)
+        || (path && path.split("/").some((part) => !part || [".", "..", ".git"].includes(part))) || (what === "text" && !path))
+        return c.json({ error: "Not a relative file or folder in this worktree." }, 400);
+      return c.json(what === "directory" ? await codeBrowser.directory(root, path) : await codeBrowser.fileText(scope, path));
+    } catch { return c.json({ error: "This path is unavailable. It may have moved or be a symbolic link." }, 404); }
   });
   // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
   // repository's project, as in hapi's own list. Groups keep the order of their most recent session.
@@ -383,9 +373,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   async function placeOf(folder: string) {
     for (const target of workspaces()) {
       const trees = await knownWorktrees(target);
-      if (isAdded(target) && !trees.some((tree) => tree.folder === target.directory)) continue;
+      if (isAdded(target) && !trees.some((tree) => tree.folder === target.directory)) {
+        if (folder === target.directory) return { target, worktree: folder, branch: "", hasGit: false };
+        continue;
+      }
       const tree = trees.find((tree) => tree.folder === folder);
-      if (tree) return { target, worktree: tree.folder, branch: tree.branch };
+      if (tree) return { target, worktree: tree.folder, branch: tree.branch, hasGit: true };
     }
   }
 
@@ -424,7 +417,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const effort: string | null = (agent === "codex" ? session?.modelReasoningEffort : session?.effort) ?? null;
     return { agent, agentName: agentNames[agent as Agent] ?? agent, maxAttachmentBytes: directClaude ? 0 : FILE_BYTES, model, effort,
       permissionMode: directClaude ? null : session?.permissionMode ?? null,
-      folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id } : {}),
+      folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       choices: directClaude ? { models: nativeClaudeModels, efforts: CLAUDE_EFFORT_LEVELS, permissionModes: [] } : {
         models: agent === "codex" ? (models ?? []).map(({ id, label }) => ({ id, label })) : claudeModels(model),
         efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,

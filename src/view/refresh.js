@@ -75,6 +75,7 @@ export function watchVersion(checkpoint) {
       const { version } = await response.json();
       if (!canReload() || typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version) || version === loaded) return;
       const values = Object.fromEntries(Array.from(fields, ([name, read]) => [name, read()]));
+      if (!canReload()) return;
       history.replaceState({ [key]: { ...checkpoint(), fields: values } }, '');
       location.reload();
     } catch { /* The service may be restarting, or the browser could not save this checkpoint. Try again later. */ }

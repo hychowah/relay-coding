@@ -254,7 +254,9 @@ async function messagePage(file: File, before?: TranscriptPosition) {
   while (first > 0 && messages[first - 1].source === messages[first].source) first--;
   const page = messages.slice(first);
   const replyRevision = page.findLast((message) => hasUnreadMessageContent(message.content))?.position ?? 0;
-  const at = page[0]?.source;
+  // Usage records do not flush Codex's buffered replies. Put the cursor at
+  // the first visible action when leading usage records precede that action.
+  const at = page.find((message) => !message.contextOnly)?.source ?? page[0]?.source;
   return { replyRevision, messages: page, before: (start > 0 || first > 0) && at > 0 ? { at, start: Math.min(decodedFrom, at) } : null };
 }
 
@@ -309,7 +311,7 @@ export async function watch(agent: Agent, id: string, onChange: () => void) {
 // hapi's reader of a Claude Code transcript (cli/src/claude/utils/sessionScanner.ts and followClaudeSavedSession in
 // cli/src/modules/common/claudeSessions.ts): the root chat's user and assistant lines, once each.
 const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
-interface TranscriptMessage { position: number; source: number; id: string; localId: null; createdAt: number; content: unknown }
+interface TranscriptMessage { position: number; source: number; contextOnly?: boolean; id: string; localId: null; createdAt: number; content: unknown }
 function claudeMessages(found: { at: number; text: string }[]) {
   const seen = new Set<string>(), messages: TranscriptMessage[] = [];
   for (const { at, text } of found) {
@@ -385,7 +387,7 @@ function codexMessages(found: { at: number; text: string }[], latest: boolean) {
     const callId = `codex-proposed-plan:${id}`;
     const data = message.type !== "proposed_plan" ? [message] : [{ type: "tool-call", name: "ExitPlanMode", callId, input: { plan: message.plan } },
       { type: "tool-call-result", callId, output: null }];
-    data.forEach((entry, part) => messages.push({ position, source: at, id: `${id}:${part}`, localId: null, createdAt,
+    data.forEach((entry, part) => messages.push({ position, source: at, ...(entry.type === "token_count" ? { contextOnly: true } : {}), id: `${id}:${part}`, localId: null, createdAt,
       content: { role: "agent", content: { type: "codex", data: { ...entry, id: `${id}:${part}` } }, meta: { sentFrom: "cli" } } }));
   });
   const recordAt = (line: { at: number; text: string }) => {

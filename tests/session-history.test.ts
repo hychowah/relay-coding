@@ -74,10 +74,12 @@ test("Codex history recovers a reply buffered outside the latest decode window",
       content: [{ type: "output_text", text: "A buffered answer" }] } },
     { type: "ignored", padding: "x".repeat(270_000) },
     { timestamp: at(3), type: "event_msg", payload: { type: "token_count", info: {} } },
-    ...Array.from({ length: 200 }, (_, index) => user(`Later ${index}`)),
+    { timestamp: at(3), type: "event_msg", payload: { type: "token_count", info: {} } },
+    ...Array.from({ length: 199 }, (_, index) => user(`Later ${index}`)),
   ]);
   const latest = await (await request(path)).json();
   assert.equal(latest.blocks[0].text, "Later 0");
+  assert.equal(latest.blocks.some((block: { text: string }) => block.text === "A buffered answer"), false);
   const older = await (await request(`${path}/history?before=${latest.before}`)).json();
   assert.deepEqual(older.blocks.map((block: { text: string }) => block.text), ["Before the buffer", "A buffered answer"]);
   assert.equal(older.before, null);

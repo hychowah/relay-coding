@@ -11,11 +11,11 @@ export function SessionView({ app, snapshot, error, notice, text, file, barOpen,
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
-  const { session, blocks, before, historyEpoch } = snapshot;
+  const { session, blocks, historyEpoch } = snapshot;
   return html`<div class="session-view">
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error ? html`<p class="error line" role="status">${error}</p>` : ''}
-    <${Conversation} key=${historyEpoch} session=${session} latest=${blocks} before=${before} epoch=${historyEpoch} app=${app} />
+    <${Conversation} key=${historyEpoch} snapshot=${snapshot} app=${app} />
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFile=${file} />
   </div>`;
 }

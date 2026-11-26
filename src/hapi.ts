@@ -65,6 +65,7 @@ interface MessagePage {
   replyRevision?: number;
   before: MessagePosition | null;
   epoch?: number;
+  range?: { first: MessagePosition; last: MessagePosition };
 }
 
 /** A Codex model as hapi lists it: its reasoning efforts, and whether Codex uses it by default. */
@@ -265,11 +266,16 @@ export class Hapi {
     const cursor = before ? `&beforeAt=${before.at}&beforeSeq=${before.seq}` : "";
     const result = await this.expect("GET", `/api/sessions/${id(sessionId)}/messages?limit=${MESSAGES_SHOWN}${cursor}`);
     if (!Array.isArray(result?.messages)) throw new Error("hapi returned an unreadable message page");
-    const { hasMore, nextBeforeAt: at, nextBeforeSeq: seq, readThroughRevision, epoch } = result.page ?? {};
-    const next = hasMore === true && Number.isSafeInteger(at) && at >= 0 && Number.isSafeInteger(seq) && seq > 0
-      && (!before || at < before.at || (at === before.at && seq < before.seq)) ? { at, seq } : null;
+    const { hasMore, nextBeforeAt, nextBeforeSeq, snapshotHeadAt, snapshotHeadSeq, readThroughRevision, epoch } = result.page ?? {};
+    const position = (at: unknown, seq: unknown): MessagePosition | null =>
+      typeof at === "number" && Number.isSafeInteger(at) && at >= 0 && typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0
+        ? { at, seq } : null;
+    const first = position(nextBeforeAt, nextBeforeSeq);
+    const last = before ? null : position(snapshotHeadAt, snapshotHeadSeq);
+    const next = hasMore === true && first && (!before || first.at < before.at || (first.at === before.at && first.seq < before.seq))
+      ? first : null;
     if (before && hasMore === true && next === null) throw new Error("hapi did not advance the history cursor");
-    return { messages: result.messages, replyRevision: readThroughRevision, before: next, epoch };
+    return { messages: result.messages, replyRevision: readThroughRevision, before: next, epoch, ...(first && last ? { range: { first, last } } : {}) };
   }
 
   /** A running Codex session's models: hapi lists them only while it runs, and they do not change during the run. */

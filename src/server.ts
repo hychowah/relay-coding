@@ -447,8 +447,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       const { metadata: meta, model } = await hapi.summary(id);
       if (outsideOf(meta)) return c.json({ error: "Open the original conversation to read its history." }, 404);
       const page = await hapi.messages(id, { at, seq });
-      const { blocks } = toBlocks(page.messages, null, { agent: meta?.flavor ?? "claude", folder: meta?.path ?? "", model });
-      return c.json({ blocks, before: hapiCursor(page.before), historyEpoch: page.epoch });
+      const { blocks, sidechains } = toBlocks(page.messages, null, { agent: meta?.flavor ?? "claude", folder: meta?.path ?? "", model });
+      return c.json({ blocks, sidechains, before: hapiCursor(page.before), historyEpoch: page.epoch });
     } catch (error) { return c.json(failed("Earlier messages could not be read", error), 502); }
   });
 
@@ -464,13 +464,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (conversation) return c.json({ conversation });
     const agent: string = typeof meta.flavor === "string" ? meta.flavor : "claude";
     const folder: string = typeof meta.path === "string" ? meta.path : "";
-    const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
+    const { blocks, contextUsed, sidechains } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
       replyRevision: data.replyRevision, id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
       ...(data.nativeSessionId ? { nativeSessionId: data.nativeSessionId } : {}),
       ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
       ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
-    }, blocks, before: hapiCursor(data.before), historyEpoch: data.epoch });
+    }, blocks, sidechains, before: hapiCursor(data.before), historyEpoch: data.epoch, historyRange: data.range });
   });
 
   // Read the native transcript. An existing hapi attachment can supply settings, plus approvals and status for Codex.

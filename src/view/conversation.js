@@ -2,7 +2,7 @@
 import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, sessionPath, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { useSessionHistory } from './session-history.js';
 import { FollowUp } from './composer.js';
-import { keepForReload, takeReloadValue } from './refresh.js';
+import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
 
 const HISTORY_BATCH = 20;
 const needsAnswer = (item) => item.approval?.state === 'pending' || item.steps?.some(needsAnswer);
@@ -28,16 +28,17 @@ function restoreAnchor(scroller, history, anchor) {
   return true;
 }
 
-export function Conversation({ session, latest, before, epoch, app }) {
+export function Conversation({ snapshot, app }) {
+  const { session, blocks: latest } = snapshot;
   const path = sessionPath(session), key = `${path}:scroll`;
-  const pages = useSessionHistory(path, latest, before, epoch, app.refresh);
+  const pages = useSessionHistory(path, snapshot, app.refresh);
   const { blocks } = pages;
   const [position] = useState(() => takeReloadValue(key, () => null));
   // Old deployment checkpoints measured scrollTop in a fully mounted transcript.
   const [count, setCount] = useState(position?.count ?? (position?.stick === false ? Infinity : HISTORY_BATCH));
   const scroller = useRef(null), history = useRef(null), stick = useRef(position?.stick ?? true);
   const first = useRef(position?.first), restore = useRef(position), focusHistory = useRef(null);
-  const lastPosition = useRef(position), previousBlocks = useRef(blocks);
+  const lastPosition = useRef(position), previousBlocks = useRef(blocks), releaseReload = useRef(null);
   const readPosition = () => ({ top: scroller.current.scrollTop,
     anchor: !stick.current && visibleAnchor(scroller.current, history.current) });
   // Read the outgoing DOM before Preact patches it. A scroll event can still be queued.
@@ -58,10 +59,23 @@ export function Conversation({ session, latest, before, epoch, app }) {
   const shown = items.flatMap((block, index) => index >= start || block === anchorRow || needsAnswer(block) ? [{ block, index }] : []);
   const remember = () => {
     if (scroller.current.clientHeight) lastPosition.current = readPosition();
+    const reading = !stick.current && lastPosition.current?.anchor;
+    if (reading && !latest.some((block) => block.id === reading.id)) {
+      releaseReload.current ??= holdReload();
+    } else if (releaseReload.current) {
+      releaseReload.current();
+      releaseReload.current = null;
+    }
     return { ...lastPosition.current, stick: stick.current, first: first.current,
       count: Number.isFinite(count) ? count : items.length };
   };
-  useLayoutEffect(() => keepForReload(key, remember));
+  useLayoutEffect(() => keepForReload(key, () => {
+    // A version check can finish before the browser dispatches a queued scroll event.
+    const el = scroller.current;
+    if (el.clientHeight) stick.current = followsTail(el);
+    return remember();
+  }));
+  useLayoutEffect(() => () => releaseReload.current?.(), []);
   const markVisible = () => {
     const el = scroller.current;
     if (session.replyRevision && el?.clientHeight && !document.hidden && !el.closest('[inert]') && el.scrollHeight - el.scrollTop - el.clientHeight <= 2)

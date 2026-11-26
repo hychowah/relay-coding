@@ -92,7 +92,8 @@ the page draws the server's snapshots.
 - **Deployment refresh.** Open screens check the running version every 15 seconds
   and when they return to the foreground. A new build reloads the screen and
   restores its workspace, open view, worktree filter, code tabs, pane layout and unsent text.
-  Reload waits for screen writes, selected attachments and live terminal streams.
+  Reload waits for screen writes, selected attachments, live terminal streams and
+  a conversation reading position that depends on a fetched page.
   If a restart closes a terminal stream, the refreshed session leaves the terminal closed until you select Terminal again. Screens that predate this
   feature need one manual refresh to pick it up.
 - Click the pin beside a session to keep it in **Pinned** above the recent
@@ -232,9 +233,9 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/workspaces/:targetId/browser/search?worktree=…&mode=names\|text&q=…` | Literal search, 1–200 characters: `{results:[{file,line?,text?}],truncated,skipped}`. |
 | `GET /api/usage` | Weekly account usage as `{claude, codex}`. Each value is `{usedPercent, resetsAt}` or `null`. Reset times are epoch milliseconds or `null`. Concurrent reads share a one-minute cache. |
 | `GET /api/sessions` | Recent sessions in all projects |
-| `GET /api/sessions/:id` | A session's snapshot: header, blocks from its latest 200 messages, a `before` cursor for older messages, and hapi’s `historyEpoch`; `{conversation}` for a session hapi attached to a conversation outside it |
+| `GET /api/sessions/:id` | A session's snapshot: header, blocks from its latest 200 messages, and a `before` cursor for older messages. Hapi snapshots include `historyEpoch` and, when available, the raw `historyRange` for detecting skipped pages. An attached session returns `{conversation}`. |
 | `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot from its transcript |
-| `GET /api/sessions/:id/history?before=…`, `GET /api/conversations/:agent/:id/history?before=…` | Read an older page as `{blocks, before}` using the cursor from the snapshot or previous page. A null cursor indicates the beginning of the history. Hapi snapshots and pages use `historyEpoch` to detect history rewrites. |
+| `GET /api/sessions/:id/history?before=…`, `GET /api/conversations/:agent/:id/history?before=…` | Read an older page as `{blocks, before}` using the cursor from the snapshot or previous page. A null cursor indicates the beginning of the history. Hapi snapshots and pages use `historyEpoch` to detect history rewrites and can include `sidechains: [{parentId, blocks}]` for child blocks whose parent is in a different page. |
 | `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when its transcript changes |
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |

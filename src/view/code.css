@@ -1,14 +1,14 @@
 /* The worktree browser composes with the existing conversation; its panes own their scrolling. */
 [hidden] { display: none !important; }
 .workbench { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.workbench-header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.workbench-header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .workbench-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .session-heading { flex: 1 1 440px; min-width: 0; }
 .session-heading h1 { flex: 1; min-width: 140px; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-heading .title-row { gap: 6px; }
 .session-heading .header-actions { margin-left: auto; gap: 6px; }
 .session-heading button, .session-heading .button { font-size: 11px; padding: 4px 7px; }
-.session-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 5px; font-size: 11px; }
+.session-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 2px; font-size: 11px; }
 .session-location { overflow-wrap: anywhere; }
 .session-stop-error { margin: 4px 0 0; font-size: 12px; }
 .code-context { flex-basis: 100%; flex-wrap: wrap; font-size: 11px; }
@@ -16,14 +16,15 @@
 .code-context small { color: var(--muted); }
 .branch-label { display: flex; gap: 10px; align-items: center; color: var(--accent); min-width: 0; }
 .branch-label code { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.view-modes { display: flex; gap: 4px; background: var(--bg); padding: 4px; border: 1px solid var(--line); border-radius: 9px; }
-.view-modes button { display: flex; align-items: center; gap: 8px; border: 1px solid transparent; color: var(--muted); padding: 6px 10px; text-align: left; }
+.view-modes { display: flex; gap: 2px; background: var(--bg); padding: 2px; border: 1px solid var(--line); border-radius: 7px; }
+.view-modes button { display: flex; align-items: center; gap: 6px; min-height: 32px; border: 1px solid transparent; color: var(--muted); padding: 4px 8px; text-align: left; }
 .view-modes button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); color: var(--text); box-shadow: inset 0 -2px var(--accent); }
 .view-modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.layout-label { display: grid; gap: 2px; }
+.layout-label { display: flex; align-items: center; white-space: nowrap; }
 .layout-label strong { font-size: 12px; }
-.layout-label small { font-size: 10px; }
-.layout-icon { width: 24px; height: 19px; padding: 3px; border: 1px solid currentColor; border-radius: 3px; display: flex; gap: 2px; flex: none; }
+/* Captions remain the buttons' accessible descriptions; their title supplies the hover explanation. */
+.layout-label small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.layout-icon { width: 20px; height: 16px; padding: 3px; border: 1px solid currentColor; border-radius: 3px; display: flex; gap: 2px; flex: none; }
 .layout-icon i { flex: 1; background: currentColor; border-radius: 1px; }
 .layout-focus i:first-child, .layout-code i:last-child { display: none; }
 .layout-build i:first-child { flex: 2; opacity: .45; }
@@ -133,8 +134,7 @@
   .workbench-controls { width: 100%; }
   .workbench-controls > button { margin-left: auto; font-size: 11px; }
   .view-modes { width: 100%; }
-  .view-modes button { flex: 1; justify-content: center; padding: 6px 4px; gap: 5px; }
-  .layout-icon { width: 20px; }
+  .view-modes button { flex: 1; justify-content: center; padding: 4px; gap: 5px; }
   .app > .pane-resizer { display: none; }
   .app .bar { width: min(300px, 85vw); }
   .code-tools { padding: 4px 8px; }

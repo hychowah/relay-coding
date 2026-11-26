@@ -141,7 +141,12 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       assert.equal(await header.locator('.session-id code').innerText(), nativeId);
       assert.ok(await header.getByRole('button', { name: 'Rename', exact: true }).isVisible());
       assert.ok(await header.getByRole('link', { name: 'Open in hapi ↗', exact: true }).isVisible());
-      assert.ok((await header.boundingBox())!.height <= 115);
+      const control = header.getByRole('button', { name: mode, exact: true });
+      const description = ({ Focus: 'Conversation', Build: 'Code + conversation', 'Code only': 'Files + terminal' } as Record<string, string>)[mode];
+      assert.equal(await control.getAttribute('title'), description);
+      assert.equal(await control.evaluate((element) => document.getElementById(element.getAttribute('aria-describedby')!)!.textContent), description);
+      assert.ok((await control.boundingBox())!.height >= 32);
+      assert.ok((await header.boundingBox())!.height <= 64);
     }
     await page.getByRole('button', { name: 'Build', exact: true }).click();
   });
@@ -316,7 +321,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.ok(Math.abs(review.y + review.height / 2 - stop.y - stop.height / 2) < 8);
     assert.ok(sidebarButton.x + sidebarButton.width <= heading.x);
     assert.ok(stop.x + stop.width <= review.x);
-    assert.ok((await header.boundingBox())!.height <= 200);
+    assert.ok((await header.boundingBox())!.height <= 160);
     for (const label of ['Focus', 'Build', 'Code only']) {
       const control = header.getByRole('button', { name: label, exact: true });
       assert.ok(await control.isVisible());

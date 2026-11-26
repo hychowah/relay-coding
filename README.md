@@ -13,7 +13,8 @@ and a worktree to browse files without opening a session. The left sidebar switc
 between **Files** and **Sessions**; code and diffs open in center tabs, with the selected
 conversation on the right. **Focus** shows the conversation, **Build** shows code and
 conversation together, and **Code only** shows files and the terminal dock. The layout
-buttons show pane icons, descriptions and an outlined active choice.
+buttons use compact single-line labels, pane icons and an outlined active choice;
+hover explanations and accessible descriptions explain each layout.
 **Code only** selects **Files** in the sidebar; **Focus** selects **Sessions**.
 Switching sidebar tabs switches between these single-pane layouts too. **Build**
 keeps both panes visible and remembers either sidebar choice. Browsing a worktree

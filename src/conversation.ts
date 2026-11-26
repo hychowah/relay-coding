@@ -12,7 +12,7 @@ export type StepState = "pending" | "running" | "completed" | "error";
 
 /** All text is untrusted: the page renders `agent` text as Markdown without HTML and everything else as text. */
 export type Block =
-  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string }
+  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string; queued?: true }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
       diffs?: Diff[]; output?: string; approval?: { requestId: string; state: string; question?: true; followUp?: FollowUp }; steps?: Block[] }
@@ -40,14 +40,19 @@ export function followUpQuestion(requestId: string, tool: string, input: any): F
   return { id: q.id, text: q.question, options };
 }
 
-/** The blocks of these hapi messages, and how much of the context window the latest turn used (0 to 1), when known. */
-export function toBlocks(messages: unknown[], agentState: { requests?: Record<string, unknown> } | null | undefined, about: About): { blocks: Block[]; contextUsed?: number } {
+interface ConversationBlocks {
+  blocks: Block[];
+  contextUsed?: number;
+  sidechains?: { parentId: string; blocks: Block[] }[];
+}
+
+/** Screen blocks, current context usage, and children whose parent call is on another page. */
+export function toBlocks(messages: unknown[], agentState: { requests?: Record<string, unknown> } | null | undefined, about: About): ConversationBlocks {
   const normalized = messages.map(normalizeDecryptedMessage).filter(Boolean);
   const { blocks, latestUsage } = reduceChatBlocks(normalized, agentState);
   const window = latestUsage && (latestUsage.contextWindow ?? getContextBudgetTokens(latestUsage.model ?? about.model, about.agent));
-  // Hapi paginates older questions with their tool calls. This screen only shows the latest page,
-  // so include still-open follow-ups that the reducer left on an earlier page.
-  if (normalized.length && Object.keys(agentState?.requests ?? {}).some((id) => id.startsWith("codex-async-question:"))) {
+  // The latest snapshot also supplies pending approvals and follow-ups whose tool calls sit in earlier pages.
+  if (normalized.length && Object.keys(agentState?.requests ?? {}).length) {
     const shown = new Set<string>();
     const collect = (items: any[]) => {
       for (const item of items) if (item.kind === "tool-call") {
@@ -58,23 +63,52 @@ export function toBlocks(messages: unknown[], agentState: { requests?: Record<st
     collect(blocks);
     for (const card of reduceChatBlocks([], agentState).blocks) {
       const permission = card.tool?.permission;
-      if (permission?.status === "pending" && !shown.has(permission.id) && followUpQuestion(permission.id, card.tool.name, card.tool.input))
+      if (permission?.status === "pending" && !shown.has(permission.id))
         blocks.push(card);
     }
   }
-  return { blocks: blocks.map((block: any) => toBlock(block, about)).filter(Boolean) as Block[],
+  const sidechains = detachedSidechains(normalized, about);
+  return { blocks: screenBlocks(blocks, about), ...(sidechains.length ? { sidechains } : {}),
     ...(window ? { contextUsed: Math.min(1, Math.round(latestUsage.contextSize / window * 100) / 100) } : {}) };
+}
+
+const screenBlocks = (blocks: any[], about: About): Block[] =>
+  blocks.map((block) => toBlock(block, about)).filter((block): block is Block => block !== null);
+
+/** Give hapi's reducer a parent to trace, then retain only its projected children. */
+function detachedSidechains(messages: any[], about: About) {
+  const children = messages.filter((message) => message.isSidechain);
+  if (!children.length) return [];
+  const calls = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== "agent") continue;
+    for (const part of message.content) if (part.type === "tool-call") calls.add(part.id);
+  }
+  const parents = new Map<string, number>();
+  for (const child of children) {
+    const id = child.parentToolUseId;
+    if (id && !calls.has(id) && !parents.has(id)) parents.set(id, child.createdAt);
+  }
+  if (!parents.size) return [];
+  const placeholders = Array.from(parents, ([id, createdAt]) => ({
+    id: `history-parent:${id}`, localId: null, createdAt, role: "agent", isSidechain: false,
+    content: [{ type: "tool-call", id, name: "Agent", input: {}, description: null, uuid: null, parentUUID: null }],
+  }));
+  const { blocks } = reduceChatBlocks([...placeholders, ...children], null);
+  return (blocks as any[]).flatMap((block) => block.kind === "tool-call" && parents.has(block.id) && block.children.length
+    ? [{ parentId: String(block.id), blocks: screenBlocks(block.children, about) }] : []);
 }
 
 function toBlock(block: any, about: About): Block | null {
   const base = { id: String(block.id), at: Number(block.createdAt) || 0 };
   switch (block.kind) {
     case "user-text": {
-      const text = String(block.text);
+      const user: Block = { kind: "user", ...base, text: String(block.text),
+        ...(block.localId && block.invokedAt === null ? { queued: true } : {}) };
       const attachment = block.meta?.screenAttachment;
       if (typeof attachment?.id === "string" && typeof attachment.filename === "string")
-        return { kind: "user", ...base, text, filenames: [attachment.filename], attachmentId: attachment.id };
-      return { kind: "user", ...base, text,
+        return { ...user, filenames: [attachment.filename], attachmentId: attachment.id };
+      return { ...user,
         ...(block.attachments?.length ? { filenames: block.attachments.map((file: { filename: string }) => file.filename) } : {}) };
     }
     case "agent-text": return { kind: "agent", ...base, text: String(block.text), ...(block.model ? { model: String(block.model) } : {}) };

@@ -165,13 +165,17 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.equal(await conversation.locator('.agent').count(), 20);
     assert.ok(await bottom() <= 2);
 
-    await reveal.scrollIntoViewIfNeeded();
+    // Bring the button into view without reaching the automatic reveal threshold.
+    await reveal.evaluate((button) => {
+      const el = button.closest<HTMLElement>('.conversation')!;
+      el.scrollTop += button.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    });
     const before = await firstVisible();
     const offset = () => conversation.evaluate((el, label) => {
       const entry = Array.from(el.querySelectorAll('.agent')).find((row) => row.querySelector('.markdown p')?.textContent === label)!;
       return Math.round(entry.getBoundingClientRect().top - el.getBoundingClientRect().top);
     }, before.text);
-    await reveal.click();
+    await reveal.dispatchEvent('click', { detail: 1 });
     assert.equal(await conversation.locator('.agent').count(), 40);
     assert.ok(Math.abs(await offset() - before.offset) <= 1);
     length++; revision();
@@ -184,7 +188,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.getByRole('button', { name: 'Focus', exact: true }).click();
     await conversation.getByText('Message 56', { exact: true }).waitFor();
     assert.deepEqual(await firstVisible(), place);
-    await reveal.focus(); await page.keyboard.press('Enter');
+    await reveal.evaluate((button) => (button as HTMLElement).focus({ preventScroll: true }));
+    await page.keyboard.press('Enter');
     assert.equal(await conversation.getByText('Message 0', { exact: true }).count(), 1);
     assert.equal(await reveal.count(), 0);
 
@@ -193,7 +198,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await native.click();
     await conversation.getByRole('button', { name: 'Approve', exact: true }).waitFor();
     assert.equal(await conversation.locator('.agent').count(), 20);
-    await reveal.focus(); await page.keyboard.press('Enter');
+    await reveal.evaluate((button) => (button as HTMLElement).focus({ preventScroll: true }));
+    await page.keyboard.press('Enter');
     assert.equal(await page.locator(':focus .markdown p').first().textContent(), 'Message 17');
     await regular.click();
     length = 200; pending = false;

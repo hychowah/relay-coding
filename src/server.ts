@@ -17,10 +17,10 @@ import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-c
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
-import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type Settings, type Terminal } from "./hapi.ts";
+import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { conversationActivity, CONVERSATION_ID, read, watch } from "./transcripts.ts";
+import { conversationActivity, CONVERSATION_ID, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import * as codeBrowser from "./code-browser.ts";
 import { createSessionList, listed } from "./session-list.ts";
@@ -38,6 +38,7 @@ const files: Record<string, [string, string]> = {
   "/view/bridge.js": ["./view/bridge.js", "text/javascript"],
   "/view/bar.js": ["./view/bar.js", "text/javascript"],
   "/view/conversation.js": ["./view/conversation.js", "text/javascript"],
+  "/view/session-history.js": ["./view/session-history.js", "text/javascript"],
   "/view/session.js": ["./view/session.js", "text/javascript"],
   "/view/session-controls.js": ["./view/session-controls.js", "text/javascript"],
   "/view/composer.js": ["./view/composer.js", "text/javascript"],
@@ -437,6 +438,23 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // The status line's elapsed time counts from hapi's start of the current turn, when it has one.
   const turnOf = (session: any) => session?.activeTurnStartedAt ? { turnStartedAt: session.activeTurnStartedAt as number } : {};
 
+  const cursorNumber = (value = "") => /^(?:0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
+  const hapiCursor = (before: MessagePosition | null) => before ? `${before.at}:${before.seq}` : null;
+  const transcriptCursor = (before: TranscriptPosition | null) => before ? `${before.at}:${before.start}` : null;
+  app.get("/api/sessions/:id/history", async (c) => {
+    const cursor = c.req.query("before")?.split(":") ?? [];
+    const [at, seq] = cursor.map(cursorNumber);
+    if (cursor.length !== 2 || !Number.isFinite(at) || !(seq > 0)) return c.json({ error: "Invalid history cursor." }, 400);
+    const id = c.req.param("id");
+    try {
+      const { metadata: meta, model } = await hapi.summary(id);
+      if (outsideOf(meta)) return c.json({ error: "Open the original conversation to read its history." }, 404);
+      const page = await hapi.messages(id, { at, seq });
+      const { blocks, sidechains } = toBlocks(page.messages, null, { agent: meta?.flavor ?? "claude", folder: meta?.path ?? "", model });
+      return c.json({ blocks, sidechains, before: hapiCursor(page.before), historyEpoch: page.epoch });
+    } catch (error) { return c.json(failed("Earlier messages could not be read", error), 502); }
+  });
+
   // One session as the screen draws it: its header and its latest blocks. A session hapi attached to a
   // conversation outside it, such as one a restored tab names, answers with that conversation instead.
   app.get("/api/sessions/:id", async (c) => {
@@ -449,13 +467,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (conversation) return c.json({ conversation });
     const agent: string = typeof meta.flavor === "string" ? meta.flavor : "claude";
     const folder: string = typeof meta.path === "string" ? meta.path : "";
-    const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
+    const { blocks, contextUsed, sidechains } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
       replyRevision: data.replyRevision, id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
       ...(data.nativeSessionId ? { nativeSessionId: data.nativeSessionId } : {}),
       ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
       ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
-    }, blocks, earlier: data.earlier });
+    }, blocks, sidechains, before: hapiCursor(data.before), historyEpoch: data.epoch, historyRange: data.range });
   });
 
   // Read the native transcript. An existing hapi attachment can supply settings, plus approvals and status for Codex.
@@ -489,7 +507,21 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         keepRunningWhenIdle: await keepRunningWhenIdle(claudePath, id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       canSend: !transcript.terminal, prompt: transcript.prompt,
-    }, blocks, earlier: transcript.earlier });
+    }, blocks, before: transcriptCursor(transcript.before) });
+  });
+
+  app.get(`${CONVERSATION}/history`, async (c) => {
+    const cursor = c.req.query("before")?.split(":") ?? [];
+    const [at, start] = cursor.map(cursorNumber);
+    if (cursor.length !== 2 || !(at > 0) || !Number.isFinite(start) || start > at)
+      return c.json({ error: "Invalid history cursor." }, 400);
+    const agent = c.req.param("agent") as Agent;
+    try {
+      const page = await readHistory(agent, c.req.param("id"), { at, start }, attachmentRoot);
+      if (!page) return c.json({ error: "This conversation has no history at that position." }, 404);
+      const { blocks } = toBlocks(page.messages, null, { agent, folder: page.folder });
+      return c.json({ blocks, before: transcriptCursor(page.before) });
+    } catch { return c.json({ error: "Earlier messages could not be read from the transcript." }, 502); }
   });
   app.post(`${CONVERSATION}/keep-running`, async (c) => {
     if (c.req.param("agent") !== "claude") return c.json({ error: "This setting belongs to Claude Code." }, 400);

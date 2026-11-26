@@ -32,8 +32,11 @@ export interface Transcript extends Conversation {
   prompt?: PendingPrompt;
   startedAt: number;
   messages: unknown[]; // hapi-shaped, oldest first
-  earlier: boolean; // the file has older messages than these
+  before: TranscriptPosition | null;
 }
+
+/** The first source record kept by the newer page and where that page began decoding. */
+export interface TranscriptPosition { at: number; start: number }
 
 const MESSAGES_SHOWN = 200;
 const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
@@ -211,25 +214,66 @@ export async function read(claudePath: string, agent: Agent, id: string, attachm
   const file = await find(agent, id);
   const about = file && await describe(file, agent === "codex" ? await codexTitles() : new Map());
   if (!file || !about) return;
-  const page = await messagePage(file, attachmentRoot);
+  const page = await messagePage(file, { attachmentRoot });
   const running = await asked;
   const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
   const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeQuestionTurn(page.messages)) : undefined;
   return { ...listed, prompt, startedAt: about.startedAt, ...page };
 }
 
-// Both views decode the same window. Codex can suppress a response item when a semantic
-// copy appeared earlier in the window, so a shorter read could put the reply on a different line.
-async function messagePage(file: File, attachmentRoot?: string) {
-  let start = file.size, messages: TranscriptMessage[] = [];
-  for (let window = WINDOW; start > 0 && messages.length < MESSAGES_SHOWN; window *= 2) {
-    start = Math.max(0, file.size - window);
-    const found = await lines(file.path, start, file.size);
-    messages = file.agent === "claude" ? claudeMessages(found, attachmentRoot) : codexMessages(found);
+/** Read older messages from the checked conversation without consulting live agent state. */
+export async function readHistory(agent: Agent, id: string, before: TranscriptPosition, attachmentRoot: string) {
+  const file = await find(agent, id);
+  const about = file && await describe(file, new Map());
+  if (!file || !about || before.at >= file.size) return;
+  return { folder: about.folder, ...await messagePage(file, { before, attachmentRoot }) };
+}
+
+// Codex can buffer a final reply until a later record confirms it. An older page
+// includes the boundary record to recover replies from outside the newer decode window.
+async function messagePage(file: File, { before, attachmentRoot }: { before?: TranscriptPosition; attachmentRoot?: string } = {}) {
+  const cutoff = before?.at ?? file.size;
+  const end = before && file.agent === "codex" ? await lineEnd(file, cutoff) : cutoff;
+  let start = cutoff, decodedFrom = cutoff, messages: TranscriptMessage[] = [];
+  for (let window = WINDOW; start > 0 && messages.length <= MESSAGES_SHOWN; window *= 2) {
+    start = Math.max(0, cutoff - window);
+    const found = await lines(file.path, start, end);
+    decodedFrom = found[0]?.at ?? cutoff;
+    if (file.agent === "claude") messages = claudeMessages(found, attachmentRoot);
+    else {
+      messages = codexMessages(found, !before).flatMap((message) => {
+        if (!before || message.source < cutoff) return [message];
+        // A mirror produces a semantic message at the boundary itself and was
+        // already counted. Only recover raw replies the newer decode could not see.
+        if (message.position <= before.start) return [{ ...message, source: message.position - 1 }];
+        return [];
+      });
+    }
   }
-  const page = messages.slice(-MESSAGES_SHOWN);
+  let first = Math.max(0, messages.length - MESSAGES_SHOWN);
+  // One Codex record can emit several messages. Keep them on the same side of the cursor.
+  while (first > 0 && messages[first - 1].source === messages[first].source) first--;
+  const page = messages.slice(first);
   const replyRevision = page.findLast((message) => hasUnreadMessageContent(message.content))?.position ?? 0;
-  return { replyRevision, messages: page, earlier: start > 0 || messages.length > MESSAGES_SHOWN };
+  // Usage records do not flush Codex's buffered replies. Put the cursor at
+  // the first visible action when leading usage records precede that action.
+  const at = page.find((message) => !message.contextOnly)?.source ?? page[0]?.source;
+  return { replyRevision, messages: page, before: (start > 0 || first > 0) && at > 0 ? { at, start: Math.min(decodedFrom, at) } : null };
+}
+
+async function lineEnd(file: File, offset: number) {
+  const handle = await open(file.path, "r");
+  const buffer = Buffer.alloc(16 * 1024);
+  try {
+    for (let at = offset; at < file.size;) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, file.size - at), at);
+      if (!bytesRead) return at;
+      const newline = buffer.subarray(0, bytesRead).indexOf(10);
+      if (newline >= 0) return at + newline + 1;
+      at += bytesRead;
+    }
+    return file.size;
+  } finally { await handle.close(); }
 }
 
 // A repeated AskUserQuestion has a new tool-use id even when its wording is identical.
@@ -268,7 +312,7 @@ export async function watch(agent: Agent, id: string, onChange: () => void) {
 // hapi's reader of a Claude Code transcript (cli/src/claude/utils/sessionScanner.ts and followClaudeSavedSession in
 // cli/src/modules/common/claudeSessions.ts): the root chat's user and assistant lines, once each.
 const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
-interface TranscriptMessage { position: number; id: string; localId: null; createdAt: number; content: unknown }
+interface TranscriptMessage { position: number; source: number; contextOnly?: boolean; id: string; localId: null; createdAt: number; content: unknown }
 function claudeMessages(found: { at: number; text: string }[], attachmentRoot?: string) {
   const seen = new Set<string>(), messages: TranscriptMessage[] = [];
   for (const { at, text } of found) {
@@ -282,7 +326,7 @@ function claudeMessages(found: { at: number; text: string }[], attachmentRoot?: 
     const body = parsed.success ? parsed.data : undefined;
     if (!body || (body.type !== "user" && body.type !== "assistant") || body.isSidechain || body.isMeta || body.isCompactSummary || seen.has(body.uuid)) continue;
     seen.add(body.uuid);
-    messages.push({ position: at + 1, id: body.uuid, localId: null, createdAt: Date.parse(body.timestamp) || 0, content: projectClaude(body, attachmentRoot) });
+    messages.push({ position: at + 1, source: at, id: body.uuid, localId: null, createdAt: Date.parse(body.timestamp) || 0, content: projectClaude(body, attachmentRoot) });
   }
   return messages;
 }
@@ -332,21 +376,22 @@ async function codexTurn(file: File): Promise<CodexTurn> {
 
 // hapi's Codex converter, as its local launcher sends it on (cli/src/codex/codexLocalLauncher.ts): a proposed plan
 // becomes a plan tool call. Ids come from the line's place in the file, so they stay the same across reads.
-function codexMessages(found: { at: number; text: string }[]) {
+function codexMessages(found: { at: number; text: string }[], latest: boolean) {
   const convert = createCodexEventConverter(), messages: TranscriptMessage[] = [];
   const responsePositions = new Map<string, number>(), generatedIdPrefix = randomUUID();
   let last = { at: 0, createdAt: 0 };
   const add = (actions: any[], prefix: number | string) => actions.forEach((action, index) => {
-    const id = `${prefix}:${index}`, message = action.message, { at, createdAt } = last;
+    const message = action.message, { at, createdAt } = last;
     const origin = message?.type === "message" ? responsePositions.get(message.id) : undefined;
     const position = origin ?? at + 1;
+    const id = origin === undefined ? `${prefix}:${index}` : `response:${origin}`;
     if (action.type === "user-message")
-      messages.push({ position, id, localId: null, createdAt, content: { role: "user", content: { type: "text", text: action.message }, meta: { sentFrom: "cli" } } });
+      messages.push({ position, source: at, id, localId: null, createdAt, content: { role: "user", content: { type: "text", text: action.message }, meta: { sentFrom: "cli" } } });
     if (action.type !== "agent-message") return;
     const callId = `codex-proposed-plan:${id}`;
     const data = message.type !== "proposed_plan" ? [message] : [{ type: "tool-call", name: "ExitPlanMode", callId, input: { plan: message.plan } },
       { type: "tool-call-result", callId, output: null }];
-    data.forEach((entry, part) => messages.push({ position, id: `${id}:${part}`, localId: null, createdAt,
+    data.forEach((entry, part) => messages.push({ position, source: at, ...(entry.type === "token_count" ? { contextOnly: true } : {}), id: `${id}:${part}`, localId: null, createdAt,
       content: { role: "agent", content: { type: "codex", data: { ...entry, id: `${id}:${part}` } }, meta: { sentFrom: "cli" } } }));
   });
   const recordAt = (line: { at: number; text: string }) => {
@@ -370,7 +415,9 @@ function codexMessages(found: { at: number; text: string }[]) {
       possibleMirror = { index, flushedBefore: actions.length - 1, reply: messages.at(-1)! };
     }
   }
-  // A last answer the converter still holds, as at the end of hapi's own reading.
+  // Only finalize at the live end. At a history boundary a later record may
+  // already have flushed these buffered replies on the next page.
+  if (!latest) return messages;
   add(convert.finalize(), `${last.at}:end`);
   if (possibleMirror && possibleMirror.reply === messages.findLast((message) => hasUnreadMessageContent(message.content))) {
     // At the preceding EOF the converter would show all buffered finals, in order. A

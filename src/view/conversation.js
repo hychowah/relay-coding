@@ -1,7 +1,8 @@
 // The scrollable session history, including tool steps and their approval controls.
 import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, sessionPath, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { useSessionHistory } from './session-history.js';
 import { FollowUp } from './composer.js';
-import { keepForReload, takeReloadValue } from './refresh.js';
+import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
 
 const HISTORY_BATCH = 20;
 const needsAnswer = (item) => item.approval?.state === 'pending' || item.steps?.some(needsAnswer);
@@ -27,14 +28,17 @@ function restoreAnchor(scroller, history, anchor) {
   return true;
 }
 
-export function Conversation({ session, blocks, earlier, app }) {
-  const key = `${sessionPath(session)}:scroll`;
+export function Conversation({ snapshot, app }) {
+  const { session, blocks: latest } = snapshot;
+  const path = sessionPath(session), key = `${path}:scroll`;
+  const pages = useSessionHistory(path, snapshot, app.refresh);
+  const { blocks } = pages;
   const [position] = useState(() => takeReloadValue(key, () => null));
   // Old deployment checkpoints measured scrollTop in a fully mounted transcript.
   const [count, setCount] = useState(position?.count ?? (position?.stick === false ? Infinity : HISTORY_BATCH));
   const scroller = useRef(null), history = useRef(null), stick = useRef(position?.stick ?? true);
   const first = useRef(position?.first), restore = useRef(position), focusHistory = useRef(null);
-  const lastPosition = useRef(position), previousBlocks = useRef(blocks);
+  const lastPosition = useRef(position), previousBlocks = useRef(blocks), releaseReload = useRef(null);
   const readPosition = () => ({ top: scroller.current.scrollTop,
     anchor: !stick.current && visibleAnchor(scroller.current, history.current) });
   // Read the outgoing DOM before Preact patches it. A scroll event can still be queued.
@@ -55,10 +59,23 @@ export function Conversation({ session, blocks, earlier, app }) {
   const shown = items.flatMap((block, index) => index >= start || block === anchorRow || needsAnswer(block) ? [{ block, index }] : []);
   const remember = () => {
     if (scroller.current.clientHeight) lastPosition.current = readPosition();
+    const reading = !stick.current && lastPosition.current?.anchor;
+    if (reading && !latest.some((block) => block.id === reading.id)) {
+      releaseReload.current ??= holdReload();
+    } else if (releaseReload.current) {
+      releaseReload.current();
+      releaseReload.current = null;
+    }
     return { ...lastPosition.current, stick: stick.current, first: first.current,
       count: Number.isFinite(count) ? count : items.length };
   };
-  useLayoutEffect(() => keepForReload(key, remember));
+  useLayoutEffect(() => keepForReload(key, () => {
+    // A version check can finish before the browser dispatches a queued scroll event.
+    const el = scroller.current;
+    if (el.clientHeight) stick.current = followsTail(el);
+    return remember();
+  }));
+  useLayoutEffect(() => () => releaseReload.current?.(), []);
   const markVisible = () => {
     const el = scroller.current;
     if (session.replyRevision && el?.clientHeight && !document.hidden && !el.closest('[inert]') && el.scrollHeight - el.scrollTop - el.clientHeight <= 2)
@@ -69,6 +86,7 @@ export function Conversation({ session, blocks, earlier, app }) {
     stick.current = followsTail(el);
     remember();
     markVisible();
+    if (el.scrollTop <= 1 && el.scrollHeight > el.clientHeight && !el.closest('[inert]')) showEarlier();
   };
   const previousTail = useRef(undefined);
   const boundary = items.findIndex((item) => item.id === previousTail.current);
@@ -92,24 +110,37 @@ export function Conversation({ session, blocks, earlier, app }) {
     document.addEventListener('visibilitychange', markVisible);
     return () => document.removeEventListener('visibilitychange', markVisible);
   }, [session]);
-  const reveal = (event) => {
-    const el = scroller.current;
-    stick.current = false;
-    restore.current = { top: el.scrollTop, anchor: visibleAnchor(el, history.current) };
-    const hidden = items.slice(0, start).filter((item) => item !== anchorRow && !needsAnswer(item));
-    const next = hidden[Math.max(0, hidden.length - HISTORY_BATCH)];
-    focusHistory.current = event.detail === 0 ? next.id : null;
-    setCount(items.length - items.indexOf(next));
+  const hasHidden = shown.length < items.length;
+  function showEarlier(event) {
+    if (hasHidden) {
+      const hidden = items.slice(0, start).filter((item) => item !== anchorRow && !needsAnswer(item));
+      const next = hidden[Math.max(0, hidden.length - HISTORY_BATCH)];
+      stick.current = false;
+      restore.current = readPosition();
+      focusHistory.current = event?.detail === 0 ? next.id : null;
+      setCount(items.length - items.indexOf(next));
+    } else if (!pages.error || event) {
+      pages.load(() => {
+        if (scroller.current.clientHeight) {
+          stick.current = false;
+          restore.current = readPosition();
+        }
+        setCount(history.current.children.length + HISTORY_BATCH);
+      });
+    }
+  }
+  const wheelAtTop = (event) => {
+    if (event.deltaY < 0 && event.currentTarget.scrollTop <= 1) showEarlier();
   };
-  return html`<div class="conversation" ref=${scroller} onScroll=${onScroll}><div class="column">
-    ${!earlier ? '' : session.hapiUrl ? html`<a class="earlier" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Earlier messages in hapi ↗</a>`
-      : html`<p class="earlier quiet">Earlier messages are not shown.</p>`}
+  return html`<div class="conversation" ref=${scroller} onScroll=${onScroll} onWheel=${wheelAtTop}><div class="column">
     <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · <code>${session.folder}</code></p>
-    ${shown.length < items.length && html`<button type="button" class="earlier" onClick=${reveal}>Show earlier messages</button>`}
+    ${(hasHidden || pages.before) && html`<button type="button" class="earlier" aria-disabled=${!hasHidden && pages.loading}
+      onClick=${showEarlier}>${hasHidden ? 'Show earlier messages' : pages.loading ? 'Loading earlier messages…' : pages.error ? 'Retry earlier messages' : 'Show earlier messages'}</button>`}
+    ${pages.error && html`<p class="earlier error" role="status">${pages.error}</p>`}
     <div ref=${history}>${shown.map(({ block, index }, i) => html`<div key=${block.id} data-id=${block.id} tabindex="-1">
       <${Block} arriving=${appended && index > boundary} block=${block} previous=${shown[i - 1]?.index === index - 1 ? items[index - 1] : undefined} session=${session} app=${app} />
     </div>`)}</div>
-    <${Activity} session=${session} blocks=${blocks} />
+    <${Activity} session=${session} blocks=${latest} />
   </div></div>`;
 }
 

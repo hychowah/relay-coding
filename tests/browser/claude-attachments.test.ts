@@ -102,7 +102,10 @@ test('Claude Code composer selects files, pastes screenshots and retains refused
   assert.deepEqual([submitted[3].text, submitted[3].file.filename, submitted[3].file.content], ['', 'image.png', png]);
   const prompt = daemon.requests.at(-1)!.text;
   assert.equal(readFileSync(prompt.split('\n')[1].slice('Read the attached file at @"'.length, -1)).toString('base64'), png);
-  appendFileSync(saved, JSON.stringify(said('pasted-screenshot', 40, 'user', prompt)) + '\n');
+  const queued = { ...said('queued-screenshot', 40, 'user', prompt), type: 'attachment',
+    attachment: { type: 'queued_command', source_uuid: 'pasted-screenshot', origin: { kind: 'human' },
+      commandMode: 'prompt', humanTurn: true, prompt } };
+  appendFileSync(saved, JSON.stringify(queued) + '\n');
   await page.locator('.user .attached-name').getByText('image.png').waitFor({ timeout: 10_000 });
   await notice.waitFor({ state: 'hidden' });
 });

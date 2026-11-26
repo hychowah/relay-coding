@@ -81,6 +81,16 @@ test("Claude Code stores the attachment privately and sends its reference only t
   assert.equal(snapshot.session.maxAttachmentBytes, 8 * 1024 * 1024);
   assert.deepEqual(snapshot.blocks.slice(-2).map((block: any) => [block.text, block.filenames]), [[text, [filename]], ["", [filename]]]);
   assert.equal(snapshot.blocks.at(-2).attachmentId, delivery.attachmentId);
+
+  // Move the same attachment records behind the native history cursor.
+  const newer = Array.from({ length: 200 }, (_, i) => said(randomUUID(), 42 + i, "user", `Later message ${i + 1}`));
+  appendFileSync(saved, newer.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  const latest = await (await request(path)).json();
+  assert.match(latest.before, /^\d+:\d+$/);
+  assert.equal(latest.blocks[0].text, "Later message 1");
+  const older = await (await request(`${path}/history?before=${latest.before}`)).json();
+  assert.equal(older.before, null);
+  assert.deepEqual(older.blocks.slice(-2), snapshot.blocks.slice(-2));
   assert.ok(seen.every((body) => !body.includes(pathOnDisk) && !body.includes(file.content) && !body.includes("synthetic-control-key")));
   assert.deepEqual(hapi.calls.filter(({ path }) => /\/open|\/upload|\/messages/.test(path)), []);
   assert.deepEqual(claudeAgents.ran(), []);

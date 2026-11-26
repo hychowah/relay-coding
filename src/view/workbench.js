@@ -55,7 +55,7 @@ export function Workbench({ browser, session, path, children, special, app, barO
         title=${description} disabled=${special} onClick=${() => onModeChange(name)}>
         <span class=${`layout-icon layout-${name}`} aria-hidden="true"><i></i><i></i></span>
         <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
-      ${root?.git && html`<button type="button" onClick=${() => { browser.update({ review: true }); onModeChange('build'); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
+      ${root?.git && html`<button type="button" class="review-changes" onClick=${() => { browser.update({ review: true }); onModeChange('build'); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
       </div>
       ${differentRoot && html`<div class="code-context branch-label"><span>Code:</span><code>${root.branch || 'Files'}</code>
         <span class="code-folder">${root.folder}</span><small>Review changes applies here</small></div>`}

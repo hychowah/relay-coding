@@ -11,11 +11,14 @@ The screen combines a read-only code browser with coding sessions. Select a work
 (a configured target, or a folder added through **Open workspace… › Choose a folder…**)
 and a worktree to browse files without opening a session. The left sidebar switches
 between **Files** and **Sessions**; code and diffs open in center tabs, with the selected
-conversation on the right. **Focus**, **Build**, and **Code only** control which panes
-are visible. Drag the dividers, or focus one and use arrow keys, to resize the panes.
+conversation on the right. **Focus** shows the conversation, **Build** shows code and
+conversation together, and **Code only** shows files and the terminal dock. The layout
+buttons show pane icons, descriptions and an outlined active choice.
+Drag the dividers, or focus one and use arrow keys, to resize the panes.
 On smaller screens, Build stacks code above the conversation.
 
-Selecting a session reveals its worktree. Browsing a different worktree or workspace
+Selecting a session in the sidebar opens **Focus** and reveals its worktree, including
+when reselecting the current session from **Code only**. Browsing a different worktree or workspace
 keeps the conversation and its draft open; the header identifies the code's worktree,
 and the conversation and terminal retain their own branch labels. The folder picker
 opens as a dialog, so adding a folder or cancelling preserves the session, draft
@@ -23,7 +26,12 @@ and live terminal. An unstarted form stays in its original workspace when a fold
 is added; the new folder is available in the workspace menu. Open file tabs,
 expanded folders and reading positions are retained per worktree while the screen is
 open. **Review changes** shows uncommitted changes against HEAD; a changed file's
-**Code / Diff** buttons switch views; each tab keeps its own mode. A search jump
+**Code / Diff** buttons switch views; each tab keeps its own mode. Markdown files
+(`.md` and `.markdown`), including READMEs, open as a formatted **Preview** with
+headings, lists, tables and code blocks. **Source** shows their read-only text;
+search results with line numbers always open Source. Preview and Source keep
+separate reading positions. HTML is escaped, images appear as alt text, and relative
+links stay text; external HTTP(S) and mail links remain clickable. A search jump
 is applied once, so later scrolling is preserved on deployment reload. There are no file writes, staging, accept or
 revert controls. Unsupported languages remain plain text.
 

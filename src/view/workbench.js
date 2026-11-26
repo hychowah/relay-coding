@@ -32,14 +32,14 @@ function TerminalDock({ session }) {
   </section>`;
 }
 
-export function Workbench({ browser, session, path, children, special, app, barOpen }) {
-  const [mode, setMode] = useReloadState('code-layout-mode', () => 'build');
+// Layout is controlled by App so explicit sidebar navigation can reveal the conversation.
+export function Workbench({ browser, session, path, children, special, app, barOpen, mode, onModeChange }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const shown = special ? 'focus' : mode;
   const canAsk = !!session?.canSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
   const onAsk = (selection) => {
     if (!canAsk) return;
-    setMode('build'); app.askCode(selection);
+    onModeChange('build'); app.askCode(selection);
   };
   // An explicit request from Ask agent also reveals the conversation on narrow layouts.
   const root = browser.root;
@@ -48,9 +48,13 @@ export function Workbench({ browser, session, path, children, special, app, barO
       ${!barOpen && html`<button type="button" class="icon show-bar" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`}
       <span class="branch-label">⑂ <code>${root?.branch || (root ? 'Files' : 'No worktree selected')}</code></span>
       <span class="spacer"></span>
-      <div class="view-modes" aria-label="Layout">${['focus', 'build', 'code'].map((name) => html`<button type="button" aria-pressed=${shown === name}
-        disabled=${special} onClick=${() => setMode(name)}>${{ focus: 'Focus', build: 'Build', code: 'Code only' }[name]}</button>`)}</div>
-      ${root?.git && html`<button type="button" onClick=${() => { browser.update({ review: true }); setMode('build'); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
+      <div class="view-modes" role="group" aria-label="Layout">${[
+        ['focus', 'Focus', 'Conversation'], ['build', 'Build', 'Code + conversation'], ['code', 'Code only', 'Files + terminal'],
+      ].map(([name, label, description]) => html`<button type="button" aria-label=${label} aria-pressed=${shown === name} aria-describedby=${`layout-${name}`}
+        title=${description} disabled=${special} onClick=${() => onModeChange(name)}>
+        <span class=${`layout-icon layout-${name}`} aria-hidden="true"><i></i><i></i></span>
+        <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
+      ${root?.git && html`<button type="button" onClick=${() => { browser.update({ review: true }); onModeChange('build'); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
     </header>
     <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
       <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />

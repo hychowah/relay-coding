@@ -233,6 +233,12 @@ function App() {
   const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
   const path = opened();
   const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
+  const [mode, setMode] = useReloadState('code-layout-mode', () => 'build');
+  // Only a sidebar selection requests Focus; redirects and restored routes retain the user's layout.
+  const sidebarApp = { ...app,
+    openSession: (...args) => { setMode('focus'); app.openSession(...args); },
+    openConversation: (...args) => { setMode('focus'); app.openConversation(...args); },
+  };
   const root = state.browserRoot ?? (space !== 'all' && bar ? {
     targetId: space, folder: bar.worktrees?.[0]?.folder ?? bar.folder,
     branch: bar.worktrees?.[0]?.branch ?? '', git: !!bar.worktrees?.length,
@@ -250,10 +256,10 @@ function App() {
   else main = html`<div class="code-empty"><h2>Choose a session</h2><p>Browse files freely, or select a session from the sidebar to discuss the code.</p>
     ${space !== 'all' && html`<button type="button" onClick=${app.newSession}>New session</button>`}</div>`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}" style=${{ '--bar-width': `${barWidth}px` }}>
-    <${Bar} app=${app} state=${state} current=${path} browser=${browser} />
+    <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${browser} />
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
-    <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} path=${path}
+    <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} path=${path} mode=${mode} onModeChange=${setMode}
       special=${route.view === 'new' || (route.view === 'draft' && !path)} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
   </div>`;

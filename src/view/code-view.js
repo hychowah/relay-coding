@@ -1,7 +1,7 @@
 // A read-only text document. Selection is captured from this displayed snapshot, never reread on Ask.
 // CodeMirror owns highlighting, keyboard selection, virtualized lines and find; no edit/save extensions.
 import { html, useLayoutEffect, useRef, useState } from './ui.js';
-import { keepForReload, takeReloadValue } from './refresh.js';
+import { preserveScroll } from './refresh.js';
 import { EditorState, EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter,
   syntaxHighlighting, HighlightStyle, tags, standardKeymap, search, searchKeymap, openSearchPanel,
   javascript, json, python, html as htmlLanguage, css, markdown, rust } from './code-library.js';
@@ -49,12 +49,9 @@ export function CodeView({ identity, file, text, jump, onJump, position, remembe
       }),
     ] }) });
     reader.current = view;
-    const restored = takeReloadValue(`code-position:${identity}`, () => position);
-    view.scrollDOM.scrollTop = restored?.top ?? 0;
-    view.scrollDOM.scrollLeft = restored?.left ?? 0;
-    const release = keepForReload(`code-position:${identity}`, () => ({ top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft }));
+    const release = preserveScroll(`code-position:${identity}`, view.scrollDOM, position,
+      (position) => callbacks.current.remember(position));
     return () => {
-      callbacks.current.remember({ top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
       release(); reader.current = null; view.destroy();
     };
   }, [file]);

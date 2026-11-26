@@ -7,12 +7,22 @@ import { holdReload } from './refresh.js';
 const markdown = window.markdownit({ html: false, linkify: true });
 const openLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
+  // Repository documents cannot navigate relative to the app or load embedded resources.
+  if (env.document) {
+    env.externalLink = /^(https?:\/\/|mailto:)/i.test(tokens[index].attrGet('href') || '');
+    if (!env.externalLink) return '';
+  }
   tokens[index].attrSet('target', '_blank');
   tokens[index].attrSet('rel', 'noopener noreferrer');
   return openLink(tokens, index, options, env, self);
 };
+markdown.renderer.rules.link_close = (tokens, index, options, env, self) =>
+  env.document && !env.externalLink ? '' : self.renderToken(tokens, index, options);
+const renderImage = markdown.renderer.rules.image;
+markdown.renderer.rules.image = (tokens, index, options, env, self) => env.document
+  ? markdown.utils.escapeHtml(tokens[index].content) : renderImage(tokens, index, options, env, self);
 
-export const Markdown = ({ text }) => html`<div class="markdown" dangerouslySetInnerHTML=${{ __html: markdown.render(text) }} />`;
+export const Markdown = ({ text, document = false }) => html`<div class="markdown" dangerouslySetInnerHTML=${{ __html: markdown.render(text, { document }) }} />`;
 
 // Keep the outgoing contents just long enough for the grid row to collapse. Closed diffs and
 // nested steps can be large. Release them immediately when there is no transition.

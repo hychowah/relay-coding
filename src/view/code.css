@@ -1,12 +1,21 @@
 /* The worktree browser composes with the existing conversation; its panes own their scrolling. */
 [hidden] { display: none !important; }
 .workbench { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.workbench-header { height: 60px; flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.workbench-header { min-height: 72px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .branch-label { display: flex; gap: 10px; align-items: center; color: var(--accent); min-width: 0; }
 .branch-label code { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.view-modes { display: flex; background: var(--raised); padding: 3px; border-radius: 7px; flex: none; }
-.view-modes button { border: 0; color: var(--muted); font-size: 12px; padding: 5px 9px; }
-.view-modes button[aria-pressed="true"] { background: var(--tint); color: var(--text); }
+.view-modes { display: flex; gap: 4px; background: var(--bg); padding: 4px; border: 1px solid var(--line); border-radius: 9px; }
+.view-modes button { display: flex; align-items: center; gap: 8px; border: 1px solid transparent; color: var(--muted); padding: 6px 10px; text-align: left; }
+.view-modes button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+.view-modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.layout-label { display: grid; gap: 2px; }
+.layout-label strong { font-size: 12px; }
+.layout-label small { font-size: 10px; }
+.layout-icon { width: 24px; height: 19px; padding: 3px; border: 1px solid currentColor; border-radius: 3px; display: flex; gap: 2px; flex: none; }
+.layout-icon i { flex: 1; background: currentColor; border-radius: 1px; }
+.layout-focus i:first-child, .layout-code i:last-child { display: none; }
+.layout-build i:first-child { flex: 2; opacity: .45; }
+.layout-code i:first-child { border-bottom: 3px solid var(--bg); }
 .workbench-body { display: flex; min-height: 0; flex: 1; overflow: hidden; }
 .code-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .chat-panel { width: min(var(--chat-width), 60%); flex: none; min-width: 300px; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
@@ -59,6 +68,15 @@
 .breadcrumbs button { padding: 2px 8px; font-size: 11px; }
 .breadcrumbs button[aria-pressed="true"] { color: var(--accent); }
 .code-document { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.markdown-preview { flex: 1; min-height: 0; overflow: auto; padding: 32px clamp(16px, 4vw, 56px); font-size: 15px; line-height: 1.75; }
+.markdown-preview > .markdown { max-width: 850px; margin: 0 auto; }
+.markdown-preview h1, .markdown-preview h2 { border-bottom: 1px solid var(--line); padding-bottom: .35em; line-height: 1.3; }
+.markdown-preview h1 { font-size: 2em; }
+.markdown-preview h2 { margin-top: 1.6em; font-size: 1.5em; }
+.markdown-preview h3 { font-size: 1.2em; }
+.markdown-preview pre { font-size: 13px; line-height: 1.6; }
+.markdown-preview table { display: block; max-width: 100%; overflow-x: auto; overflow-wrap: normal; }
+.markdown-preview blockquote { margin-left: 0; border-left: 3px solid var(--accent); padding-left: 18px; color: var(--muted); }
 .code-tools { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 14px; font-size: 11px; }
 .code-tools button { font-size: 11px; padding: 4px 7px; }
 .code-reader { flex: 1; min-height: 0; overflow: hidden; }
@@ -88,6 +106,9 @@
   .workbench-header > button { font-size: 11px; }
 }
 @media (max-width: 760px) {
+  .view-modes { width: 100%; order: 1; }
+  .view-modes button { flex: 1; justify-content: center; padding: 6px 4px; gap: 5px; }
+  .layout-icon { width: 20px; }
   .app > .pane-resizer { display: none; }
   .app .bar { width: min(300px, 85vw); }
   .code-tools { padding: 4px 8px; }

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { serve } from '@hono/node-server';
 import { Server as SocketServer } from 'socket.io';
-import { base, gitTarget, parent, setup } from '../fixture.ts';
+import { base, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 
 // Optional real-browser suite: npm run test:browser. Every session and shell is a local stand-in.
 test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 30_000 }, async (t) => {
@@ -19,6 +19,15 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   writeFileSync(join(root, 'plain.ts'), 'export const unchanged = true;');
   execFileSync('git', ['-C', root, 'add', 'plain.ts']);
   execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'Unchanged file fixture']);
+  const readme = '# Sample project\n\nA **readable** guide.\n\n## Getting started\n\n- Install dependencies\n- Run the tests\n\n```js\nconst safe = true; // wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-wide-code-\n```\n\n| Mode | Purpose |\n| --- | --- |\n| Focus | wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table-wide-table- |\n\n'
+    + '<script>window.readmeExecuted = true</script>\n\n[External](https://example.test/docs) [Relative](src/token.ts) [Unsafe](javascript:alert(1))\n\n'
+    + '![Badge](https://readme-image.test/badge.png) ![Local image](/api/private-image)\n\n'
+    + Array.from({ length: 80 }, (_, i) => `## Section ${i}\n\nLong documentation paragraph ${i}.\n`).join('\n');
+  writeFileSync(join(root, 'README.md'), readme);
+  const conversationId = '88888888-8888-4888-8888-888888888888';
+  const lines = codexLines(conversationId);
+  if (lines[0].payload.cwd !== undefined) lines[0].payload.cwd = root;
+  transcript(dir, 'codex', conversationId, lines, Date.now());
   const addedFolder = join(dir, 'added-folder'); mkdirSync(addedFolder);
   writeFileSync(join(addedFolder, 'added.txt'), 'An independent folder');
   const nativeId = '77777777-7777-4777-8777-777777777777';
@@ -48,24 +57,80 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
   page.setDefaultTimeout(5_000);
-  const failures: string[] = [];
+  const failures: string[] = [], imageRequests: string[] = [];
+  page.on('request', (request) => { if (/readme-image|private-image/.test(request.url())) imageRequests.push(request.url()); });
   page.on('pageerror', (error) => failures.push(error.message));
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   await page.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Open workspace/ }).click();
   await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await t.test('Markdown preview formats README safely and keeps source navigation and scroll', async () => {
+    await page.getByRole('button', { name: /README.md/ }).first().click();
+    const preview = page.getByRole('article', { name: 'Markdown preview' });
+    await preview.getByRole('heading', { name: 'Sample project', exact: true }).waitFor();
+    assert.equal(await preview.locator('strong').innerText(), 'readable');
+    assert.equal(await preview.locator('li').count(), 2);
+    assert.match(await preview.locator('pre code').innerText(), /const safe = true/);
+    assert.equal(await preview.locator('table').count(), 1);
+    assert.equal(await preview.locator('script, img').count(), 0);
+    assert.match(await preview.innerText(), /<script>window.readmeExecuted = true<\/script>/);
+    assert.equal(await preview.locator('a').count(), 1);
+    assert.equal(await preview.getByRole('link', { name: 'External', exact: true }).getAttribute('rel'), 'noopener noreferrer');
+    assert.deepEqual(imageRequests, []);
+    // Wide document content scrolls inside the preview, including on a phone-sized layout.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.workbench-header .show-bar').waitFor();
+    for (const name of ['Focus', 'Build', 'Code only']) {
+      const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
+      assert.ok(box.x >= 0 && box.x + box.width <= 390);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await preview.locator('pre').evaluate((element) => element.scrollWidth > element.clientWidth));
+    assert.ok((await preview.locator('table').boundingBox())!.width <= (await preview.boundingBox())!.width);
+    await page.setViewportSize({ width: 1500, height: 950 });
+    await preview.evaluate((element) => { element.scrollTop = 900; });
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.locator('.cm-content').waitFor();
+    assert.match(await page.locator('.cm-content').innerText(), /# Sample project/);
+    await page.locator('.cm-scroller').evaluate((element) => { element.scrollTop = 500; });
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    assert.ok(await preview.evaluate((element) => element.scrollTop) >= 890);
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    assert.ok(await page.locator('.cm-scroller').evaluate((element) => element.scrollTop) >= 490);
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Search worktree' }).fill('Long documentation paragraph 40');
+    await page.getByRole('combobox', { name: 'Search scope' }).selectOption('text');
+    await page.getByRole('button', { name: /README.md:/ }).click();
+    await page.locator('.cm-content').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Source', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.match(await page.locator('.cm-content').innerText(), /Long documentation paragraph 40/);
+    await page.getByRole('textbox', { name: 'Search worktree' }).fill('');
+    await page.getByRole('combobox', { name: 'Search scope' }).selectOption('names');
+  });
   await page.getByRole('button', { name: /src/ }).first().click();
   await page.getByRole('button', { name: /token.ts/ }).first().click();
   await page.locator('.cm-content').waitFor();
   assert.equal(await page.locator('.cm-content').getAttribute('contenteditable'), 'false');
   assert.deepEqual(terminalEvents.slice(), []);
-  await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
   await page.getByRole('button', { name: /Browser session/ }).first().click();
+  await t.test('sidebar navigation opens native conversations and sessions in Focus', async () => {
+    await page.getByRole('button', { name: 'Code only', exact: true }).click();
+    await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
+    await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
+    await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
+  });
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
   await page.locator('.session-id code').waitFor();
   assert.equal(await page.locator('.session-id code').innerText(), nativeId);
   assert.equal(await page.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
   assert.ok((await page.locator('.session-id').boundingBox())!.y > (await page.locator('.session-header h1').boundingBox())!.y);
+  assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: 'Build', exact: true }).click();
   await message.fill('Explain this code:');
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+Home'); await page.keyboard.press('Control+Shift+End');
@@ -73,6 +138,35 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   const draft = 'Explain this code:\n\nCode from src/token.ts:1-2\n\n' + code;
   assert.equal(await message.inputValue(), draft);
   assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== '/api/auth'), []);
+  await t.test('Focus preserves preview and source reading positions across deployment reloads', async () => {
+    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    await page.locator('.file-tabs').getByRole('button', { name: 'README.md', exact: true }).click();
+    for (const mode of ['Preview', 'Source']) {
+      await page.getByRole('button', { name: mode, exact: true }).click();
+      const scroller = page.locator(mode === 'Preview' ? '.markdown-preview' : '.cm-scroller');
+      await scroller.waitFor();
+      await scroller.evaluate(async (element) => {
+        element.scrollTop = 1000;
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      });
+      await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
+      await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
+      await page.locator('.workbench.mode-focus').waitFor();
+      await page.waitForTimeout(1100);
+      await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'b'.repeat(64) } }), { times: 1 });
+      await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
+      await page.locator('.session-id code').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
+      assert.equal(await message.inputValue(), draft);
+      await page.getByRole('button', { name: 'Build', exact: true }).click();
+      await scroller.waitFor();
+      await page.waitForFunction((selector) => document.querySelector(selector)!.scrollTop >= 990,
+        mode === 'Preview' ? '.markdown-preview' : '.cm-scroller');
+      await page.getByRole('button', { name: 'Files', exact: true }).click();
+    }
+    await page.locator('.file-tabs').getByRole('button', { name: 'token.ts', exact: true }).click();
+    assert.deepEqual(terminalEvents.slice(), []);
+  });
   await page.getByRole('button', { name: 'Code only', exact: true }).click();
   await page.getByRole('button', { name: 'Build', exact: true }).click();
   assert.equal(await message.inputValue(), draft);
@@ -116,6 +210,17 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
   await page.getByText('Opening the terminal…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
+  await t.test('reselecting the session reveals Focus without losing the draft or shell', async () => {
+    await page.getByRole('button', { name: 'Code only', exact: true }).click();
+    await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
+    await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
+    await page.locator('.workbench.mode-focus').waitFor();
+    assert.equal(await message.inputValue(), draft);
+    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    assert.deepEqual(terminalEvents.slice(), ['create']);
+  });
   await t.test('folder picker cancellation and adding a workspace preserve draft and live shell', async () => {
     const chooseFolder = async () => {
       await page.getByRole('button', { name: /Open workspace/ }).click();

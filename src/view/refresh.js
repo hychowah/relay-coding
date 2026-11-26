@@ -20,6 +20,29 @@ export function keepForReload(key, read) {
   return () => fields.delete(key);
 }
 
+// Hidden panes report zero scroll offsets. Retain their last visible position and restore only
+// when they have a layout box again, including when a deployment restores directly into Focus.
+export function preserveScroll(key, element, initial, remember) {
+  let position = takeReloadValue(key, () => initial ?? { top: 0, left: 0 });
+  const visible = () => element.getClientRects().length > 0;
+  const restore = () => { element.scrollTop = position.top; element.scrollLeft = position.left; };
+  const read = () => {
+    if (visible()) position = { top: element.scrollTop, left: element.scrollLeft };
+    return position;
+  };
+  let wasVisible = visible();
+  if (wasVisible) restore();
+  element.addEventListener('scroll', read);
+  const observer = new ResizeObserver(() => {
+    const shown = visible();
+    if (shown && !wasVisible) restore();
+    wasVisible = shown;
+  });
+  observer.observe(element);
+  const release = keepForReload(key, read);
+  return () => { remember(read()); release(); observer.disconnect(); element.removeEventListener('scroll', read); };
+}
+
 export function useReloadState(key, initial) {
   const [value, setValue] = useState(() => takeReloadValue(key, initial));
   useLayoutEffect(() => keepForReload(key, () => value), [key, value]);

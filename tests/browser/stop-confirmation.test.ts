@@ -6,15 +6,15 @@ import { chromium } from 'playwright';
 import { serve } from '@hono/node-server';
 import { base, claudeAgents, claudeLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 
-test('embedded Stop confirmation cancels on navigation and submits only once', { timeout: 30_000 }, async (t) => {
+test('embedded Stop confirmation expires with its run and submits only once', { timeout: 30_000 }, async (t) => {
   const { app, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo'), id = '33333333-3333-4333-8333-333333333333';
   transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
   writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: id.slice(0, 8), sessionId: id,
     pid: process.pid, cwd: root, status: 'waiting', state: 'blocked', waitingFor: 'permission prompt' }]));
   t.after(() => writeFileSync(claudeAgents.list, '[]'));
-  const session = { id: 'running', active: true, thinking: true, createdAt: Date.now(),
-    metadata: { name: 'Running session', path: root, flavor: 'codex' }, agentState: {} };
+  const session = { id: 'running', active: true, thinking: true, createdAt: Date.now(), activeTurnStartedAt: Date.now(),
+    metadata: { name: 'Running session', path: root, flavor: 'codex' }, agentState: { requests: {} as Record<string, object> } };
   hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
   let releaseEvents!: () => void;
   hapi.behaviour.eventsHeld = new Promise<void>((done) => { releaseEvents = done; });
@@ -62,6 +62,38 @@ test('embedded Stop confirmation cancels on navigation and submits only once', {
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual(stops, []);
   assert.equal(await message.inputValue(), 'Keep my draft.');
+  const refreshSnapshot = async (conversationId?: string) => {
+    const path = conversationId ? `/api/conversations/claude/${conversationId}` : '/api/sessions/running';
+    await Promise.all([page.waitForResponse(screenOrigin + path), page.evaluate(({ origin, conversationId }) => {
+      window.frames[0].postMessage({ version: 2, token: 'test', type: 'relay.present', commandId: 'refresh',
+        expectedGeneration: (window as any).appContext.generation,
+        intent: conversationId ? { viewId: 'conversation', state: { agent: 'claude', id: conversationId } }
+          : { viewId: 'session', state: { sessionId: 'running' } } }, origin);
+    }, { origin: screenOrigin, conversationId })]);
+    await frame.locator('.session-heading').evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+  await headerStop.click();
+  await dialog.waitFor();
+  session.thinking = false;
+  await refreshSnapshot();
+  await headerStop.waitFor({ state: 'hidden' });
+  await dialog.waitFor({ state: 'hidden' });
+  session.thinking = true;
+  session.activeTurnStartedAt = Date.now() + 1_000;
+  await refreshSnapshot();
+  await headerStop.waitFor();
+  assert.equal(await dialog.count(), 0);
+  assert.deepEqual(stops, []);
+  await headerStop.click();
+  session.agentState.requests = { permission: { tool: 'Bash', arguments: { command: 'npm test' } } };
+  await refreshSnapshot();
+  assert.ok(await dialog.isVisible()); // Waiting for approval still offers Stop for this turn.
+  session.activeTurnStartedAt += 1_000;
+  await refreshSnapshot();
+  await dialog.waitFor({ state: 'hidden' }); // A different known turn cannot inherit confirmation.
+  session.agentState.requests = {};
+  await refreshSnapshot();
+  assert.deepEqual(stops, []);
   await headerStop.click();
   await dialog.waitFor();
   // Relay may present a different view while the modal is open; presentation cannot stop anything.
@@ -89,6 +121,8 @@ test('embedded Stop confirmation cancels on navigation and submits only once', {
   assert.equal(stops.length, 1);
   assert.equal(await message.inputValue(), 'Keep the blocked draft too.');
   await frame.getByRole('button', { name: 'Stop run', exact: true }).click();
+  await refreshSnapshot(id);
+  assert.ok(await dialog.isVisible()); // A still-blocked Claude run remains confirmable after refresh.
   await Promise.all([page.waitForResponse(`**/api/conversations/claude/${id}/stop`), dialog.getByRole('button', { name: 'Stop run', exact: true }).click()]);
   assert.equal(stops.length, 2);
   assert.ok(claudeAgents.ran().some((call) => call.args[0] === 'stop' && call.args[1] === id.slice(0, 8)));

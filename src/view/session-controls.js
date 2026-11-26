@@ -1,5 +1,5 @@
 // Session identity and actions shared by the workbench header and conversation composer.
-// Stop confirmation and results belong to one navigation lifetime; leaving cancels any pending confirmation.
+// Stop results belong to one navigation lifetime; confirmation also expires when its run no longer applies.
 import { api, html, sessionPath, StatusBadge, useEffect, useRef, useState } from './ui.js';
 import { useReloadState } from './refresh.js';
 
@@ -7,21 +7,28 @@ export function useSessionStop(path, session, app) {
   const current = useRef({ path }), [failure, setFailure] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
   if (current.current.path !== path) current.current = { path };
+  const canStop = session?.canSend && (['running', 'waiting'].includes(session.status)
+    || (session.conversation?.agent === 'claude' && session.status === 'blocked'));
+  let pending = confirmation?.owner === current.current && current.current.pending === confirmation ? confirmation : null;
+  if (pending && (!canStop || (pending.turnStartedAt != null && session.turnStartedAt != null && pending.turnStartedAt !== session.turnStartedAt))) {
+    pending.owner.pending = null;
+    pending = null;
+  }
   const stop = () => {
     const owner = current.current;
-    if (!session || owner.pending || owner.submitting) return;
-    owner.pending = true;
-    setConfirmation({ owner, endpoint: sessionPath(session) });
+    if (!canStop || owner.pending || owner.submitting) return;
+    owner.pending = { owner, endpoint: sessionPath(session), turnStartedAt: session.turnStartedAt };
+    setConfirmation(owner.pending);
   };
-  const pending = confirmation?.owner === current.current ? confirmation : null;
   const cancel = () => {
-    pending.owner.pending = false;
+    if (!pending || pending.owner.pending !== pending) return;
+    pending.owner.pending = null;
     setConfirmation(null);
   };
   const confirm = async () => {
-    if (!pending || current.current !== pending.owner || !pending.owner.pending) return;
+    if (!pending || current.current !== pending.owner || pending.owner.pending !== pending) return;
     const owner = pending.owner;
-    owner.pending = false; owner.submitting = true;
+    owner.pending = null; owner.submitting = true;
     setConfirmation(null);
     const { ok, body } = await api(`${pending.endpoint}/stop`, {});
     if (current.current !== owner) return;

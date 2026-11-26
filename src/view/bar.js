@@ -11,8 +11,8 @@ const icons = {
 const BarIcon = ({ name }) => html`<svg class="bar-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
   fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d=${icons[name]} /></svg>`;
 
-export function Bar({ app, state, current, browser }) {
-  const [menu, setMenu] = useState(false), [section, setSection] = useState('files');
+export function Bar({ app, state, current, browser, section, onSectionChange }) {
+  const [menu, setMenu] = useState(false);
   useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
   const { workspaces, space, bar, barError } = state;
   const workspace = workspaces.find((entry) => entry.id === space);
@@ -56,12 +56,12 @@ export function Bar({ app, state, current, browser }) {
       <summary><${BarIcon} name="branch" />Worktrees <span class="count">${trees.length}</span>
         <span class="active">${trees.filter((tree) => activeTrees.has(treeName(tree))).length} active</span><span class="chevron" aria-hidden="true"></span></summary>
       <ul class="trees">${trees.map((tree) => html`<li key=${tree.folder} class=${browser.root?.folder === tree.folder ? 'current' : ''}>
-        <button type="button" class="choose-worktree" aria-label=${`Browse ${treeName(tree)}`} onClick=${() => { app.chooseWorktree(tree); setSection('files'); }}><span class="tree-line"><code title=${treeName(tree)}>${treeName(tree)}</code>${activeTrees.has(treeName(tree)) ? html`<span class="dot" role="img" aria-label="Active session" title="Active session"></span>` : ''}</span>
+        <button type="button" class="choose-worktree" aria-label=${`Browse ${treeName(tree)}`} onClick=${() => { onSectionChange('files'); app.chooseWorktree(tree); }}><span class="tree-line"><code title=${treeName(tree)}>${treeName(tree)}</code>${activeTrees.has(treeName(tree)) ? html`<span class="dot" role="img" aria-label="Active session" title="Active session"></span>` : ''}</span>
         <span class="tree-sub"><span>${tree.lastChangeAt ? `Updated ${ago(tree.lastChangeAt)}${ago(tree.lastChangeAt) === 'just now' ? '' : ' ago'}` : ''}</span>
           <${TreeCounts} tree=${tree} /></span></button></li>`)}</ul></details>` : ''}
     <nav class="sidebar-tabs" aria-label="Sidebar content">
-      <button type="button" aria-pressed=${section === 'files'} onClick=${() => setSection('files')}>Files</button>
-      <button type="button" aria-pressed=${section === 'sessions'} onClick=${() => setSection('sessions')}>Sessions <span class="count">${count}</span></button>
+      <button type="button" aria-pressed=${section === 'files'} onClick=${() => onSectionChange('files')}>Files</button>
+      <button type="button" aria-pressed=${section === 'sessions'} onClick=${() => onSectionChange('sessions')}>Sessions <span class="count">${count}</span></button>
       <span class="spacer"></span>${space !== 'all' && html`<button type="button" aria-label="New session" title="New session" onClick=${app.newSession}>+</button>`}
     </nav>
     <div hidden=${section !== 'files'}><${Explorer} browser=${browser} /></div>

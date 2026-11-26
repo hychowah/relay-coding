@@ -116,6 +116,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('button', { name: /Browser session/ }).first().click();
   await t.test('sidebar navigation opens native conversations and sessions in Focus', async () => {
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
+    await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
     await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -171,7 +172,9 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       await page.locator('.session-id code').waitFor();
       assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
       assert.equal(await message.inputValue(), draft);
+      assert.equal(await page.getByRole('button', { name: 'Sessions 2', exact: true }).getAttribute('aria-pressed'), 'true');
       await page.getByRole('button', { name: 'Build', exact: true }).click();
+      assert.equal(await page.getByRole('button', { name: 'Sessions 2', exact: true }).getAttribute('aria-pressed'), 'true');
       await scroller.waitFor();
       await page.waitForFunction((selector) => document.querySelector(selector)!.scrollTop >= 990,
         mode === 'Preview' ? '.markdown-preview' : '.cm-scroller');
@@ -225,6 +228,26 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
   await page.getByText('Opening the terminal…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
+  await t.test('layout and sidebar navigation stay in sync without disturbing draft or shell', async () => {
+    const files = page.getByRole('button', { name: 'Files', exact: true });
+    const sessions = page.getByRole('button', { name: 'Sessions 2', exact: true });
+    const selectedMode = async (mode: string) => assert.equal(await page.getByRole('button', { name: mode, exact: true }).getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Focus', exact: true }).click();
+    assert.equal(await sessions.getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Code only', exact: true }).click();
+    assert.equal(await files.getAttribute('aria-pressed'), 'true');
+    await sessions.click(); await selectedMode('Focus');
+    await files.click(); await selectedMode('Code only');
+    await sessions.click();
+    await page.getByRole('button', { name: 'Browse fix-x', exact: true }).click();
+    await selectedMode('Code only');
+    assert.equal(await files.getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await sessions.click(); await selectedMode('Build');
+    await files.click(); await selectedMode('Build');
+    assert.equal(await message.inputValue(), draft);
+    assert.deepEqual(terminalEvents.slice(), ['create']);
+  });
   await t.test('reselecting the session reveals Focus without losing the draft or shell', async () => {
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
@@ -321,5 +344,15 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   for (let i = 0; i < 20 && terminalEvents.filter((event) => event === 'close').length < 2; i++) await page.waitForTimeout(20);
   assert.deepEqual(terminalEvents.slice(), ['create', 'close', 'create', 'close']);
+  await t.test('sidebar navigation keeps an unstarted form and its request visible', async () => {
+    const request = page.getByRole('textbox', { name: 'Request', exact: true });
+    await request.fill('Keep this unstarted request.');
+    for (const name of ['Sessions 2', 'Files']) {
+      await page.getByRole('button', { name, exact: true }).click();
+      assert.ok(await request.isVisible());
+      assert.equal(await request.inputValue(), 'Keep this unstarted request.');
+      assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
+    }
+  });
   assert.deepEqual(failures, []);
 });

@@ -235,6 +235,14 @@ function App() {
   const path = opened();
   const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
   const [mode, setMode] = useReloadState('code-layout-mode', () => 'build');
+  const [sidebarSection, setSidebarSection] = useReloadState('code-sidebar-section', () => 'files');
+  const special = route.view === 'new' || (route.view === 'draft' && !path);
+  // Single-pane layouts determine navigation. Build and unstarted forms retain a sidebar choice.
+  const section = special || mode === 'build' ? sidebarSection : mode === 'focus' ? 'sessions' : 'files';
+  const chooseSection = (section) => {
+    setSidebarSection(section);
+    if (!special && mode !== 'build') setMode(section === 'files' ? 'code' : 'focus');
+  };
   const session = snapshot?.session;
   const busy = session?.status === 'running' || session?.status === 'waiting';
   const { stop, stopError } = useSessionStop(path, session, app);
@@ -260,12 +268,12 @@ function App() {
   else main = html`<div class="code-empty"><h2>Choose a session</h2><p>Browse files freely, or select a session from the sidebar to discuss the code.</p>
     ${space !== 'all' && html`<button type="button" onClick=${app.newSession}>New session</button>`}</div>`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}" style=${{ '--bar-width': `${barWidth}px` }}>
-    <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${browser} />
+    <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${browser} section=${section} onSectionChange=${chooseSection} />
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
     <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} path=${path} mode=${mode} onModeChange=${setMode}
       sessionHeader=${session && html`<${SessionHeading} key=${path} session=${session} app=${app} busy=${busy} stop=${stop} stopError=${stopError} />`}
-      special=${route.view === 'new' || (route.view === 'draft' && !path)} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
+      special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
   </div>`;
 }

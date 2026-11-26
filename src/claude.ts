@@ -262,6 +262,11 @@ export async function send(claudePath: string, conversationId: string, text: str
   throw new Error("Claude Code's daemon could not deliver to this session. Check the session in Claude Code before trying again");
 }
 
+/** The configured daemon credential path; looking it up never reads the credential. */
+export function daemonControlKeyPath(): string {
+  return join(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")), "daemon", "control.key");
+}
+
 /**
  * Gives a running background session the text through the control socket of Claude Code's daemon, as `claude` does
  * for a reply. A lost or unexpected acknowledgement can follow delivery and must suppress a retry. Claude
@@ -271,7 +276,7 @@ export async function send(claudePath: string, conversationId: string, text: str
 async function steer(short: string, text: string, answerQuestion: boolean, stillCurrent: () => Promise<boolean>): Promise<"ok" | "unavailable" | "unconfirmed"> {
   const config = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
   const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(config).digest("hex").slice(0, 8), "control.sock");
-  const auth = (await readFile(join(config, "daemon", "control.key"), "utf8").catch(() => "")).trim();
+  const auth = (await readFile(daemonControlKeyPath(), "utf8").catch(() => "")).trim();
   if (!auth) return "unavailable";
   // Claude routes a regular reply to its pending question. nextTurn explicitly queues a separate user turn.
   const line = JSON.stringify({ proto: 1, op: "reply", short, text, auth, nextTurn: answerQuestion ? undefined : true }) + "\n";

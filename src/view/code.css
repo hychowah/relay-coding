@@ -98,3 +98,7 @@
 @media (prefers-color-scheme: light) {
   :root { --code-keyword: #82519d; --code-string: #4f742b; --code-number: #9c6331; --code-type: #2d728e; --code-function: #806a35; }
 }
+.folder-dialog { width: min(720px, 92vw); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); }
+.folder-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.folder-dialog .new-session { max-width: none; margin: 0; }
+.folder-cancel { float: right; }

@@ -112,3 +112,62 @@ test('replacing an added root with a symlink cannot authorize its new destinatio
     assert.equal(response.status, 404); assert.doesNotMatch(await response.text(), /outside-secret/);
   }
 });
+
+test('Claude daemon keys are excluded by configured path and hard-link identity from text, search and diffs', async (t) => {
+  const { request, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), config = join(root, 'local-claude');
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  t.after(() => { process.env.CLAUDE_CONFIG_DIR = previous; });
+  mkdirSync(join(config, 'daemon'), { recursive: true });
+  const key = 'synthetic-browser-daemon-key';
+  const keyFile = 'local-claude/daemon/control.key';
+  writeFileSync(join(root, keyFile), key);
+  linkSync(join(root, keyFile), join(root, 'linked-key.txt'));
+  const diff = (file: string) => request('/api/workspaces/repo/worktrees/file?' + new URLSearchParams({ worktree: root, file }));
+  claudeAgents.ran();
+  for (const path of [keyFile, 'linked-key.txt']) {
+    const body = await (await request(route(root, 'text', { path }))).json();
+    assert.equal(body.text, undefined); assert.ok(body.unavailable);
+    const response = await diff(path);
+    assert.equal(response.status, 403); assert.ok(!(await response.text()).includes(key));
+  }
+  assert.deepEqual((await (await request(route(root, 'search', { mode: 'text', q: key }))).json()).results, []);
+  // A deleted tracked key has no current inode: the configured path must still block its HEAD diff.
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args]);
+  git('add', keyFile); git('commit', '-q', '-m', 'Synthetic credential fixture');
+  rmSync(join(root, keyFile));
+  const deleted = await diff(keyFile);
+  assert.equal(deleted.status, 403); assert.ok(!(await deleted.text()).includes(key));
+  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual(claudeAgents.ran(), []);
+});
+
+test('a missing Claude daemon key leaves ordinary directory, text, search and diff reads usable', async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo');
+  // setup points CLAUDE_CONFIG_DIR to an absent synthetic directory.
+  writeFileSync(join(root, 'ordinary.txt'), 'ordinary code');
+  assert.equal((await request(route(root, 'directory'))).status, 200);
+  assert.equal((await (await request(route(root, 'text', { path: 'ordinary.txt' }))).json()).text, 'ordinary code');
+  assert.equal((await (await request(route(root, 'search', { mode: 'text', q: 'ordinary' }))).json()).results.length, 1);
+  const diff = await request('/api/workspaces/repo/worktrees/file?' + new URLSearchParams({ worktree: root, file: 'ordinary.txt' }));
+  assert.equal(diff.status, 200);
+  assert.match(JSON.stringify(await diff.json()), /ordinary code/);
+});
+
+test('a deleted daemon key stays excluded when its configured directory uses a symlink', async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), config = join(root, 'local-claude'), alias = join(dir, 'config-alias');
+  mkdirSync(join(config, 'daemon'), { recursive: true }); symlinkSync(config, alias);
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = alias;
+  t.after(() => { process.env.CLAUDE_CONFIG_DIR = previous; });
+  const file = 'local-claude/daemon/control.key';
+  writeFileSync(join(root, file), 'synthetic-deleted-alias-key');
+  execFileSync('git', ['-C', root, 'add', file]);
+  execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'Synthetic aliased key']);
+  rmSync(join(config, 'daemon'), { recursive: true });
+  const response = await request('/api/workspaces/repo/worktrees/file?' + new URLSearchParams({ worktree: root, file }));
+  assert.equal(response.status, 403); assert.doesNotMatch(await response.text(), /synthetic-deleted-alias-key/);
+});

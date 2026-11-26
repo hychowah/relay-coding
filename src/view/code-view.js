@@ -31,7 +31,7 @@ const theme = EditorView.theme({
   '.cm-searchMatch': { backgroundColor: 'var(--tint)', outline: '1px solid var(--accent)' },
 });
 
-export function CodeView({ identity, file, text, jump, position, remember, canAsk, onAsk }) {
+export function CodeView({ identity, file, text, jump, onJump, position, remember, canAsk, onAsk }) {
   const host = useRef(null), reader = useRef(null), callbacks = useRef({ remember, onAsk });
   callbacks.current = { remember, onAsk };
   const [selection, setSelection] = useState(null), [notice, setNotice] = useState('');
@@ -71,6 +71,7 @@ export function CodeView({ identity, file, text, jump, position, remember, canAs
     if (!jump?.line) return;
     const view = reader.current, line = view.state.doc.line(Math.min(jump.line, view.state.doc.lines));
     view.dispatch({ selection: { anchor: line.from, head: line.to }, effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
+    onJump();
   }, [jump]);
   const copy = async () => {
     try { await navigator.clipboard.writeText(selection?.text ?? text); setNotice('Copied.'); }

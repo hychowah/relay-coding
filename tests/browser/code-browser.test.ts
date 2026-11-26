@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,6 +16,11 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   const code = 'export const token = "<script>plain text</script>";\nexport const revoked = false;\n';
   writeFileSync(join(root, 'src', 'token.ts'), code);
   writeFileSync(join(fix, 'long.ts'), Array.from({ length: 400 }, (_, i) => `export const line${i} = ${i};`).join('\n'));
+  writeFileSync(join(root, 'plain.ts'), 'export const unchanged = true;');
+  execFileSync('git', ['-C', root, 'add', 'plain.ts']);
+  execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'Unchanged file fixture']);
+  const addedFolder = join(dir, 'added-folder'); mkdirSync(addedFolder);
+  writeFileSync(join(addedFolder, 'added.txt'), 'An independent folder');
   const session = { id: 'browser-session', active: true, createdAt: Date.now(), metadata: { name: 'Browser session', path: root, flavor: 'codex' }, agentState: {} };
   hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
   let releaseEvents!: () => void;
@@ -76,11 +82,23 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('separator', { name: 'Sidebar width' }).focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(Math.round((await page.locator('.bar').boundingBox())!.width), 300);
+  await t.test('closing a changed Diff tab restores the unchanged file in Code mode', async () => {
+    await page.getByRole('textbox', { name: 'Search worktree' }).fill('');
+    await page.getByRole('button', { name: /plain.ts/ }).first().click();
+    await page.locator('.file-tabs').getByRole('button', { name: 'token.ts', exact: true }).click();
+    await page.getByRole('button', { name: 'Diff', exact: true }).click();
+    await page.locator('.code-diff').waitFor();
+    await page.getByRole('button', { name: 'Close src/token.ts', exact: true }).click();
+    await page.locator('.cm-content').waitFor();
+    assert.match(await page.locator('.cm-content').innerText(), /unchanged = true/);
+    assert.equal(await page.locator('.code-diff').count(), 0);
+  });
   await page.getByRole('button', { name: 'Browse fix-x', exact: true }).click();
-  await page.getByRole('button', { name: /long.ts/ }).first().click();
+  await page.getByRole('textbox', { name: 'Search worktree' }).fill('line10 = 10');
+  await page.getByRole('button', { name: /long.ts:11/ }).click();
   await page.locator('.cm-content').waitFor();
   await page.locator('.cm-scroller').evaluate((element) => { element.scrollTop = 1200; });
-  // Trigger the real deployment checkpoint path once. It must retain the independent root and scroll.
+  // A search jump is consumed: later scroll wins when deployment restores this document.
   await page.waitForTimeout(1200);
   await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });
   await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
@@ -93,8 +111,36 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
   await page.getByText('Opening the terminal…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Notes site', exact: true }).click();
+  await t.test('folder picker cancellation and adding a workspace preserve draft and live shell', async () => {
+    const chooseFolder = async () => {
+      await page.getByRole('button', { name: /Open workspace/ }).click();
+      await page.getByRole('button', { name: 'Choose a folder…', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Choose a folder', exact: true }).waitFor();
+    };
+    await chooseFolder(); await page.keyboard.press('Escape');
+    assert.equal(await message.inputValue(), draft);
+    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await chooseFolder();
+    await page.getByRole('textbox', { name: 'Folder path', exact: true }).fill(addedFolder);
+    await page.getByRole('button', { name: 'Go', exact: true }).click();
+    await page.getByText(addedFolder, { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Use this folder', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: /added.txt/ }).waitFor();
+    assert.equal(await message.inputValue(), draft);
+    assert.deepEqual(terminalEvents.slice(), ['create']);
+  });
+  await t.test('a failed hapi listing leaves local code browsable and its error visible', async () => {
+    hapi.behaviour.listStatus = 503;
+    await page.getByRole('button', { name: /Open workspace/ }).click();
+    await page.getByRole('button', { name: 'Repo', exact: true }).click();
+    await page.locator('.bar-note').filter({ hasText: 'The sessions could not be listed' }).waitFor();
+    await page.getByRole('button', { name: /plain.ts/ }).first().click();
+    await page.locator('.cm-content').waitFor();
+    assert.match(await page.locator('.cm-content').innerText(), /unchanged = true/);
+    assert.equal(await message.inputValue(), draft);
+    assert.deepEqual(terminalEvents.slice(), ['create']);
+  });
   assert.equal(await message.inputValue(), draft);
   assert.deepEqual(terminalEvents.slice(), ['create']);
   // Leaving the session through + closes its stream; selecting code alone never did.

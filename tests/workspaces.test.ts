@@ -151,3 +151,21 @@ test("+ in an added folder starts in that folder or a worktree git reports for i
   // A plain folder has no Changes.
   assert.equal((await request(`/api/workspaces/${plainId}/worktrees/changes?` + new URLSearchParams({ worktree: plain }))).status, 400);
 });
+
+test('workspace roots survive a failed session service and expose its error separately', async (t) => {
+  const { request, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  hapi.behaviour.listStatus = 503;
+  const response = await request('/api/workspaces/repo');
+  assert.equal(response.status, 200);
+  const workspace = await response.json();
+  assert.equal(workspace.folder, join(dir, 'repo'));
+  assert.deepEqual(workspace.worktrees.map((tree: any) => tree.branch), ['main', 'fix-x']);
+  assert.deepEqual(workspace.sessions, []);
+  assert.match(workspace.warning, /The sessions could not be listed/);
+  assert.doesNotMatch(JSON.stringify(workspace), /synthetic-access-token/);
+  const rows = await (await request('/api/workspaces/repo?sessions=only')).json();
+  assert.deepEqual(rows.sessions, []);
+  assert.match(rows.warning, /The sessions could not be listed/);
+  hapi.behaviour.listStatus = 200;
+  assert.equal((await (await request('/api/workspaces/repo?sessions=only')).json()).warning, undefined);
+});

@@ -1,13 +1,43 @@
 import { constants } from "node:fs";
 import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const FILE_BYTES = 512 * 1024, ENTRY_LIMIT = 2_000, SCAN_LIMIT = 10_000, MATCH_LIMIT = 200;
 const safe = (file: string) => !file.split('/').some((part) => part === '.git' || part === '..' || !part);
-export interface ReadScope { root: string; protectedFile: { dev: number; ino: number } }
+interface FileIdentity { dev: number; ino: number }
+export interface ReadScope { root: string; protectedFiles: { paths: string[]; identity: FileIdentity | null }[] }
+
+// Resolve the nearest existing ancestor as well: a deleted credential may have used symlinked
+// config directories, and its historical Git path still needs protection when its inode is gone.
+async function canonicalProtectedPath(path: string): Promise<string> {
+  try { return await realpath(path); }
+  catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '') || dirname(path) === path)
+      throw new Error('Protected file paths could not be checked.');
+    return join(await canonicalProtectedPath(dirname(path)), basename(path));
+  }
+}
+
+/** Build one shared exclusion policy for text, search and diffs using metadata only. A missing
+ * credential keeps its configured path protected without making ordinary files unavailable.
+ */
+export async function readScope(root: string, protectedPaths: string[]): Promise<ReadScope> {
+  return { root, protectedFiles: await Promise.all(protectedPaths.map(async (path) => ({
+    paths: [resolve(path), await canonicalProtectedPath(resolve(path))], identity: await stat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+      throw new Error('Protected file identities could not be checked.');
+    }),
+  }))) };
+}
+
+/** Path comparison also excludes deleted credentials from Git diffs; identity excludes hard links. */
+export function isProtected(scope: ReadScope, file: string, identity?: FileIdentity | null): boolean {
+  return scope.protectedFiles.some((entry) => entry.paths.includes(resolve(scope.root, file))
+    || !!identity && entry.identity?.dev === identity.dev && entry.identity?.ino === identity.ino);
+}
 
 const unavailable = () => new Error('This path is unavailable or is a symbolic link.');
 
@@ -44,7 +74,9 @@ export async function directory(root: string, folder: string) {
 
 /** UTF-8 text only, bounded even when the file grows after stat; binary/large files are placeholders. */
 export async function fileText(scope: ReadScope, file: string): Promise<{ text?: string; unavailable?: string }> {
-  const { root, protectedFile } = scope;
+  const { root } = scope;
+  const protectedMessage = { unavailable: 'This file is not available in the code browser.' };
+  if (isProtected(scope, file)) return protectedMessage;
   let handle;
   try {
     const path = await locate(root, file);
@@ -52,7 +84,7 @@ export async function fileText(scope: ReadScope, file: string): Promise<{ text?:
     const info = await handle.stat();
     const current = await stat(await locate(root, file));
     if (info.dev !== current.dev || info.ino !== current.ino || !info.isFile()) throw unavailable();
-    if (info.dev === protectedFile.dev && info.ino === protectedFile.ino) return { unavailable: 'This file is not available in the code browser.' };
+    if (isProtected(scope, file, info)) return protectedMessage;
     if (info.size > FILE_BYTES) return { unavailable: 'This file is larger than 512 KiB.' };
     const buffer = Buffer.alloc(FILE_BYTES + 1);
     let bytesRead = 0;

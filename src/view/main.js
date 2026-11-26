@@ -19,9 +19,9 @@ const state = {
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
   newSessionNumber: 0, // Each explicit + opens a fresh form, even in the same workspace.
-  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}, or {view: 'folders'}
+  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
   snapshot: null, snapshotError: '', notice: '', text: '',
-  barOpen: !narrow.matches, browserRoot: null, alignedPath: '',
+  barOpen: !narrow.matches, browserRoot: null, alignedPath: '', folderPickerOpen: false,
 };
 let bridge;
 const codeDrafts = new Map();
@@ -191,9 +191,13 @@ const app = {
     return () => { if (codeDrafts.get(path) === insert) codeDrafts.delete(path); };
   },
   askCode(selection) { codeDrafts.get(opened())?.(selection); },
-  chooseFolder: () => go({ view: 'folders' }),
+  chooseFolder: () => update({ folderPickerOpen: true }),
+  closeFolder: () => update({ folderPickerOpen: false }),
   addWorkspace(workspace) {
     if (!state.workspaces.some((entry) => entry.id === workspace.id)) state.workspaces = [...state.workspaces, workspace];
+    update({ folderPickerOpen: false });
+    // Adding a workspace must not replace an unstarted form or its text either.
+    if (!opened() && ['new', 'draft'].includes(state.route.view)) return;
     app.chooseSpace(workspace.id);
   },
   async removeWorkspace(id) {
@@ -241,7 +245,6 @@ function App() {
       notice=${notice} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
     : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;
-  else if (route.view === 'folders') main = html`<${FolderPicker} app=${app} barOpen=${true} />`;
   else if (route.view === 'new') main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
     barError=${barError} barOpen=${true} />`;
   else main = html`<div class="code-empty"><h2>Choose a session</h2><p>Browse files freely, or select a session from the sidebar to discuss the code.</p>
@@ -251,7 +254,8 @@ function App() {
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
     <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} path=${path}
-      special=${['new', 'folders'].includes(route.view) || (route.view === 'draft' && !path)} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
+      special=${route.view === 'new' || (route.view === 'draft' && !path)} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
+    ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
   </div>`;
 }
 narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));
@@ -262,9 +266,10 @@ const { body: listed } = await api('/api/workspaces');
 state.workspaces = listed.workspaces ?? [];
 state.space = state.workspaces[0]?.id ?? 'all';
 if (restored) {
-  const { space, filter, barOpen, route, text, notice, browserRoot } = restored;
+  const { space, filter, barOpen, route, text, notice, browserRoot, folderPickerOpen } = restored;
   if (space === 'all' || state.workspaces.some((workspace) => workspace.id === space)) Object.assign(state, { space, filter });
-  Object.assign(state, { barOpen, route, text, notice, browserRoot });
+  Object.assign(state, { barOpen, route, text, notice, browserRoot, folderPickerOpen: !!folderPickerOpen });
+  if (route.view === 'folders') { state.route = { view: 'home' }; state.folderPickerOpen = true; }
   state.alignedPath = opened() || ''; // Restore browser selection independently of the open conversation.
   if (route.view === 'draft') {
     const { ok, body } = await api(`/api/drafts/${encodeURIComponent(route.draftId)}`);
@@ -321,5 +326,5 @@ if (window.parent !== window) {
 
 watchVersion(() => {
   const { space, filter, barOpen, route: { draft, ...route }, notice, text } = state;
-  return { space, filter, barOpen, route, notice, text, browserRoot: state.browserRoot, relayContext: bridge?.context };
+  return { space, filter, barOpen, route, notice, text, browserRoot: state.browserRoot, folderPickerOpen: state.folderPickerOpen, relayContext: bridge?.context };
 });

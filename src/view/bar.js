@@ -72,7 +72,7 @@ export function Bar({ app, state, current, browser }) {
       <option value="">All worktrees</option>${trees.map((tree) => html`<option value=${treeName(tree)}>${treeName(tree)}</option>`)}</select>` : ''}
     <div class="sessions">
       ${items}
-      ${bar && !count ? html`<p class="quiet">No sessions yet.</p>` : ''}
+      ${bar && !count ? html`<p class="quiet">${bar.warning ? 'Sessions are unavailable.' : 'No sessions yet.'}</p>` : ''}
       ${!bar && !barError ? html`<p class="quiet">Loading sessions…</p>` : ''}
     </div>
     </div></div>

@@ -9,19 +9,26 @@ export function useCodeBrowser(root) {
   const id = root ? `${root.targetId}:${root.folder}` : '';
   const [saved, setSaved] = useReloadState('code-browser', () => ({}));
   const [contents, setContents] = useState(null), [changed, setChanged] = useState([]), [error, setError] = useState('');
+  const [jump, setJump] = useState(null); // A consumed navigation intent, never a reload preference.
   const [revision, refresh] = useState(0);
-  const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, review: false };
-  const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...current, ...patch } }));
+  const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, modes: {}, review: false };
+  const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...all[id] ?? current, ...patch } }));
+  const diff = current.modes?.[current.active] === 'diff';
+  const setDiff = (value) => update({ modes: { ...current.modes, [current.active]: value ? 'diff' : 'code' } });
   const base = root && `/api/workspaces/${encodeURIComponent(root.targetId)}`;
   const url = (what, params = {}) => `${base}/browser/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
   const gitUrl = (what, params = {}) => `${base}/worktrees/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
-  const open = (file, line, diff = false) => {
+  const open = (file, line, showDiff) => {
+    const mode = line ? 'code' : showDiff === undefined ? current.modes?.[file] ?? 'code' : showDiff ? 'diff' : 'code';
     update({ tabs: current.tabs.includes(file) ? current.tabs : [...current.tabs, file], active: file, review: false,
-      diff, jump: line ? { line, nonce: Date.now() } : null });
+      modes: { ...current.modes, [file]: mode } });
+    setJump(line ? { id, file, line, nonce: Date.now() } : null);
   };
   const close = (file) => {
-    const tabs = current.tabs.filter((item) => item !== file);
-    update({ tabs, active: current.active === file ? tabs.at(-1) ?? '' : current.active });
+    const tabs = current.tabs.filter((item) => item !== file), modes = { ...current.modes };
+    delete modes[file];
+    update({ tabs, modes, active: current.active === file ? tabs.at(-1) ?? '' : current.active });
+    if (jump?.file === file) setJump(null);
   };
   useEffect(() => {
     let closed = false, loading = false;
@@ -32,25 +39,26 @@ export function useCodeBrowser(root) {
       loading = true;
       const [files, doc] = await Promise.all([
         root.git ? api(gitUrl('changes')) : Promise.resolve({ ok: true, body: { changes: [] } }),
-        current.active ? api(current.diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active })) : Promise.resolve(null),
+        current.active ? api(diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active })) : Promise.resolve(null),
       ]);
       loading = false;
       if (closed) return;
       setChanged(files.ok ? files.body.changes : []);
       setError(files.ok ? '' : files.body.error);
-      if (doc) setContents(doc.ok ? { ...doc.body, file: current.active, root: id }
-        : { unavailable: doc.body.error, file: current.active, root: id });
+      if (doc) setContents(doc.ok ? { ...doc.body, file: current.active, root: id, diffMode: diff }
+        : { unavailable: doc.body.error, file: current.active, root: id, diffMode: diff });
     };
     load();
     const timer = setInterval(load, 5_000);
     document.addEventListener('visibilitychange', load);
     return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', load); };
-  }, [id, current.active, current.diff, revision]);
+  }, [id, current.active, diff, revision]);
   const remember = (file, position) => setSaved((all) => {
     const previous = all[id];
     return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: position } } } : all;
   });
-  return { root, id, ...current, contents: contents?.root === id && contents.file === current.active ? contents : null,
+  return { root, id, ...current, diff, setDiff, jump: jump?.id === id && jump.file === current.active ? jump : null,
+    consumeJump: () => setJump(null), contents: contents?.root === id && contents.file === current.active && contents.diffMode === diff ? contents : null,
     changed, error, revision, url, update, open, close, remember, refresh: () => refresh((value) => value + 1) };
 }
 
@@ -123,11 +131,11 @@ export function CodePane({ browser, canAsk, onAsk }) {
     ${browser.review ? html`<${Changes} changes=${browser.changed} error=${browser.error} open=${browser.open} />`
       : !active ? html`<div class="code-empty"><span class="code-empty-icon">{ }</span><h2>${root.branch || 'Files'}</h2><p>Open a file from the sidebar, or search this worktree.</p><small>Read only · Your files stay unchanged</small></div>`
       : html`<div class="breadcrumbs"><span>${active.split('/').join(' › ')}</span><span class="spacer"></span>
-          <button type="button" aria-pressed=${!browser.diff} onClick=${() => browser.update({ diff: false })}>Code</button>
-          ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${!!browser.diff} onClick=${() => browser.update({ diff: true })}>Diff</button>`}</div>
+          <button type="button" aria-pressed=${!browser.diff} onClick=${() => browser.setDiff(false)}>Code</button>
+          ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${!!browser.diff} onClick=${() => browser.setDiff(true)}>Diff</button>`}</div>
         ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>` : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
           : contents.diff ? html`<div class="code-diff"><${DiffView} diff=${contents.diff} />${!contents.diff.hunks.length && html`<p class="quiet explorer-note">${contents.diff.added || contents.diff.removed ? 'This diff is too large to display.' : 'No text changes to show.'}</p>`}</div>`
-          : html`<${CodeView} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} file=${active} text=${contents.text} jump=${browser.jump} position=${browser.positions[active]}
+          : html`<${CodeView} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} file=${active} text=${contents.text} jump=${browser.jump} onJump=${browser.consumeJump} position=${browser.positions[active]}
             remember=${(position) => browser.remember(active, position)} canAsk=${canAsk} onAsk=${onAsk} />`}`}
   </div>`;
 }

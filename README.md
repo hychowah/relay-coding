@@ -17,10 +17,14 @@ On smaller screens, Build stacks code above the conversation.
 
 Selecting a session reveals its worktree. Browsing a different worktree or workspace
 keeps the conversation and its draft open; the header identifies the code's worktree,
-and the conversation and terminal retain their own branch labels. Open file tabs,
+and the conversation and terminal retain their own branch labels. The folder picker
+opens as a dialog, so adding a folder or cancelling preserves the session, draft
+and live terminal. An unstarted form stays in its original workspace when a folder
+is added; the new folder is available in the workspace menu. Open file tabs,
 expanded folders and reading positions are retained per worktree while the screen is
 open. **Review changes** shows uncommitted changes against HEAD; a changed file's
-**Code / Diff** buttons switch views. There are no file writes, staging, accept or
+**Code / Diff** buttons switch views; each tab keeps its own mode. A search jump
+is applied once, so later scrolling is preserved on deployment reload. There are no file writes, staging, accept or
 revert controls. Unsupported languages remain plain text.
 
 Search the selected worktree by filename or literal text (case-insensitive), then open
@@ -30,7 +34,9 @@ walk. Git metadata is hidden, symlinks are listed but never followed, and binary
 non-UTF-8 or files larger than 512 KiB show placeholders. Directories show at most
 2,000 entries. Searches examine at most 10,000 candidates, 16 MiB of text and five
 seconds, and return at most 200 results; partial results are labeled. The configured
-hapi settings file, including hard links to it, is excluded from text reads and search.
+hapi settings file and Claude daemon control key are excluded by configured path
+and file identity from text reads, text search and diff content. Hard links are
+excluded too; a missing Claude key does not prevent ordinary browsing.
 
 **Find in file** searches the current document. Select code and choose **Ask agent**
 to append its relative filename, line range and exact displayed text to the current
@@ -43,6 +49,9 @@ old selection. The terminal remains the user's shell, opened only by clicking
 **Terminal** at the bottom of the code pane for a hapi session. It stays open when
 collapsed or while browsing elsewhere, and closes when that session is replaced or
 its stream ends. Native transcript conversations retain their existing terminal limitation.
+
+If hapi cannot list sessions, locally checked workspace roots remain available for
+browsing and the sidebar displays the session error.
 
 **+** starts a session in an existing worktree, or in an added folder outside Git.
 An added folder allows both agents, is kept in the data folder and is the screen's

@@ -294,8 +294,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       const branches = new Map(foldersOf(target, trees).map((folder) =>
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
-        const { rows, warning } = await sessions((folder) => branches.has(folder));
-        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), ...(warning ? { warning } : {}) };
+        try {
+          const { rows, warning } = await sessions((folder) => branches.has(folder));
+          return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), ...(warning ? { warning } : {}) };
+        } catch (error) {
+          // Session services do not own local roots. Keep browsing usable and expose the listing failure.
+          return { sessions: [], warning: failed("The sessions could not be listed", error).error };
+        }
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
       if (c.req.query("sessions") === "only") return c.json(await sessionRows());
@@ -320,9 +325,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       if (c.req.param("what") === "changes") return c.json({ changes: list });
       const change = list.find((entry) => entry.file === c.req.query("file"));
       if (!change) return c.json({ error: "This file has no uncommitted changes." }, 404);
-      // The protected settings inode must not be exposed through an untracked-file diff either.
-      const protectedFile = await stat(hapiSettingsFile), candidate = await stat(join(folder, change.file)).catch(() => null);
-      if (resolve(folder, change.file) === resolve(hapiSettingsFile) || candidate?.dev === protectedFile.dev && candidate?.ino === protectedFile.ino)
+      const scope = await codeBrowser.readScope(folder, [hapiSettingsFile, claudeCode.daemonControlKeyPath()]);
+      const candidate = await stat(join(folder, change.file)).catch(() => null);
+      if (codeBrowser.isProtected(scope, change.file, candidate))
         return c.json({ error: "This file is not available in the code browser." }, 403);
       return c.json({ diff: await fileDiff(folder, change) });
     } catch (error) { return c.json(failed("The changes could not be read", error), 502); }
@@ -337,7 +342,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       if (!folder || !foldersOf(target, trees).includes(folder)) return c.json({ error: "Not a worktree of this workspace." }, 400);
       const root = await realpath(folder), what = c.req.param("what");
       if (root !== folder) return c.json({ error: "The workspace folder has moved or become a symbolic link." }, 404);
-      const scope = { root, protectedFile: await stat(hapiSettingsFile) };
+      const scope = await codeBrowser.readScope(root, [hapiSettingsFile, claudeCode.daemonControlKeyPath()]);
       if (what === "search") {
         const query = c.req.query("q") ?? "", mode = c.req.query("mode");
         if (!query.trim() || query.length > 200 || /[\x00-\x1f]/.test(query) || !["names", "text"].includes(mode ?? ""))

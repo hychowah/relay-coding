@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
@@ -179,6 +180,34 @@ save();
 if (sessionId === resumed) console.log("note: woke session " + id + " with its saved options (--permission-mode, --model).");
 console.log("backgrounded · " + id + (resumed ? " · a name" : "") + "\\n  claude attach " + id + "   open it\\n  claude stop " + id + "     stop it");
 `;
+// A stand-in for Claude Code's daemon, on the control socket Claude Code uses for this CLAUDE_CONFIG_DIR. It records
+// each reply request and answers it with the next of `answers`, the last one again and again; a function's answer
+// is what it returns.
+export async function standInDaemon(t: { after: (fn: () => void) => void }, config: string) {
+  const folder = join("/tmp", `cc-daemon-${process.getuid!()}`, createHash("sha256").update(config).digest("hex").slice(0, 8));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const requests: { op: string; text: string; short: string; nextTurn?: boolean }[] = [], answers: (object | null | (() => object))[] = [];
+  const server = createServer((socket) => {
+    let got = "";
+    socket.on("data", (chunk) => {
+      got += chunk;
+      if (!got.includes("\n")) return;
+      const request = JSON.parse(got.slice(0, got.indexOf("\n")));
+      // A real daemon may ping this socket when it looks for stale ones.
+      if (request.op !== "reply") return socket.end();
+      requests.push(request);
+      const next = answers.length > 1 ? answers.shift()! : answers[0];
+      // null: it takes the line and closes without an answer.
+      if (next === null) return socket.end();
+      socket.end(JSON.stringify(typeof next === "function" ? next() : next) + "\n");
+    });
+  });
+  await new Promise<void>((done) => server.listen(join(folder, "control.sock"), done));
+  t.after(() => server.close());
+  return { requests, answer: (...list: typeof answers) => answers.splice(0, answers.length, ...list) };
+}
+
 export const claudeAgents = (() => {
   const folder = mkdtempSync(join(tmpdir(), "coding-claude-")), list = join(folder, "agents.json"), calls = join(folder, "calls.jsonl");
   const command = join(folder, "claude");
@@ -208,7 +237,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   process.env.CODEX_HOME = join(dir, "codex");
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
-    parentOrigins: [parent], hapiBrowserUrl, store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
+    parentOrigins: [parent], hapiBrowserUrl, dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
     pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli") });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {

@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
 import { hasUnreadMessageContent } from "../build/hapi-chat.js";
+import { displayedClaudeAttachment } from "./claude-attachments.ts";
 import { pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
 import type { SessionActivity } from "./conversation.ts";
 import type { Agent } from "./config.ts";
@@ -205,12 +206,12 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
 }
 
 /** One conversation and its newest visible messages, or nothing when it has no transcript. */
-export async function read(claudePath: string, agent: Agent, id: string): Promise<Transcript | undefined> {
+export async function read(claudePath: string, agent: Agent, id: string, attachmentRoot: string): Promise<Transcript | undefined> {
   const asked: Promise<Roster> = agent === "claude" ? roster(claudePath).catch(() => new Map()) : Promise.resolve(new Map());
   const file = await find(agent, id);
   const about = file && await describe(file, agent === "codex" ? await codexTitles() : new Map());
   if (!file || !about) return;
-  const page = await messagePage(file);
+  const page = await messagePage(file, attachmentRoot);
   const running = await asked;
   const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
   const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeQuestionTurn(page.messages)) : undefined;
@@ -219,12 +220,12 @@ export async function read(claudePath: string, agent: Agent, id: string): Promis
 
 // Both views decode the same window. Codex can suppress a response item when a semantic
 // copy appeared earlier in the window, so a shorter read could put the reply on a different line.
-async function messagePage(file: File) {
+async function messagePage(file: File, attachmentRoot?: string) {
   let start = file.size, messages: TranscriptMessage[] = [];
   for (let window = WINDOW; start > 0 && messages.length < MESSAGES_SHOWN; window *= 2) {
     start = Math.max(0, file.size - window);
     const found = await lines(file.path, start, file.size);
-    messages = file.agent === "claude" ? claudeMessages(found) : codexMessages(found);
+    messages = file.agent === "claude" ? claudeMessages(found, attachmentRoot) : codexMessages(found);
   }
   const page = messages.slice(-MESSAGES_SHOWN);
   const replyRevision = page.findLast((message) => hasUnreadMessageContent(message.content))?.position ?? 0;
@@ -268,7 +269,7 @@ export async function watch(agent: Agent, id: string, onChange: () => void) {
 // cli/src/modules/common/claudeSessions.ts): the root chat's user and assistant lines, once each.
 const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
 interface TranscriptMessage { position: number; id: string; localId: null; createdAt: number; content: unknown }
-function claudeMessages(found: { at: number; text: string }[]) {
+function claudeMessages(found: { at: number; text: string }[], attachmentRoot?: string) {
   const seen = new Set<string>(), messages: TranscriptMessage[] = [];
   for (const { at, text } of found) {
     let raw = parse(text);
@@ -281,20 +282,23 @@ function claudeMessages(found: { at: number; text: string }[]) {
     const body = parsed.success ? parsed.data : undefined;
     if (!body || (body.type !== "user" && body.type !== "assistant") || body.isSidechain || body.isMeta || body.isCompactSummary || seen.has(body.uuid)) continue;
     seen.add(body.uuid);
-    messages.push({ position: at + 1, id: body.uuid, localId: null, createdAt: Date.parse(body.timestamp) || 0, content: projectClaude(body) });
+    messages.push({ position: at + 1, id: body.uuid, localId: null, createdAt: Date.parse(body.timestamp) || 0, content: projectClaude(body, attachmentRoot) });
   }
   return messages;
 }
 
 // hapi's projectClaudeSessionMessage (cli/src/api/apiSession.ts, which does not bundle on its own): text a person
 // typed is a user message, any other line is the agent's output.
-function projectClaude(body: any) {
+function projectClaude(body: any, attachmentRoot?: string) {
   const content = body.message?.content;
   const parts = Array.isArray(content) ? content.filter((part: any) => part?.type === "text" && typeof part.text === "string").map((part: any) => part.text) : [];
   const typed = body.type !== "user" ? null : typeof content === "string" ? content : parts.length ? parts.join("\n") : null;
-  return typed !== null && !INJECTED.some((prefix) => typed.trimStart().startsWith(prefix))
-    ? { role: "user", content: { type: "text", text: unwrapClaudePastedText(typed) }, meta: { sentFrom: "cli" } }
-    : { role: "agent", content: { type: "output", data: body }, meta: { sentFrom: "cli" } };
+  if (typed === null || INJECTED.some((prefix) => typed.trimStart().startsWith(prefix)))
+    return { role: "agent", content: { type: "output", data: body }, meta: { sentFrom: "cli" } };
+  const text = unwrapClaudePastedText(typed);
+  const displayed = attachmentRoot ? displayedClaudeAttachment(attachmentRoot, text) : undefined;
+  return { role: "user", content: { type: "text", text: displayed?.text ?? text },
+    meta: { sentFrom: "cli", ...(displayed ? { screenAttachment: displayed.attachment } : {}) } };
 }
 
 // Walk the newest turn backwards. An output encountered after a question answers only that call.

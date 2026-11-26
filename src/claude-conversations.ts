@@ -1,12 +1,12 @@
 import * as claudeCode from "./claude.ts";
-import { isLiveClaudeAttachment, type Hapi, type Settings } from "./hapi.ts";
+import { isLiveClaudeAttachment, type Hapi, type MessageFile, type Settings } from "./hapi.ts";
 import { withSendLog } from "./send-log.ts";
 import { claudeSendContext } from "./transcripts.ts";
 
 const SENDS_KEPT = 64;
 
 type SettingOutcome = { kind: "applied" } | { kind: "missing" } | { kind: "unavailable"; reason: string };
-type SendOutcome = { kind: "accepted"; status: "queued" | "sent" } | { kind: "question-closed" | "unconfirmed"; reason: string };
+type SendOutcome = { kind: "accepted"; delivery: Awaited<ReturnType<typeof claudeCode.send>> } | { kind: "question-closed" | "unconfirmed"; reason: string };
 
 export function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
   return blocked ? "Finish the Claude Code prompt before changing model or effort."
@@ -14,9 +14,10 @@ export function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
 }
 
 /** Coordinates checked screen actions and known Claude Code attachments for one app instance. */
-export function createClaudeConversations(claudePath: string, hapi: Hapi) {
+export function createClaudeConversations(claudePath: string, hapi: Hapi, attachmentRoot: string) {
   const attachments = new Map<string, string>();
   const sends = new Map<string, Promise<SendOutcome>>();
+  const settledSends = new Set<string>();
   const turns = new Map<string, Promise<void>>();
 
   // Send, stop and settings share one queue per conversation, even when an earlier action fails.
@@ -40,16 +41,17 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi) {
   }
 
   // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
-  function send(id: string, requestId: string, text: string, answerTo?: string): Promise<SendOutcome> {
+  function send(id: string, requestId: string, { text, answerTo, file }: { text: string; answerTo?: string; file?: MessageFile }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
     const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, async (receipt) => {
       const context = await claudeSendContext(id, !!answerTo);
       if (!context) throw new Error("this conversation has no transcript here");
-      return claudeCode.send(claudePath, id, text, receipt, answerTo, context.questionTurn);
+      return claudeCode.send(claudePath, id, receipt, { text, answerTo, questionTurn: context.questionTurn,
+        attachment: file && { root: attachmentRoot, file } });
     })).then<SendOutcome, SendOutcome>(
-      (status) => ({ kind: "accepted", status }),
+      (delivery) => ({ kind: "accepted", delivery }),
       (error) => {
         if (error instanceof claudeCode.UnconfirmedSend) return { kind: "unconfirmed", reason: error.message };
         if (sends.get(key) === sending) sends.delete(key);
@@ -58,7 +60,16 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi) {
       },
     );
     sends.set(key, sending);
-    if (sends.size > SENDS_KEPT) sends.delete(sends.keys().next().value!);
+    // Limit outcome history without evicting a send that can still deliver.
+    sending.then(() => {
+      if (sends.get(key) !== sending) return;
+      settledSends.add(key);
+      if (settledSends.size > SENDS_KEPT) {
+        const oldest = settledSends.values().next().value!;
+        settledSends.delete(oldest);
+        sends.delete(oldest);
+      }
+    }, () => {});
     return sending;
   }
 

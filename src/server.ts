@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
 import { keepRunningWhenIdle, setKeepRunningWhenIdle } from "./claude-retention.ts";
+import { claudeAttachmentRoot } from "./claude-attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
@@ -85,11 +86,13 @@ export interface CodingAppOptions {
   folders: FolderStore; // the folders the user added on the screen
   codexPath: string;
   claudePath: string; // the Claude Code command
+  dataDir: string;
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath, dataDir }: CodingAppOptions) {
   const app = new Hono();
-  const claudeConversations = createClaudeConversations(claudePath, hapi);
+  const attachmentRoot = claudeAttachmentRoot(dataDir);
+  const claudeConversations = createClaudeConversations(claudePath, hapi, attachmentRoot);
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
   const workspaces = () => [...targets, ...folders.list()];
@@ -136,7 +139,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
-    const acceptsFile = c.req.method === "POST" && /^\/api\/(?:sessions|conversations\/codex)\/[^/]+\/messages$/.test(c.req.path);
+    const acceptsFile = c.req.method === "POST" && /^\/api\/(?:sessions|conversations\/(?:claude|codex))\/[^/]+\/messages$/.test(c.req.path);
     return (acceptsFile ? messageLimit : screenLimit)(c, next);
   });
   app.get("/api/version", (c) => c.json({ version }));
@@ -422,7 +425,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const place = await placeOf(folder);
     const model: string | null = session?.model ?? null;
     const effort: string | null = (agent === "codex" ? session?.modelReasoningEffort : session?.effort) ?? null;
-    return { agent, agentName: agentNames[agent as Agent] ?? agent, maxAttachmentBytes: directClaude ? 0 : FILE_BYTES, model, effort,
+    return { agent, agentName: agentNames[agent as Agent] ?? agent, maxAttachmentBytes: FILE_BYTES, model, effort,
       permissionMode: directClaude ? null : session?.permissionMode ?? null,
       folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       choices: directClaude ? { models: nativeClaudeModels, efforts: CLAUDE_EFFORT_LEVELS, permissionModes: [] } : {
@@ -470,7 +473,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
 
   app.get(CONVERSATION, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id");
-    const [transcript, codex] = await Promise.all([read(claudePath, agent, id), agent === "codex" ? attached(id) : undefined]);
+    const [transcript, codex] = await Promise.all([read(claudePath, agent, id, attachmentRoot), agent === "codex" ? attached(id) : undefined]);
     if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
     const directClaude = agent === "claude";
     const session = directClaude && transcript.running && !transcript.terminal ? await claudeConversations.readAttachment(id) : codex;
@@ -529,13 +532,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return sessionId;
   }
 
-  // Only hapi supplies the path used on the agent machine. The screen supplies the bytes.
+  // The screen supplies bytes and a name. The agent adapter supplies the path.
   function message(c: Context, input: Record<string, unknown>): Response | { text: string; file?: MessageFile } {
     const text = typed(input.text);
     if (typeof input.text === "string" && Buffer.byteLength(input.text) > BODY_BYTES)
       return c.json({ error: "The message text is too large." }, 413);
     if (input.file === undefined) return text ? { text } : c.json({ error: "The message is empty." }, 400);
-    if (c.req.param("agent") === "claude") return c.json({ error: "This Claude Code conversation accepts text only." }, 400);
     if (input.text !== undefined && typeof input.text !== "string") return c.json({ error: "The caption must be text." }, 400);
     const { filename, mimeType, content } = (input.file ?? {}) as Partial<MessageFile>;
     if (typeof filename !== "string" || !filename.trim() || filename.length > 255 || /[\/\\\x00-\x1f\x7f]/.test(filename)
@@ -601,11 +603,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const answerTo = input.answerTo;
     if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
       return c.json({ error: "Invalid question." }, 400);
+    if (file && answerTo) return c.json({ error: "Send the attachment as a follow-up to Claude Code." }, 400);
     // Claude Code takes commands only in a terminal; its daemon skips them.
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     try {
-      const result = await claudeConversations.send(id, requestId, text, answerTo);
-      if (result.kind === "accepted") return c.json({ status: result.status });
+      const result = await claudeConversations.send(id, requestId, { text, file, answerTo });
+      if (result.kind === "accepted") return c.json(result.delivery);
       return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
     } catch (error) { return c.json(failed("The message was not sent", error), 502); }
   });

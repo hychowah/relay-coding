@@ -124,10 +124,14 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   useLayoutEffect(() => () => { mounted.current = false; }, []);
   const [error, setError] = useReloadState(`${key}:error`, () => ''), [sending, setSending] = useState(false);
   useHoldReload(!!file);
-  // The text of a message queued behind a working Claude Code turn, until the conversation shows it.
+  // Keep the queue notice until the conversation shows the submitted follow-up.
   const [queued, setQueued] = useReloadState(`${key}:queue`, () => null);
   useEffect(() => {
-    if (queued !== null && blocks.findLast((block) => block.kind === 'user')?.text.trim() === queued.trim()) setQueued(null);
+    if (queued === null) return;
+    const shown = typeof queued === 'string'
+      ? blocks.findLast((block) => block.kind === 'user')?.text.trim() === queued.trim()
+      : blocks.some((block) => block.kind === 'user' && block.attachmentId === queued.attachmentId);
+    if (shown) setQueued(null);
   }, [blocks, queued]);
   // A retry uses the same request id for the same text and delivery choice.
   const attempt = useClaudeAttempt(`${key}:attempt`);
@@ -135,7 +139,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const blocked = claude && session.status === 'blocked';
   const question = blocked ? session.prompt?.question : null;
   const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => ({ text: initial ?? '', draftQuestion: question?.id }));
-  const promptChanged = !!text && draftQuestion !== question?.id;
+  const replyTo = file ? undefined : question?.id;
+  const promptChanged = !file && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
   // hapi can resume on send. A native Claude conversation needs its own running background worker.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
@@ -162,8 +167,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const send = async (answerTo) => {
     if (!canSend || sending || (answerTo && promptChanged)) return;
     setSending(true);
-    if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
-      attempt.current = { text, answerTo, requestId: uuid() };
+    if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo || (attempt.current?.file ?? null) !== file))
+      attempt.current = { text, answerTo, ...(file ? { file } : {}), requestId: uuid() };
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text;
     const payload = { text };
@@ -184,7 +189,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setError('');
     setFile(null);
     app.sent();
-    setQueued(body.status === 'queued' ? sent : null);
+    setQueued(body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
     if (attempt.current?.text === sent) attempt.current = null;
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
@@ -195,7 +200,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const onKeyDown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (!promptChanged) send(question?.id);
+      if (!promptChanged) send(replyTo);
     }
     if (event.key === 'Escape' && busy) { event.preventDefault(); stop(); }
   };
@@ -210,14 +215,14 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     ${session.canSend ? html`<div class="composer">
       ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
         <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { setFile(null); setError(''); }}>Remove</button></div>` : ''}
-      ${question ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
+      ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea rows="2" value=${text} readOnly=${sending && !!file}
         onPaste=${(event) => {
           if (!session.maxAttachmentBytes || !event.clipboardData?.files.length) return;
           event.preventDefault();
           selectFile(event.clipboardData.files);
         }} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
-        placeholder=${question ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
+        placeholder=${file ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} />
@@ -229,8 +234,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
-        ${question ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (question && promptChanged)} onClick=${() => send(question?.id)}>${sending ? 'Sending…' : question ? 'Send reply' : stopped && !claude ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+        ${replyTo ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (replyTo && promptChanged)} onClick=${() => send(replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped && !claude ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
     ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Send checks for a running worker. Your draft stays here if the session is unavailable.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked

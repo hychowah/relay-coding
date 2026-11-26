@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { toBlocks } from "../src/conversation.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
-import { at, claudeAgents, claudeLines, codexLines, gitTarget, recentConversation, said, secrets, setup, transcript } from "./fixture.ts";
+import { at, claudeAgents, claudeLines, codexLines, gitTarget, recentConversation, said, secrets, setup, standInDaemon, transcript } from "./fixture.ts";
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
 const user = (id: string, text: string) => ({ id, localId: null, seq: 1, createdAt: 1_000, content: { role: "user", content: { type: "text", text } } });
@@ -26,34 +25,6 @@ const claudeState = { requests: { toolu_bash: { tool: "Bash", arguments: { comma
 const runningSession = (id: string, fields: object = {}) => ({ id, active: true, thinking: true, createdAt: 1_000, model: "sonnet", effort: "high",
   permissionMode: "default", agentState: claudeState, ...fields,
   metadata: { name: "Fix login", path: "/srv/example/notes", flavor: "claude", machineId: "machine-from-settings", hapiMcpUrl: "http://127.0.0.1:9/mcp" } });
-
-// A stand-in for Claude Code's daemon, on the control socket Claude Code uses for this CLAUDE_CONFIG_DIR. It records
-// each reply request and answers it with the next of `answers`, the last one again and again; a function's answer
-// is what it returns.
-async function standInDaemon(t: { after: (fn: () => void) => void }, config: string) {
-  const folder = join("/tmp", `cc-daemon-${process.getuid!()}`, createHash("sha256").update(config).digest("hex").slice(0, 8));
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const requests: object[] = [], answers: (object | null | (() => object))[] = [];
-  const server = createServer((socket) => {
-    let got = "";
-    socket.on("data", (chunk) => {
-      got += chunk;
-      if (!got.includes("\n")) return;
-      const request = JSON.parse(got.slice(0, got.indexOf("\n")));
-      // A real daemon may ping this socket when it looks for stale ones.
-      if (request.op !== "reply") return socket.end();
-      requests.push(request);
-      const next = answers.length > 1 ? answers.shift()! : answers[0];
-      // null: it takes the line and closes without an answer.
-      if (next === null) return socket.end();
-      socket.end(JSON.stringify(typeof next === "function" ? next() : next) + "\n");
-    });
-  });
-  await new Promise<void>((done) => server.listen(join(folder, "control.sock"), done));
-  t.after(() => server.close());
-  return { requests, answer: (...list: typeof answers) => answers.splice(0, answers.length, ...list) };
-}
 
 test("a stopped Claude Code run keeps its transcript and a send leaves it stopped", async (t) => {
   const { request, post, dir } = await setup(t);
@@ -498,7 +469,7 @@ test("a Codex file-only message attaches before upload, and an upload failure se
   assert.equal(hapi.calls.at(-1)!.path, opened + "/messages");
 });
 
-test("invalid and unsupported files are refused before any session action", async (t) => {
+test("invalid files are refused before any session action", async (t) => {
   const { hapi, post } = await setup(t);
   const file = { filename: "photo.png", mimeType: "image/png", content: "YQ==" };
   const path = "/api/sessions/stopped/messages";
@@ -508,9 +479,6 @@ test("invalid and unsupported files are refused before any session action", asyn
   assert.equal((await post(path, { file: { ...file, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") } })).status, 413);
   assert.equal((await post(path, { file }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal((await post(path, { file }, { "Content-Type": "text/plain" })).status, 403);
-  const unsupported = await post(`/api/conversations/claude/${randomUUID()}/messages`, { file, text: "caption", requestId: randomUUID() });
-  assert.equal(unsupported.status, 400);
-  assert.match((await unsupported.json()).error, /text only/);
   assert.deepEqual(hapi.calls, []);
 });
 

@@ -12,7 +12,8 @@ import { promisify } from "node:util";
 import { cliControl } from "./cli-control.ts";
 import type { SendReceipt } from "./send-log.ts";
 import { weeklyWindow } from "./usage.ts";
-import type { StartOutcome } from "./hapi.ts";
+import { discardClaudeAttachment, stageClaudeAttachment } from "./claude-attachments.ts";
+import type { MessageFile, StartOutcome } from "./hapi.ts";
 
 const run = promisify(execFile);
 
@@ -242,19 +243,25 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
 }
 
 /** A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume is safe. */
-export async function send(claudePath: string, conversationId: string, text: string, receipt: SendReceipt, answerTo?: string, questionTurn?: string) {
+export async function send(claudePath: string, conversationId: string, receipt: SendReceipt,
+  { text, answerTo, questionTurn, attachment }: { text: string; answerTo?: string; questionTurn?: string; attachment?: { root: string; file: MessageFile } }) {
   const running = await workerForSend(claudePath, conversationId, answerTo, questionTurn);
+  const staged = attachment && await stageClaudeAttachment(attachment.root, attachment.file, text);
   receipt.method = "socket";
-  const reply = await steer(running.id, text, !!answerTo, async () => {
-    const current = await workerForSend(claudePath, conversationId);
-    return current.pid === running.pid;
-  });
+  const stillCurrent = async () => {
+    const current = await workerForSend(claudePath, conversationId).catch(() => undefined);
+    return current?.pid === running.pid;
+  };
+  // The job may have changed while the file was being saved.
+  const reply = staged && !await stillCurrent() ? "unavailable"
+    : await steer(running.id, staged?.text ?? text, !!answerTo, stillCurrent);
+  if (staged && reply === "unavailable") await discardClaudeAttachment(staged.directory);
   if (answerTo && (reply === "ok" || reply === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
   if (reply === "ok") {
     const status = !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
     receipt.resultingSessionId = conversationId;
     receipt.outcome = status;
-    return status;
+    return { status, ...(staged ? { attachmentId: staged.id } : {}) };
   }
   receipt.outcome = reply === "unconfirmed" ? "unconfirmed" : "refused";
   if (reply === "unconfirmed") throw new UnconfirmedSend("Claude Code did not confirm it; check the conversation before sending again");

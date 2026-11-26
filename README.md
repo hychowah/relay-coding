@@ -137,12 +137,15 @@ the page draws the server's snapshots.
   sending a message. Apply changes while Claude Code is idle. This requires
   hapi's live Claude attachment with native picker support. A model change
   clears the displayed effort until you choose a level for that model.
-- **Attachments.** In an open hapi session or Codex conversation, choose **Attach**
-  to select a picture or another file, or paste a screenshot into the message box.
-  You can remove or replace the file before pressing **Send**. A caption is optional.
-  Each message accepts one nonempty file up to 8 MiB. hapi uploads it to the
-  session machine and gives the agent a file reference. Direct Claude Code
-  conversations use a text-only daemon channel.
+- **Attachments.** In an existing session, choose **Attach** to select a file
+  or paste a screenshot into the message box. You can remove or replace it
+  before sending. Each message takes one nonempty file up to 8 MiB and an
+  optional caption. Hapi uploads files for its sessions and Codex conversations.
+  For a Claude Code background conversation, the app saves a private copy in
+  `claude-attachments/` under its data directory and sends a file reference to
+  the selected worker. Files from accepted or unconfirmed sends stay on disk
+  so queued turns can read them later. If Claude is waiting for an answer, the
+  attachment goes in a separate follow-up.
 - **Claude Code sessions** start as `claude --bg` in the chosen folder, with the
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is
@@ -237,7 +240,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?, trustDirectory?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
 | `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
-| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code `{text, requestId, answerTo?}` (the current question id for a direct reply), answering `{status}`, `queued` behind a working turn or `sent`: the page keeps one `requestId` per text, and a retry of a send that ran or is running does not run it again |
+| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code accepts `{text?, file?, requestId, answerTo?}` and returns `{status, attachmentId?}`. The status is `queued` behind a working turn or `sent`. Use `answerTo` for the current question and `file` for a follow-up. The composer reuses its request ID when retrying the same caption, file and reply target. |
 | `POST /api/conversations/claude/:id/keep-running` | Sets the native idle-retention pin with `{enabled: boolean}`. |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
@@ -268,7 +271,7 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` and `machineId` from it, at startup and at each sign-in. |
 | `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
-| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names and conversation pins. Defaults to `data`. |
+| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins and Claude Code attachments. Defaults to `data`. |
 | `CODEX_PATH` | Codex CLI for account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. |
 | `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. |
@@ -300,15 +303,17 @@ checks staged file sizes and import boundaries. Run
 command, a stand-in Codex app server and a stand-in daemon socket; `npm run check` runs the type check. Both
 build the hapi bundle first.
 
-`npm run test:browser` runs the read-only browser regression in headless Chromium
+`npm run test:browser` runs the browser regressions in headless Chromium
 against the same local stand-ins, including a stand-in terminal socket. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
-and terminal lifetime without slowing the default API suite.
+terminal lifetime and composer attachments without slowing the default API suite.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
-Claude Code background settings have been verified with a stand-in Claude Code
-command and hapi server.
+Claude Code background settings and attachment delivery have been verified
+with a stand-in Claude Code command, daemon and hapi server. The browser suite
+exercises file selection and screenshot paste. Attachment consumption by a live
+Claude Code worker remains unverified.
 
 Not yet verified: reading real Claude Code and Codex transcripts and
 `claude agents --json`; this app starting, waking, steering and stopping real

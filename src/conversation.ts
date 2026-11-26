@@ -12,7 +12,7 @@ export type StepState = "pending" | "running" | "completed" | "error";
 
 /** All text is untrusted: the page renders `agent` text as Markdown without HTML and everything else as text. */
 export type Block =
-  | { kind: "user"; id: string; at: number; text: string; filenames?: string[] }
+  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
       diffs?: Diff[]; output?: string; approval?: { requestId: string; state: string; question?: true; followUp?: FollowUp }; steps?: Block[] }
@@ -69,8 +69,14 @@ export function toBlocks(messages: unknown[], agentState: { requests?: Record<st
 function toBlock(block: any, about: About): Block | null {
   const base = { id: String(block.id), at: Number(block.createdAt) || 0 };
   switch (block.kind) {
-    case "user-text": return { kind: "user", ...base, text: String(block.text),
-      ...(block.attachments?.length ? { filenames: block.attachments.map((file: { filename: string }) => file.filename) } : {}) };
+    case "user-text": {
+      const text = String(block.text);
+      const attachment = block.meta?.screenAttachment;
+      if (typeof attachment?.id === "string" && typeof attachment.filename === "string")
+        return { kind: "user", ...base, text, filenames: [attachment.filename], attachmentId: attachment.id };
+      return { kind: "user", ...base, text,
+        ...(block.attachments?.length ? { filenames: block.attachments.map((file: { filename: string }) => file.filename) } : {}) };
+    }
     case "agent-text": return { kind: "agent", ...base, text: String(block.text), ...(block.model ? { model: String(block.model) } : {}) };
     case "agent-reasoning": return { kind: "note", ...base, type: "thinking", text: String(block.text) };
     case "cli-output": return { kind: "note", ...base, type: "event", text: String(block.text) };

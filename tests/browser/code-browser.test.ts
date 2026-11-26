@@ -333,20 +333,47 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.getByRole('textbox', { name: 'Session name', exact: true }).fill('Browser session');
     await header.getByRole('button', { name: 'Save', exact: true }).click();
     await header.getByRole('heading', { name: 'Browser session', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    const stopDialog = page.getByRole('dialog', { name: 'Stop the current run?' });
+    const stopRequests: string[] = [];
+    page.on('request', (request) => { if (request.url().endsWith('/stop')) stopRequests.push(request.url()); });
+    for (const trigger of [
+      () => header.getByRole('button', { name: 'Stop', exact: true }).click(),
+      () => page.getByTitle('Stop (Esc)', { exact: true }).click(),
+      () => message.press('Escape'),
+    ]) {
+      await trigger();
+      await stopDialog.waitFor();
+      assert.ok(await stopDialog.getByRole('button', { name: 'Cancel', exact: true }).evaluate((element) => element === document.activeElement));
+      await stopDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await stopDialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(stopRequests, []);
+      assert.equal(await message.inputValue(), draft);
+    }
+    await message.press('Escape');
+    await stopDialog.waitFor();
+    await page.keyboard.press('Escape');
+    await stopDialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(stopRequests, []);
+    const confirmStop = () => stopDialog.getByRole('button', { name: 'Stop run', exact: true }).click();
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
     await page.route('**/api/sessions/browser-session/stop', (route) => route.fulfill({ status: 503, json: { error: 'Synthetic Stop refused' } }), { times: 1 });
     await header.getByRole('button', { name: 'Stop', exact: true }).click();
+    await confirmStop();
     await header.getByRole('status').filter({ hasText: 'Synthetic Stop refused' }).waitFor();
     await page.getByRole('button', { name: 'Build', exact: true }).click();
-    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), message.press('Escape')]);
+    await message.press('Escape');
+    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), confirmStop()]);
     await header.getByText('Synthetic Stop refused', { exact: true }).waitFor({ state: 'hidden' });
-    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), header.getByRole('button', { name: 'Stop', exact: true }).click()]);
+    await header.getByRole('button', { name: 'Stop', exact: true }).click();
+    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), confirmStop()]);
     assert.equal(hapi.calls.filter((call) => call.path === '/api/sessions/browser-session/abort').length, 2);
     assert.equal(await message.inputValue(), draft);
     assert.deepEqual(terminalEvents.slice(), ['create']);
     let releaseLate!: () => Promise<void>;
     await page.route('**/api/sessions/browser-session/stop', (route) => { releaseLate = () => route.fulfill({ status: 503, json: { error: 'Stale Stop response' } }); }, { times: 1 });
-    await Promise.all([page.waitForRequest('**/api/sessions/browser-session/stop'), header.getByRole('button', { name: 'Stop', exact: true }).click()]);
+    await header.getByRole('button', { name: 'Stop', exact: true }).click();
+    await Promise.all([page.waitForRequest('**/api/sessions/browser-session/stop'), confirmStop()]);
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
     await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();

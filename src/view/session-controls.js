@@ -1,20 +1,55 @@
 // Session identity and actions shared by the workbench header and conversation composer.
-// Stop results belong to one navigation lifetime; late replies cannot affect the next session.
+// Stop confirmation and results belong to one navigation lifetime; leaving cancels any pending confirmation.
 import { api, html, sessionPath, StatusBadge, useEffect, useRef, useState } from './ui.js';
 import { useReloadState } from './refresh.js';
 
 export function useSessionStop(path, session, app) {
   const current = useRef({ path }), [failure, setFailure] = useState(null);
+  const [confirmation, setConfirmation] = useState(null);
   if (current.current.path !== path) current.current = { path };
-  const stop = async () => {
-    if (!session) return;
+  const stop = () => {
     const owner = current.current;
-    const { ok, body } = await api(`${sessionPath(session)}/stop`, {});
+    if (!session || owner.pending || owner.submitting) return;
+    owner.pending = true;
+    setConfirmation({ owner, endpoint: sessionPath(session) });
+  };
+  const pending = confirmation?.owner === current.current ? confirmation : null;
+  const cancel = () => {
+    pending.owner.pending = false;
+    setConfirmation(null);
+  };
+  const confirm = async () => {
+    if (!pending || current.current !== pending.owner || !pending.owner.pending) return;
+    const owner = pending.owner;
+    owner.pending = false; owner.submitting = true;
+    setConfirmation(null);
+    const { ok, body } = await api(`${pending.endpoint}/stop`, {});
     if (current.current !== owner) return;
+    owner.submitting = false;
     setFailure(ok ? null : { owner, message: body.error });
     app.refresh(); app.reloadBar();
   };
-  return { stop, stopError: failure?.owner === current.current ? failure.message : '' };
+  return { stop, stopError: failure?.owner === current.current ? failure.message : '',
+    stopConfirmation: pending && html`<${StopConfirmation} key=${path} onCancel=${cancel} onConfirm=${confirm} />` };
+}
+
+function StopConfirmation({ onCancel, onConfirm }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return html`<dialog class="stop-dialog" ref=${dialog} aria-labelledby="stop-title" aria-describedby="stop-description"
+    onCancel=${(event) => { event.preventDefault(); onCancel(); }}
+    onKeyDown=${(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
+    <h2 id="stop-title">Stop the current run?</h2>
+    <p id="stop-description">This will interrupt the agent's current work. Your draft will stay here.</p>
+    <div class="composer-row"><span class="spacer"></span>
+      <button type="button" onClick=${onCancel}>Cancel</button>
+      <button type="button" class="stop" onClick=${onConfirm}>Stop run</button>
+    </div>
+  </dialog>`;
 }
 
 export function SessionHeading({ session, app, busy, stop, stopError }) {

@@ -149,3 +149,7 @@
 .folder-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
 .folder-dialog .new-session { max-width: none; margin: 0; }
 .folder-cancel { float: right; }
+.stop-dialog { width: min(420px, 92vw); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); }
+.stop-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.stop-dialog h2 { margin: 0; font-size: 18px; }
+.stop-dialog .stop { color: var(--danger); }

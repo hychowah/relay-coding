@@ -96,6 +96,7 @@ the page draws the server's snapshots.
   app’s data folder.
 - **Rename** in the session header saves the title in hapi. For conversations
   opened from transcripts, it saves a display name in this app's data folder.
+- **Stop** asks for confirmation, including the composer's Stop buttons and Escape shortcut. Cancel keeps the run and your draft.
 - The session header shows the full, selectable Claude Code or Codex session ID.
   If the native ID is unavailable, it shows the **hapi session ID** instead.
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,

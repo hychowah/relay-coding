@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { chromium } from 'playwright';
+import { serve } from '@hono/node-server';
+import { base, claudeAgents, claudeLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+
+test('embedded Stop confirmation cancels on navigation and submits only once', { timeout: 30_000 }, async (t) => {
+  const { app, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), id = '33333333-3333-4333-8333-333333333333';
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: id.slice(0, 8), sessionId: id,
+    pid: process.pid, cwd: root, status: 'waiting', state: 'blocked', waitingFor: 'permission prompt' }]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  const session = { id: 'running', active: true, thinking: true, createdAt: Date.now(),
+    metadata: { name: 'Running session', path: root, flavor: 'codex' }, agentState: {} };
+  hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
+  let releaseEvents!: () => void;
+  hapi.behaviour.eventsHeld = new Promise<void>((done) => { releaseEvents = done; });
+  t.after(() => releaseEvents());
+  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
+    const url = new URL(request.url);
+    return app.fetch(new Request(base + url.pathname + url.search, request));
+  } });
+  t.after(() => server.close());
+  await new Promise<void>((done) => server.once('listening', done));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  page.setDefaultTimeout(5_000);
+  const failures: string[] = [], stops: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  page.on('request', (request) => { if (request.url().endsWith('/stop')) stops.push(request.url()); });
+  const screenOrigin = 'https://coding.example.test';
+  await page.route(`${screenOrigin}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    await route.fulfill({ response: await route.fetch({ url: origin + url.pathname + url.search }) });
+  });
+  await page.route(`${parent}/stop-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
+    <script>addEventListener('message', event => { window.appContext = event.data.context; });</script>
+    <iframe style="width:100%;height:750px" sandbox="allow-scripts allow-same-origin allow-forms"
+      src="${screenOrigin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  await page.goto(`${parent}/stop-test`);
+  const frame = page.frameLocator('iframe');
+  await frame.getByRole('button', { name: /Open workspace/ }).click();
+  await frame.getByRole('button', { name: 'Repo', exact: true }).click();
+  await frame.getByRole('button', { name: 'Sessions 2', exact: true }).click();
+  await frame.locator('.session-row .session').filter({ hasText: 'Running session' }).click();
+  const headerStop = frame.locator('.workbench-header').getByRole('button', { name: 'Stop', exact: true });
+  const dialog = frame.getByRole('dialog', { name: 'Stop the current run?' });
+  const message = frame.getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('Keep my draft.');
+  await headerStop.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await dialog.waitFor();
+  assert.equal(await frame.locator('.stop-dialog').count(), 1);
+  assert.ok(await dialog.getByRole('button', { name: 'Cancel' }).evaluate((element) => element === document.activeElement));
+  await page.keyboard.press('Enter'); // The default choice cancels.
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(stops, []);
+  assert.equal(await message.inputValue(), 'Keep my draft.');
+  await headerStop.click();
+  await dialog.waitFor();
+  // Relay may present a different view while the modal is open; presentation cannot stop anything.
+  await page.evaluate((origin) => {
+    window.frames[0].postMessage({ version: 2, token: 'test', type: 'relay.present', commandId: 'leave',
+      expectedGeneration: (window as any).appContext.generation, intent: { viewId: 'home' } }, origin);
+  }, screenOrigin);
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(stops, []);
+  await frame.locator('.session-row .session').filter({ hasText: 'Running session' }).click();
+  assert.equal(await dialog.count(), 0);
+  let releaseStop!: () => Promise<void>;
+  await page.route('**/api/sessions/running/stop', (route) => { releaseStop = () => route.fallback(); }, { times: 1 });
+  await headerStop.click();
+  await Promise.all([page.waitForRequest('**/api/sessions/running/stop'), dialog.getByRole('button', { name: 'Stop run', exact: true }).click()]);
+  await headerStop.click(); // A request already in flight cannot be repeated.
+  assert.equal(await dialog.count(), 0);
+  assert.equal(stops.length, 1);
+  await Promise.all([page.waitForResponse('**/api/sessions/running/stop'), releaseStop()]);
+  assert.equal(hapi.calls.filter((call) => call.path === '/api/sessions/running/abort').length, 1);
+  await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
+  await message.fill('Keep the blocked draft too.');
+  await frame.getByRole('button', { name: 'Stop run', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.equal(stops.length, 1);
+  assert.equal(await message.inputValue(), 'Keep the blocked draft too.');
+  await frame.getByRole('button', { name: 'Stop run', exact: true }).click();
+  await Promise.all([page.waitForResponse(`**/api/conversations/claude/${id}/stop`), dialog.getByRole('button', { name: 'Stop run', exact: true }).click()]);
+  assert.equal(stops.length, 2);
+  assert.ok(claudeAgents.ran().some((call) => call.args[0] === 'stop' && call.args[1] === id.slice(0, 8)));
+  assert.deepEqual(failures, []);
+});

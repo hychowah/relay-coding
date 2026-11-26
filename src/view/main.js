@@ -245,7 +245,7 @@ function App() {
   };
   const session = snapshot?.session;
   const busy = session?.status === 'running' || session?.status === 'waiting';
-  const { stop, stopError } = useSessionStop(path, session, app);
+  const { stop, stopError, stopConfirmation } = useSessionStop(path, session, app);
   // Only a sidebar selection requests Focus; redirects and restored routes retain the user's layout.
   const sidebarApp = { ...app,
     openSession: (...args) => { setMode('focus'); app.openSession(...args); },
@@ -275,6 +275,7 @@ function App() {
       sessionHeader=${session && html`<${SessionHeading} key=${path} session=${session} app=${app} busy=${busy} stop=${stop} stopError=${stopError} />`}
       special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
+    ${stopConfirmation}
   </div>`;
 }
 narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));

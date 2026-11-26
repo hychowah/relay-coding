@@ -45,9 +45,8 @@ export function toBlocks(messages: unknown[], agentState: { requests?: Record<st
   const normalized = messages.map(normalizeDecryptedMessage).filter(Boolean);
   const { blocks, latestUsage } = reduceChatBlocks(normalized, agentState);
   const window = latestUsage && (latestUsage.contextWindow ?? getContextBudgetTokens(latestUsage.model ?? about.model, about.agent));
-  // Hapi paginates older questions with their tool calls. This screen only shows the latest page,
-  // so include still-open follow-ups that the reducer left on an earlier page.
-  if (normalized.length && Object.keys(agentState?.requests ?? {}).some((id) => id.startsWith("codex-async-question:"))) {
+  // The latest snapshot also supplies pending approvals and follow-ups whose tool calls sit in earlier pages.
+  if (normalized.length && Object.keys(agentState?.requests ?? {}).length) {
     const shown = new Set<string>();
     const collect = (items: any[]) => {
       for (const item of items) if (item.kind === "tool-call") {
@@ -58,7 +57,7 @@ export function toBlocks(messages: unknown[], agentState: { requests?: Record<st
     collect(blocks);
     for (const card of reduceChatBlocks([], agentState).blocks) {
       const permission = card.tool?.permission;
-      if (permission?.status === "pending" && !shown.has(permission.id) && followUpQuestion(permission.id, card.tool.name, card.tool.input))
+      if (permission?.status === "pending" && !shown.has(permission.id))
         blocks.push(card);
     }
   }

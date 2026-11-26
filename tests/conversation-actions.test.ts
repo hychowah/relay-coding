@@ -383,7 +383,7 @@ test("a session snapshot has its header and blocks, and nothing from hapi's sett
     contextUsed: snapshot.session.contextUsed, hapiUrl: "https://hapi.test/sessions/s-1", canSend: true, maxAttachmentBytes: 8 * 1024 * 1024 });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));
   assert.ok(choices.permissionModes.some((mode: { id: string }) => mode.id === "default"));
-  assert.deepEqual([snapshot.blocks.length, snapshot.earlier], [4, true]);
+  assert.deepEqual([snapshot.blocks.length, snapshot.before], [4, null]);
 
   const missing = await request("/api/sessions/gone", { headers: { "Sec-Fetch-Site": "same-origin" } });
   assert.equal(missing.status, 502);

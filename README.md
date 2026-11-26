@@ -26,9 +26,11 @@ points elsewhere, a separate **Code:** label shows that worktree's branch and pa
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
 On smaller screens, Build stacks code above the conversation.
 
-Long conversations open at the newest 20 entries. **Show earlier messages** reveals
-another 20 from the loaded snapshot. Pending approvals and questions keep their
-entries available. Browser Find searches the entries currently shown.
+Long conversations open at the newest 20 entries. Scroll to the top or select
+**Show earlier messages** to reveal another batch. The app uses the entries it
+already fetched first, then reads an older page from hapi or the native transcript.
+Pending approvals and questions keep their entries available. Browser Find searches
+the entries currently shown.
 
 Selecting a session in the sidebar opens **Focus** and reveals its worktree, including
 when reselecting the current session from **Code only**. Browsing a different worktree or workspace
@@ -230,8 +232,9 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/workspaces/:targetId/browser/search?worktree=…&mode=names\|text&q=…` | Literal search, 1–200 characters: `{results:[{file,line?,text?}],truncated,skipped}`. |
 | `GET /api/usage` | Weekly account usage as `{claude, codex}`. Each value is `{usedPercent, resetsAt}` or `null`. Reset times are epoch milliseconds or `null`. Concurrent reads share a one-minute cache. |
 | `GET /api/sessions` | Recent sessions in all projects |
-| `GET /api/sessions/:id` | A session's snapshot: header and blocks from its latest 200 messages; `{conversation}` for a session hapi attached to a conversation outside it |
-| `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot, from its transcript |
+| `GET /api/sessions/:id` | A session's snapshot: header, blocks from its latest 200 messages, a `before` cursor for older messages, and hapi’s `historyEpoch`; `{conversation}` for a session hapi attached to a conversation outside it |
+| `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot from its transcript |
+| `GET /api/sessions/:id/history?before=…`, `GET /api/conversations/:agent/:id/history?before=…` | Read an older page as `{blocks, before}` using the cursor from the snapshot or previous page. A null cursor indicates the beginning of the history. Hapi snapshots and pages use `historyEpoch` to detect history rewrites. |
 | `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when its transcript changes |
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |

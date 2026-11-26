@@ -53,13 +53,18 @@ export interface ListedSession extends SessionActivity {
 }
 
 /** One session as hapi holds it: its raw summary (metadata, agent state, settings) and its latest messages. */
-export interface SessionData {
+export interface SessionData extends MessagePage {
   session: any;
   nativeSessionId?: string; // current native conversation ID; unavailable before the agent initializes
-  messages: unknown[];
-  replyRevision?: number; // the revision covered by this message page
-  earlier: boolean; // hapi has older messages than these
   models?: CodexModel[]; // a running Codex session's models
+}
+
+export interface MessagePosition { at: number; seq: number }
+interface MessagePage {
+  messages: unknown[];
+  replyRevision?: number;
+  before: MessagePosition | null;
+  epoch?: number;
 }
 
 /** A Codex model as hapi lists it: its reasoning efforts, and whether Codex uses it by default. */
@@ -246,14 +251,25 @@ export class Hapi {
   async session(sessionId: string): Promise<SessionData> {
     const [session, page] = await Promise.all([
       this.summary(sessionId),
-      this.expect("GET", `/api/sessions/${id(sessionId)}/messages?limit=${MESSAGES_SHOWN}`),
+      this.messages(sessionId),
     ]);
     const models = await this.models(sessionId, session);
     const meta = session?.metadata;
     const nativeId = meta?.flavor === "claude" ? meta.claudeSessionId : meta?.flavor === "codex" ? meta.codexSessionId : undefined;
-    return { session, messages: Array.isArray(page?.messages) ? page.messages : [], replyRevision: page?.page?.readThroughRevision,
-      ...(typeof nativeId === "string" && nativeId.trim() ? { nativeSessionId: nativeId } : {}),
-      earlier: page?.page?.hasMore === true, ...(models ? { models } : {}) };
+    return { session, ...page, ...(typeof nativeId === "string" && nativeId.trim() ? { nativeSessionId: nativeId } : {}),
+      ...(models ? { models } : {}) };
+  }
+
+  /** A bounded message page in hub order. The cursor also accounts for rows hidden by hapi. */
+  async messages(sessionId: string, before?: MessagePosition): Promise<MessagePage> {
+    const cursor = before ? `&beforeAt=${before.at}&beforeSeq=${before.seq}` : "";
+    const result = await this.expect("GET", `/api/sessions/${id(sessionId)}/messages?limit=${MESSAGES_SHOWN}${cursor}`);
+    if (!Array.isArray(result?.messages)) throw new Error("hapi returned an unreadable message page");
+    const { hasMore, nextBeforeAt: at, nextBeforeSeq: seq, readThroughRevision, epoch } = result.page ?? {};
+    const next = hasMore === true && Number.isSafeInteger(at) && at >= 0 && Number.isSafeInteger(seq) && seq > 0
+      && (!before || at < before.at || (at === before.at && seq < before.seq)) ? { at, seq } : null;
+    if (before && hasMore === true && next === null) throw new Error("hapi did not advance the history cursor");
+    return { messages: result.messages, replyRevision: readThroughRevision, before: next, epoch };
   }
 
   /** A running Codex session's models: hapi lists them only while it runs, and they do not change during the run. */

@@ -447,6 +447,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const { blocks, contextUsed } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
       replyRevision: data.replyRevision, id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
+      ...(data.nativeSessionId ? { nativeSessionId: data.nativeSessionId } : {}),
       ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
       ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
     }, blocks, earlier: data.earlier });

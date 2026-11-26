@@ -21,7 +21,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'Unchanged file fixture']);
   const addedFolder = join(dir, 'added-folder'); mkdirSync(addedFolder);
   writeFileSync(join(addedFolder, 'added.txt'), 'An independent folder');
-  const session = { id: 'browser-session', active: true, createdAt: Date.now(), metadata: { name: 'Browser session', path: root, flavor: 'codex' }, agentState: {} };
+  const nativeId = '77777777-7777-4777-8777-777777777777';
+  const session = { id: 'browser-session', active: true, createdAt: Date.now(), metadata: { name: 'Browser session', path: root, flavor: 'codex', codexSessionId: nativeId }, agentState: {} };
   hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
   let releaseEvents!: () => void;
   hapi.behaviour.eventsHeld = new Promise<void>((done) => { releaseEvents = done; });
@@ -61,6 +62,10 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await page.getByRole('button', { name: /Browser session/ }).first().click();
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  await page.locator('.session-id code').waitFor();
+  assert.equal(await page.locator('.session-id code').innerText(), nativeId);
+  assert.equal(await page.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
+  assert.ok((await page.locator('.session-id').boundingBox())!.y > (await page.locator('.session-header h1').boundingBox())!.y);
   await message.fill('Explain this code:');
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+Home'); await page.keyboard.press('Control+Shift+End');

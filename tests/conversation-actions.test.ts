@@ -351,6 +351,27 @@ test("hapi's Claude Code and Codex messages become the screen's blocks", () => {
   assert.equal((unread.blocks[0] as { output?: string }).output, "bad.ts\n@@ -1,5 +1,1 @@\n-a\n+b\n");
 });
 
+test("opened hapi snapshots expose only the current agent's native ID and preserve routing IDs", async (t) => {
+  const { hapi, request } = await setup(t);
+  const claudeId = "11111111-1111-4111-8111-111111111111", codexId = "22222222-2222-4222-8222-222222222222";
+  for (const [flavor, fields, expected] of [
+    ["claude", { claudeSessionId: claudeId, codexSessionId: codexId }, claudeId],
+    ["codex", { claudeSessionId: claudeId, codexSessionId: codexId }, codexId],
+    ["claude", { claudeSessionIdHistory: [claudeId] }, undefined],
+    ["codex", { codexSourceSessionId: codexId }, undefined],
+    ["claude", { claudeSessionId: 123 }, undefined],
+    ["codex", { codexSessionId: "   " }, undefined],
+    ["cursor", { claudeSessionId: claudeId }, undefined],
+  ] as const) {
+    hapi.behaviour.session["hapi-id"] = { id: "hapi-id", metadata: { flavor, ...fields } };
+    const { session } = await (await request("/api/sessions/hapi-id")).json();
+    assert.equal(session.id, "hapi-id");
+    assert.equal(session.nativeSessionId, expected);
+    assert.equal(session.hapiUrl, "https://hapi.test/sessions/hapi-id");
+  }
+  assert.ok(!hapi.calls.some((call) => call.body && call.path !== "/api/auth"));
+});
+
 test("a session snapshot has its header and blocks, and nothing from hapi's settings file", async (t) => {
   const { hapi, request, seen } = await setup(t);
   hapi.behaviour.session["s-1"] = runningSession("s-1");

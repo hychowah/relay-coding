@@ -50,6 +50,7 @@ export function SessionView({ app, snapshot, error, notice, text, file, barOpen 
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
   const { session, blocks, earlier } = snapshot;
+  const nativeId = session.conversation?.id || session.nativeSessionId;
   const busy = session.status === 'running' || session.status === 'waiting';
   const stop = async () => {
     const { ok, body } = await api(`${sessionPath(session)}/stop`, {});
@@ -62,6 +63,7 @@ export function SessionView({ app, snapshot, error, notice, text, file, barOpen 
       <${ShowBar} app=${app} barOpen=${barOpen} />
       <div class="heading">
         <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} /></div>
+        <div class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></div>
         <div class="where"><span class="glyph">⑂</span> <code>${session.branch || 'no branch'}</code>
           <span class="quiet"> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span></div>
       </div>

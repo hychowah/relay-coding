@@ -127,11 +127,20 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   });
   await t.test('long conversations follow the tail, reveal history in place and restore the reading position', async () => {
     const endpoint = `**/api/conversations/codex/${conversationId}`;
-    let length = 55, pending = false;
+    let length = 55, pending = false, readState = 'running', replaceGroup = false;
     await page.route(endpoint, async (route) => {
       const response = await route.fetch(), body = await response.json();
       body.blocks = Array.from({ length }, (_, i) => ({ kind: 'agent', id: String(i), at: i,
         text: `Message ${i}\n\nA paragraph for the reader.\n\nAnother paragraph.` }));
+      if (length >= 200 && !replaceGroup) {
+        for (const i of [179, 180]) body.blocks[i] = { kind: 'step', id: String(i), title: 'Read',
+          detail: `file-${i}`, state: i === 180 ? readState : 'completed' };
+      }
+      if (replaceGroup) {
+        body.blocks[179].id = 'replacement-179';
+        body.blocks[180].id = 'replacement-180';
+        body.blocks[185].text += '\n\nAdditional detail above the reader.'.repeat(5);
+      }
       if (pending) body.blocks[2] = { kind: 'step', id: 'approval', at: 2, title: 'Read', state: 'pending',
         approval: { requestId: 'test', state: 'pending' } };
       await route.fulfill({ json: body });
@@ -186,6 +195,44 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.equal(await conversation.locator('.agent').count(), 20);
     await reveal.focus(); await page.keyboard.press('Enter');
     assert.equal(await page.locator(':focus .markdown p').first().textContent(), 'Message 17');
+    await regular.click();
+    length = 200; pending = false;
+    await native.click();
+    const rows = conversation.locator('[data-id]');
+    await conversation.locator('[data-id="180"] .step.running').waitFor();
+    assert.equal(await rows.count(), 20);
+    await conversation.locator('[data-id="190"]').evaluate((row) => {
+      const el = row.closest<HTMLElement>('.conversation')!;
+      el.style.overflowAnchor = 'none'; // Exercise the app's scroll restoration independently of Chromium's.
+      el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top + 12;
+    });
+    const reading = await firstVisible();
+    assert.equal(reading.text, 'Message 190');
+    readState = 'completed'; revision();
+    await conversation.locator('[data-id="180"]').waitFor({ state: 'detached' });
+    assert.equal(await rows.count(), 20);
+    assert.deepEqual(await firstVisible(), reading);
+
+    replaceGroup = true; revision();
+    await conversation.locator('[data-id="replacement-180"]').waitFor();
+    assert.equal(await rows.count(), 20);
+    assert.deepEqual(await firstVisible(), reading);
+    await regular.click();
+    replaceGroup = false; readState = 'running';
+    await native.click();
+    const runningRead = conversation.locator('[data-id="180"]');
+    await runningRead.waitFor();
+    const rowOffset = (row: typeof runningRead) => row.evaluate((el) =>
+      Math.round(el.getBoundingClientRect().top - el.closest('.conversation')!.getBoundingClientRect().top));
+    await runningRead.evaluate((row) => {
+      const el = row.closest<HTMLElement>('.conversation')!;
+      el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top + 4;
+    });
+    const readOffset = await rowOffset(runningRead);
+    readState = 'completed'; length += 20; revision();
+    await conversation.getByText('Message 219', { exact: true }).waitFor();
+    assert.equal(await rows.count(), 21);
+    assert.equal(await rowOffset(conversation.locator('[data-id="179"]')), readOffset);
     await regular.click();
     await page.unroute(endpoint);
   });

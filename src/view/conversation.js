@@ -17,6 +17,7 @@ function visibleAnchor(scroller, history) {
   }
 }
 
+const followsTail = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
 const entryById = (history, id) => Array.from(history.children).find((item) => item.dataset.id === id);
 
 function restoreAnchor(scroller, history, anchor) {
@@ -33,18 +34,27 @@ export function Conversation({ session, blocks, earlier, app }) {
   const [count, setCount] = useState(position?.count ?? (position?.stick === false ? Infinity : HISTORY_BATCH));
   const scroller = useRef(null), history = useRef(null), stick = useRef(position?.stick ?? true);
   const first = useRef(position?.first), restore = useRef(position), focusHistory = useRef(null);
+  const lastPosition = useRef(position), previousBlocks = useRef(blocks);
+  const readPosition = () => ({ top: scroller.current.scrollTop,
+    anchor: !stick.current && visibleAnchor(scroller.current, history.current) });
+  // Read the outgoing DOM before Preact patches it. A scroll event can still be queued.
+  if (blocks !== previousBlocks.current && !restore.current) {
+    const visible = scroller.current?.clientHeight;
+    if (visible) stick.current = followsTail(scroller.current);
+    if (!stick.current) restore.current = visible ? readPosition() : lastPosition.current;
+  }
+  const anchor = !stick.current && (restore.current ?? lastPosition.current)?.anchor;
   const items = group(blocks);
+  const anchorRow = anchor && items.find((row) => row.id === anchor.id || row.members?.some((step) => step.id === anchor.id));
   let start = Math.max(0, items.length - count);
   if (!stick.current && first.current !== undefined) {
-    // A missing boundary has rolled off the server's page. Keep its remaining history visible.
-    start = Math.min(start, Math.max(0, items.findIndex((item) => item.id === first.current)));
+    // If the boundary disappeared, keep the requested batch size and the reader's anchored row.
+    const previousStart = items.findIndex((item) => item.id === first.current);
+    if (previousStart >= 0) start = Math.min(start, previousStart);
   }
-  const shown = items.flatMap((block, index) => index >= start || needsAnswer(block) ? [{ block, index }] : []);
-  const lastPosition = useRef(position);
+  const shown = items.flatMap((block, index) => index >= start || block === anchorRow || needsAnswer(block) ? [{ block, index }] : []);
   const remember = () => {
-    const el = scroller.current;
-    if (el.clientHeight) lastPosition.current = { top: el.scrollTop,
-      anchor: !stick.current && visibleAnchor(el, history.current) };
+    if (scroller.current.clientHeight) lastPosition.current = readPosition();
     return { ...lastPosition.current, stick: stick.current, first: first.current,
       count: Number.isFinite(count) ? count : items.length };
   };
@@ -56,7 +66,7 @@ export function Conversation({ session, blocks, earlier, app }) {
   };
   const onScroll = ({ currentTarget: el }) => {
     if (!el.clientHeight) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stick.current = followsTail(el);
     remember();
     markVisible();
   };
@@ -64,12 +74,14 @@ export function Conversation({ session, blocks, earlier, app }) {
   const boundary = items.findIndex((item) => item.id === previousTail.current);
   const appended = previousTail.current === null || boundary >= 0;
   useLayoutEffect(() => {
+    previousBlocks.current = blocks;
     previousTail.current = items.at(-1)?.id ?? null;
     first.current = items[start]?.id;
     const el = scroller.current;
     if (!el.clientHeight) return;
     if (stick.current) el.scrollTop = el.scrollHeight;
-    else if (restore.current && !restoreAnchor(el, history.current, restore.current.anchor)) el.scrollTop = restore.current.top;
+    else if (restore.current && !restoreAnchor(el, history.current, anchorRow && { id: anchorRow.id, offset: anchor.offset }))
+      el.scrollTop = restore.current.top;
     restore.current = null;
     if (focusHistory.current !== null) entryById(history.current, focusHistory.current)?.focus();
     focusHistory.current = null;
@@ -84,7 +96,7 @@ export function Conversation({ session, blocks, earlier, app }) {
     const el = scroller.current;
     stick.current = false;
     restore.current = { top: el.scrollTop, anchor: visibleAnchor(el, history.current) };
-    const hidden = items.slice(0, start).filter((item) => !needsAnswer(item));
+    const hidden = items.slice(0, start).filter((item) => item !== anchorRow && !needsAnswer(item));
     const next = hidden[Math.max(0, hidden.length - HISTORY_BATCH)];
     focusHistory.current = event.detail === 0 ? next.id : null;
     setCount(items.length - items.indexOf(next));

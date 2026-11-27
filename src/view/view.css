@@ -169,8 +169,12 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .earlier { display: block; margin-bottom: 12px; font-size: 13px; }
 .who { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .who .quiet { font-size: 12px; }
-.user { background: var(--surface); border-radius: 10px; padding: 12px 18px; margin: 0 0 18px; }
-.user .who { justify-content: space-between; font-size: 12px; font-weight: 600; text-transform: uppercase; color: var(--muted); }
+.user {
+  width: fit-content; max-width: min(72ch, 90%); margin: 0 0 18px auto;
+  padding: 10px 14px; background: var(--tint);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--tint)); border-radius: 14px 4px 14px 14px;
+}
+.user .who { justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; }
 .user p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent { margin: 0 0 12px; }
 .markdown { overflow-wrap: anywhere; }

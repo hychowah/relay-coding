@@ -185,10 +185,10 @@ function group(blocks) {
 function Block({ block, previous, session, app, arriving }) {
   // Only messages appended to an open transcript enter. Restoring a tab draws its history at rest.
   const arrival = useRef(arriving).current ? ' arriving' : '';
-  if (block.kind === 'user') return html`<div class=${'user' + arrival}><div class="who"><span>You</span><span class="quiet">${time(block.at)}</span></div>${block.text && html`<p>${block.text}</p>`}
+  if (block.kind === 'user') return html`<div class=${'user' + arrival}><div class="who"><strong>You</strong><span class="quiet">${time(block.at)}</span></div>${block.text && html`<p>${block.text}</p>`}
     ${block.filenames?.map((name) => html`<span class="attached-name" title=${name}>${name}</span>`)}</div>`;
   if (block.kind === 'agent') return html`<div class=${'agent' + arrival}>
-    ${!previous || previous.kind === 'user' ? html`<div class="who"><${AgentMark} agent=${session.agent} /> <strong>${session.agentName}</strong>
+    ${previous?.kind !== 'agent' ? html`<div class="who"><${AgentMark} agent=${session.agent} /> <strong>${session.agentName}</strong>
       ${block.model ? html`<span class="chip">${block.model}</span>` : ''}<span class="quiet">${time(block.at)}</span></div>` : ''}
     <${Markdown} text=${block.text} /></div>`;
   if (block.kind === 'note') {

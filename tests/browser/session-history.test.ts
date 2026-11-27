@@ -48,6 +48,24 @@ async function openHistory(t: TestContext, messages: ReturnType<typeof message>[
   return { page, hapi, chat: page.locator(".conversation") };
 }
 
+test("sent messages stay inset and the agent is identified after a tool step", async (t) => {
+  const messages = [message(1), message(2), message(3)];
+  messages[0].content = { role: "user", content: { type: "text", text: "long-filename-".repeat(60) } };
+  messages[1].content = toolMessage(2, "assistant", { type: "tool_use", name: "Read", id: "read", input: { file_path: "notes.txt" } });
+  messages[2].content = toolMessage(3, "assistant", { type: "text", text: "I read the file." });
+  const { page, chat } = await openHistory(t, messages);
+  const sent = chat.locator(".user"), reply = chat.locator(".agent");
+  await sent.getByText("You", { exact: true }).waitFor();
+  await reply.getByText("Claude Code", { exact: true }).waitFor();
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const bubble = await sent.boundingBox(), prose = await reply.boundingBox();
+    assert.ok(bubble && prose && bubble.x > prose.x);
+    assert.ok(Math.abs((bubble.x + bubble.width) - (prose.x + prose.width)) <= 1);
+    assert.ok(await sent.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  }
+});
+
 test("scrolling to the top loads older messages in place", { timeout: 30_000 }, async (t) => {
   const messages = Array.from({ length: 405 }, (_, index) => message(index + 1));
   messages[205].content = toolMessage(206, "assistant",

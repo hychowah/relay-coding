@@ -42,8 +42,8 @@ function GroupReply({ group, session, app }) {
     question.scrollIntoView({ block: 'start', inline: 'nearest' });
   };
   const text = group.questions.map((q, i) => `${i + 1}. ${q.text}\n${answers[i]}`).join('\n\n');
-  const submit = async (event) => {
-    event.preventDefault();
+  // Relay's sandbox blocks native form submission before it dispatches a submit event.
+  const sendAnswers = async () => {
     if (!complete || sending || sent) return;
     if (attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
     setSending(true);
@@ -55,7 +55,7 @@ function GroupReply({ group, session, app }) {
     app.reloadBar();
   };
   if (sent) return html`<p class="quiet" role="status">Answers sent.</p>`;
-  return html`<form class="composer group-reply" onSubmit=${submit}>
+  return html`<div class="composer group-reply">
     <strong>Claude has ${group.questions.length} questions</strong>
     <fieldset disabled=${sending}><div class="group-fields" ref=${fields}>
       ${group.questions.map((q, index) => {
@@ -69,10 +69,10 @@ function GroupReply({ group, session, app }) {
       ${complete && html`<details><summary>Review combined reply</summary><pre>${text}</pre></details>`}
     </div></fieldset>
     <div class="composer-row"><span class="quiet" role="status">${answered} of ${answers.length} answered</span><span class="spacer"></span>
-      ${complete ? html`<button type="submit" class="primary" disabled=${sending}>${sending ? 'Sending…' : 'Send answers'}</button>`
+      ${complete ? html`<button type="button" class="primary" disabled=${sending} onClick=${sendAnswers}>${sending ? 'Sending…' : 'Send answers'}</button>`
         : html`<button type="button" onClick=${showUnanswered}>Go to question ${nextUnanswered + 1}</button>`}</div>
     ${error && html`<p class="error" role="status">${error}</p>`}
-  </form>`;
+  </div>`;
 }
 
 export function FollowUp({ approval, session, app }) {

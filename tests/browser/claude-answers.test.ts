@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { serve } from '@hono/node-server';
+import { chromium } from 'playwright';
+import { base, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
+
+test('Send answers delivers a Claude question group from the sandboxed Relay frame', { timeout: 20_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = '33333333-3333-4333-8333-333333333333', short = id.slice(0, 8);
+  const root = join(dir, 'repo'), config = join(dir, 'claude');
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: short, sessionId: id, pid: process.pid, status: 'waiting' }]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  const job = join(config, 'jobs', short);
+  mkdirSync(job, { recursive: true });
+  writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, tempo: 'blocked', block: { questions: [
+    { question: 'When?', options: [{ label: 'Later' }] },
+    { question: 'Where?', options: [{ label: 'Here' }] },
+  ] } }));
+  mkdirSync(join(config, 'daemon'), { recursive: true });
+  writeFileSync(join(config, 'daemon', 'control.key'), 'synthetic-control-key');
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: false, code: 'ENOREPLY' }, { ok: true, op: 'reply' });
+
+  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
+    const url = new URL(request.url);
+    return app.fetch(new Request(base + url.pathname + url.search, request));
+  } });
+  t.after(() => server.close());
+  await new Promise<void>((done) => server.once('listening', done));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const local = `http://127.0.0.1:${address.port}`, origin = 'https://coding.example.test';
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  page.setDefaultTimeout(5_000);
+  await page.route(`${origin}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+  });
+  await page.route(`${parent}/answers-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
+    <iframe style="width:100%;height:870px" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      src="${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  await page.goto(`${parent}/answers-test`);
+  const frame = page.frameLocator('iframe');
+  await frame.getByRole('button', { name: /Open workspace/ }).click();
+  await frame.getByRole('button', { name: 'Repo', exact: true }).click();
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
+  await frame.getByRole('radio', { name: 'Later', exact: true }).check();
+  const answer = frame.getByRole('textbox', { name: 'Your answer to Where?' });
+  await answer.fill('In the worktree.');
+  assert.deepEqual(daemon.requests, []);
+
+  const send = frame.getByRole('button', { name: 'Send answers', exact: true });
+  const reply = (activate: () => Promise<void>) => Promise.all([
+    page.waitForResponse(`${origin}/api/conversations/claude/${id}/messages`), activate(),
+  ]).then(([response]) => response.status());
+  assert.equal(await reply(() => send.click()), 502);
+  await frame.getByText(/Claude Code could not accept the message/).waitFor();
+  assert.equal(await answer.inputValue(), 'In the worktree.');
+  assert.equal(await frame.getByRole('radio', { name: 'Later', exact: true }).isChecked(), true);
+  assert.equal(await reply(() => send.press('Enter')), 200);
+  await frame.getByText('Answers sent.', { exact: true }).waitFor();
+  assert.equal(daemon.requests.length, 2);
+  for (const { text, nextTurn } of daemon.requests) {
+    assert.equal(text, '1. When?\nLater\n\n2. Where?\nIn the worktree.');
+    assert.equal(nextTurn, undefined);
+  }
+});

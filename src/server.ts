@@ -533,7 +533,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     } catch { return c.json({ error: "Could not update the native pin. Refresh the conversation and try again." }, 409); }
     return c.json({ ok: true });
   });
-  // {type: "conversation-changed"} each time the conversation's transcript changes, while the page shows it.
+  // Refresh when the transcript watch connects and when the file changes, while the page shows it.
   app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {
     const stop = await watch(c.req.param("agent") as Agent, c.req.param("id"),
       () => { stream.writeSSE({ data: JSON.stringify({ type: "conversation-changed" }) }).catch(() => {}); });

@@ -301,11 +301,13 @@ export async function claudeSendContext(id: string, answering: boolean) {
   return { folder: about.folder, questionTurn: answering ? claudeQuestionTurn((await messagePage(file)).messages) : undefined };
 }
 
-/** Calls `onChange` when the conversation's transcript changes, until the returned stop; nothing when there is none. */
+/** Calls `onChange` when the transcript watch starts and on later writes, until the returned stop. */
 export async function watch(agent: Agent, id: string, onChange: () => void) {
   const file = await find(agent, id);
   if (!file) return;
   const watcher = watchFile(file.path, onChange).on("error", () => {});
+  // The transcript may have appeared or changed before the watch could start.
+  onChange();
   return () => watcher.close();
 }
 

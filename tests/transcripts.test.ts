@@ -4,7 +4,7 @@ import { appendFileSync, utimesSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { at, base, claudeAgents, claudeLines, codexLines, recentConversation, said, setup, transcript } from "./fixture.ts";
 
-test("a conversation outside hapi is read from its transcript, and a new line changes its snapshot and fires its watch", async (t) => {
+test("a conversation outside hapi is read from its transcript, and a new line changes its snapshot and fires its watch", { timeout: 10_000 }, async (t) => {
   const { app, hapi, request, dir } = await setup(t);
   const id = "11111111-1111-4111-8111-111111111111", same = { "Sec-Fetch-Site": "same-origin" };
   const file = transcript(dir, "claude", id, claudeLines);
@@ -22,11 +22,12 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 }); // Claude Code's list is asked again after 5 s
   const events = (await app.request(base + `/api/conversations/claude/${id}/events`, { headers: same })).body!.pipeThrough(new TextDecoderStream()).getReader();
+  t.after(() => events.cancel());
+  const notification = `data: ${JSON.stringify({ type: "conversation-changed" })}\n\n`;
+  assert.equal((await events.read()).value, notification);
   const changed = events.read();
-  await new Promise((done) => setTimeout(done, 200)); // the watch starts
   appendFileSync(file, JSON.stringify(said("a2", 5, "assistant", [{ type: "text", text: "Done." }])) + "\n");
-  assert.equal((await changed).value, `data: ${JSON.stringify({ type: "conversation-changed" })}\n\n`);
-  await events.cancel();
+  assert.equal((await changed).value, notification);
   const second = await snapshot();
   assert.deepEqual([second.blocks.length, second.session.title, second.session.status, second.session.canSend], [3, "Fix login", "running", true]);
   // Reading starts and attaches nothing in hapi.

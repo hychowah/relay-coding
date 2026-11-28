@@ -111,7 +111,7 @@ async function readSnapshot() {
   update({ snapshot: body, snapshotError: '' });
 }
 
-// While a conversation outside hapi is shown, its transcript's changes, from the server's watch of that file.
+// While a conversation outside hapi is shown, refresh when its transcript watch connects or the file changes.
 let watching = null;
 function watchConversation() {
   const path = opened()?.startsWith('/api/conversations/') ? `${opened()}/events` : '';

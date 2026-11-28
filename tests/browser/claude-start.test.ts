@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { serve } from '@hono/node-server';
+import { chromium } from 'playwright';
+import { base, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
+
+test('a new Claude Code conversation opens when its transcript arrives after the session starts', { timeout: 20_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
+    const url = new URL(request.url);
+    return app.fetch(new Request(base + url.pathname + url.search, request));
+  } });
+  t.after(() => server.close());
+  await new Promise<void>((done) => server.once('listening', done));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  page.setDefaultTimeout(7_000);
+  // Disable hapi's global stream so only the conversation's stream can refresh the pane.
+  await page.route(`${origin}/api/events`, (route) => route.fulfill({ status: 204 }));
+
+  await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await page.getByRole('button', { name: /Open workspace/ }).click();
+  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+  const initialMessage = 'Fix the login check.';
+  await page.getByRole('textbox', { name: 'Request', exact: true }).fill(initialMessage);
+  const started = page.waitForResponse((response) => response.url() === `${origin}/api/sessions` && response.request().method() === 'POST');
+  const events = page.waitForResponse(`${origin}/api/conversations/claude/*/events`);
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const { agent, id } = await (await started).json();
+  assert.equal(agent, 'claude');
+  const missing = page.getByText('This conversation has no transcript here.', { exact: true });
+  await missing.waitFor();
+  // The first stream ends without a watch. The new file then sits idle until somebody reads it.
+  assert.equal(await (await events).finished(), null);
+  transcript(dir, 'claude', id, [said('u1', 1, 'user', initialMessage, { cwd: join(dir, 'repo') })]);
+
+  await page.locator('.user').getByText(initialMessage, { exact: true }).waitFor();
+  await missing.waitFor({ state: 'hidden' });
+  assert.equal(claudeAgents.ran().filter(({ args }) => args[0] === '--bg').length, 1);
+});

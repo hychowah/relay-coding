@@ -239,7 +239,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/sessions/:id` | A session's snapshot: header, blocks from its latest 200 messages, and a `before` cursor for older messages. Hapi snapshots include `historyEpoch` and, when available, the raw `historyRange` for detecting skipped pages. An attached session returns `{conversation}`. |
 | `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot from its transcript |
 | `GET /api/sessions/:id/history?before=…`, `GET /api/conversations/:agent/:id/history?before=…` | Read an older page as `{blocks, before}` using the cursor from the snapshot or previous page. A null cursor indicates the beginning of the history. Hapi snapshots and pages use `historyEpoch` to detect history rewrites and can include `sidechains: [{parentId, blocks}]` for child blocks whose parent is in a different page. |
-| `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when its transcript changes |
+| `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when the transcript watch starts and when the file changes |
 | `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?, trustDirectory?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
@@ -311,7 +311,8 @@ build the hapi bundle first.
 against the same local stand-ins, including a stand-in terminal socket. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
-terminal lifetime and composer attachments without slowing the default API suite.
+terminal lifetime, composer attachments, and opening a Claude Code conversation whose
+transcript appears after the session starts.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
 Claude Code background settings and attachment delivery have been verified
@@ -324,8 +325,8 @@ Not yet verified: reading real Claude Code and Codex transcripts and
 Claude Code background sessions (live tests by hand ran the same commands and
 sent the same daemon line), text that starts with `-` (sent after `--`),
 steering during a real prompt, while the user is attached in a terminal, or
-across a Claude Code version skew, and a page that opens a new conversation
-before its transcript exists; send, sending to a Codex conversation outside
+across a Claude Code version skew, and a page that opens a real Claude Code
+conversation before its transcript exists; send, sending to a Codex conversation outside
 hapi, resume, approve, stop, rename, settings, a new Codex session with a chosen
 model, effort and permission mode, hapi's machine Codex model list and the
 terminal against the real hapi;

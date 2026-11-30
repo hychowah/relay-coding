@@ -41,7 +41,7 @@ export interface TranscriptPosition { at: number; start: number }
 const MESSAGES_SHOWN = 200;
 const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
 const CODEX_RECENT = 60_000;
-const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
+export const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
 /** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);

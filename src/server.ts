@@ -301,8 +301,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
         try {
-          const { rows, all, warning } = await sessions((folder) => branches.has(folder));
-          return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), activity: await activityOf(all),
+          const { rows, counted, warning } = await sessions((folder) => branches.has(folder));
+          return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), activity: await activityOf(counted),
             ...(warning ? { warning } : {}) };
         } catch (error) {
           // Session services do not own local roots. Keep browsing usable and expose the listing failure.
@@ -367,14 +367,14 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // repository's project, as in hapi's own list. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
     try {
-      const { rows, all, warning } = await sessions();
+      const { rows, counted, warning } = await sessions();
       const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
       for (const row of rows) {
         const project = projectOf(row.path);
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
         groups.get(project)!.sessions.push(listed(row));
       }
-      return c.json({ groups: [...groups.values()], activity: await activityOf(all), ...(warning ? { warning } : {}) });
+      return c.json({ groups: [...groups.values()], activity: await activityOf(counted), ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });

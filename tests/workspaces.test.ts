@@ -264,3 +264,23 @@ test("a live folder that fits no workspace lists the worktrees again at most onc
   t.mock.timers.tick(60_000);
   assert.deepEqual(await activity(), { repo: { id: "repo", working: 1, waiting: 0 } });
 });
+
+test("an old Codex question counts where the sidebar shows it, and not where newer hapi rows hide it", async (t) => {
+  const { request, post, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const other = join(dir, "other");
+  mkdirSync(other);
+  const { workspace } = await (await post("/api/workspaces", { folder: other })).json();
+  const id = randomUUID();
+  transcript(dir, "codex", id, [...codexLines(id).map((line: any) => line.type === "session_meta"
+    ? { ...line, payload: { ...line.payload, cwd: join(dir, "repo") } } : line),
+    { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask-1", arguments: "{}" } }],
+    Date.now() - 4 * 24 * 60 * 60_000);
+  hapi.behaviour.sessions = Array.from({ length: 30 }, (_, i) => workspaceSession(`idle-${i}`, other, { lastUserMessageAt: Date.now() - 1_000 - i }));
+  const shownQuestion = (body: any) => (body.sessions ?? body.groups.flatMap((group: any) => group.sessions)).some((row: any) => row.conversation?.id === id);
+  for (const path of ["/api/sessions", `/api/workspaces/${workspace.id}?sessions=only`]) {
+    const body = await (await request(path)).json();
+    assert.deepEqual([shownQuestion(body), counts(body)], [false, {}], path);
+  }
+  const repo = await (await request("/api/workspaces/repo?sessions=only")).json();
+  assert.deepEqual([shownQuestion(repo), counts(repo)], [true, { repo: { id: "repo", working: 0, waiting: 1 } }]);
+});

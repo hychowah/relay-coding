@@ -2,7 +2,7 @@ import { agentNames, type Agent } from "./config.ts";
 import type { SessionActivity } from "./conversation.ts";
 import { outsideOf, type Hapi, type ListedSession } from "./hapi.ts";
 import type { ConversationNames, ConversationPins } from "./store.ts";
-import { conversationActivity, list } from "./transcripts.ts";
+import { CODEX_ASKING, conversationActivity, list } from "./transcripts.ts";
 
 const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
@@ -32,7 +32,7 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
 
 /**
  * Reconcile hapi sessions and native transcripts once, retaining pins and live attachments. `rows` is what the sidebar
- * lists; `all` also has every other hapi session and possibly running conversation, in any folder, for activity counts.
+ * lists; `counted` also has every other hapi session and possibly running conversation, in any folder, for activity counts.
  */
 export function createSessionList(hapi: Hapi, claudePath: string, pins: ConversationPins, names: ConversationNames,
   rememberAttachment: (id: string, sessionId: string) => void) {
@@ -75,6 +75,11 @@ export function createSessionList(hapi: Hapi, claudePath: string, pins: Conversa
       if (row.sessionId && older.has(`${row.agent}:${row.agentSessionId}`) && await isAttachment(row.sessionId)) continue;
       visible.push(row);
     }
-    return { rows: visible, all: rows, warning };
+    // A shown row counts as the sidebar shows it. A hidden Codex conversation outside hapi counts while it runs or is
+    // attached, or for CODEX_ASKING after its last write while it asks, whichever cutoff hid it.
+    const shown = new Set(visible);
+    const counted = rows.filter((row) => shown.has(row) || row.conversation?.agent !== "codex" || row.active
+      || Date.now() - row.lastUsedAt < CODEX_ASKING);
+    return { rows: visible, counted, warning };
   }
 }

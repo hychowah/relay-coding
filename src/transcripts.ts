@@ -41,7 +41,7 @@ export interface TranscriptPosition { at: number; start: number }
 const MESSAGES_SHOWN = 200;
 const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
 const CODEX_RECENT = 60_000;
-const CODEX_ASKING = 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
+const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
 /** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);
@@ -184,7 +184,7 @@ let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?:
 /**
  * The `limit` most recently written conversations whose folder `accept`s, plus older pins, newest first. `live` holds the
  * other conversations that may be running, in any folder: Claude Code's running ones, recently written Codex ones and
- * Codex ones from the last day that ask the user something.
+ * Codex ones from the last 3 days that ask the user something.
  * Throws nothing; `warning` says when Claude Code could not say which of its conversations run.
  */
 export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean, isPinned: (agent: Agent, id: string) => boolean) {
@@ -195,7 +195,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
   const older = new Set<string>();
   for (const file of [...claude, ...codex].sort((a, b) => b.mtime - a.mtime)) {
     const listable = conversations.length < limit || isPinned(file.agent, file.id);
-    // A Codex conversation waiting for an answer stops writing, so one from the last day is read for its turn.
+    // A Codex conversation waiting for an answer stops writing, so one from the last 3 days is read for its turn.
     const mayRun = file.agent === "claude" ? running.map.has(file.id) : Date.now() - file.mtime < CODEX_ASKING;
     if (!listable) older.add(`${file.agent}:${file.id}`);
     if (!listable && !mayRun) continue;

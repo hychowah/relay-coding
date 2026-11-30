@@ -169,3 +169,31 @@ test('workspace roots survive a failed session service and expose its error sepa
   hapi.behaviour.listStatus = 200;
   assert.equal((await (await request('/api/workspaces/repo?sessions=only')).json()).warning, undefined);
 });
+
+test("the workspace menu counts working and waiting sessions per workspace, by id only", async (t) => {
+  const { request, post, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, "added");
+  mkdirSync(folder);
+  const added = (await (await post("/api/workspaces", { folder })).json()).workspace.id;
+  const session = (id: string, path: string, fields: object) =>
+    ({ id, active: true, lastUserMessageAt: 1_000, metadata: { flavor: "codex", path }, ...fields });
+  hapi.behaviour.sessions = [
+    session("main-working", join(dir, "repo"), { thinking: true }),
+    session("tree-working", join(dir, "repo-fix-x"), { thinking: true }),
+    session("tree-asking", join(dir, "repo-fix-x"), { pendingRequestsCount: 1, pendingRequestKinds: ["input"] }),
+    session("approval", folder, { thinking: true, pendingRequestsCount: 1, pendingRequestKinds: ["permission"] }),
+    session("added-working", folder, { thinking: true }),
+    session("idle", "/srv/example/planner", {}),
+    session("stopped", "/srv/example/planner", { active: false, thinking: true }),
+    session("elsewhere", join(dir, "unknown"), { thinking: true }),
+  ];
+  assert.equal((await request("/api/activity", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  const answer = await (await request("/api/activity")).json();
+  assert.deepEqual(Object.fromEntries(answer.workspaces.map((entry: any) => [entry.id, entry])), {
+    repo: { id: "repo", working: 2, waiting: 1 },
+    [added]: { id: added, working: 1, waiting: 1 },
+  });
+  assert.ok(!JSON.stringify(answer).includes(dir) && !JSON.stringify(answer).includes("/srv/"));
+  hapi.behaviour.listStatus = 503;
+  assert.equal((await request("/api/activity")).status, 502);
+});

@@ -11,6 +11,20 @@ export const listed = ({ sessionId, conversation, title, path, agent, active, la
     ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status,
     ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
 
+/** How many rows in each workspace are working or waiting for the user (a reply, an approval or a prompt), by workspace id. */
+export async function activityByWorkspace(rows: Row[], workspaceOf: (folder: string) => Promise<string | undefined>) {
+  const tallies = new Map<string, { id: string; working: number; waiting: number }>();
+  for (const row of rows) {
+    const waiting = row.asking || row.status === "waiting" || row.status === "blocked";
+    const id = (waiting || row.status === "running") && await workspaceOf(row.path);
+    if (!id) continue;
+    const tally = tallies.get(id) ?? { id, working: 0, waiting: 0 };
+    tally[waiting ? "waiting" : "working"]++;
+    tallies.set(id, tally);
+  }
+  return [...tallies.values()];
+}
+
 /** Reconcile hapi sessions and native transcripts once, retaining pins and live attachments. */
 export function createSessionList(hapi: Hapi, claudePath: string, pins: ConversationPins, names: ConversationNames,
   rememberAttachment: (id: string, sessionId: string) => void) {

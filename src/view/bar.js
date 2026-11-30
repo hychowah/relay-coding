@@ -1,6 +1,6 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
-import { AgentMark, Counts, Fold, StatusBadge, ago, api, html, pathOf, useEffect, useState } from './ui.js';
+import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useState } from './ui.js';
 
 const icons = {
   folder: 'M2 5h5l2 2h8v8H2z',
@@ -16,6 +16,9 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
   const { workspaces, space, bar, barError } = state;
   const workspace = workspaces.find((entry) => entry.id === space);
+  const activity = useActivity(bar, barError, menu);
+  const elsewhere = [...activity.values()].filter((entry) => entry.id !== space)
+    .reduce((sum, entry) => ({ working: sum.working + entry.working, waiting: sum.waiting + entry.waiting }), { working: 0, waiting: 0 });
   const choose = (id) => { setMenu(false); app.chooseSpace(id); };
   const trees = space === 'all' ? [] : bar?.worktrees ?? [];
   // A session names its worktree by branch, or by folder when detached. A filter for a worktree that is gone shows all.
@@ -39,14 +42,17 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   return html`<aside class="bar" id="session-sidebar" aria-label="Session sidebar" inert=${!state.barOpen}>
     <div class="workspace">
       <button type="button" class="workspace-picker" aria-expanded=${menu} onClick=${() => setMenu(!menu)}>
-        <span class="workspace-name"><span class="picker-label"><${BarIcon} name="folder" />Open workspace…</span>
+        <span class="workspace-name"><span class="picker-label"><${BarIcon} name="folder" /><span class="picker-text">Open workspace…</span>
+          <${Activity} compact tally=${elsewhere} label=${space === 'all' ? 'In all workspaces' : 'In other workspaces'} /></span>
           <strong>${workspace?.name ?? 'All projects'}</strong>
           <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.folder ?? ''}</small></span>
         <span class="chevron" aria-hidden="true"></span></button>
       <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
     </div>
     <${Fold} open=${menu}><ul class="menu">
-      ${workspaces.map((entry) => html`<li><button type="button" class=${entry.id === space ? 'chosen' : ''} onClick=${() => choose(entry.id)}>${entry.name}</button>
+      ${workspaces.map((entry) => html`<li><button type="button" class="space ${entry.id === space ? 'chosen' : ''}" aria-label=${entry.name}
+        aria-describedby=${activity.has(entry.id) ? `activity-${entry.id}` : undefined} onClick=${() => choose(entry.id)}>
+        <span class="space-name">${entry.name}</span><${Activity} id=${`activity-${entry.id}`} tally=${activity.get(entry.id)} label=${entry.name} /></button>
         ${entry.added ? html`<${Remove} key=${entry.id} onRemove=${() => app.removeWorkspace(entry.id)} />` : ''}</li>`)}
       <li><button type="button" class=${space === 'all' ? 'chosen' : ''} onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
       <li><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
@@ -79,6 +85,31 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
     ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
     <${WeeklyUsage} visible=${state.barOpen} />
   </aside>`;
+}
+
+// Which workspaces have an agent working or waiting for the user, read again with the bar's own list and when the menu opens.
+function useActivity(bar, barError, menu) {
+  const [activity, setActivity] = useState(new Map());
+  const read = () => {
+    let closed = false;
+    api('/api/activity').then(({ ok, body }) => {
+      if (!closed) setActivity(new Map(ok ? body.workspaces.map((entry) => [entry.id, entry]) : []));
+    });
+    return () => { closed = true; };
+  };
+  useEffect(read, [bar, barError]);
+  useEffect(() => menu ? read() : undefined, [menu]);
+  return activity;
+}
+
+// Session counts for a workspace, or for the ones not shown. Nothing when no agent is working or waiting there.
+// The picker's narrow line shows only the numbers; its label and title say what they count.
+function Activity({ id, tally, label, compact = false }) {
+  if (!tally?.working && !tally?.waiting) return '';
+  const text = `${label}: ${[tally.working && `${tally.working} working`, tally.waiting && `${tally.waiting} waiting for you`].filter(Boolean).join(', ')}`;
+  return html`<span class="workspace-activity" id=${id} role="img" aria-label=${text} title=${text}>
+    ${tally.working ? html`<span class="badge running"><${WorkingMark} />${tally.working}</span>` : ''}
+    ${tally.waiting ? html`<span class="badge waiting">${tally.waiting}${compact ? '' : ' waiting'}</span>` : ''}</span>`;
 }
 
 // Read account usage while the expanded panel is visible in the sidebar.

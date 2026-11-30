@@ -23,7 +23,7 @@ import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOu
 import { conversationActivity, CONVERSATION_ID, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import * as codeBrowser from "./code-browser.ts";
-import { createSessionList, listed } from "./session-list.ts";
+import { activityByWorkspace, createSessionList, listed } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
@@ -376,6 +376,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ groups: [...groups.values()], ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
+  });
+  // For the workspace menu: how many recent sessions in each workspace are working or waiting for the user, by
+  // workspace id only. Sessions are placed by the worktrees git last listed, so this does not run git each time.
+  app.get("/api/activity", async (c) => {
+    try {
+      return c.json({ workspaces: await activityByWorkspace((await sessions()).rows, async (folder) => (await placeOf(folder))?.target.id) });
+    } catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });
 
   // The workspace and worktree a session's folder belongs to, from the worktrees git last listed for each

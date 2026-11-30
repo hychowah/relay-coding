@@ -86,12 +86,18 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .workspace-name strong { font-size: 16px; line-height: 1.4; }
 .workspace-name small { color: var(--muted); font: 11px/1.5 var(--mono); }
 .bar-icon { flex: none; }
-.picker-label { display: flex; gap: 5px; align-items: center; color: var(--accent); font-size: 12px; font-weight: 600; }
+.picker-label { display: flex; min-width: 0; gap: 5px; align-items: center; color: var(--accent); font-size: 12px; font-weight: 600; }
 .picker-label .bar-icon { width: 15px; height: 15px; }
 .workspace-picker .chevron, .usage .chevron, .worktrees .chevron { flex: none; color: var(--muted); }
 .menu { list-style: none; margin: 0 12px 10px; padding: 4px; max-height: 32vh; overflow-y: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
 .menu button { display: block; width: 100%; text-align: left; border: none; padding: 6px 8px; overflow-wrap: anywhere; }
 .menu button.chosen { color: var(--accent); }
+.menu button.space { display: flex; align-items: center; gap: 8px; }
+.space-name { flex: 1; min-width: 0; }
+.workspace-activity { flex: none; display: inline-flex; gap: 4px; font-weight: 600; }
+.workspace-activity .badge { padding: 0 6px; line-height: 16px; }
+.picker-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-label .workspace-activity { margin-left: auto; }
 .bar-body { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); }
 
 /* Branches sit on one rail inside the worktree panel. */

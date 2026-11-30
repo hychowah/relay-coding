@@ -78,7 +78,9 @@ browsing and the sidebar displays the session error.
 
 **+** starts a session in an existing worktree, or in an added folder outside Git.
 An added folder allows both agents, is kept in the data folder and is the screen's
-alone: Relay operations and drafts use only the targets file. **✕** then **Confirm**
+alone: Relay operations and drafts use only the targets file. Beside each workspace,
+the menu counts its sessions that are working and those waiting for you; the closed
+picker counts those in the other workspaces. **✕** then **Confirm**
 in the workspace menu forgets it. The server owns the session model: hapi web's chat
 normalizer and reducer, bundled from hapi's source, turn messages into blocks, and
 the page draws the server's snapshots.
@@ -244,6 +246,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/workspaces/:targetId/browser/search?worktree=…&mode=names\|text&q=…` | Literal search, 1–200 characters: `{results:[{file,line?,text?}],truncated,skipped}`. |
 | `GET /api/usage` | Weekly account usage as `{claude, codex}`. Each value is `{usedPercent, resetsAt}` or `null`. Reset times are epoch milliseconds or `null`. Concurrent reads share a one-minute cache. |
 | `GET /api/sessions` | Recent sessions in all projects |
+| `GET /api/activity` | `{workspaces:[{id, working, waiting}]}`: how many recent sessions in each workspace are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Workspaces with neither are left out. |
 | `GET /api/sessions/:id` | A session's snapshot: header, blocks from its latest 200 messages, and a `before` cursor for older messages. Hapi snapshots include `historyEpoch` and, when available, the raw `historyRange` for detecting skipped pages. An attached session returns `{conversation}`. |
 | `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot from its transcript |
 | `GET /api/sessions/:id/history?before=…`, `GET /api/conversations/:agent/:id/history?before=…` | Read an older page as `{blocks, before}` using the cursor from the snapshot or previous page. A null cursor indicates the beginning of the history. Hapi snapshots and pages use `historyEpoch` to detect history rewrites and can include `sidechains: [{parentId, blocks}]` for child blocks whose parent is in a different page. |

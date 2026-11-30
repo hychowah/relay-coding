@@ -6,7 +6,7 @@ import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
 import { base, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
 
-test('Resume runs a stopped Claude conversation again and keeps the draft for Send', { timeout: 20_000 }, async (t) => {
+test('Resume and send runs a stopped Claude conversation again, then sends the draft', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = '33333333-3333-4333-8333-333333333333', short = id.slice(0, 8);
   const root = join(dir, 'repo'), config = join(dir, 'claude');
@@ -31,8 +31,6 @@ test('Resume runs a stopped Claude conversation again and keeps the draft for Se
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
   page.setDefaultTimeout(5_000);
-  const sends: string[] = [];
-  page.on('request', (request) => { if (request.url().endsWith('/messages')) sends.push(request.url()); });
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
@@ -48,23 +46,15 @@ test('Resume runs a stopped Claude conversation again and keeps the draft for Se
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
 
-  // Stopped: Resume takes Send's place, and Enter sends nothing.
+  // Stopped: the send button resumes first, and the message goes to the resumed worker.
   const message = frame.getByRole('textbox', { name: 'Message', exact: true });
-  const resume = frame.getByRole('button', { name: 'Resume', exact: true });
-  const send = frame.getByRole('button', { name: 'Send', exact: true });
+  const resumeAndSend = frame.getByRole('button', { name: 'Resume and send', exact: true });
   await message.fill('Carry on with the tests.');
-  await resume.waitFor();
-  assert.equal(await send.count(), 0);
-  await message.press('Enter');
-
-  const [resumed] = await Promise.all([page.waitForResponse(`${origin}/api/conversations/claude/${id}/resume`), resume.click()]);
-  assert.equal(resumed.status(), 200);
-  await send.waitFor();
-  assert.equal(await message.inputValue(), 'Carry on with the tests.');
-  assert.deepEqual(claudeAgents.ran(), [{ cwd: root, args: ['--bg', '--resume', id] }]);
-  assert.deepEqual([sends, daemon.requests], [[], []]);
-
-  const [sent] = await Promise.all([page.waitForResponse(`${origin}/api/conversations/claude/${id}/messages`), send.click()]);
+  const [sent] = await Promise.all([page.waitForResponse(`${origin}/api/conversations/claude/${id}/messages`), resumeAndSend.click()]);
   assert.equal(sent.status(), 200);
+  assert.equal(sent.request().postDataJSON().resume, true);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: root, args: ['--bg', '--resume', id] }]);
   assert.deepEqual(daemon.requests.map((line) => [line.short, line.text]), [[short, 'Carry on with the tests.']]);
+  await frame.getByRole('button', { name: 'Send', exact: true }).waitFor();
+  assert.equal(await message.inputValue(), '');
 });

@@ -153,9 +153,12 @@ the page draws the server's snapshots.
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is
   queued (**Queue**) and read at its next pause; when idle it starts a turn. A send only uses the selected worker’s daemon socket.
-  If the session is stopped, **Resume** takes the send button's place. It runs
-  `claude --bg --resume` in the conversation's folder without a prompt, keeps your draft,
-  and brings back Send once Claude Code lists the session again. Sending never resumes. If the
+  If the session is stopped, the send button reads **Resume and send**. It runs
+  `claude --bg --resume` in the conversation's folder without the message, waits until
+  Claude Code lists the session again under the same ID, then sends through the daemon.
+  If Claude Code starts a copy instead, nothing is sent and the draft stays; the copy is
+  left idle for you to stop. If the resume succeeds but delivery fails, the draft stays
+  and **Send** delivers it. No other send resumes. If the
   daemon is unavailable, the composer keeps the draft. A send with a lost
   acknowledgement keeps its request ID so retrying it does not repeat delivery. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and
@@ -246,14 +249,13 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?, trustDirectory?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
 | `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
-| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code accepts `{text?, file?, requestId, answerTo?}` and returns `{status, attachmentId?}`. The status is `queued` behind a working turn or `sent`. Use `answerTo` for the current question and `file` for a follow-up. The composer reuses its request ID when retrying the same caption, file and reply target. |
+| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code accepts `{text?, file?, requestId, answerTo?, resume?}` and returns `{status, attachmentId?}`. The status is `queued` behind a working turn or `sent`. Use `answerTo` for the current question and `file` for a follow-up. `resume: true` (never with `answerTo`) first resumes a stopped conversation under its own ID without the message, unless Claude Code lists it running. The composer reuses its request ID when retrying the same caption, file and reply target. |
 | `POST /api/conversations/claude/:id/keep-running` | Sets the native idle-retention pin with `{enabled: boolean}`. |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
 | `POST …/stop`, `…/settings` | Under a session or conversation: stop or change `{model?, effort?, permissionMode?}`. A Claude Code background conversation accepts one model preset (including `default`) or effort level per request and resumes without a prompt if stopped. |
-| `POST /api/conversations/claude/:id/resume` | `{}`: run a stopped Claude Code conversation again under its own id, without a prompt. A conversation Claude Code lists as running is left as it is. |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
 | `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
 | `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
@@ -314,11 +316,11 @@ build the hapi bundle first.
 against the same local stand-ins, including a stand-in terminal socket. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
-terminal lifetime, composer attachments, resuming a stopped Claude Code conversation, and opening a Claude Code conversation whose
+terminal lifetime, composer attachments, resuming and sending to a stopped Claude Code conversation, and opening a Claude Code conversation whose
 transcript appears after the session starts.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
-Claude Code background settings, **Resume** and attachment delivery have been verified
+Claude Code background settings, **Resume and send** and attachment delivery have been verified
 with a stand-in Claude Code command, daemon and hapi server. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker remains unverified.

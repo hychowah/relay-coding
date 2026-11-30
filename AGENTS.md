@@ -15,12 +15,13 @@ surface.
   terminal or its output.
 - Reading a conversation started outside hapi reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. Only the
-  user's send, resume, stop, answer or setting on the screen acts on one. hapi's open
+  user's send, stop, answer or setting on the screen acts on one. hapi's open
   call attaches to a Codex conversation, or to an idle Claude Code background
   conversation for a model or effort change through its session-only picker.
-  **Resume**, or a model or effort choice, resumes a stopped Claude Code
+  **Resume and send**, or a model or effort choice, resumes a stopped Claude Code
   conversation under its own id without a prompt, only when Claude Code's fresh
-  list does not show it running. A send never resumes. A send delivers only through the selected Claude Code worker’s daemon socket.
+  list does not show it running. No other send resumes, and a resume never carries
+  the message. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
 - The composer's **Keep running when idle** writes Claude's native pin under its
   own pin-file lock, for the checked saved background job. The sidebar pin is separate.

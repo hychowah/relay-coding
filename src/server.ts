@@ -533,14 +533,6 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     } catch { return c.json({ error: "Could not update the native pin. Refresh the conversation and try again." }, 409); }
     return c.json({ ok: true });
   });
-  // The user's Resume: a stopped Claude Code conversation runs again without a prompt, so a later send can reach it.
-  app.post(`${CONVERSATION}/resume`, async (c) => {
-    if (c.req.param("agent") !== "claude") return c.json({ error: "Only a Claude Code conversation resumes here." }, 400);
-    try {
-      const result = await claudeConversations.resume(c.req.param("id")!);
-      return result.kind === "missing" ? c.json({ error: "This conversation has no transcript here." }, 404) : c.json({ ok: true });
-    } catch (error) { return c.json(failed("The conversation was not resumed", error), 502); }
-  });
   // Refresh when the transcript watch connects and when the file changes, while the page shows it.
   app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {
     const stop = await watch(c.req.param("agent") as Agent, c.req.param("id"),
@@ -644,10 +636,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
       return c.json({ error: "Invalid question." }, 400);
     if (file && answerTo) return c.json({ error: "Send the attachment as a follow-up to Claude Code." }, 400);
+    // Resume and send: only the user's send to a stopped conversation, never as a reply to a question.
+    const resume = input.resume;
+    if (resume !== undefined && (resume !== true || answerTo !== undefined)) return c.json({ error: "Resume only to send a new message." }, 400);
     // Claude Code takes commands only in a terminal; its daemon skips them.
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     try {
-      const result = await claudeConversations.send(id, requestId, { text, file, answerTo });
+      const result = await claudeConversations.send(id, requestId, { text, file, answerTo, resume: resume === true });
       if (result.kind === "accepted") return c.json(result.delivery);
       return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
     } catch (error) { return c.json(failed("The message was not sent", error), 502); }

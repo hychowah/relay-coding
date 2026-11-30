@@ -20,7 +20,7 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
   const settledSends = new Set<string>();
   const turns = new Map<string, Promise<void>>();
 
-  // Send, resume, stop and settings share one queue per conversation, even when an earlier action fails.
+  // Send, stop and settings share one queue per conversation, even when an earlier action fails.
   function inTurn<T>(id: string, work: () => Promise<T>) {
     const done = (turns.get(id) ?? Promise.resolve()).then(work);
     const settled = done.then(() => {}, () => {});
@@ -41,13 +41,16 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
   }
 
   // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
-  function send(id: string, requestId: string, { text, answerTo, file }: { text: string; answerTo?: string; file?: MessageFile }): Promise<SendOutcome> {
+  // The user's Resume and send (`resume`) first resumes a stopped conversation without the message. The message
+  // goes only through the socket, to the worker the resume confirmed; a copy or a failed resume sends nothing.
+  function send(id: string, requestId: string, { text, answerTo, file, resume }: { text: string; answerTo?: string; file?: MessageFile; resume?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
     const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, async (receipt) => {
       const context = await claudeSendContext(id, !!answerTo);
       if (!context) throw new Error("this conversation has no transcript here");
+      if (resume) await claudeCode.resume(claudePath, id, context.folder);
       return claudeCode.send(claudePath, id, receipt, { text, answerTo, questionTurn: context.questionTurn,
         attachment: file && { root: attachmentRoot, file } });
     })).then<SendOutcome, SendOutcome>(
@@ -73,16 +76,6 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     return sending;
   }
 
-  /** Resumes a stopped conversation for the user's Resume, in turn with its sends, stops and settings. Draft and transcript are untouched. */
-  function resume(id: string): Promise<{ kind: "running" } | { kind: "missing" }> {
-    return inTurn(id, async () => {
-      const context = await claudeSendContext(id, false);
-      if (!context) return { kind: "missing" as const };
-      await claudeCode.resume(claudePath, id, context.folder);
-      return { kind: "running" as const };
-    });
-  }
-
   function stop(id: string) {
     return inTurn(id, () => claudeCode.stop(claudePath, id));
   }
@@ -104,5 +97,5 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     });
   }
 
-  return { send, resume, stop, setSetting, rememberAttachment, readAttachment };
+  return { send, stop, setSetting, rememberAttachment, readAttachment };
 }

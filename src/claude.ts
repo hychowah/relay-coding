@@ -235,7 +235,7 @@ const submittedQuestions = new Map<string, string>();
 async function workerForSend(claudePath: string, conversationId: string, answerTo?: string, questionTurn?: string) {
   const workers = await roster(claudePath, true);
   const running = workers.get(conversationId);
-  if (!running) throw new Error("No running worker was found. Choose Resume, then send. Your draft is still here");
+  if (!running) throw new Error("No running worker was found. Use Resume and send to start it again. Your draft is still here");
   if (running.ambiguous) throw new Error("Claude Code could not uniquely identify this background session");
   if (running.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
   if (running.id !== conversationId.slice(0, 8))
@@ -252,7 +252,7 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
 
 /**
  * A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume with the user's
- * message is safe. Sends never resume; see `resume`.
+ * message is safe, so this never resumes: the user's Resume and send calls `resume` first.
  */
 export async function send(claudePath: string, conversationId: string, receipt: SendReceipt,
   { text, answerTo, questionTurn, attachment }: { text: string; answerTo?: string; questionTurn?: string; attachment?: { root: string; file: MessageFile } }) {

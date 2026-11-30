@@ -23,8 +23,8 @@ import { ConversationNames, ConversationPins, DraftStore, FolderStore, unknownOu
 import { conversationActivity, CONVERSATION_ID, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import * as codeBrowser from "./code-browser.ts";
-import { activityByWorkspace, createSessionList, listed } from "./session-list.ts";
-import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
+import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
+import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // The screen's files: its own modules and the two libraries it loads, read once at startup.
 const files: Record<string, [string, string]> = {
@@ -301,11 +301,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
         try {
-          const { rows, warning } = await sessions((folder) => branches.has(folder));
-          return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), ...(warning ? { warning } : {}) };
+          const { rows, all, warning } = await sessions((folder) => branches.has(folder));
+          return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), activity: await activityOf(all),
+            ...(warning ? { warning } : {}) };
         } catch (error) {
           // Session services do not own local roots. Keep browsing usable and expose the listing failure.
-          return { sessions: [], warning: failed("The sessions could not be listed", error).error };
+          return { sessions: [], activity: [], warning: failed("The sessions could not be listed", error).error };
         }
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
@@ -366,31 +367,36 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // repository's project, as in hapi's own list. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
     try {
-      const { rows, warning } = await sessions();
+      const { rows, all, warning } = await sessions();
       const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
       for (const row of rows) {
         const project = projectOf(row.path);
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
         groups.get(project)!.sessions.push(listed(row));
       }
-      return c.json({ groups: [...groups.values()], ...(warning ? { warning } : {}) });
+      return c.json({ groups: [...groups.values()], activity: await activityOf(all), ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });
-  // For the workspace menu: how many recent sessions in each workspace are working or waiting for the user, by
-  // workspace id only. Sessions are placed by the worktrees git last listed, so this does not run git each time.
-  app.get("/api/activity", async (c) => {
-    try {
-      return c.json({ workspaces: await activityByWorkspace((await sessions()).rows, async (folder) => (await placeOf(folder))?.target.id) });
-    } catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
+  // For the workspace menu, with each sidebar listing: how many sessions in each workspace are working or waiting for
+  // the user, by workspace id only. Placed by the worktrees git last listed, which a live folder they lack lists again.
+  // Each refresh reads the listings once for all folders, since one git cannot list is asked again each time.
+  const activityOf = (rows: Row[]) => activityByWorkspace(rows, async (folders) => {
+    await relistFor(workspaces(), folders);
+    const listed = await listings();
+    return new Map(folders.flatMap((folder) => {
+      const id = placeIn(listed, folder)?.target.id;
+      return id ? [[folder, id] as const] : [];
+    }));
   });
 
   // The workspace and worktree a session's folder belongs to, from the worktrees git last listed for each
   // workspace, wherever they are, so a snapshot or a send does not run git. An added folder that is not one of
   // its repository's worktrees has none.
-  async function placeOf(folder: string) {
-    for (const target of workspaces()) {
-      const trees = await knownWorktrees(target);
+  const listings = () => Promise.all(workspaces().map(async (target) => ({ target, trees: await knownWorktrees(target) })));
+  async function placeOf(folder: string) { return placeIn(await listings(), folder); }
+  function placeIn(listed: { target: Target; trees: Worktree[] }[], folder: string) {
+    for (const { target, trees } of listed) {
       if (isAdded(target) && !trees.some((tree) => tree.folder === target.directory)) {
         if (folder === target.directory) return { target, worktree: folder, branch: "", hasGit: false };
         continue;

@@ -43,25 +43,28 @@ test('the workspace menu shows which workspaces have an agent working or waiting
       src="${screenOrigin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
   await page.goto(`${parent}/activity-test`);
   const frame = page.frameLocator('iframe');
-
-  // The first workspace is shown, so the picker counts the others.
-  await frame.getByRole('img', { name: 'In other workspaces: 2 working, 1 waiting for you' }).waitFor();
-  await frame.getByRole('button', { name: /Open workspace/ }).click();
+  const picker = frame.getByRole('button', { name: /Open workspace/ });
   const repo = frame.getByRole('button', { name: 'Repo', exact: true });
-  await repo.waitFor();
+
+  // The counts come with the bar's own listing. Shown in Repo, the picker counts only the other workspaces.
+  await picker.click();
+  await repo.click();
+  await frame.getByRole('img', { name: 'In other workspaces: 1 waiting for you' }).waitFor();
+  await picker.click();
   assert.equal(await repo.getAttribute('aria-describedby'), 'activity-repo');
   assert.equal(await frame.locator('#activity-repo').getAttribute('aria-label'), 'Repo: 2 working');
   assert.equal(await frame.locator(`[id="activity-${added.id}"]`).getAttribute('aria-label'), `${added.name}: 1 waiting for you`);
   assert.equal(await frame.getByRole('button', { name: 'Notes site', exact: true }).getAttribute('aria-describedby'), null);
-  // The picker's counts stay clear of its chevron.
-  const right = (selector: string) => frame.locator(selector).evaluate((element) => element.getBoundingClientRect().right);
-  assert.ok(await right('.picker-label .workspace-activity') <= await right('.workspace-name'));
   // Counts leave a menu row as tall as one without them.
   const heights = await frame.locator('.menu li').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
   assert.deepEqual(new Set(heights).size, 1, `menu rows differ in height: ${heights}`);
 
-  // Shown in Repo, the picker leaves Repo's own sessions out.
-  await repo.click();
-  await frame.getByRole('img', { name: 'In other workspaces: 1 waiting for you' }).waitFor();
+  // A later listing replaces the counts: a third session starts working in Repo.
+  hapi.behaviour.sessions.push(session('third', join(dir, 'repo'), { thinking: true }));
+  await frame.getByRole('button', { name: 'Recent sessions in all projects' }).click();
+  await frame.getByRole('img', { name: 'In all workspaces: 3 working, 1 waiting for you' }).waitFor();
+  // The picker's counts stay clear of its chevron.
+  const right = (selector: string) => frame.locator(selector).evaluate((element) => element.getBoundingClientRect().right);
+  assert.ok(await right('.picker-label .workspace-activity') <= await right('.workspace-name'));
   assert.deepEqual(failures, []);
 });

@@ -1,6 +1,6 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
-import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useState } from './ui.js';
+import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
 
 const icons = {
   folder: 'M2 5h5l2 2h8v8H2z',
@@ -16,7 +16,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
   const { workspaces, space, bar, barError } = state;
   const workspace = workspaces.find((entry) => entry.id === space);
-  const activity = useActivity(bar, barError, menu);
+  const activity = useActivity(bar);
   const elsewhere = [...activity.values()].filter((entry) => entry.id !== space)
     .reduce((sum, entry) => ({ working: sum.working + entry.working, waiting: sum.waiting + entry.waiting }), { working: 0, waiting: 0 });
   const choose = (id) => { setMenu(false); app.chooseSpace(id); };
@@ -87,19 +87,12 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   </aside>`;
 }
 
-// Which workspaces have an agent working or waiting for the user, read again with the bar's own list and when the menu opens.
-function useActivity(bar, barError, menu) {
-  const [activity, setActivity] = useState(new Map());
-  const read = () => {
-    let closed = false;
-    api('/api/activity').then(({ ok, body }) => {
-      if (!closed) setActivity(new Map(ok ? body.workspaces.map((entry) => [entry.id, entry]) : []));
-    });
-    return () => { closed = true; };
-  };
-  useEffect(read, [bar, barError]);
-  useEffect(() => menu ? read() : undefined, [menu]);
-  return activity;
+// Which workspaces have an agent working or waiting for the user, as the bar's own listing last said. Kept while the
+// bar loads another workspace, so the counts do not blink.
+function useActivity(bar) {
+  const last = useRef(new Map());
+  if (bar?.activity) last.current = new Map(bar.activity.map((entry) => [entry.id, entry]));
+  return last.current;
 }
 
 // Session counts for a workspace, or for the ones not shown. Nothing when no agent is working or waiting there.

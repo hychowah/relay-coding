@@ -136,7 +136,7 @@ const readBar = oneAtATime(async () => {
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
-  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, warning: body.warning } : body, barError: '' });
+  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, activity: body.activity, warning: body.warning } : body, barError: '' });
 });
 const loadBar = () => { fullBarRequested = true; return readBar(); };
 // Sessions outside hapi can change without an event, even while a different session is open.

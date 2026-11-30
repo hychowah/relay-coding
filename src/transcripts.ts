@@ -41,6 +41,7 @@ export interface TranscriptPosition { at: number; start: number }
 const MESSAGES_SHOWN = 200;
 const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
 const CODEX_RECENT = 60_000;
+const CODEX_ASKING = 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
 /** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);
@@ -156,10 +157,12 @@ async function codexTitles() {
 }
 
 type CodexTurn = "working" | "asking" | "idle";
+// A Codex conversation can be running only while its rollout was written in the last minute.
+const recentCodex = (file: File) => file.agent === "codex" && Date.now() - file.mtime < CODEX_RECENT;
 
 function conversation(file: File, about: { folder: string; title: string }, running: Roster, replyRevision: number, turn?: CodexTurn): Conversation {
   const live = file.agent === "claude" ? running.get(file.id) : undefined;
-  const recent = file.agent === "codex" && Date.now() - file.mtime < CODEX_RECENT;
+  const recent = recentCodex(file);
   return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
     running: !!live || recent, busy: !!live?.busy || (recent && turn === "working"),
     blocked: !!live?.blocked, asking: !!live?.asking || turn === "asking", terminal: !!live?.terminal };
@@ -179,33 +182,41 @@ type Description = Awaited<ReturnType<typeof describe>>;
 let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description; turn?: CodexTurn; replyRevision?: number }>();
 
 /**
- * The `limit` most recently written conversations whose folder `accept`s, plus older pins, newest first. Throws nothing;
- * `warning` says when Claude Code could not say which of its conversations run.
+ * The `limit` most recently written conversations whose folder `accept`s, plus older pins, newest first. `live` holds the
+ * other conversations that may be running, in any folder: Claude Code's running ones, recently written Codex ones and
+ * Codex ones from the last day that ask the user something.
+ * Throws nothing; `warning` says when Claude Code could not say which of its conversations run.
  */
 export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean, isPinned: (agent: Agent, id: string) => boolean) {
   const [claude, codex, titles, running] = await Promise.all([claudeFiles(), codexFiles(), codexTitles(),
     roster(claudePath).then((map) => ({ map }), () => ({ map: new Map(), failed: true }))]);
-  const conversations: Conversation[] = [];
+  const conversations: Conversation[] = [], live: Conversation[] = [];
   const scanned: typeof descriptions = new Map();
   const older = new Set<string>();
   for (const file of [...claude, ...codex].sort((a, b) => b.mtime - a.mtime)) {
-    if (conversations.length >= limit && !isPinned(file.agent, file.id)) {
-      older.add(`${file.agent}:${file.id}`);
-      continue;
-    }
+    const listable = conversations.length < limit || isPinned(file.agent, file.id);
+    // A Codex conversation waiting for an answer stops writing, so one from the last day is read for its turn.
+    const mayRun = file.agent === "claude" ? running.map.has(file.id) : Date.now() - file.mtime < CODEX_ASKING;
+    if (!listable) older.add(`${file.agent}:${file.id}`);
+    if (!listable && !mayRun) continue;
     const cached = descriptions.get(file.path), indexedTitle = titles.get(file.id);
     const entryMetadata = cached && cached.size === file.size && cached.mtime === file.mtime && cached.indexedTitle === indexedTitle
       ? cached : { size: file.size, mtime: file.mtime, indexedTitle, about: await describe(file, titles).catch(() => undefined) };
     const { about } = entryMetadata;
     if (!about) continue;
     scanned.set(file.path, entryMetadata);
-    if (!accept(about.folder)) continue;
+    const accepted = listable && accept(about.folder);
+    if (!accepted && !mayRun) continue;
     if (file.agent === "codex") entryMetadata.turn ??= await codexTurn(file).catch(() => undefined);
+    if (!accepted) {
+      if (file.agent === "claude" || recentCodex(file) || entryMetadata.turn === "asking") live.push(conversation(file, about, running.map, 0, entryMetadata.turn));
+      continue;
+    }
     entryMetadata.replyRevision ??= await messagePage(file).then((page) => page.replyRevision, () => undefined);
     conversations.push(conversation(file, about, running.map, entryMetadata.replyRevision ?? 0, entryMetadata.turn));
   }
   descriptions = scanned;
-  return { conversations, older, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
+  return { conversations, live, older, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
 }
 
 /** One conversation and its newest visible messages, or nothing when it has no transcript. */

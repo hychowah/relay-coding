@@ -236,7 +236,8 @@ The screen's own routes, same-origin only, writes JSON only:
 | Route | Use |
 | --- | --- |
 | `GET /api/version` | The running build's `{version}` for detecting a deployment |
-| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions (`?sessions=only` refreshes just the rows) |
+| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions with `activity` (`?sessions=only` refreshes just the rows and `activity`) |
+| `activity` in each sidebar listing | `[{id, working, waiting}]` with the sessions of `GET /api/sessions` and `GET /api/workspaces/:targetId`: how many sessions in each workspace, in any folder and beyond the listed rows, are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Beyond the listed rows, a Codex conversation outside hapi counts while written in the last minute, or for a day while it asks the user something. Workspaces with neither are left out; a workspace listing whose sessions could not be listed has `[]` beside its `warning`. A live folder that no worktree listing has lists the workspaces again, at most once a minute while it fits none. |
 | `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |
@@ -245,8 +246,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/workspaces/:targetId/browser/text?worktree=…&path=…` | One relative file's `{text}` or `{unavailable}` placeholder. |
 | `GET /api/workspaces/:targetId/browser/search?worktree=…&mode=names\|text&q=…` | Literal search, 1–200 characters: `{results:[{file,line?,text?}],truncated,skipped}`. |
 | `GET /api/usage` | Weekly account usage as `{claude, codex}`. Each value is `{usedPercent, resetsAt}` or `null`. Reset times are epoch milliseconds or `null`. Concurrent reads share a one-minute cache. |
-| `GET /api/sessions` | Recent sessions in all projects |
-| `GET /api/activity` | `{workspaces:[{id, working, waiting}]}`: how many recent sessions in each workspace are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Workspaces with neither are left out. |
+| `GET /api/sessions` | Recent sessions in all projects, with `activity` |
 | `GET /api/sessions/:id` | A session's snapshot: header, blocks from its latest 200 messages, and a `before` cursor for older messages. Hapi snapshots include `historyEpoch` and, when available, the raw `historyRange` for detecting skipped pages. An attached session returns `{conversation}`. |
 | `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot from its transcript |
 | `GET /api/sessions/:id/history?before=…`, `GET /api/conversations/:agent/:id/history?before=…` | Read an older page as `{blocks, before}` using the cursor from the snapshot or previous page. A null cursor indicates the beginning of the history. Hapi snapshots and pages use `historyEpoch` to detect history rewrites and can include `sidechains: [{parentId, blocks}]` for child blocks whose parent is in a different page. |

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { Target } from "./config.ts";
 import { fromPatch, MAX_LINES, type Diff } from "./diff.ts";
@@ -29,12 +30,40 @@ export async function worktrees(target: Target): Promise<Worktree[]> {
     return { folder: value("worktree"), branch: value("branch").replace(/^refs\/heads\//, ""), prunable: lines.some((line) => line.startsWith("prunable")) };
   }).filter((worktree) => !worktree.prunable).map(({ folder, branch }) => ({ folder, branch }));
   known.set(target.directory, found);
+  unlisted.delete(target.directory);
   return found;
 }
 
-/** The target's worktrees as git last listed them, listing them if it has not yet. None while git cannot list them, which is tried again next time. */
+// When git last could not list a target that it never listed, such as an added folder outside git, so the sidebar's
+// refreshes do not run git for it each time.
+const unlisted = new Map<string, number>();
+const RETRY_AFTER = 60_000; // ms
+
+/** The target's worktrees as git last listed them, listing them if it has not yet. None while git cannot list them, which is tried again after a minute. */
 export async function knownWorktrees(target: Target): Promise<Worktree[]> {
-  return known.get(target.directory) ?? worktrees(target).catch(() => []);
+  const listed = known.get(target.directory);
+  if (listed) return listed;
+  if (Date.now() - (unlisted.get(target.directory) ?? -Infinity) < RETRY_AFTER) return [];
+  return worktrees(target).catch(() => { unlisted.set(target.directory, Date.now()); return []; });
+}
+
+// Folders that no target listed even after listing them again, with when, so they are not relisted for each refresh.
+const unplaced = new Map<string, number>();
+
+/**
+ * Lists every target's worktrees again, once, when an existing folder in `folders` is neither a target's folder nor in
+ * its last listing, such as a worktree made since. A folder that still fits none waits a minute before it counts again.
+ */
+export async function relistFor(targets: Target[], folders: string[]): Promise<void> {
+  const now = Date.now();
+  for (const [folder, at] of unplaced) if (now - at >= RETRY_AFTER) unplaced.delete(folder);
+  const seen = (listed: Worktree[][]) => new Set([...targets.map((target) => target.directory), ...listed.flat().map((tree) => tree.folder)]);
+  const before = seen(await Promise.all(targets.map(knownWorktrees)));
+  const unseen = folders.filter((folder) => !before.has(folder) && !unplaced.has(folder));
+  const present = await Promise.all(unseen.map((folder) => stat(folder).then((found) => found.isDirectory(), () => false)));
+  if (!present.some(Boolean)) return;
+  const after = seen(await Promise.all(targets.map((target) => worktrees(target).catch(() => []))));
+  unseen.forEach((folder, index) => { if (present[index] && !after.has(folder)) unplaced.set(folder, now); });
 }
 
 /** When a worktree last changed: its last commit, in milliseconds. For the bar only. */

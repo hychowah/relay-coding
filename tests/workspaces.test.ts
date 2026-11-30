@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fromStrings } from "../src/diff.ts";
 import { FolderStore } from "../src/store.ts";
-import { claudeAgents, gitTarget, setup } from "./fixture.ts";
+import { claudeAgents, claudeLines, codexLines, gitTarget, setup, transcript } from "./fixture.ts";
 
 test("a large change keeps only its line counts, quickly", () => {
   const before = Array.from({ length: 5_000 }, (_, index) => `old ${index}`).join("\n");
@@ -138,7 +139,7 @@ test("+ in an added folder starts in that folder or a worktree git reports for i
   assert.deepEqual([repo.worktrees.map((tree: { branch: string }) => tree.branch), repo.sessions.map((s: { title: string }) => s.title)], [["main", "fix-x"], ["In 0"]]);
   assert.deepEqual([folder.folder, folder.worktrees, folder.sessions.map((s: { title: string }) => s.title)], [plain, [], ["In 1"]]);
 
-  assert.deepEqual(await workspace(repoId + "?sessions=only"), { sessions: repo.sessions });
+  assert.deepEqual(await workspace(repoId + "?sessions=only"), { sessions: repo.sessions, activity: repo.activity });
 
   claudeAgents.ran();
   const create = (targetId: string, worktree: string) => post("/api/sessions", { targetId, agent: "claude", worktree, text: "Fix x." });
@@ -170,30 +171,96 @@ test('workspace roots survive a failed session service and expose its error sepa
   assert.equal((await (await request('/api/workspaces/repo?sessions=only')).json()).warning, undefined);
 });
 
-test("the workspace menu counts working and waiting sessions per workspace, by id only", async (t) => {
+const workspaceSession = (id: string, path: string, fields: object = {}) =>
+  ({ id, active: true, lastUserMessageAt: 1_000, metadata: { flavor: "codex", path }, ...fields });
+const counts = (body: any) => Object.fromEntries(body.activity.map((entry: any) => [entry.id, entry]));
+
+test("each sidebar listing counts working and waiting sessions per workspace, by id only, from one hapi listing", async (t) => {
   const { request, post, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
   const folder = join(dir, "added");
   mkdirSync(folder);
   const added = (await (await post("/api/workspaces", { folder })).json()).workspace.id;
-  const session = (id: string, path: string, fields: object) =>
-    ({ id, active: true, lastUserMessageAt: 1_000, metadata: { flavor: "codex", path }, ...fields });
   hapi.behaviour.sessions = [
-    session("main-working", join(dir, "repo"), { thinking: true }),
-    session("tree-working", join(dir, "repo-fix-x"), { thinking: true }),
-    session("tree-asking", join(dir, "repo-fix-x"), { pendingRequestsCount: 1, pendingRequestKinds: ["input"] }),
-    session("approval", folder, { thinking: true, pendingRequestsCount: 1, pendingRequestKinds: ["permission"] }),
-    session("added-working", folder, { thinking: true }),
-    session("idle", "/srv/example/planner", {}),
-    session("stopped", "/srv/example/planner", { active: false, thinking: true }),
-    session("elsewhere", join(dir, "unknown"), { thinking: true }),
+    workspaceSession("main-working", join(dir, "repo"), { thinking: true }),
+    workspaceSession("tree-working", join(dir, "repo-fix-x"), { thinking: true }),
+    workspaceSession("tree-asking", join(dir, "repo-fix-x"), { pendingRequestsCount: 1, pendingRequestKinds: ["input"] }),
+    workspaceSession("approval", folder, { thinking: true, pendingRequestsCount: 1, pendingRequestKinds: ["permission"] }),
+    workspaceSession("added-working", folder, { thinking: true }),
+    workspaceSession("idle", "/srv/example/planner"),
+    workspaceSession("stopped", "/srv/example/planner", { active: false, thinking: true }),
+    workspaceSession("elsewhere", join(dir, "unknown"), { thinking: true }),
   ];
-  assert.equal((await request("/api/activity", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
-  const answer = await (await request("/api/activity")).json();
-  assert.deepEqual(Object.fromEntries(answer.workspaces.map((entry: any) => [entry.id, entry])), {
-    repo: { id: "repo", working: 2, waiting: 1 },
-    [added]: { id: added, working: 1, waiting: 1 },
-  });
-  assert.ok(!JSON.stringify(answer).includes(dir) && !JSON.stringify(answer).includes("/srv/"));
+  const expected = { repo: { id: "repo", working: 2, waiting: 1 }, [added]: { id: added, working: 1, waiting: 1 } };
+  const listings = () => hapi.calls.filter((call) => call.path === "/api/sessions?limit=500").length;
+  for (const path of ["/api/sessions", "/api/workspaces/repo?sessions=only", `/api/workspaces/${added}`]) {
+    const before = listings(), body = await (await request(path)).json();
+    assert.deepEqual(counts(body), expected, path);
+    assert.equal(listings() - before, 1, path);
+    assert.ok(!JSON.stringify(body.activity).includes(dir) && !JSON.stringify(body.activity).includes("/srv/"));
+  }
   hapi.behaviour.listStatus = 503;
-  assert.equal((await request("/api/activity")).status, 502);
+  assert.deepEqual((await (await request("/api/workspaces/repo?sessions=only")).json()).activity, []);
+});
+
+test("activity counts sessions and conversations beyond the sidebar's recent rows", async (t) => {
+  const { request, post, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  // Claude Code's list is asked again after 5 s; earlier tests may have read it.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 });
+  hapi.behaviour.sessions = [workspaceSession("working", join(dir, "repo"), { thinking: true }),
+    ...Array.from({ length: 30 }, (_, i) => workspaceSession(`idle-${i}`, "/srv/example/planner", { lastUserMessageAt: 2_000 + i }))];
+  const id = randomUUID();
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: join(dir, "repo-fix-x") })), 1_000);
+  for (let i = 0; i < 30; i++) {
+    const newer = randomUUID();
+    transcript(dir, "codex", newer, codexLines(newer), 2_000 + i * 1_000);
+  }
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid,
+    cwd: join(dir, "repo-fix-x"), status: "busy" }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  // A Codex question from two minutes ago, its rollout quiet since, behind 30 newer quiet rollouts.
+  const asking = randomUUID();
+  transcript(dir, "codex", asking, [...codexLines(asking).map((line: any) => line.type === "session_meta"
+    ? { ...line, payload: { ...line.payload, cwd: join(dir, "repo-fix-x") } } : line),
+    { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask-1", arguments: "{}" } }], Date.now() - 120_000);
+  for (let i = 0; i < 30; i++) {
+    const quiet = randomUUID();
+    transcript(dir, "codex", quiet, codexLines(quiet), Date.now() - 90_000 + i * 100);
+  }
+  const body = await (await request("/api/sessions")).json();
+  const rows = body.groups.flatMap((group: any) => group.sessions);
+  assert.equal(rows.length, 30);
+  assert.ok(!rows.some((row: any) => row.sessionId === "working" || [id, asking].includes(row.conversation?.id)));
+  assert.deepEqual(counts(body), { repo: { id: "repo", working: 2, waiting: 1 } });
+  // Shown in another workspace, the same conversations still count for Repo.
+  const other = join(dir, "other");
+  mkdirSync(other);
+  const { workspace } = await (await post("/api/workspaces", { folder: other })).json();
+  assert.deepEqual(counts(await (await request(`/api/workspaces/${workspace.id}?sessions=only`)).json()), { repo: { id: "repo", working: 2, waiting: 1 } });
+});
+
+test("activity finds a worktree made after the workspace was listed, and skips missing folders", async (t) => {
+  const { request, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  await request("/api/workspaces/repo");
+  const later = join(dir, "repo-later");
+  execFileSync("git", ["-C", join(dir, "repo"), "worktree", "add", "-q", "-b", "later", later], { stdio: "pipe" });
+  const missing = join(dir, "missing");
+  hapi.behaviour.sessions = [workspaceSession("later", later, { thinking: true }), workspaceSession("gone", missing, { thinking: true })];
+  assert.deepEqual(counts(await (await request("/api/sessions")).json()), { repo: { id: "repo", working: 1, waiting: 0 } });
+  // A missing folder was not held back for a minute, so once it is a worktree it counts at once.
+  execFileSync("git", ["-C", join(dir, "repo"), "worktree", "add", "-q", "-b", "missing", missing], { stdio: "pipe" });
+  assert.deepEqual(counts(await (await request("/api/sessions")).json()), { repo: { id: "repo", working: 2, waiting: 0 } });
+});
+
+test("a live folder that fits no workspace lists the worktrees again at most once a minute", async (t) => {
+  const { request, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const soon = join(dir, "repo-soon");
+  mkdirSync(soon);
+  hapi.behaviour.sessions = [workspaceSession("soon", soon, { thinking: true })];
+  const activity = async () => counts(await (await request("/api/sessions")).json());
+  assert.deepEqual(await activity(), {});
+  execFileSync("git", ["-C", join(dir, "repo"), "worktree", "add", "-q", "-b", "soon", soon], { stdio: "pipe" });
+  assert.deepEqual(await activity(), {}); // not listed again yet
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(await activity(), { repo: { id: "repo", working: 1, waiting: 0 } });
 });

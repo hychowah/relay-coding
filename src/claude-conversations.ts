@@ -50,9 +50,9 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, async (receipt) => {
       const context = await claudeSendContext(id, !!answerTo);
       if (!context) throw new Error("this conversation has no transcript here");
-      if (resume) await claudeCode.resume(claudePath, id, context.folder);
+      const confirmed = resume ? (await claudeCode.resume(claudePath, id, context.folder)).worker : undefined;
       return claudeCode.send(claudePath, id, receipt, { text, answerTo, questionTurn: context.questionTurn,
-        attachment: file && { root: attachmentRoot, file } });
+        attachment: file && { root: attachmentRoot, file }, confirmed });
     })).then<SendOutcome, SendOutcome>(
       (delivery) => ({ kind: "accepted", delivery }),
       (error) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { toBlocks } from "../src/conversation.ts";
@@ -614,12 +614,71 @@ test("Resume and send resumes a stopped Claude Code conversation without the mes
   assert.deepEqual(claudeAgents.ran(), []);
   assert.deepEqual(delivered(), [[short, "Retry me."]]);
 
-  // Listed without a worker process, it may still run, so Claude Code answers the resume with a copy. Nothing is sent.
-  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background" }]));
+  // Listed with a process that is gone, it may still run, so Claude Code answers the resume with a copy. Nothing is sent.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: 99_999_999 }]));
   const [copyStatus, copied] = await send("Not to a copy.", { resume: true });
   assert.equal(copyStatus, 502);
   assert.match(copied.error, /started a copy/);
   assert.deepEqual(delivered(), []);
+});
+
+test("Resume and send looks again at a job listed without a process, resumes a parked one, and sends only to the worker it confirmed", async (t) => {
+  const { dir, post } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: true, op: "reply" });
+  t.mock.method(console, "info", () => {});
+  const send = async (text: string, requestId = randomUUID()) => {
+    const response = await post(`${path}/messages`, { text, requestId, resume: true });
+    return [response.status, await response.json()];
+  };
+  const delivered = () => daemon.requests.splice(0).map((line) => [line.short, line.text]);
+  const listed = (fields: object) => writeFileSync(claudeAgents.list,
+    JSON.stringify([{ id: short, sessionId: id, kind: "background", status: "idle", ...fields }]));
+  claudeAgents.ran();
+
+  // Listed without a process id, the job may be starting: one more look finds its worker, and nothing is started.
+  listed({ late: true });
+  assert.deepEqual(await send("Wait for it."), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(delivered(), [[short, "Wait for it."]]);
+
+  // The worker changed after the resume confirmed one: nothing is sent, and the draft's retry goes to the new one.
+  listed({ pid: process.pid, nextPid: process.ppid });
+  const requestId = randomUUID();
+  const [changedStatus, changed] = await send("Only to the confirmed worker.", requestId);
+  assert.equal(changedStatus, 502);
+  assert.match(changed.error, /worker .*changed/);
+  assert.deepEqual(delivered(), []);
+  assert.deepEqual(await send("Only to the confirmed worker.", requestId), [200, { status: "sent" }]);
+  assert.deepEqual(delivered(), [[short, "Only to the confirmed worker."]]);
+
+  // A resume that exits with an error is not confirmed, even when it printed the conversation's id.
+  writeFileSync(claudeAgents.list, "[]");
+  writeFileSync(join(dir, "bg-fails"), "");
+  const [failedStatus, failed] = await send("Not after a failed resume.");
+  assert.equal(failedStatus, 502);
+  assert.match(failed.error, /exited with an error/);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.deepEqual(delivered(), []);
+  // A failed exit that started a copy still names the copy, so the user can stop it.
+  listed({ pid: 99_999_999 });
+  assert.match((await send("Not to a failed copy."))[1].error, /started a copy/);
+  assert.deepEqual(delivered(), []);
+  unlinkSync(join(dir, "bg-fails"));
+  claudeAgents.ran();
+
+  // Still without a process id on the second look, as Claude Code lists a stopped job: it is parked, so it resumes.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", state: "blocked",
+    startedAt: Date.now() - 86_400_000 }]));
+  assert.deepEqual(await send("Wake the parked job."), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.deepEqual(delivered(), [[short, "Wake the parked job."]]);
 });
 
 test("a running Codex session's models are asked for once", async (t) => {

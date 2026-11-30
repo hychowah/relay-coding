@@ -155,10 +155,13 @@ the page draws the server's snapshots.
   queued (**Queue**) and read at its next pause; when idle it starts a turn. A send only uses the selected worker’s daemon socket.
   If the session is stopped, the send button reads **Resume and send**. It runs
   `claude --bg --resume` in the conversation's folder without the message, waits until
-  Claude Code lists the session again under the same ID, then sends through the daemon.
-  If Claude Code starts a copy instead, nothing is sent and the draft stays; the copy is
-  left idle for you to stop. If the resume succeeds but delivery fails, the draft stays
-  and **Send** delivers it. No other send resumes. If the
+  Claude Code lists the session again under the same ID, then sends through the daemon
+  to that worker only. Claude Code lists a stopped job without a process, and a starting
+  one the same way for a moment, so such a session gets a second look after a second: a
+  worker that has appeared is used instead of resuming. If Claude Code starts a copy, the resume command
+  fails, or the worker changes before delivery, nothing is sent and the draft stays; a
+  copy is left idle for you to stop. If the resume succeeds but delivery fails, the draft
+  stays and **Send** delivers it. No other send resumes. If the
   daemon is unavailable, the composer keeps the draft. A send with a lost
   acknowledgement keeps its request ID so retrying it does not repeat delivery. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and

@@ -50,13 +50,22 @@ export type Roster = Map<string, Running>;
 
 // `claude agents` takes about half a second, and a shown conversation is read again at each write of its transcript.
 const ROSTER_FRESH = 5_000; // ms
-let last: { at: number; answer: Promise<Roster> } | undefined;
+/**
+ * Claude Code's list: running sessions, and the conversations it names without a process id. Those are parked jobs
+ * whose worker has exited, or, for a moment, jobs whose worker is starting.
+ */
+interface Listing { running: Roster; withoutProcess: Set<string> }
+let last: { at: number; answer: Promise<Listing> } | undefined;
 
 /**
  * Claude Code's running sessions, from its own list (as hapi cli/src/claude/existing.ts reads it). Readers share one
  * call, and its answer for ROSTER_FRESH; an action asks `fresh`. A failed call is not kept.
  */
 export function roster(claudePath: string, fresh = false): Promise<Roster> {
+  return listing(claudePath, fresh).then(({ running }) => running);
+}
+
+function listing(claudePath: string, fresh = false): Promise<Listing> {
   if (fresh || !last || Date.now() - last.at >= ROSTER_FRESH) {
     const entry = { at: Date.now(), answer: ask(claudePath) };
     last = entry;
@@ -65,9 +74,9 @@ export function roster(claudePath: string, fresh = false): Promise<Roster> {
   return last.answer;
 }
 
-async function ask(claudePath: string) {
+async function ask(claudePath: string): Promise<Listing> {
   const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
-  const running: Roster = new Map();
+  const running: Roster = new Map(), withoutProcess = new Set<string>();
   const sessionClaims = new Map<string, number>(), addressClaims = new Map<string, number>();
   for (const agent of JSON.parse(stdout)) {
     if (agent?.kind !== "background" && agent?.kind !== "interactive") continue;
@@ -75,7 +84,7 @@ async function ask(claudePath: string) {
     if (typeof agent.id === "string") addressClaims.set(agent.id, (addressClaims.get(agent.id) ?? 0) + 1);
     if (typeof agent.sessionId !== "string") continue;
     sessionClaims.set(agent.sessionId, (sessionClaims.get(agent.sessionId) ?? 0) + 1);
-    if (!Number.isInteger(agent.pid) || agent.pid <= 0) continue;
+    if (!Number.isInteger(agent.pid) || agent.pid <= 0) { withoutProcess.add(agent.sessionId); continue; }
     try { process.kill(agent.pid, 0); } catch { continue; }
     // Only status "waiting" (with `waitingFor`) is a prompt in the terminal. Claude Code also marks an idle session's
     // state "blocked" when its last reply asks something, or after API errors; that one still takes a message.
@@ -87,7 +96,7 @@ async function ask(claudePath: string) {
   }
   for (const [sessionId, row] of running)
     row.ambiguous = (sessionClaims.get(sessionId) ?? 0) > 1 || (addressClaims.get(row.id) ?? 0) > 1;
-  return running;
+  return { running, withoutProcess };
 }
 
 let pinSupport: { command: string; checkedAt: number; supported: Promise<boolean> } | undefined;
@@ -164,6 +173,7 @@ export async function start(claudePath: string, folder: string, text: string,
     : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
 }
 const LIST_WAIT = 5_000; // ms
+const RECHECK = 1_000; // ms, before resuming a conversation listed without a process
 
 // The worker can join the list with its process id a moment after the command returns.
 async function waitForBackground(claudePath: string, short: string, conversationId?: string) {
@@ -176,18 +186,27 @@ async function waitForBackground(claudePath: string, short: string, conversation
 
 /**
  * Makes sure a Claude Code conversation has a worker. A conversation that Claude Code's fresh list shows running
- * (background or terminal) is left as it is. Otherwise it is resumed under its own id with `claude --bg --resume`
- * and no prompt or other flags: a saved background conversation keeps its launch settings, and extra flags would
- * start a copy. Roster absence does not prove the worker stopped, so a copy started by mistake gets no user turn
- * and is reported with its id. `resumed` says whether this call started the worker. A failed list throws, and
- * nothing is resumed.
+ * (background or terminal) is left as it is. One it names without a process id is looked at once more after
+ * RECHECK, because a starting worker is listed that way for a moment; a worker that appears is used. Otherwise the
+ * job is parked and is resumed under its own id with `claude --bg --resume` and no prompt or other flags: a saved
+ * background conversation keeps its launch settings, and extra flags would start a copy. Roster absence does not
+ * prove the worker stopped, so a copy started by mistake gets no user turn and is reported with its id. The resume
+ * counts only after a clean exit that names this conversation and its listing. `resumed` says whether this call
+ * started the worker. A failed list throws, and nothing is resumed.
  */
 export async function resume(claudePath: string, conversationId: string, folder: string): Promise<{ worker: Running; resumed: boolean }> {
-  const listed = (await roster(claudePath, true)).get(conversationId);
+  let { running, withoutProcess } = await listing(claudePath, true);
+  if (!running.has(conversationId) && withoutProcess.has(conversationId)) {
+    await new Promise((done) => setTimeout(done, RECHECK));
+    ({ running } = await listing(claudePath, true));
+  }
+  const listed = running.get(conversationId);
   if (listed) return { worker: listed, resumed: false };
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
-  if (!ran.id) throw new Error(ran.late ? "Claude Code did not answer in time. Check the conversation before trying again" : phrase(ran.said));
-  if (ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
+  if (ran.late) throw new Error("Claude Code did not answer in time. Check the conversation before trying again");
+  if (ran.id && ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
+  if (!ran.ok || !ran.id) throw new Error(ran.id
+    ? `Claude Code exited with an error while resuming ${ran.id}. Check the conversation before trying again` : phrase(ran.said));
   const started = await waitForBackground(claudePath, ran.id, conversationId);
   if (!started) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
   return { worker: started[1], resumed: true };
@@ -252,11 +271,15 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
 
 /**
  * A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume with the user's
- * message is safe, so this never resumes: the user's Resume and send calls `resume` first.
+ * message is safe, so this never resumes: the user's Resume and send calls `resume` first and passes the worker it
+ * confirmed as `confirmed`, and delivery goes only to that worker.
  */
 export async function send(claudePath: string, conversationId: string, receipt: SendReceipt,
-  { text, answerTo, questionTurn, attachment }: { text: string; answerTo?: string; questionTurn?: string; attachment?: { root: string; file: MessageFile } }) {
+  { text, answerTo, questionTurn, attachment, confirmed }: { text: string; answerTo?: string; questionTurn?: string;
+    attachment?: { root: string; file: MessageFile }; confirmed?: Running }) {
   const running = await workerForSend(claudePath, conversationId, answerTo, questionTurn);
+  if (confirmed && running.pid !== confirmed.pid)
+    throw new Error("Claude Code's worker for this conversation changed after the resume. Your draft is still here");
   const staged = attachment && await stageClaudeAttachment(attachment.root, attachment.file, text);
   receipt.method = "socket";
   const stillCurrent = async () => {

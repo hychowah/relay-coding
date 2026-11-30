@@ -152,7 +152,11 @@ if (args[0] === "--print") {
 if (args[0] === "agents") {
   process.stdout.write(JSON.stringify(agents));
   // A session started in a folder with a \`listed-late\` file gets its process id at the next look, as real ones can.
-  for (const agent of agents) if (agent.late) { delete agent.late; agent.pid = process.ppid; }
+  // A \`nextPid\` entry shows that process id from the next look, as a worker that restarted under the same id.
+  for (const agent of agents) {
+    if (agent.late) { delete agent.late; agent.pid = process.ppid; }
+    else if (agent.nextPid) { agent.pid = agent.nextPid; delete agent.nextPid; }
+  }
   fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agents));
   process.exit(0);
 }
@@ -174,13 +178,18 @@ if (fs.existsSync("untrusted")) {
 const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : undefined;
 const promptlessResume = resumed && args.length === 3;
 if (promptlessResume && fs.readFileSync(0, "utf8") !== "") process.exit(1);
-// A session still running is copied under a new id.
+// A parked session, listed without a process id as the real list shows a stopped job, wakes under its own id.
+// A session listed with a process id still runs, and is copied under a new id.
+const parked = resumed ? agents.findIndex((agent) => agent.sessionId === resumed && !agent.pid) : -1;
+if (parked >= 0) agents.splice(parked, 1);
 const sessionId = resumed && !agents.some((agent) => agent.sessionId === resumed) ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
 agents.push({ id, sessionId, kind: "background", cwd: process.cwd(), status: promptlessResume ? "idle" : "busy", state: promptlessResume ? "done" : "working",
   ...(fs.existsSync("listed-late") ? { late: true } : { pid: process.ppid }) });
 save();
 if (sessionId === resumed) console.log("note: woke session " + id + " with its saved options (--permission-mode, --model).");
 console.log("backgrounded · " + id + (resumed ? " · a name" : "") + "\\n  claude attach " + id + "   open it\\n  claude stop " + id + "     stop it");
+// In a folder with a \`bg-fails\` file it fails after printing the id.
+if (fs.existsSync("bg-fails")) process.exit(1);
 `;
 // A stand-in for Claude Code's daemon, on the control socket Claude Code uses for this CLAUDE_CONFIG_DIR. It records
 // each reply request and answers it with the next of `answers`, the last one again and again; a function's answer

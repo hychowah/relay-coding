@@ -1,5 +1,5 @@
-// Claude Code's own command: its list of running sessions, and the background sessions this app starts, wakes for
-// settings and stops, only on the user's action. Every call is execFile with an argument list, never a
+// Claude Code's own command: its list of running sessions, and the background sessions this app starts, resumes
+// without a prompt and stops, only on the user's action. Every call is execFile with an argument list, never a
 // shell, and the user's text is one argument. A running background session gets the message through its daemon's
 // control socket instead.
 import { execFile } from "node:child_process";
@@ -174,15 +174,23 @@ async function waitForBackground(claudePath: string, short: string, conversation
   }
 }
 
-/** Wakes a stopped conversation for a settings change, without giving a possible copy a user turn. */
-export async function wakeForSettings(claudePath: string, conversationId: string, folder: string): Promise<Running> {
-  // A saved background conversation keeps its launch settings. Extra flags would start a copy.
+/**
+ * Makes sure a Claude Code conversation has a worker. A conversation that Claude Code's fresh list shows running
+ * (background or terminal) is left as it is. Otherwise it is resumed under its own id with `claude --bg --resume`
+ * and no prompt or other flags: a saved background conversation keeps its launch settings, and extra flags would
+ * start a copy. Roster absence does not prove the worker stopped, so a copy started by mistake gets no user turn
+ * and is reported with its id. `resumed` says whether this call started the worker. A failed list throws, and
+ * nothing is resumed.
+ */
+export async function resume(claudePath: string, conversationId: string, folder: string): Promise<{ worker: Running; resumed: boolean }> {
+  const listed = (await roster(claudePath, true)).get(conversationId);
+  if (listed) return { worker: listed, resumed: false };
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
   if (!ran.id) throw new Error(ran.late ? "Claude Code did not answer in time. Check the conversation before trying again" : phrase(ran.said));
   if (ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
-  const listed = await waitForBackground(claudePath, ran.id, conversationId);
-  if (!listed) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
-  return listed[1];
+  const started = await waitForBackground(claudePath, ran.id, conversationId);
+  if (!started) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
+  return { worker: started[1], resumed: true };
 }
 
 interface Question { id: string; text: string; options: { label: string; description?: string }[] }
@@ -227,7 +235,7 @@ const submittedQuestions = new Map<string, string>();
 async function workerForSend(claudePath: string, conversationId: string, answerTo?: string, questionTurn?: string) {
   const workers = await roster(claudePath, true);
   const running = workers.get(conversationId);
-  if (!running) throw new Error("No running worker was found. Your draft is still here");
+  if (!running) throw new Error("No running worker was found. Choose Resume, then send. Your draft is still here");
   if (running.ambiguous) throw new Error("Claude Code could not uniquely identify this background session");
   if (running.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
   if (running.id !== conversationId.slice(0, 8))
@@ -242,7 +250,10 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
   return running;
 }
 
-/** A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume is safe. */
+/**
+ * A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume with the user's
+ * message is safe. Sends never resume; see `resume`.
+ */
 export async function send(claudePath: string, conversationId: string, receipt: SendReceipt,
   { text, answerTo, questionTurn, attachment }: { text: string; answerTo?: string; questionTurn?: string; attachment?: { root: string; file: MessageFile } }) {
   const running = await workerForSend(claudePath, conversationId, answerTo, questionTurn);

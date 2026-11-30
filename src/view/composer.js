@@ -142,8 +142,9 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const replyTo = file ? undefined : question?.id;
   const promptChanged = !file && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
-  // hapi can resume on send. A native Claude conversation needs its own running background worker.
+  // hapi can resume on send. A stopped Claude Code conversation runs again only by the user's Resume; sends never resume it.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
+  const resumable = claude && stopped, [resuming, setResuming] = useState(false);
   const edit = (value) => {
     setDraft({ text: value, draftQuestion: question?.id });
     if (attempt.current?.text !== value) attempt.current = null;
@@ -170,8 +171,19 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setError('');
   };
   const canSend = !!file || !!text.trim();
+  // The draft and file stay as they are. The refreshed snapshot brings Send back once Claude Code lists the worker.
+  const resume = async () => {
+    if (resuming) return;
+    setResuming(true);
+    const { ok, body } = await api(`${sessionPath(session)}/resume`, {});
+    if (!mounted.current) { app.reloadBar(); return; }
+    setError(ok ? '' : body.error || 'Claude Code did not resume this conversation.');
+    await app.refresh();
+    app.reloadBar();
+    if (mounted.current) setResuming(false);
+  };
   const send = async (answerTo) => {
-    if (!canSend || sending || (answerTo && promptChanged)) return;
+    if (resumable || !canSend || sending || (answerTo && promptChanged)) return;
     setSending(true);
     if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
       attempt.current = { text, answerTo, requestId: uuid() };
@@ -241,10 +253,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
         ${replyTo ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (replyTo && promptChanged)} onClick=${() => send(replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped && !claude ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+        ${resumable ? html`<button type="button" class="primary" aria-busy=${resuming} disabled=${resuming} onClick=${resume}>${resuming ? 'Resuming…' : 'Resume'}</button>`
+          : html`<button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (replyTo && promptChanged)} onClick=${() => send(replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>`}
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Send checks for a running worker. Your draft stays here if the session is unavailable.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+    ${session.canSend && html`<div class="composer-foot">${resumable ? html`<span>Resume runs this conversation again without sending a message. Your draft stays here.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`

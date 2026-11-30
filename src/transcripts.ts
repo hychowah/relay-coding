@@ -293,7 +293,7 @@ function claudeQuestionTurn(messages: TranscriptMessage[]) {
   return latestAssistant;
 }
 
-/** The folder for a settings wake and the transcript turn needed to check a direct Claude reply. */
+/** The folder for a resume and the transcript turn needed to check a direct Claude reply. */
 export async function claudeSendContext(id: string, answering: boolean) {
   const file = await find("claude", id);
   const about = file && await describe(file, new Map());

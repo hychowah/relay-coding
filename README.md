@@ -153,7 +153,9 @@ the page draws the server's snapshots.
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is
   queued (**Queue**) and read at its next pause; when idle it starts a turn. A send only uses the selected worker’s daemon socket.
-  If the session is stopped, resume it in Claude Code before sending. If the
+  If the session is stopped, **Resume** takes the send button's place. It runs
+  `claude --bg --resume` in the conversation's folder without a prompt, keeps your draft,
+  and brings back Send once Claude Code lists the session again. Sending never resumes. If the
   daemon is unavailable, the composer keeps the draft. A send with a lost
   acknowledgement keeps its request ID so retrying it does not repeat delivery. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and
@@ -251,6 +253,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
 | `POST …/stop`, `…/settings` | Under a session or conversation: stop or change `{model?, effort?, permissionMode?}`. A Claude Code background conversation accepts one model preset (including `default`) or effort level per request and resumes without a prompt if stopped. |
+| `POST /api/conversations/claude/:id/resume` | `{}`: run a stopped Claude Code conversation again under its own id, without a prompt. A conversation Claude Code lists as running is left as it is. |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
 | `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
 | `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
@@ -311,11 +314,11 @@ build the hapi bundle first.
 against the same local stand-ins, including a stand-in terminal socket. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
-terminal lifetime, composer attachments, and opening a Claude Code conversation whose
+terminal lifetime, composer attachments, resuming a stopped Claude Code conversation, and opening a Claude Code conversation whose
 transcript appears after the session starts.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
-Claude Code background settings and attachment delivery have been verified
+Claude Code background settings, **Resume** and attachment delivery have been verified
 with a stand-in Claude Code command, daemon and hapi server. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker remains unverified.

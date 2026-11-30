@@ -533,6 +533,14 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     } catch { return c.json({ error: "Could not update the native pin. Refresh the conversation and try again." }, 409); }
     return c.json({ ok: true });
   });
+  // The user's Resume: a stopped Claude Code conversation runs again without a prompt, so a later send can reach it.
+  app.post(`${CONVERSATION}/resume`, async (c) => {
+    if (c.req.param("agent") !== "claude") return c.json({ error: "Only a Claude Code conversation resumes here." }, 400);
+    try {
+      const result = await claudeConversations.resume(c.req.param("id")!);
+      return result.kind === "missing" ? c.json({ error: "This conversation has no transcript here." }, 404) : c.json({ ok: true });
+    } catch (error) { return c.json(failed("The conversation was not resumed", error), 502); }
+  });
   // Refresh when the transcript watch connects and when the file changes, while the page shows it.
   app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {
     const stop = await watch(c.req.param("agent") as Agent, c.req.param("id"),

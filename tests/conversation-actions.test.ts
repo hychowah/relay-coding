@@ -561,6 +561,48 @@ test("Claude settings wake the same conversation without a prompt and use its li
   assert.equal(hapi.calls.at(-1)!.path, `/api/sessions/opened-${id}`);
 });
 
+test("Resume starts a stopped Claude Code conversation under its own id without a prompt, and only a send delivers", async (t) => {
+  const { dir, hapi, post, request } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  claudeAgents.ran();
+  const snapshot = async () => (await (await request(path)).json()).session;
+  assert.equal((await snapshot()).status, "stopped");
+
+  for (const [response, status] of [
+    [await post(`/api/conversations/codex/${id}/resume`, {}), 400],
+    [await post(`/api/conversations/claude/${randomUUID()}/resume`, {}), 404],
+    [await post(`${path}/resume`, {}, { "Sec-Fetch-Site": "cross-site" }), 403],
+    [await request(`${path}/resume`, { method: "POST", body: "{}", headers: { "Content-Type": "text/plain" } }), 403],
+  ] as const) assert.equal(response.status, status);
+  assert.deepEqual(claudeAgents.ran(), []);
+
+  assert.deepEqual(await (await post(`${path}/resume`, {})).json(), { ok: true });
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.equal((await snapshot()).status, "idle");
+  assert.equal(daemon.requests.length, 0);
+  // A listed worker is left as it is.
+  assert.equal((await post(`${path}/resume`, {})).status, 200);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.equal(hapi.calls.filter((call) => call.path !== "/api/auth").length, 0);
+
+  daemon.answer({ ok: true, op: "reply" });
+  assert.deepEqual(await (await post(`${path}/messages`, { text: "Go on.", requestId: randomUUID() })).json(), { status: "sent" });
+  assert.deepEqual(daemon.requests.map((line) => [line.short, line.text]), [[short, "Go on."]]);
+
+  // Listed without a worker process, it may still run, so Claude Code answers a resume with a copy, which is refused.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background" }]));
+  const copied = await post(`${path}/resume`, {});
+  assert.equal(copied.status, 502);
+  assert.match((await copied.json()).error, /started a copy/);
+});
+
 test("a running Codex session's models are asked for once", async (t) => {
   const { hapi, request } = await setup(t);
   hapi.behaviour.session["c-1"] = { ...runningSession("c-1", { model: "gpt-5-codex", modelReasoningEffort: "low", agentState: null }),

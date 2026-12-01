@@ -11,11 +11,12 @@ never fails it. Run `python3 tools/check_structure.py` to check the working
 tree.
 
 `npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
-command, a stand-in Codex app server and a stand-in daemon socket; `npm run check` runs the type check. Both
+command, a stand-in Codex app server and a stand-in daemon socket; the terminal tests run a real `/bin/sh`
+in a temporary folder. `npm run check` runs the type check. Both
 build the hapi bundle first.
 
 `npm run test:browser` runs the browser regressions in headless Chromium
-against the same local stand-ins, including a stand-in terminal socket. Install its
+against the same local stand-ins, with a stand-in shell that notes each process it starts. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
 terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, and opening a Claude Code conversation whose
@@ -39,9 +40,10 @@ steering during a real prompt, while the user is attached in a terminal, or
 across a Claude Code version skew, and a page that opens a real Claude Code
 conversation before its transcript exists; send, sending to a Codex conversation outside
 hapi, resume, approve, stop, rename, settings, a new Codex session with a chosen
-model, effort and permission mode, hapi's machine Codex model list and the
-terminal against the real hapi;
-typing latency in the terminal inside the Mac client; the screen
+model, effort and permission mode and hapi's machine Codex model list against the real hapi;
+the terminal's streamed output and typing latency inside the Mac client and Relay's
+frame, the user's own login shell and profile, and whether a closed terminal's
+background jobs end, which depends on that shell (bash ends them, dash does not); the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's
 sessions against real Claude Code, Codex and hapi.

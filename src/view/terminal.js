@@ -1,6 +1,6 @@
-// The workbench's Terminal tab: a user shell in the selected session's folder, drawn by xterm.
+// The workbench's Terminal tab: the user's shell in the code pane's worktree, drawn by xterm.
 // It opens only when chosen and stays mounted when the panel or code pane is collapsed.
-// Replacing the session closes its output stream, which closes the shell. Resizing fits it again.
+// The opening request streams the shell's output; leaving the worktree aborts it, which closes the shell.
 // Keys go one request at a time, so they arrive in order; xterm draws the output as terminal text.
 import { Terminal } from './xterm.js';
 import { FitAddon } from './addon-fit.js';
@@ -14,7 +14,9 @@ function look() {
     cursorAccent: value('--bg'), selectionBackground: value('--raised') } };
 }
 
-export function TerminalTab({ session, hidden }) {
+const UNDRAWN_LIMIT = 1_000_000; // characters given to xterm but not yet taken
+
+export function TerminalTab({ root, hidden }) {
   const box = useRef(null), [opening, setOpening] = useState(true), [message, setMessage] = useState('');
   const [ended, setEnded] = useState(false);
   useHoldReload(!ended);
@@ -30,8 +32,14 @@ export function TerminalTab({ session, hidden }) {
     const resized = new ResizeObserver(() => fit.fit());
     resized.observe(box.current);
 
-    // `closed`: the view went away. `ended`: the terminal's stream ended, and its reason stays on screen.
-    let terminalId = '', events = null, typed = '', closed = false, ended = false;
+    // `closed`: the view went away. `ended`: the shell's stream ended, and its reason stays on screen.
+    let terminalId = '', typed = '', closed = false, ended = false;
+    const opened = new AbortController();
+    const end = (reason) => {
+      if (closed || ended) return;
+      ended = true;
+      setOpening(false); setEnded(true); setMessage(reason);
+    };
     const post = (what, body) => api(`/api/terminals/${encodeURIComponent(terminalId)}/${what}`, body);
     const send = oneAtATime(async () => {
       const data = typed;
@@ -45,36 +53,50 @@ export function TerminalTab({ session, hidden }) {
     term.onResize(() => { if (terminalId) resize(); });
 
     (async () => {
-      const release = holdReload();
-      const { ok, body } = await api(`/api/sessions/${encodeURIComponent(session.id)}/terminal`, { cols: term.cols, rows: term.rows });
-      if (!ok) {
+      // The answer is JSON lines: the terminal's id, then its output, then why it closed.
+      let reason = 'The terminal closed.', held = holdReload();
+      const release = () => { held?.(); held = null; };
+      try {
+        const response = await fetch(`/api/workspaces/${encodeURIComponent(root.targetId)}/terminal`, { method: 'POST', signal: opened.signal,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ worktree: root.folder, cols: term.cols, rows: term.rows }) });
         release();
-        if (!closed) { setOpening(false); setEnded(true); setMessage(body.error || 'The terminal could not be opened.'); }
-        return;
+        if (!response.ok) return end((await response.json().catch(() => ({}))).error || 'The terminal could not be opened.');
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        // Reading waits while xterm has much output left to take, so a slow or hidden page pauses the shell
+        // rather than losing output.
+        let buffer = '', undrawn = 0, drawn = Promise.resolve();
+        for (let read = await reader.read(); !read.done; read = await reader.read()) {
+          buffer += read.value;
+          for (let at = buffer.indexOf('\n'); at >= 0; at = buffer.indexOf('\n')) {
+            const line = JSON.parse(buffer.slice(0, at));
+            buffer = buffer.slice(at + 1);
+            if (line.terminalId) { terminalId = line.terminalId; setOpening(false); term.focus(); send(); resize(); }
+            else if (typeof line.output === 'string') {
+              const { length } = line.output;
+              undrawn += length;
+              drawn = new Promise((done) => term.write(line.output, () => { undrawn -= length; done(); }));
+            }
+            else if (typeof line.closed === 'string') reason = line.closed;
+          }
+          if (undrawn > UNDRAWN_LIMIT) await drawn;
+        }
+      } catch {
+        // Closing the stream closes the shell, so there is nothing to reconnect to.
+        release();
+        if (!terminalId) reason = 'The terminal could not be opened.';
       }
-      terminalId = body.terminalId;
-      events = new EventSource(`/api/terminals/${encodeURIComponent(terminalId)}/output`);
-      // Closed while it opened: open its stream only to close it, which closes the terminal.
-      if (closed) { events.onopen = events.onerror = () => { events.close(); release(); }; return; }
-      release();
-      setOpening(false);
-      events.onmessage = (event) => term.write(JSON.parse(event.data));
-      events.addEventListener('close', (event) => { ended = true; events.close(); setEnded(true); setMessage(JSON.parse(event.data)); });
-      // The server closes the terminal when its stream drops, so a reconnect would find nothing.
-      events.onerror = () => { ended = true; events.close(); setEnded(true); setMessage('The terminal closed.'); };
-      term.focus();
-      send();
-      resize();
+      opened.abort();
+      end(reason);
     })();
 
     return () => {
       closed = true;
-      events?.close();
+      opened.abort();
       themed.disconnect();
       resized.disconnect();
       term.dispose();
     };
-  }, [session.id]);
+  }, [root.targetId, root.folder]);
   return html`<div class="terminal-tab" hidden=${hidden}>
     ${opening ? html`<p class="quiet line" role="status">Opening the terminal…</p>` : message ? html`<p class="error line" role="status">${message}</p>` : ''}
     <div class="terminal-box" ref=${box}></div>

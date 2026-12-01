@@ -162,7 +162,10 @@ function go(route, patch = {}) {
   const before = opened();
   // A notice and a composer text belong to the view they were opened with.
   Object.assign(state, { route, notice: '', text: '', file: null, ...patch });
-  if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '', browserRoot: null });
+  // Opening a view keeps the code pane's worktree, and so its terminal. Choosing a workspace or worktree, or a
+  // presented home view of another workspace, changes it; an opened session or conversation aligns it once its
+  // snapshot arrives.
+  if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '' });
   if (narrow.matches) state.barOpen = false;
   watchConversation();
   draw();
@@ -273,7 +276,7 @@ function App() {
     <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${browser} section=${section} onSectionChange=${chooseSection} />
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
-    <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} path=${path} mode=${mode} onModeChange=${setMode}
+    <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} mode=${mode} onModeChange=${setMode}
       sessionHeader=${session && html`<${SessionHeading} key=${path} session=${session} app=${app} busy=${busy} stop=${stop} stopError=${stopError} />`}
       special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}

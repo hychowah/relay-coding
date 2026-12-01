@@ -58,6 +58,5 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
 | `POST …/stop`, `…/settings` | Under a session or conversation: stop or change `{model?, effort?, permissionMode?}`. A Claude Code background conversation accepts one model preset (including `default`) or effort level per request and resumes without a prompt if stopped. |
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
-| `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
-| `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
-| `POST /api/terminals/:id/input`, `…/resize` | `{data}` typed keys; `{cols, rows}` |
+| `POST /api/workspaces/:targetId/terminal` | `{worktree, cols, rows}`: starts the user's login shell in a worktree checked as for code browsing, 2 to 1000 columns and rows. Answers a stream of JSON lines (`application/x-ndjson`): `{terminalId}`, then `{output}` lines, then `{closed}` with the reason when the shell ends. The shell lives as long as this response: closing it closes the shell |
+| `POST /api/terminals/:id/input`, `…/resize` | `{data}` typed keys as text; `{cols, rows}` within the same bounds |

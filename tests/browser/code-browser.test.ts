@@ -5,8 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { serve } from '@hono/node-server';
-import { Server as SocketServer } from 'socket.io';
-import { base, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { base, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
 
 // Optional real-browser suite: npm run test:browser. Every session and shell is a local stand-in.
 test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 30_000 }, async (t) => {
@@ -36,16 +35,6 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   let releaseEvents!: () => void;
   hapi.behaviour.eventsHeld = new Promise<void>((done) => { releaseEvents = done; });
   t.after(() => releaseEvents());
-  const terminalEvents: string[] = [];
-  const io = new SocketServer(hapi.server);
-  t.after(() => { io.close(); });
-  io.of('/terminal').on('connection', (socket) => {
-    socket.on('terminal:create', ({ terminalId, sessionId }) => {
-      terminalEvents.push('create'); socket.emit('terminal:ready', { terminalId });
-      socket.emit('terminal:output', { terminalId, sessionId, data: 'Stand-in shell\r\n$ ' });
-    });
-    socket.on('terminal:close', () => terminalEvents.push('close'));
-  });
   // The fixture app keeps its checked origin while the browser uses an ephemeral local listener.
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);
@@ -57,6 +46,15 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
   page.setDefaultTimeout(5_000);
+  // The stand-in shells the screen opened, and how many still run, once both settle.
+  const shellsAre = async (expected: { opened: number; live: number }) => {
+    for (let tries = 0; tries < 100 && JSON.stringify(shells(dir)) !== JSON.stringify(expected); tries++) await page.waitForTimeout(20);
+    assert.deepEqual(shells(dir), expected);
+  };
+  const openTerminal = async () => {
+    await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
+    await page.getByText('Opening the terminal…', { exact: true }).waitFor({ state: 'hidden' });
+  };
   const failures: string[] = [], imageRequests: string[] = [];
   page.on('request', (request) => { if (/readme-image|private-image/.test(request.url())) imageRequests.push(request.url()); });
   page.on('pageerror', (error) => failures.push(error.message));
@@ -111,7 +109,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('button', { name: /token.ts/ }).first().click();
   await page.locator('.cm-content').waitFor();
   assert.equal(await page.locator('.cm-content').getAttribute('contenteditable'), 'false');
-  assert.deepEqual(terminalEvents.slice(), []);
+  await shellsAre({ opened: 0, live: 0 });
   await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
   await page.getByRole('button', { name: /Browser session/ }).first().click();
   await t.test('sidebar navigation opens native conversations and sessions in Focus', async () => {
@@ -183,6 +181,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.ok(Math.abs(await offset() - before.offset) <= 1);
     const place = await firstVisible();
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
+    // A deployment reload waits one second after the last input, here the search scope chosen above.
+    await page.waitForTimeout(1000);
     await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });
     await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
     await page.getByRole('button', { name: 'Focus', exact: true }).click();
@@ -303,7 +303,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       await page.getByRole('button', { name: 'Files', exact: true }).click();
     }
     await page.locator('.file-tabs').getByRole('button', { name: 'token.ts', exact: true }).click();
-    assert.deepEqual(terminalEvents.slice(), []);
+    await shellsAre({ opened: 0, live: 0 });
   });
   await page.getByRole('button', { name: 'Code only', exact: true }).click();
   await page.getByRole('button', { name: 'Build', exact: true }).click();
@@ -345,10 +345,14 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   assert.ok((await page.locator('.code-context').innerText()).includes(fix));
   assert.equal(await message.inputValue(), draft);
   assert.ok(await page.locator('.cm-scroller').evaluate((element) => element.scrollTop) > 1000);
-  assert.deepEqual(terminalEvents.slice(), []);
-  // Explicit Terminal opens one stand-in shell; collapse, workspace selection and file reads keep it.
-  await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
-  await page.getByText('Opening the terminal…', { exact: true }).waitFor({ state: 'hidden' });
+  await shellsAre({ opened: 0, live: 0 });
+  // Explicit Terminal opens one stand-in shell in the code pane's worktree, fix-x here; it takes keys and shows output.
+  // Collapsing it, layouts and choosing the same worktree again keep it.
+  await openTerminal();
+  await page.locator('.terminal-box textarea').focus();
+  await page.keyboard.type('echo shell-$((20 + 22)) in $PWD\n');
+  await page.locator('.terminal-box').getByText(`shell-42 in ${fix}`).waitFor();
+  await shellsAre({ opened: 1, live: 1 });
   await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
   await t.test('layout and sidebar navigation stay in sync without disturbing draft or shell', async () => {
     const files = page.getByRole('button', { name: 'Files', exact: true });
@@ -368,18 +372,19 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await sessions.click(); await selectedMode('Build');
     await files.click(); await selectedMode('Build');
     assert.equal(await message.inputValue(), draft);
-    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await shellsAre({ opened: 1, live: 1 });
   });
-  await t.test('reselecting the session reveals Focus without losing the draft or shell', async () => {
+  await t.test("reselecting the session reveals Focus and its worktree, closing the other worktree's shell", async () => {
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
     await page.locator('.workbench.mode-focus').waitFor();
     assert.equal(await message.inputValue(), draft);
-    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await shellsAre({ opened: 1, live: 0 });
     await page.getByRole('button', { name: 'Build', exact: true }).click();
     await page.getByRole('button', { name: 'Files', exact: true }).click();
-    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await openTerminal();
+    await shellsAre({ opened: 2, live: 1 });
   });
   await t.test('folder picker cancellation and adding a workspace preserve draft and live shell', async () => {
     const chooseFolder = async () => {
@@ -389,7 +394,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     };
     await chooseFolder(); await page.keyboard.press('Escape');
     assert.equal(await message.inputValue(), draft);
-    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await shellsAre({ opened: 2, live: 1 });
     await chooseFolder();
     await page.getByRole('textbox', { name: 'Folder path', exact: true }).fill(addedFolder);
     await page.getByRole('button', { name: 'Go', exact: true }).click();
@@ -398,7 +403,13 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: /added.txt/ }).waitFor();
     assert.equal(await message.inputValue(), draft);
-    assert.deepEqual(terminalEvents.slice(), ['create']);
+    // The code pane moved to the added folder, outside git: its shell replaces main's.
+    await shellsAre({ opened: 2, live: 0 });
+    await openTerminal();
+    await page.locator('.terminal-box textarea').focus();
+    await page.keyboard.type('pwd\n');
+    await page.locator('.terminal-box').getByText(addedFolder, { exact: true }).waitFor();
+    await shellsAre({ opened: 3, live: 1 });
   });
   await t.test('a failed hapi listing leaves local code browsable and its error visible', async () => {
     hapi.behaviour.listStatus = 503;
@@ -409,10 +420,9 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.cm-content').waitFor();
     assert.match(await page.locator('.cm-content').innerText(), /unchanged = true/);
     assert.equal(await message.inputValue(), draft);
-    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await shellsAre({ opened: 3, live: 0 });
   });
   assert.equal(await message.inputValue(), draft);
-  assert.deepEqual(terminalEvents.slice(), ['create']);
   await t.test('combined header keeps rename and shared Stop actions, rejecting late responses', async () => {
     hapi.behaviour.listStatus = 200;
     session.thinking = true;
@@ -486,7 +496,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), confirmStop()]);
     assert.equal(hapi.calls.filter((call) => call.path === '/api/sessions/browser-session/abort').length, 2);
     assert.equal(await message.inputValue(), draft);
-    assert.deepEqual(terminalEvents.slice(), ['create']);
+    await shellsAre({ opened: 3, live: 0 });
     let releaseLate!: () => Promise<void>;
     await page.route('**/api/sessions/browser-session/stop', (route) => { releaseLate = () => route.fulfill({ status: 503, json: { error: 'Stale Stop response' } }); }, { times: 1 });
     await header.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -498,17 +508,24 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     assert.equal(await page.getByText('Stale Stop response', { exact: true }).count(), 0);
   });
-  // Switching conversations closed the first shell; + must also close a live shell itself.
-  assert.deepEqual(terminalEvents.slice(), ['create', 'close']);
+  // A conversation started outside hapi gets the shell too. It belongs to the worktree, so switching to the hapi
+  // session in that same worktree keeps it, also in a worktree other than the first, and so does going to +.
+  session.metadata.path = fix;
+  transcript(dir, 'codex', conversationId, lines.map((line, index) => index ? line : { ...line, payload: { ...line.payload, cwd: fix } }), Date.now());
   await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
   await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
+  await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
+  await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
   await page.getByRole('button', { name: 'Build', exact: true }).click();
-  await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
-  await page.getByText('Opening the terminal…', { exact: true }).waitFor({ state: 'hidden' });
-  assert.deepEqual(terminalEvents.slice(), ['create', 'close', 'create']);
+  await page.locator('.terminal-dock-bar code').filter({ hasText: 'fix-x' }).waitFor();
+  await openTerminal();
+  await shellsAre({ opened: 4, live: 1 });
+  await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
+  await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
+  await shellsAre({ opened: 4, live: 1 });
   await page.getByRole('button', { name: 'New session', exact: true }).click();
-  for (let i = 0; i < 20 && terminalEvents.filter((event) => event === 'close').length < 2; i++) await page.waitForTimeout(20);
-  assert.deepEqual(terminalEvents.slice(), ['create', 'close', 'create', 'close']);
+  await page.getByRole('textbox', { name: 'Request', exact: true }).waitFor();
+  await shellsAre({ opened: 4, live: 1 });
   await t.test('sidebar navigation keeps an unstarted form and its request visible', async () => {
     const request = page.getByRole('textbox', { name: 'Request', exact: true });
     await request.fill('Keep this unstarted request.');

@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { html } from "hono/html";
-import { streamSSE } from "hono/streaming";
+import { stream, streamSSE } from "hono/streaming";
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
@@ -17,11 +17,12 @@ import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-c
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
-import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings, type Terminal } from "./hapi.ts";
+import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { conversationActivity, CONVERSATION_ID, QUESTION_LENGTH, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
+import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";
 import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
@@ -89,9 +90,10 @@ export interface CodingAppOptions {
   codexPath: string;
   claudePath: string; // the Claude Code command
   dataDir: string;
+  terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath, dataDir }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = claudeAttachmentRoot(dataDir);
   const claudeConversations = createClaudeConversations(claudePath, hapi, attachmentRoot);
@@ -341,22 +343,30 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ diff: await fileDiff(folder, change) });
     } catch (error) { return c.json(failed("The changes could not be read", error), 502); }
   });
-  // File browsing is screen-only. Each root is checked against a fresh worktree listing;
-  // paths are normalized relative names, never paths provided by a session or Relay.
+  // A code pane's root: one of the workspace's folders by a fresh worktree listing (an added folder outside git is
+  // its own), and still that real folder, not a symbolic link. Code browsing and the terminal open only in one.
+  // Throws when git or the file system cannot answer.
+  async function worktreeRoot(target: Target, folder: unknown) {
+    const trees = await treesOf(target);
+    if (typeof folder !== "string" || !foldersOf(target, trees).includes(folder))
+      return { refused: "Not a worktree of this workspace.", status: 400 as const };
+    if (await realpath(folder) !== folder) return { refused: "The workspace folder has moved or become a symbolic link.", status: 404 as const };
+    return { root: folder, git: trees.length > 0 };
+  }
+  // File browsing is screen-only. Paths are normalized relative names, never paths provided by a session or Relay.
   app.get("/api/workspaces/:targetId/browser/:what{directory|text|search}", async (c) => {
     const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     try {
-      const trees = await treesOf(target), folder = c.req.query("worktree");
-      if (!folder || !foldersOf(target, trees).includes(folder)) return c.json({ error: "Not a worktree of this workspace." }, 400);
-      const root = await realpath(folder), what = c.req.param("what");
-      if (root !== folder) return c.json({ error: "The workspace folder has moved or become a symbolic link." }, 404);
+      const checked = await worktreeRoot(target, c.req.query("worktree")), what = c.req.param("what");
+      if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
+      const { root } = checked;
       const scope = await codeBrowser.readScope(root, [hapiSettingsFile, claudeCode.daemonControlKeyPath()]);
       if (what === "search") {
         const query = c.req.query("q") ?? "", mode = c.req.query("mode");
         if (!query.trim() || query.length > 200 || /[\x00-\x1f]/.test(query) || !["names", "text"].includes(mode ?? ""))
           return c.json({ error: "Search needs 1–200 characters and a names or text scope." }, 400);
-        return c.json(await codeBrowser.search(scope, query, mode as "names" | "text", trees.length > 0));
+        return c.json(await codeBrowser.search(scope, query, mode as "names" | "text", checked.git));
       }
       const path = c.req.query("path") ?? "";
       if (path.length > 4096 || isAbsolute(path) || /[\x00-\x1f\\]/.test(path)
@@ -762,36 +772,50 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     });
   }
 
-  // The Terminal tab: a shell hapi runs in the session's folder, for the user on this screen only. No
-  // operation or view context reaches these terminals. Each one closes when its output stream closes.
-  // Only this screen sends sizes and keys, and hapi checks them, so they pass on unchecked.
+  // The Terminal dock: the user's login shell in the worktree the code pane shows, for the user on this screen only.
+  // No operation or view context reaches these terminals. Opening one answers a stream of JSON lines: the terminal's
+  // id, then its output, then why it closed. The shell lives as long as that response; keys and sizes find it by id.
   const terminals = new Map<string, Terminal>();
-  app.post("/api/sessions/:id/terminal", async (c) => {
-    const { cols, rows } = await body(c);
+  const terminalSize = (cols: unknown, rows: unknown) =>
+    [cols, rows].every((value) => Number.isInteger(value) && (value as number) >= 2 && (value as number) <= 1000)
+      ? { cols: cols as number, rows: rows as number } : null;
+  app.post("/api/workspaces/:targetId/terminal", async (c) => {
+    const target = findWorkspace(c.req.param("targetId"));
+    if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    const { worktree, cols, rows } = await body(c), size = terminalSize(cols, rows);
+    if (!size) return c.json({ error: "A terminal size is 2 to 1000 columns and rows." }, 400);
+    let terminal: Terminal;
     try {
-      const terminalId = randomUUID();
-      terminals.set(terminalId, await hapi.openTerminal(c.req.param("id"), cols as number, rows as number));
-      return c.json({ terminalId });
+      const checked = await worktreeRoot(target, worktree);
+      if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
+      terminal = openTerminal(terminalLaunch, checked.root, size);
     } catch (error) { return c.json(failed("The terminal could not be opened", error), 502); }
-  });
-  app.get("/api/terminals/:id/output", (c) => {
-    const terminalId = c.req.param("id"), terminal = terminals.get(terminalId);
-    if (!terminal) return c.json({ error: "This terminal is closed." }, 404);
-    return streamSSE(c, async (stream) => {
-      stream.onAbort(() => terminal.close());
-      let reason = "The terminal closed.";
-      try { for await (const data of terminal.output) await stream.writeSSE({ data: JSON.stringify(data) }); }
-      catch (error) { reason = `The terminal closed: ${(error as Error).message}.`; }
-      terminal.close();
-      terminals.delete(terminalId);
-      if (!stream.aborted) await stream.writeSSE({ event: "close", data: JSON.stringify(reason) });
+    const terminalId = randomUUID();
+    terminals.set(terminalId, terminal);
+    c.header("Content-Type", "application/x-ndjson");
+    return stream(c, async (out) => {
+      out.onAbort(() => terminal.close());
+      const line = (value: object) => out.write(`${JSON.stringify(value)}\n`);
+      let closed = "The terminal closed.";
+      try {
+        await line({ terminalId });
+        for await (const output of terminal.output) await line({ output });
+      } catch (error) { closed = `The terminal closed: ${(error as Error).message}.`; }
+      finally { terminal.close(); terminals.delete(terminalId); }
+      if (!out.aborted) await line({ closed });
     });
   });
   app.post("/api/terminals/:id/:action{input|resize}", async (c) => {
     const input = await body(c), terminal = terminals.get(c.req.param("id"));
     if (!terminal) return c.json({ error: "This terminal is closed." }, 404);
-    if (c.req.param("action") === "input") terminal.write(input.data as string);
-    else terminal.resize(input.cols as number, input.rows as number);
+    if (c.req.param("action") === "input") {
+      if (typeof input.data !== "string") return c.json({ error: "Keys are sent as text." }, 400);
+      terminal.write(input.data);
+    } else {
+      const size = terminalSize(input.cols, input.rows);
+      if (!size) return c.json({ error: "A terminal size is 2 to 1000 columns and rows." }, 400);
+      terminal.resize(size);
+    }
     return c.json({ ok: true });
   });
   return app;

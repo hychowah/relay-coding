@@ -19,7 +19,7 @@ sessions run through hapi, a session tool.
 - **Browse code while you work.** Open files, search, and review uncommitted
   changes in any worktree, without opening a session. Select code and choose
   **Ask agent** to quote it in your next message.
-- **A terminal when you need one.** Open a shell in a hapi session's folder.
+- **A terminal when you need one.** Open a shell in any worktree.
 
 The agent never acts on its own: only your clicks on this app's screen start,
 send, resume or stop anything.

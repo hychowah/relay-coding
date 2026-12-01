@@ -9,10 +9,12 @@ surface.
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, resumes or stops a run or changes a setting. No Relay
   operation and no presentation intent may do any of these.
-- The Terminal tab's shell is the user's alone. It opens only from the tab on
-  this app's own screen, through hapi's terminal socket, stays open while that
-  session is shown, and closes when its output stream closes. No Relay operation, result or view context reaches a
-  terminal or its output.
+- The Terminal dock's shell is the user's alone. It opens only from the dock on
+  this app's own screen, as the user's login shell that this app's server starts
+  in the code pane's worktree (checked as for code browsing), stays open while
+  that worktree is shown, and closes when its output stream closes. It inherits
+  neither this app's own settings nor its launcher's markers. No Relay operation,
+  result or view context reaches a terminal or its output.
 - Reading a conversation started outside hapi reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. Only the
   user's send, resume, stop, answer or setting on the screen acts on one. hapi's
@@ -49,7 +51,8 @@ surface.
   mode from the chosen agent's list, and for a diff a file
   in that worktree's current change list. Code browsing checks the workspace and
   fresh worktree (or added non-Git folder), normalized relative file/folder path
-  and bounded search query here too. File reads and search never follow symlinks,
+  and bounded search query here too, and the terminal that worktree, a size
+  within bounds and keys as text. File reads and search never follow symlinks,
   expose Git metadata or read hapi's settings file or Claude's daemon control key,
   including their hard links. Exclude their configured paths even when absent.
   Display lookups, such as a session's
@@ -60,8 +63,7 @@ surface.
   status check and the `starting` save, so a draft starts at most once. Return
   a draft to `draft` only when hapi or Claude Code clearly started nothing.
 - From hapi's settings file use only `cliApiToken` and `machineId`. The token
-  goes only to hapi's sign-in call, and the terminal socket gets the sign-in's
-  answer, never the token; keep it and every other key of that file out
+  goes only to hapi's sign-in call; keep it and every other key of that file out
   of logs, responses, pages, errors and the data folder.
 - Always send a permission mode explicitly. A Claude Code session always gets
   one, `auto` by default: the **+** form's choice, or for a draft its target's

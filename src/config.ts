@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { isAbsolute } from "node:path";
+import type { TerminalLaunch } from "./terminal.ts";
 
 export type Agent = "claude" | "codex";
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
@@ -53,7 +55,13 @@ export interface Settings {
   dataDir: string;
   claudePath: string;
   codexPath: string;
+  terminal: TerminalLaunch;
 }
+
+// The variables loadSettings reads, and hapi's build settings: this app's own, so the user's terminal does not inherit them.
+// A new setting outside the HAPI_ and CODING_ prefixes goes in this list too.
+const isAppSetting = (name: string) => /^(HAPI|CODING)_/.test(name)
+  || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH"].includes(name);
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   if (!env.HAPI_SETTINGS_FILE) throw new Error("Set HAPI_SETTINGS_FILE to hapi's settings file.");
@@ -72,5 +80,9 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     dataDir: env.CODING_DATA_DIR ?? "data",
     codexPath: env.CODEX_PATH ?? "codex",
     claudePath: env.CLAUDE_PATH ?? "claude",
+    terminal: {
+      shell: env.SHELL || userInfo().shell || "/bin/sh",
+      env: Object.fromEntries(Object.entries(env).flatMap(([name, value]) => value === undefined || isAppSetting(name) ? [] : [[name, value]])),
+    },
   };
 }

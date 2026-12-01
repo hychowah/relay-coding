@@ -44,9 +44,9 @@ the entries currently shown.
 Selecting a session in the sidebar opens **Focus** and reveals its worktree, including
 when reselecting the current session from **Code only**. Browsing a different worktree or workspace
 keeps the conversation and its draft open; the header identifies the code's worktree,
-and the conversation and terminal retain their own branch labels. The folder picker
-opens as a dialog, so adding a folder or cancelling preserves the session, draft
-and live terminal. An unstarted form stays in its original workspace when a folder
+which the terminal dock shares, and the conversation keeps its own branch label. The folder picker
+opens as a dialog, so adding a folder or cancelling preserves the session and draft;
+adding one shows it in the code pane, which closes the previous worktree's terminal. An unstarted form stays in its original workspace when a folder
 is added; the new folder is available in the workspace menu. Open file tabs,
 expanded folders and reading positions are retained per worktree while the screen is
 open. **Review changes** shows uncommitted changes against HEAD; a changed file's
@@ -81,10 +81,15 @@ a selection of at most 20,000 characters. Review or edit the draft, then explici
 press **Send**. Nothing is sent by browsing, searching or choosing Ask agent.
 Open files and their changes refresh every five seconds while visible; **↻** refreshes
 the explorer. A changed file keeps its reading position where possible and clears its
-old selection. The terminal remains the user's shell, opened only by clicking
-**Terminal** at the bottom of the code pane for a hapi session. It stays open when
-collapsed or while browsing elsewhere, and closes when that session is replaced or
-its stream ends. Native transcript conversations retain their existing terminal limitation.
+old selection. The terminal is your login shell in the code pane's worktree, opened
+only by clicking **Terminal** at the bottom of the code pane. It works the same for
+hapi sessions, Claude Code sessions, conversations started outside hapi and a
+worktree browsed with no session, and does not need hapi. It stays open when
+collapsed, in any layout, on **+**, a draft or the home view, and while sessions in
+the same worktree are shown, and closes when the code pane shows another worktree, when you leave the screen or when
+the shell exits. A folder outside every workspace has no terminal until you add it
+with **Choose a folder…**. The shell starts with the environment this app's server
+started with, minus this app's own settings.
 
 If hapi cannot list sessions, locally checked workspace roots remain available for
 browsing and the sidebar displays the session error.
@@ -110,7 +115,7 @@ the page draws the server's snapshots.
   restores its workspace, open view, worktree filter, code tabs, pane layout and unsent text.
   Reload waits for screen writes, selected attachments, live terminal streams and
   a conversation reading position that depends on a fetched page.
-  If a restart closes a terminal stream, the refreshed session leaves the terminal closed until you select Terminal again. Screens that predate this
+  Restarting this app ends any terminal's shell; the refreshed screen leaves the terminal closed until you select Terminal again. Screens that predate this
   feature need one manual refresh to pick it up.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to

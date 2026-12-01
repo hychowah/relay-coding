@@ -1,6 +1,8 @@
 # Setup
 
-With Node 24 (24.9 or later), install dependencies with `npm install`. Copy
+With Node 24 (24.9 or later), install dependencies with `npm install`. The
+terminal's PTY comes prebuilt for Linux and macOS (`@lydell/node-pty`), so no
+compiler is needed. Copy
 `targets.example.json` to `targets.json` and list your repositories. Then:
 
 ```sh
@@ -20,6 +22,7 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins, set-aside questions and Claude Code attachments. Defaults to `data`. |
 | `CODEX_PATH` | Codex CLI for account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. |
 | `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
+| `SHELL` | The Terminal dock's login shell. Defaults to the user's shell from the system, else `/bin/sh`. The shell inherits this server's environment without the settings above and without agent or systemd service markers. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. |
 
 

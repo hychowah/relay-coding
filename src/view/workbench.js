@@ -1,5 +1,5 @@
 // Layout owns pane sizes and visibility. Session content remains mounted when chat is collapsed;
-// terminal activation is local to the displayed session and is never restored after a reload.
+// terminal activation is local to the code pane's worktree and is never restored after a reload.
 import { html, useRef, useState } from './ui.js';
 import { useReloadState } from './refresh.js';
 import { TerminalTab } from './terminal.js';
@@ -19,21 +19,21 @@ export function ResizeHandle({ label, value, onChange, min, max, vertical = fals
     onPointerUp=${() => { drag.current = null; }} onLostPointerCapture=${() => { drag.current = null; }}></div>`;
 }
 
-function TerminalDock({ session }) {
+// The user's shell in the code pane's worktree, whatever session is shown. Choosing another worktree replaces it.
+function TerminalDock({ root }) {
   const [opened, setOpened] = useState(false), [visible, setVisible] = useState(false);
   const [height, setHeight] = useReloadState('code-terminal-height', () => 240);
-  if (!session || session.conversation) return null;
   return html`<section class="terminal-dock" style=${{ height: visible ? `${height}px` : '39px' }}>
     ${visible && html`<${ResizeHandle} label="Terminal height" value=${height} onChange=${setHeight} min=${120} max=${600} vertical reverse />`}
     <div class="terminal-dock-bar"><button type="button" role="tab" aria-selected=${visible}
-      onClick=${() => { setVisible(!visible); setOpened(true); }}>Terminal</button><code class="quiet">${session.branch || session.folder.split('/').at(-1)}</code>
+      onClick=${() => { setVisible(!visible); setOpened(true); }}>Terminal</button><code class="quiet">${root.branch || root.folder.split('/').at(-1)}</code>
       <span class="spacer"></span><span class="quiet">Your shell</span></div>
-    ${opened && html`<${TerminalTab} session=${session} hidden=${!visible} />`}
+    ${opened && html`<${TerminalTab} root=${root} hidden=${!visible} />`}
   </section>`;
 }
 
 // Layout is controlled by App so explicit sidebar navigation can reveal the conversation.
-export function Workbench({ browser, session, path, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
+export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const shown = special ? 'focus' : mode;
   const canAsk = !!session?.canSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
@@ -62,7 +62,7 @@ export function Workbench({ browser, session, path, children, special, app, barO
     </header>
     <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
       <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />
-        <${TerminalDock} key=${path || 'none'} session=${session} /></div>
+        ${root && html`<${TerminalDock} key=${browser.id} root=${root} />`}</div>
       <${ResizeHandle} label="Conversation width" value=${width} onChange=${setWidth} min=${300} max=${900} reverse />
       <section class="chat-panel" hidden=${shown === 'code'} aria-label="Agent conversation">
         ${children}

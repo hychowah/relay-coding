@@ -109,7 +109,7 @@ async function standInHapi() {
   }));
   const server = serve({ fetch: hapi.fetch, hostname: "127.0.0.1", port: 0 });
   await new Promise((done) => server.once("listening", done));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, calls, behaviour, close: () => server.close() };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, behaviour, close: () => server.close() };
 }
 
 // One stand-in for the `claude` command. `agents --json` prints its list file; `--bg` starts or wakes a session in
@@ -235,6 +235,23 @@ export const claudeAgents = (() => {
   return { command, list, ran };
 })();
 
+/**
+ * A stand-in for the user's login shell: /bin/sh, after noting its process id in the folder's shells.log,
+ * so a test can count the shells the screen opened and those still running.
+ */
+function standInShell(dir: string) {
+  const shell = join(dir, "shell");
+  writeFileSync(shell, `#!/bin/sh\necho $$ >> '${join(dir, "shells.log")}'\nexec /bin/sh "$@"\n`);
+  chmodSync(shell, 0o755);
+  return shell;
+}
+export function shells(dir: string) {
+  const log = join(dir, "shells.log");
+  const pids = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map(Number) : [];
+  const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  return { opened: pids.length, live: pids.filter(running).length };
+}
+
 export async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => []) {
   const hapi = await standInHapi();
   t.after(hapi.close);
@@ -249,7 +266,8 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
     parentOrigins: [parent], hapiBrowserUrl, dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
-    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli") });
+    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"),
+    terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
     const response = await app.request(path.startsWith("http") ? path : base + path, init);

@@ -15,18 +15,20 @@ surface.
   terminal or its output.
 - Reading a conversation started outside hapi reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. Only the
-  user's send, stop, answer or setting on the screen acts on one. hapi's open
-  call attaches to a Codex conversation, or to an idle Claude Code background
+  user's send, resume, stop, answer or setting on the screen acts on one. hapi's
+  open call attaches to a Codex conversation, or to an idle Claude Code background
   conversation for a model or effort change through its session-only picker.
-  **Resume and send**, or a model or effort choice, resumes a stopped Claude Code
-  conversation under its own id without a prompt, only when Claude Code's fresh
+  **Resume**, **Resume and send**, or a model or effort choice, resumes a stopped
+  Claude Code conversation under its own id without a prompt, only when Claude Code's fresh
   list does not show it running (a job listed without a process gets a second
   look first), and counts only after a clean exit.
   No other send resumes, and a resume never carries the message; it is delivered
   only to the worker the resume confirmed. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
 - The composer's **Keep running when idle** writes Claude's native pin under its
-  own pin-file lock, for the checked saved background job. The sidebar pin is separate.
+  own pin-file lock, for the checked saved background job, only on a Claude Code
+  version whose pin code was read and listed. Another version shows the setting
+  greyed out with its version. The sidebar pin is separate.
 - Claude Code's daemon control key is read only to send a message, at that
   send, and is never logged, returned or stored.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than

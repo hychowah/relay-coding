@@ -20,7 +20,7 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
   const settledSends = new Set<string>();
   const turns = new Map<string, Promise<void>>();
 
-  // Send, stop and settings share one queue per conversation, even when an earlier action fails.
+  // Send, resume, stop and settings share one queue per conversation, even when an earlier action fails.
   function inTurn<T>(id: string, work: () => Promise<T>) {
     const done = (turns.get(id) ?? Promise.resolve()).then(work);
     const settled = done.then(() => {}, () => {});
@@ -76,6 +76,16 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     return sending;
   }
 
+  /** The user's Resume, in turn with sends, stops and settings: runs a stopped conversation again without a prompt. */
+  function resume(id: string): Promise<{ kind: "running" } | { kind: "missing" }> {
+    return inTurn(id, async () => {
+      const context = await claudeSendContext(id, false);
+      if (!context) return { kind: "missing" as const };
+      await claudeCode.resume(claudePath, id, context.folder);
+      return { kind: "running" as const };
+    });
+  }
+
   function stop(id: string) {
     return inTurn(id, () => claudeCode.stop(claudePath, id));
   }
@@ -97,5 +107,5 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     });
   }
 
-  return { send, stop, setSetting, rememberAttachment, readAttachment };
+  return { send, resume, stop, setSetting, rememberAttachment, readAttachment };
 }

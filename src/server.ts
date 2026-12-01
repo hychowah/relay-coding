@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
-import { keepRunningWhenIdle, setKeepRunningWhenIdle } from "./claude-retention.ts";
+import { keepRunningState, setKeepRunningWhenIdle } from "./claude-retention.ts";
 import { claudeAttachmentRoot } from "./claude-attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
@@ -517,7 +517,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
       ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
       ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
-        keepRunningWhenIdle: await keepRunningWhenIdle(claudePath, id) } : {}),
+        ...await keepRunningState(claudePath, id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       canSend: !transcript.terminal, prompt: transcript.prompt,
     }, blocks, before: transcriptCursor(transcript.before) });
@@ -545,6 +545,15 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         return c.json({ error: "This Claude Code version does not have a verified native pin format." }, 409);
     } catch { return c.json({ error: "Could not update the native pin. Refresh the conversation and try again." }, 409); }
     return c.json({ ok: true });
+  });
+  // The user's Resume: a stopped Claude Code conversation runs again without a prompt, so other agents' and later
+  // messages can reach it. A conversation Claude Code lists as running is left as it is.
+  app.post(`${CONVERSATION}/resume`, async (c) => {
+    if (c.req.param("agent") !== "claude") return c.json({ error: "Only a Claude Code conversation resumes here." }, 400);
+    try {
+      const result = await claudeConversations.resume(c.req.param("id")!);
+      return result.kind === "missing" ? c.json({ error: "This conversation has no transcript here." }, 404) : c.json({ ok: true });
+    } catch (error) { return c.json(failed("The conversation was not resumed", error), 502); }
   });
   // Refresh when the transcript watch connects and when the file changes, while the page shows it.
   app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {

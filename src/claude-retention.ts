@@ -1,6 +1,6 @@
-// Claude Code 2.1.332's agent view and supervisor share a set of pinned short job IDs.
-// A native pin exempts a saved job from normal idle retirement, including after its next start.
-import { supportsNativePins } from "./claude.ts";
+// Claude Code's agent view and supervisor share a set of pinned short job IDs (checked versions: PIN_VERSIONS in
+// claude.ts). A native pin exempts a saved job from normal idle retirement, including after its next start.
+import { nativePinSupport } from "./claude.ts";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, rename, unlink, writeFile } from "node:fs/promises";
@@ -37,17 +37,24 @@ async function pinsAt(path: string): Promise<Set<string>> {
   return new Set(contents);
 }
 
-/** Undefined when this transcript cannot be bound to a saved native job. Reading never creates a pin file. */
-export async function keepRunningWhenIdle(claudePath: string, id: string): Promise<boolean | undefined> {
+/**
+ * The snapshot's idle setting: `keepRunningWhenIdle` on a checked Claude Code version, `keepRunningUnavailable` with
+ * the reason on an unchecked one, and neither when the transcript cannot be bound to a saved native job. Reading never
+ * creates a pin file, and an unchecked version's pin file is not read.
+ */
+export async function keepRunningState(claudePath: string, id: string): Promise<{ keepRunningWhenIdle?: boolean; keepRunningUnavailable?: string }> {
   const root = jobsRoot();
   try {
-    if (await matchesJob(root, id) && await supportsNativePins(claudePath)) return (await pinsAt(join(root, "pins.json"))).has(id.slice(0, 8));
-  } catch { /* Unavailable job metadata must not prevent reading the conversation. */ }
+    if (!await matchesJob(root, id)) return {};
+    const support = await nativePinSupport(claudePath);
+    if (!support.supported) return support.reason ? { keepRunningUnavailable: support.reason } : {};
+    return { keepRunningWhenIdle: (await pinsAt(join(root, "pins.json"))).has(id.slice(0, 8)) };
+  } catch { return {}; } // Unavailable job metadata must not prevent reading the conversation.
 }
 
-/** Called only on a screen setting change on a supported native CLI version. Interoperates with Ctrl+T. */
+/** Called only on a screen setting change on a checked native CLI version. Interoperates with Ctrl+T. */
 export async function setKeepRunningWhenIdle(claudePath: string, id: string, enabled: boolean) {
-  if (!await supportsNativePins(claudePath, true)) return false;
+  if (!(await nativePinSupport(claudePath, true)).supported) return false;
   const root = jobsRoot(), short = id.slice(0, 8), path = join(root, "pins.json");
   let compromised = false;
   const release = await lockfile.lock(path, { realpath: false, stale: 5_000, retries: { retries: 5, minTimeout: 20 },

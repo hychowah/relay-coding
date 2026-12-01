@@ -99,17 +99,28 @@ async function ask(claudePath: string): Promise<Listing> {
   return { running, withoutProcess };
 }
 
-let pinSupport: { command: string; checkedAt: number; supported: Promise<boolean> } | undefined;
+// Claude Code versions whose own pins.json reader and writer were read and match claude-retention.ts. The format is
+// Claude Code's and undocumented, so add a version only after reading its pin code.
+const PIN_VERSIONS = new Set(["2.1.332", "2.1.333"]);
+export type PinSupport = { supported: true } | { supported: false; reason?: string };
+let pinSupport: { command: string; checkedAt: number; support: Promise<PinSupport> } | undefined;
 
-/** Share the CLI version check across transcript updates. A native settings write checks again. */
-export function supportsNativePins(command: string, fresh = false): Promise<boolean> {
-  if (process.platform !== "linux") return Promise.resolve(false);
+/**
+ * Share the CLI version check across transcript updates. A native settings write checks again. `reason` says why the
+ * screen cannot offer the pin; off Linux there is none, because the pin is not offered there at all.
+ */
+export function nativePinSupport(command: string, fresh = false): Promise<PinSupport> {
+  if (process.platform !== "linux") return Promise.resolve({ supported: false });
   if (!pinSupport || fresh || pinSupport.command !== command || Date.now() - pinSupport.checkedAt > 60_000) {
-    const supported = run(command, ["--version"], { timeout: 5_000, maxBuffer: 4096 })
-      .then(({ stdout }) => /^2\.1\.332(?: \(Claude Code\))?$/.test(stdout.trim()), () => false);
-    pinSupport = { command, checkedAt: Date.now(), supported };
+    const unread: PinSupport = { supported: false, reason: "Claude Code's version could not be read." };
+    const support = run(command, ["--version"], { timeout: 5_000, maxBuffer: 4096 }).then(({ stdout }): PinSupport => {
+      const version = /^(\d{1,4}\.\d{1,4}\.\d{1,6})(?: \(Claude Code\))?$/.exec(stdout.trim())?.[1];
+      if (!version) return unread;
+      return PIN_VERSIONS.has(version) ? { supported: true } : { supported: false, reason: `Not yet checked with Claude Code ${version}.` };
+    }, () => unread);
+    pinSupport = { command, checkedAt: Date.now(), support };
   }
-  return pinSupport.supported;
+  return pinSupport.support;
 }
 
 /** Runs Claude Code and answers what it printed. `late`: it was ended for taking too long, so it may have acted. */

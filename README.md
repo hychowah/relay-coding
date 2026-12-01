@@ -129,7 +129,10 @@ the page draws the server's snapshots.
   **Keep running when idle**. This sets Claude’s native pin for that background job,
   which prevents its normal idle shutdown. Pinning a stopped job takes effect the
   next time it runs. The sidebar pin controls where the conversation appears.
-  The native pin writer currently supports Claude Code 2.1.332 on Linux.
+  The native pin writer supports Claude Code 2.1.332 and 2.1.333 on Linux, the
+  versions whose pin code has been checked. On any other version the setting is
+  greyed out and names the version, until that version is checked and added to
+  `PIN_VERSIONS` in `src/claude.ts`.
 - **New-session settings.** After **+** creates a session, this browser remembers
   its worktree, agent, model, effort and permission choice for that workspace.
   The next **+** form opens with those choices and a blank request. If a choice
@@ -163,7 +166,9 @@ the page draws the server's snapshots.
   worker that has appeared is used instead of resuming. If Claude Code starts a copy, the resume command
   fails, or the worker changes before delivery, nothing is sent and the draft stays; a
   copy is left idle for you to stop. If the resume succeeds but delivery fails, the draft
-  stays and **Send** delivers it. No other send resumes. If the
+  stays and **Send** delivers it. No other send resumes. **Resume**, beside it,
+  runs the same resume without a message and leaves the draft, so the session can
+  take messages from other agents again. If the
   daemon is unavailable, the composer keeps the draft. A send with a lost
   acknowledgement keeps its request ID so retrying it does not repeat delivery. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and
@@ -257,6 +262,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
 | `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code accepts `{text?, file?, requestId, answerTo?, resume?}` and returns `{status, attachmentId?}`. The status is `queued` behind a working turn or `sent`. Use `answerTo` for the current question and `file` for a follow-up. `resume: true` (never with `answerTo`) first resumes a stopped conversation under its own ID without the message, unless Claude Code lists it running. The composer reuses its request ID when retrying the same caption, file and reply target. |
 | `POST /api/conversations/claude/:id/keep-running` | Sets the native idle-retention pin with `{enabled: boolean}`. |
+| `POST /api/conversations/claude/:id/resume` | `{}`: run a stopped Claude Code conversation again under its own ID, without a message. A conversation Claude Code lists as running is left as it is. |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
 | `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
 | `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
@@ -322,11 +328,11 @@ build the hapi bundle first.
 against the same local stand-ins, including a stand-in terminal socket. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
-terminal lifetime, composer attachments, resuming and sending to a stopped Claude Code conversation, and opening a Claude Code conversation whose
+terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, and opening a Claude Code conversation whose
 transcript appears after the session starts.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
-Claude Code background settings, **Resume and send** and attachment delivery have been verified
+Claude Code background settings, **Resume**, **Resume and send** and attachment delivery have been verified
 with a stand-in Claude Code command, daemon and hapi server. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker remains unverified.

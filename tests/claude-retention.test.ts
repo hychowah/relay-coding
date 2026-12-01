@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { claudeAgents, claudeLines, setup, transcript } from "./fixture.ts";
@@ -60,9 +60,23 @@ test("the app refuses unknown native formats, mismatched jobs and damaged pin da
   writeFileSync(pins, full);
   assert.equal((await set()).status, 409);
   assert.ok(readFileSync(pins, "utf8") === full);
-  writeFileSync(claudeAgents.list + ".version", "2.1.999 (Claude Code)");
+  const version = claudeAgents.list + ".version";
+  t.after(() => rmSync(version, { force: true }));
+  writeFileSync(version, "2.1.999 (Claude Code)");
   writeFileSync(pins, "[]");
   assert.equal((await set()).status, 409);
   assert.equal(readFileSync(pins, "utf8"), "[]");
-  assert.equal((await (await request(base)).json()).session.keepRunningWhenIdle, undefined);
+  // An unchecked version keeps the setting on screen, greyed out with the reason, and its pin file is not read.
+  const unchecked = (await (await request(base)).json()).session;
+  assert.equal(unchecked.keepRunningWhenIdle, undefined);
+  assert.equal(unchecked.keepRunningUnavailable, "Not yet checked with Claude Code 2.1.999.");
+  writeFileSync(version, "not a version");
+  assert.equal((await set()).status, 409);
+  assert.equal((await (await request(base)).json()).session.keepRunningUnavailable, "Claude Code's version could not be read.");
+  // 2.1.333's pin code was read and matches, so it is offered like 2.1.332.
+  writeFileSync(version, "2.1.333 (Claude Code)");
+  assert.equal((await set()).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(pins, "utf8")), [id.slice(0, 8)]);
+  const checked = (await (await request(base)).json()).session;
+  assert.deepEqual([checked.keepRunningWhenIdle, checked.keepRunningUnavailable], [true, undefined]);
 });

@@ -143,8 +143,9 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const promptChanged = !file && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
   // Resume and send: hapi resumes a stopped session itself. A stopped Claude Code conversation is resumed only when
-  // this send asks for it, and the server delivers only after the resume is confirmed.
+  // this send asks for it, and the server delivers only after the resume is confirmed. Resume alone sends nothing.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
+  const resumable = claude && stopped, [resuming, setResuming] = useState(false);
   const edit = (value) => {
     setDraft({ text: value, draftQuestion: question?.id });
     if (attempt.current?.text !== value) attempt.current = null;
@@ -171,8 +172,19 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setError('');
   };
   const canSend = !!file || !!text.trim();
+  // The draft and file stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
+  const resume = async () => {
+    if (resuming || sending) return;
+    setResuming(true);
+    const { ok, body } = await api(`${sessionPath(session)}/resume`, {});
+    if (!mounted.current) { app.reloadBar(); return; }
+    setError(ok ? '' : body.error || 'Claude Code did not resume this conversation.');
+    await app.refresh();
+    app.reloadBar();
+    if (mounted.current) setResuming(false);
+  };
   const send = async (answerTo) => {
-    if (!canSend || sending || (answerTo && promptChanged)) return;
+    if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
     if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
       attempt.current = { text, answerTo, requestId: uuid() };
@@ -243,10 +255,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
         ${replyTo ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || !canSend || (replyTo && promptChanged)} onClick=${() => send(replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+        ${resumable ? html`<button type="button" aria-busy=${resuming} disabled=${resuming || sending} title="Run this conversation again without sending a message" onClick=${resume}>${resuming ? 'Resuming…' : 'Resume'}</button>` : ''}
+        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || resuming || !canSend || (replyTo && promptChanged)} onClick=${() => send(replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Resume and send starts this conversation again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+    ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
@@ -260,7 +273,9 @@ function SettingsMenu({ session, app }) {
   const directClaude = session.conversation?.agent === 'claude';
   const resumes = directClaude && session.status === 'stopped';
   const { models, efforts, permissionModes } = session.choices;
-  if (!models.length && !efforts.length && !permissionModes.length && session.keepRunningWhenIdle === undefined)
+  // The idle pin shows for a saved background job; on an unchecked Claude Code version it is greyed out with the reason.
+  const retainable = typeof session.keepRunningWhenIdle === 'boolean', retentionNote = session.keepRunningUnavailable;
+  if (!models.length && !efforts.length && !permissionModes.length && !retainable && !retentionNote)
     return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
   const change = async (key, value) => {
     setSaving({ key, value });
@@ -291,10 +306,11 @@ function SettingsMenu({ session, app }) {
       ${select('Model', 'model', session.model, models)}
       ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
-      ${typeof session.keepRunningWhenIdle === 'boolean' && html`<label class="retention-choice">
-        <input type="checkbox" checked=${saving?.key === 'keepRunningWhenIdle' ? saving.value : session.keepRunningWhenIdle} disabled=${!!saving}
+      ${(retainable || retentionNote) && html`<label class="retention-choice">
+        <input type="checkbox" checked=${saving?.key === 'keepRunningWhenIdle' ? saving.value : !!session.keepRunningWhenIdle} disabled=${!!saving || !retainable}
           onChange=${(event) => change('keepRunningWhenIdle', event.target.checked)} />Keep running when idle</label>`}
-      ${resumes && typeof session.keepRunningWhenIdle === 'boolean' && html`<small>Idle protection applies the next time this session runs.</small>`}
+      ${retentionNote ? html`<small>${retentionNote}</small>` : ''}
+      ${resumes && retainable && html`<small>Idle protection applies the next time this session runs.</small>`}
       ${note ? html`<p class="quiet" role="status">${note}</p>` : ''}
       ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
     </div>

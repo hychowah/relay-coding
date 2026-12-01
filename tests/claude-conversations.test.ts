@@ -1,0 +1,425 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
+
+// Native Claude Code background conversations: worker selection, daemon delivery, settings wake and resume.
+
+test("an unreachable, missing or ambiguous Claude worker cannot start a replacement or take a message", async (t) => {
+  const { post, dir } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8);
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  const worker = { id: short, sessionId: id, kind: "background", pid: process.pid, status: "idle" };
+  const send = () => post(`/api/conversations/claude/${id}/messages`, { text: "Keep this draft.", requestId: randomUUID() });
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  claudeAgents.ran();
+  assert.equal((await post(`/api/conversations/claude/${id}/messages`, { text: "Missing request ID." })).status, 400);
+  writeFileSync(claudeAgents.list, JSON.stringify([worker]));
+  assert.match((await (await send()).json()).error, /daemon could not deliver/);
+  const config = join(dir, "claude");
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key");
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: true, op: "reply" });
+  const pending = { id: short, sessionId: short + randomUUID().slice(8), kind: "background" };
+  for (const [roster, reason] of [
+    [[worker, pending], /uniquely identify/], [[pending, worker], /uniquely identify/],
+    [[worker, { ...pending, sessionId: id, id: "other" }], /uniquely identify/],
+    [[], /No running worker/], [[{ ...worker, pid: 0 }], /No running worker/],
+    [[{ ...worker, pid: -1 }], /No running worker/],
+    [[{ ...worker, pid: undefined }], /No running worker/],
+    [[{ ...worker, kind: "interactive" }], /run \/bg/],
+    [[{ ...worker, kind: "interactive" }, worker], /uniquely identify/],
+    [[worker, { ...worker, kind: "interactive" }], /uniquely identify/],
+    [[{ ...worker, id: "other" }], /uniquely identify/],
+    [[worker, { ...worker, sessionId: short + randomUUID().slice(8) }], /uniquely identify/],
+  ] as const) {
+    writeFileSync(claudeAgents.list, JSON.stringify(roster));
+    const refused = await send();
+    assert.equal(daemon.requests.length, 0);
+    assert.equal(refused.status, 502);
+    assert.match((await refused.json()).error, reason);
+    assert.deepEqual(claudeAgents.ran(), []);
+  }
+});
+
+test("a running Claude Code background session is steered through its daemon's control socket", async (t) => {
+  const { post, request, dir, seen } = await setup(t);
+  const id = "88888888-8888-4888-8888-888888888888", short = id.slice(0, 8), key = "synthetic-control-key";
+  const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  const listed = (status: string) => writeFileSync(claudeAgents.list,
+    JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: process.pid, status, state: status === "busy" ? "working" : "done" }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), `${key}\n`, { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  claudeAgents.ran();
+  const send = async (text: string, requestId = randomUUID()) => {
+    const response = await post(`/api/conversations/claude/${id}/messages`, { text, requestId });
+    return [response.status, await response.json()];
+  };
+  const ok = { ok: true, op: "reply" };
+
+  const log = t.mock.method(console, "info", () => {});
+  const receipts = () => log.mock.calls.map(({ arguments: args }) => JSON.parse(args[0]));
+  // Working: one reply line with the exact text, read at its next pause. No command runs.
+  listed("busy");
+  daemon.answer(ok);
+  assert.deepEqual(await send("  Also check logout.\n"), [200, { status: "queued" }]);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "  Also check logout.\n", auth: key, nextTurn: true }]);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(receipts(), [{ at: receipts()[0].at, event: "session-send", targetSessionId: id, method: "socket", resultingSessionId: id, outcome: "queued" }]);
+  // A follow-up waits behind a prompt. Answering the displayed question uses the native reply channel.
+  listed("waiting");
+  const job = join(config, "jobs", short);
+  mkdirSync(job, { recursive: true });
+  const question = { question: "Run a <test>?", options: [{ label: "Later", description: "Leave it for tomorrow." }] };
+  const state = { sessionId: id, tempo: "blocked", providerEnv: "private-job-setting", needs: "Choose a time.", block: { questions: [question] } };
+  const writeJob = (value: object) => writeFileSync(join(job, "state.json"), JSON.stringify(value));
+  writeJob(state);
+  const path = `/api/conversations/claude/${id}`;
+  const snapshot = async () => (await (await request(path)).json()).session;
+  // Reading after a fresh action uses the current roster.
+  assert.deepEqual(await send("Separate follow-up."), [200, { status: "queued" }]);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "Separate follow-up.", auth: key, nextTurn: true }]);
+  const askAgain = (callId: string) => appendFileSync(file, JSON.stringify(said(callId, 5, "assistant",
+    [{ type: "tool_use", id: callId, name: "AskUserQuestion", input: { questions: [question] } }])) + "\n");
+  askAgain("ask-1");
+  const { prompt } = await snapshot();
+  let answerTo = prompt.question.id;
+  assert.deepEqual(prompt, { reason: state.needs, question: { id: answerTo, text: question.question, options: question.options } });
+  const reply = (requestId = randomUUID()) => post(path + "/messages", { text: "Later", requestId, answerTo });
+  writeJob({ ...state, block: { questions: [{ ...question, question: "Start a different task?" }] } });
+  assert.match((await (await reply()).json()).error, /question changed/);
+  writeJob(state);
+  const requestId = randomUUID();
+  const [first, secondTab] = await Promise.all([reply(requestId), reply()]);
+  assert.deepEqual(await first.json(), { status: "sent" });
+  assert.equal(secondTab.status, 409);
+  assert.equal((await reply(requestId)).status, 200);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text: "Later", auth: key }]);
+  askAgain("ask-2");
+  const repeated = (await snapshot()).prompt.question.id;
+  assert.notEqual(repeated, answerTo);
+  answerTo = repeated;
+  daemon.answer({ ok: false, code: "ENOREPLY" });
+  assert.equal((await reply()).status, 502); // definite refusal leaves the question open
+  daemon.requests.splice(0);
+  daemon.answer(null);
+  const uncertain = randomUUID();
+  assert.equal((await reply(uncertain)).status, 502);
+  const logged = receipts().length;
+  assert.deepEqual(receipts().at(-1), { at: receipts().at(-1).at, event: "session-send", targetSessionId: id, method: "socket", resultingSessionId: null, outcome: "unconfirmed" });
+  assert.equal((await reply(uncertain)).status, 502);
+  assert.equal(receipts().length, logged);
+  assert.equal((await reply()).status, 409);
+  assert.equal(daemon.requests.splice(0).length, 1);
+  askAgain("ask-3");
+  answerTo = (await snapshot()).prompt.question.id;
+  writeJob({ ...state, sessionId: randomUUID() });
+  assert.equal((await snapshot()).prompt.question, undefined);
+  assert.equal((await reply()).status, 502);
+  daemon.answer({ ok: false, code: "ENOREPLY" });
+  assert.equal((await send("Try this later."))[0], 502);
+  assert.equal(daemon.requests.splice(0).length, 1);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.ok(seen.every((body) => !body.includes("private-job-setting")));
+  // A group is answered with one reviewed text reply. Changing even its last question invalidates the reply.
+  const questions = ["When?", "Where?", "Which files?", "Ask first?"].map((question) => ({ question, options: [{ label: "Later" }] }));
+  writeJob({ ...state, block: { questions } });
+  const { group } = (await snapshot()).prompt;
+  assert.deepEqual(group.questions.map((q: { text: string; options: object[] }) => [q.text, q.options]),
+    questions.map((q) => [q.question, q.options]));
+  const text = "1. When?\nLater\n\n2. Where?\nHere\n\n3. Which files?\nText files\n\n4. Ask first?\nYes";
+  const groupReply = () => post(path + "/messages", { text, requestId: randomUUID(), answerTo: group.id });
+  writeJob({ ...state, block: { questions: [...questions.slice(0, -1), question] } });
+  assert.match((await (await groupReply()).json()).error, /question changed/);
+  assert.equal(daemon.requests.length, 0);
+  writeJob({ ...state, block: { questions } });
+  daemon.answer(ok);
+  assert.deepEqual(await (await groupReply()).json(), { status: "sent" });
+  assert.equal((await groupReply()).status, 409);
+  assert.deepEqual(daemon.requests.splice(0), [{ proto: 1, op: "reply", short, text, auth: key }]);
+  // Idle: it starts a turn at once, after the daemon restarts; nothing is stopped or woken.
+  listed("idle");
+  daemon.answer({ ok: false, code: "ERESPAWNING" }, ok);
+  assert.deepEqual(await send("Next."), [200, { status: "sent" }]);
+  assert.equal(daemon.requests.splice(0).length, 2);
+  assert.deepEqual(claudeAgents.ran(), []);
+  daemon.answer(() => { writeFileSync(claudeAgents.list, "[]"); return { ok: false, code: "ERESPAWNING" }; }, ok);
+  assert.equal((await send("Wait for the original worker."))[0], 502);
+  assert.equal(daemon.requests.splice(0).length, 1);
+  listed("idle");
+  // A daemon can lose a job while its worker still runs. A send must never launch a copy.
+  daemon.answer({ ok: false, code: "ENOJOB" });
+  assert.equal((await send("Keep the original."))[0], 502);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(JSON.parse(readFileSync(claudeAgents.list, "utf8")).map((worker: any) => worker.sessionId), [id]);
+  // Even if the worker disappears during delivery, a send cannot wake a new worker.
+  daemon.answer(() => { writeFileSync(claudeAgents.list, "[]"); return { ok: false, code: "ENOJOB" }; });
+  assert.equal((await send("Wake."))[0], 502);
+  assert.deepEqual(claudeAgents.ran(), []);
+  listed("busy");
+  daemon.answer({ ok: false, code: "EAUTH" });
+  assert.equal((await send("More."))[0], 502);
+  assert.deepEqual(claudeAgents.ran(), []);
+  // Taken but not answered: it may have arrived, so nothing sends it again.
+  listed("idle");
+  daemon.answer(null);
+  const [unconfirmed, { error: notConfirmed }] = await send("Maybe.");
+  assert.equal(unconfirmed, 502);
+  assert.match(notConfirmed, /Claude Code did not confirm it; check the conversation before sending again/);
+  assert.deepEqual(claudeAgents.ran(), []);
+  daemon.requests.splice(0);
+
+  // A code alone cannot establish whether the daemon accepted the line.
+  for (const acknowledgement of [{ code: "ESTARTING" }, { ok: "false", code: "ERESPAWNING" }]) {
+    const requestId = randomUUID();
+    daemon.answer(acknowledgement, ok);
+    const result = await send("No replay.", requestId);
+    assert.equal(daemon.requests.length, 1);
+    assert.equal(result[0], 502);
+    assert.match(result[1].error, /did not confirm/);
+    assert.equal(receipts().at(-1).outcome, "unconfirmed");
+    assert.deepEqual(await send("No replay.", requestId), result);
+    assert.equal(daemon.requests.splice(0).length, 1);
+  }
+
+  // Commands are refused before anything is sent.
+  for (const text of ["/compact", "!ls", "  /compact", "\n!ls"]) assert.deepEqual(await send(text), [400, { error: "Type commands in its terminal." }]);
+  assert.deepEqual([daemon.requests, claudeAgents.ran()], [[], []]);
+  assert.ok(seen.every((body) => !body.includes(key)));
+});
+
+test("Claude settings wake the same conversation without a prompt and use its live hapi attachment", async (t) => {
+  const { dir, hapi, post, request } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`, settingsPath = path + "/settings";
+  const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir }))), original = readFileSync(file);
+  const listed = (status: string, kind = "background") => writeFileSync(claudeAgents.list,
+    JSON.stringify([{ id: short, kind, sessionId: id, pid: process.pid, status }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  claudeAgents.ran();
+
+  listed("busy");
+  assert.equal((await post(settingsPath, { model: "opus" })).status, 409);
+  listed("waiting");
+  assert.equal((await post(settingsPath, { effort: "high" })).status, 409);
+  listed("idle", "interactive");
+  assert.equal((await post(settingsPath, { model: "opus" })).status, 409);
+  writeFileSync(claudeAgents.list, "[]");
+
+  assert.equal((await post(`/api/conversations/claude/${randomUUID()}/settings`, { model: "opus" })).status, 404);
+  for (const input of [{ model: "opus\n/stop" }, { effort: "auto" }, { permissionMode: "plan" }, {}])
+    assert.equal((await post(settingsPath, input)).status, 400);
+  assert.equal((await post(settingsPath, { model: "opus" }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  const snapshot = async () => (await (await request(path)).json()).session;
+  const initial = await snapshot();
+  assert.ok(initial.choices.models.some((model: { id: string }) => model.id === "default"));
+  assert.ok(initial.choices.efforts.includes("high"));
+  assert.deepEqual(initial.choices.permissionModes, []);
+  assert.equal(initial.hapiSessionId, undefined);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.equal(hapi.calls.length, 0);
+  writeFileSync(join(dir, "listed-late"), "");
+  hapi.behaviour.pickerNotReady = true;
+  assert.equal((await post(settingsPath, { model: "opus" })).status, 200);
+  const configured = await snapshot();
+  assert.equal(configured.hapiSessionId, `opened-${id}`);
+  assert.equal(configured.hapiUrl, `https://hapi.test/sessions/opened-${id}`);
+  assert.deepEqual([configured.id, configured.model, configured.effort, configured.permissionMode, configured.settingsUnavailable],
+    [id, "opus", null, null, ""]);
+  assert.equal((await post(settingsPath, { effort: "high" })).status, 200);
+  const withEffort = await snapshot();
+  assert.deepEqual([withEffort.effort, withEffort.status], ["high", "idle"]);
+  assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== "/api/auth").map((call) => [call.path, call.body]), [
+    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: id }],
+    [`/api/sessions/opened-${id}/model`, { model: "opus" }],
+    [`/api/sessions/opened-${id}/model`, { model: "opus" }],
+    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: id }],
+    [`/api/sessions/opened-${id}/effort`, { effort: "high" }],
+  ]);
+  assert.equal((await post(settingsPath, { model: "default" })).status, 200);
+  const reset = await snapshot();
+  assert.deepEqual([reset.model, reset.effort], ["default", null]);
+
+  hapi.behaviour.settingError = "Choose this effort level in the terminal";
+  const refused = await post(settingsPath, { effort: "max" });
+  assert.equal(refused.status, 502);
+  assert.match((await refused.json()).error, /Choose this effort level in the terminal/);
+  assert.equal((await snapshot()).effort, null);
+  assert.deepEqual(readFileSync(file), original);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  const rows = (await (await request("/api/sessions")).json()).groups.flatMap((group: { sessions: unknown[] }) => group.sessions);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].conversation, { agent: "claude", id });
+
+  hapi.behaviour.session[`opened-${id}`].metadata.claudeSessionId = randomUUID();
+  assert.equal((await post(settingsPath, { model: "haiku" })).status, 409);
+  assert.equal(hapi.calls.at(-1)!.path, `/api/sessions/opened-${id}`);
+});
+
+test("Resume and send resumes a stopped Claude Code conversation without the message, then delivers only to its worker", async (t) => {
+  const { dir, hapi, post, request } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  t.mock.method(console, "info", () => {});
+  claudeAgents.ran();
+  const send = async (text: string, fields: object = {}, requestId = randomUUID()) => {
+    const response = await post(`${path}/messages`, { text, requestId, ...fields });
+    return [response.status, await response.json()];
+  };
+  const delivered = () => daemon.requests.splice(0).map((line) => [line.short, line.text]);
+  const snapshot = async () => (await (await request(path)).json()).session;
+  const resumeCall = { cwd: dir, args: ["--bg", "--resume", id] };
+  assert.equal((await snapshot()).status, "stopped");
+
+  // Only `true`, and never with a reply to a question.
+  for (const fields of [{ resume: "yes" }, { resume: false }, { resume: true, answerTo: "a".repeat(64) }])
+    assert.equal((await send("Go on.", fields))[0], 400);
+  assert.deepEqual(claudeAgents.ran(), []);
+
+  // The resume carries no message. The message goes through the socket to the worker the resume confirmed.
+  daemon.answer({ ok: true, op: "reply" });
+  assert.deepEqual(await send("Go on.", { resume: true }), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), [resumeCall]);
+  assert.deepEqual(delivered(), [[short, "Go on."]]);
+  assert.equal((await snapshot()).status, "idle");
+  assert.equal(hapi.calls.filter((call) => call.path !== "/api/auth").length, 0);
+  // A listed worker is left as it is.
+  assert.deepEqual(await send("And then?", { resume: true }), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(delivered(), [[short, "And then?"]]);
+
+  // Resumed, but the daemon refuses delivery: the draft's retry, now to a running worker, just delivers.
+  assert.equal((await post(`${path}/stop`, {})).status, 200);
+  claudeAgents.ran();
+  daemon.answer({ ok: false, code: "ENOJOB" }, { ok: true, op: "reply" });
+  const requestId = randomUUID();
+  const [status, refused] = await send("Retry me.", { resume: true }, requestId);
+  assert.equal(status, 502);
+  assert.match(refused.error, /daemon could not deliver/);
+  assert.deepEqual(claudeAgents.ran(), [resumeCall]);
+  assert.equal((await snapshot()).status, "idle");
+  assert.deepEqual(delivered(), [[short, "Retry me."]]);
+  assert.deepEqual(await send("Retry me.", {}, requestId), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(delivered(), [[short, "Retry me."]]);
+
+  // Listed with a process that is gone, it may still run, so Claude Code answers the resume with a copy. Nothing is sent.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: 99_999_999 }]));
+  const [copyStatus, copied] = await send("Not to a copy.", { resume: true });
+  assert.equal(copyStatus, 502);
+  assert.match(copied.error, /started a copy/);
+  assert.deepEqual(delivered(), []);
+});
+
+test("Resume runs a stopped Claude Code conversation under its own id without a message, and only a send delivers", async (t) => {
+  const { dir, hapi, post, request } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  t.mock.method(console, "info", () => {});
+  claudeAgents.ran();
+  const snapshot = async () => (await (await request(path)).json()).session;
+  assert.equal((await snapshot()).status, "stopped");
+
+  for (const [response, status] of [
+    [await post(`/api/conversations/codex/${id}/resume`, {}), 400],
+    [await post(`/api/conversations/claude/${randomUUID()}/resume`, {}), 404],
+    [await post(`${path}/resume`, {}, { "Sec-Fetch-Site": "cross-site" }), 403],
+    [await request(`${path}/resume`, { method: "POST", body: "{}", headers: { "Content-Type": "text/plain" } }), 403],
+  ] as const) assert.equal(response.status, status);
+  assert.deepEqual(claudeAgents.ran(), []);
+
+  assert.deepEqual(await (await post(`${path}/resume`, {})).json(), { ok: true });
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.equal((await snapshot()).status, "idle");
+  assert.equal(daemon.requests.length, 0);
+  // A listed worker is left as it is.
+  assert.equal((await post(`${path}/resume`, {})).status, 200);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.equal(hapi.calls.filter((call) => call.path !== "/api/auth").length, 0);
+
+  daemon.answer({ ok: true, op: "reply" });
+  assert.deepEqual(await (await post(`${path}/messages`, { text: "Go on.", requestId: randomUUID() })).json(), { status: "sent" });
+  assert.deepEqual(daemon.requests.map((line) => [line.short, line.text]), [[short, "Go on."]]);
+
+  // Listed with a process that is gone, it may still run, so Claude Code answers a resume with a copy, which is refused.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: 99_999_999 }]));
+  const copied = await post(`${path}/resume`, {});
+  assert.equal(copied.status, 502);
+  assert.match((await copied.json()).error, /started a copy/);
+});
+
+test("Resume and send looks again at a job listed without a process, resumes a parked one, and sends only to the worker it confirmed", async (t) => {
+  const { dir, post } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: true, op: "reply" });
+  t.mock.method(console, "info", () => {});
+  const send = async (text: string, requestId = randomUUID()) => {
+    const response = await post(`${path}/messages`, { text, requestId, resume: true });
+    return [response.status, await response.json()];
+  };
+  const delivered = () => daemon.requests.splice(0).map((line) => [line.short, line.text]);
+  const listed = (fields: object) => writeFileSync(claudeAgents.list,
+    JSON.stringify([{ id: short, sessionId: id, kind: "background", status: "idle", ...fields }]));
+  claudeAgents.ran();
+
+  // Listed without a process id, the job may be starting: one more look finds its worker, and nothing is started.
+  listed({ late: true });
+  assert.deepEqual(await send("Wait for it."), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual(delivered(), [[short, "Wait for it."]]);
+
+  // The worker changed after the resume confirmed one: nothing is sent, and the draft's retry goes to the new one.
+  listed({ pid: process.pid, nextPid: process.ppid });
+  const requestId = randomUUID();
+  const [changedStatus, changed] = await send("Only to the confirmed worker.", requestId);
+  assert.equal(changedStatus, 502);
+  assert.match(changed.error, /worker .*changed/);
+  assert.deepEqual(delivered(), []);
+  assert.deepEqual(await send("Only to the confirmed worker.", requestId), [200, { status: "sent" }]);
+  assert.deepEqual(delivered(), [[short, "Only to the confirmed worker."]]);
+
+  // A resume that exits with an error is not confirmed, even when it printed the conversation's id.
+  writeFileSync(claudeAgents.list, "[]");
+  writeFileSync(join(dir, "bg-fails"), "");
+  const [failedStatus, failed] = await send("Not after a failed resume.");
+  assert.equal(failedStatus, 502);
+  assert.match(failed.error, /exited with an error/);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.deepEqual(delivered(), []);
+  // A failed exit that started a copy still names the copy, so the user can stop it.
+  listed({ pid: 99_999_999 });
+  assert.match((await send("Not to a failed copy."))[1].error, /started a copy/);
+  assert.deepEqual(delivered(), []);
+  unlinkSync(join(dir, "bg-fails"));
+  claudeAgents.ran();
+
+  // Still without a process id on the second look, as Claude Code lists a stopped job: it is parked, so it resumes.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", state: "blocked",
+    startedAt: Date.now() - 86_400_000 }]));
+  assert.deepEqual(await send("Wake the parked job."), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.deepEqual(delivered(), [[short, "Wake the parked job."]]);
+});

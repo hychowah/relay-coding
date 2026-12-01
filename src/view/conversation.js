@@ -141,8 +141,14 @@ export function Conversation({ snapshot, app }) {
       <${Block} arriving=${appended && index > boundary} block=${block} previous=${shown[i - 1]?.index === index - 1 ? items[index - 1] : undefined} session=${session} app=${app} />
     </div>`)}</div>
     <${Activity} session=${session} blocks=${latest} />
+    ${pendingFollowUps(latest).map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} />`)}
   </div></div>`;
 }
+
+// An optional Codex question can wait long after its turn. Its reply and Dismiss controls sit at the end of the
+// conversation, by the waiting label, wherever its row is in the history. The snapshot always carries it.
+const pendingFollowUps = (blocks) => blocks.flatMap((block) => [
+  ...(block.approval?.state === 'pending' && block.approval.followUp ? [block] : []), ...pendingFollowUps(block.steps ?? [])]);
 
 // The last line of the conversation: whether the agent still works, and for how long. The page refetches a
 // working snapshot (main.js); this only ticks the elapsed time from the turn's start.
@@ -225,7 +231,7 @@ function Step({ step, session, app }) {
 
 function Approval({ step, session, app }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  if (step.approval.followUp) return html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} />`;
+  if (step.approval.followUp) return html`<div class="approval"><span>Reply or dismiss it at the end of the conversation.</span></div>`;
   if (step.approval.question) return html`<div class="approval"><span>This question waits for your answer.</span>
     <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Answer in hapi ↗</a></div>`;
   const answer = async (decision) => {

@@ -16,10 +16,10 @@ const toolMessage = (seq: number, role: "assistant" | "user", content: object, e
   } },
 });
 
-async function openHistory(t: TestContext, messages: ReturnType<typeof message>[], queued?: object) {
+async function openHistory(t: TestContext, messages: ReturnType<typeof message>[], queued?: object, flavor = "claude", state: object = {}) {
   const { app, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = "history";
-  const session = { id, active: true, thinking: true, createdAt: Date.now(), metadata: { name: "History fixture", path: join(dir, "repo"), flavor: "claude" } };
+  const session = { id, active: true, thinking: true, createdAt: Date.now(), metadata: { name: "History fixture", path: join(dir, "repo"), flavor }, ...state };
   hapi.behaviour.sessions = [session];
   hapi.behaviour.session[id] = session;
   hapi.behaviour.messagePage = ({ beforeSeq, limit }) => {
@@ -238,4 +238,29 @@ test("an older Agent card shows all its later sidechain records", { timeout: 30_
   assert.equal(await splitRead.locator(".detail").innerText(), "boundary.txt");
   await splitRead.locator(".step-line").dispatchEvent("click", { detail: 1 });
   assert.equal(await splitRead.getByText("Result from the next page.", { exact: true }).count(), 1);
+});
+
+test("an optional Codex question asked long ago is answered or dismissed under Waiting for your reply", { timeout: 30_000 }, async (t) => {
+  const questionId = JSON.stringify(["request_user_input_async", "item-1", 0]);
+  const requestId = "codex-async-question:" + JSON.stringify(["thread", questionId]);
+  const input = { isBlocking: false, questions: [{ id: questionId, question: "Which roles did you apply for?", isOther: true, options: [] }] };
+  const messages = Array.from({ length: 40 }, (_, index) => message(index + 1));
+  messages[1].content = { role: "agent", content: { type: "codex", data: { type: "tool-call", callId: requestId, id: "q1", name: "request_user_input", input } } };
+  const { hapi, chat } = await openHistory(t, messages, undefined, "codex", { thinking: false,
+    agentState: { requests: { [requestId]: { tool: "request_user_input", toolCallId: requestId, arguments: input, createdAt: 1_000 } } } });
+  const waiting = chat.locator(".activity", { hasText: "Waiting for your reply" });
+  await waiting.waitFor();
+  // The question keeps its place in the history. Its reply and Dismiss controls sit under the label, in view.
+  const dismiss = chat.getByRole("button", { name: "Dismiss" });
+  await dismiss.waitFor();
+  assert.equal(await dismiss.count(), 1);
+  assert.equal(await chat.locator(".step").getByText("Reply or dismiss it at the end of the conversation.").count(), 1);
+  assert.ok(await dismiss.evaluate((el) => {
+    const box = el.getBoundingClientRect(), view = el.closest(".conversation")!.getBoundingClientRect();
+    return box.top >= view.top && box.bottom <= view.bottom;
+  }));
+  await dismiss.click();
+  await chat.getByText("Question dismissed.").waitFor();
+  assert.equal(hapi.calls.filter((call) => call.path.includes("/permissions/")).at(-1)!.path,
+    "/api/sessions/history/permissions/" + encodeURIComponent(requestId) + "/deny");
 });

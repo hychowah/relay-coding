@@ -119,7 +119,7 @@ the page draws the server's snapshots.
   rows refresh every 15 seconds. Working sessions show animated bars in the
   sidebar, session header and conversation. The bars stay still when reduced
   motion is enabled. Collapse **Worktrees** to give the session list more room.
-- **Optional Codex questions** in hapi have their own card. Choose an option or type an answer and click **Send reply**. **Dismiss** closes the question and lets the current turn continue.
+- **Optional Codex questions** in hapi have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked. Choose an option or type an answer and click **Send reply**. **Dismiss** closes the question and lets the current turn continue.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.

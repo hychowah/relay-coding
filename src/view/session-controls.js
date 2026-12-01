@@ -63,6 +63,7 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
   const nativeId = session.conversation?.id || session.nativeSessionId;
   return html`<div class="session-heading">
     <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} />
+      ${session.asking && session.asked && html`<${NotWaiting} key=${sessionPath(session)} session=${session} app=${app} />`}
       <div class="header-actions">
         ${session.hapiUrl && html`<a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>`}
         ${busy && session.canSend && html`<button type="button" onClick=${stop}>Stop</button>`}
@@ -74,6 +75,25 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
     </div>
     ${stopError && html`<p class="error session-stop-error" role="status">${stopError}</p>`}
   </div>`;
+}
+
+// A conversation outside hapi left asking something: a Codex question, or a Claude Code reply that asks. The user sets
+// it aside, so it no longer counts as waiting for them. Its status then comes from Claude Code or Codex, as without a
+// question. A later question counts again. A Codex conversation attached to hapi answers through hapi's question card.
+function NotWaiting({ session, app }) {
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const set = async () => {
+    setSaving(true);
+    const { ok, body } = await api(`${sessionPath(session)}/not-waiting`, { asked: session.asked });
+    setSaving(false);
+    setError(ok ? '' : body.error || 'The choice could not be saved.');
+    // A refusal can mean the conversation changed since this snapshot: show its current state.
+    app.refresh();
+    app.reloadBar();
+  };
+  return html`<button type="button" class="ghost" disabled=${saving} onClick=${set}
+    title="Stop counting this question as waiting for you">Not waiting</button>
+    ${error && html`<span class="error" role="alert">${error}</span>`}`;
 }
 
 function SessionName({ session, app }) {

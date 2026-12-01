@@ -25,6 +25,7 @@ export interface Conversation {
   busy: boolean; // working now
   blocked: boolean; // Claude Code: a prompt waits for an answer in its own terminal
   asking: boolean; // Claude Code asks for a reply, or Codex has an unanswered synchronous question
+  question?: string; // what it asks: Codex's question call id, bounded, or the position of Claude Code's asking reply
   terminal: boolean; // Claude Code: running interactively in a terminal, which alone takes its input
 }
 
@@ -157,7 +158,7 @@ async function codexTitles() {
   return titles;
 }
 
-type CodexTurn = "working" | "asking" | "idle";
+type CodexTurn = "working" | "idle" | { question: string };
 // A Codex conversation runs while its rollout was written in the last minute, or, while its turn is open, in the last
 // 15 minutes: a long command writes nothing until it ends.
 const codexRuns = (file: File, turn?: CodexTurn) =>
@@ -168,15 +169,21 @@ function conversation(file: File, about: { folder: string; title: string }, runn
   const runs = codexRuns(file, turn);
   return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
     running: !!live || runs, busy: !!live?.busy || (runs && turn === "working"),
-    blocked: !!live?.blocked, asking: !!live?.asking || turn === "asking", terminal: !!live?.terminal };
+    blocked: !!live?.blocked, asking: !!live?.asking || typeof turn === "object", terminal: !!live?.terminal,
+    ...(typeof turn === "object" ? { question: turn.question } : live?.asking && replyRevision ? { question: claudeAsk(replyRevision) } : {}) };
 }
 
-export function conversationActivity(conversation: Conversation): SessionActivity {
+// The position of Claude Code's latest reply names the reply that asks. Only its next reply changes it: Claude Code
+// also appends titles, costs, modes and summaries to an idle transcript.
+const claudeAsk = (replyRevision: number) => `reply:${replyRevision}`;
+
+/** `dismissed` is the question the user said no longer needs them; asking only that, the conversation is idle. */
+export function conversationActivity(conversation: Conversation, dismissed?: string): SessionActivity {
   if (conversation.blocked) return { status: "blocked" };
-  if (conversation.agent === "codex" && conversation.asking) return { status: "waiting", asking: true };
+  const asking = conversation.asking && (conversation.question === undefined || conversation.question !== dismissed);
+  if (conversation.agent === "codex" && asking) return { status: "waiting", asking: true };
   if (conversation.busy) return { status: "running" };
-  return { status: conversation.running || conversation.agent === "codex" ? "idle" : "stopped",
-    ...(conversation.asking ? { asking: true } : {}) };
+  return { status: conversation.running || conversation.agent === "codex" ? "idle" : "stopped", ...(asking ? { asking: true } : {}) };
 }
 
 // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their
@@ -211,11 +218,14 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     const accepted = listable && accept(about.folder);
     if (!accepted && !mayRun) continue;
     if (file.agent === "codex") entryMetadata.turn ??= await codexTurn(file).catch(() => undefined);
+    const readReply = async () => entryMetadata.replyRevision ??= await messagePage(file).then((page) => page.replyRevision, () => undefined);
     if (!accepted) {
-      if (file.agent === "claude" || codexRuns(file, entryMetadata.turn) || entryMetadata.turn === "asking") live.push(conversation(file, about, running.map, 0, entryMetadata.turn));
+      // Only an asking Claude Code conversation needs its reply here, to tell whether the user set that reply aside.
+      if (file.agent === "claude" || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object")
+        live.push(conversation(file, about, running.map, running.map.get(file.id)?.asking ? await readReply() ?? 0 : 0, entryMetadata.turn));
       continue;
     }
-    entryMetadata.replyRevision ??= await messagePage(file).then((page) => page.replyRevision, () => undefined);
+    await readReply();
     conversations.push(conversation(file, about, running.map, entryMetadata.replyRevision ?? 0, entryMetadata.turn));
   }
   descriptions = scanned;
@@ -233,6 +243,19 @@ export async function read(claudePath: string, agent: Agent, id: string, attachm
   const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
   const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeQuestionTurn(page.messages)) : undefined;
   return { ...listed, prompt, startedAt: about.startedAt, ...page };
+}
+
+/** What a conversation outside hapi asks the user now, if anything, as `Conversation.question` names it. */
+export async function askedNow(claudePath: string, agent: Agent, id: string) {
+  const file = await find(agent, id);
+  if (!file) return;
+  if (agent === "claude") {
+    if (!(await roster(claudePath, true)).get(id)?.asking) return;
+    const { replyRevision } = await messagePage(file);
+    return replyRevision ? claudeAsk(replyRevision) : undefined;
+  }
+  const turn = await codexTurn(file);
+  return typeof turn === "object" ? turn.question : undefined;
 }
 
 /** Read older messages from the checked conversation without consulting live agent state. */
@@ -374,7 +397,7 @@ async function codexTurn(file: File): Promise<CodexTurn> {
       const payload = record?.payload;
       if (record?.type === "response_item" && typeof payload?.call_id === "string") {
         if (payload.type === "function_call_output") answered.add(payload.call_id);
-        if (payload.type === "function_call" && payload.name === "request_user_input" && !answered.has(payload.call_id)) return "asking";
+        if (payload.type === "function_call" && payload.name === "request_user_input" && !answered.has(payload.call_id)) return { question: payload.call_id.slice(0, 200) };
       }
       if (record?.type !== "event_msg") continue;
       switch (payload?.type) {

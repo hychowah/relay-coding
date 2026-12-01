@@ -220,6 +220,13 @@ the page draws the server's snapshots.
   minutes while its newest turn has not ended (a long command writes nothing until
   it ends), and as working while it runs and that turn has not ended. An unanswered synchronous Codex question stays
   **Waiting for your reply** until its call receives an output or the turn ends.
+  To stop such a Codex question outside hapi, or a Claude Code reply that asks
+  you something, from counting as waiting, click **Not waiting** beside its status
+  in the session header. It then shows as idle in the header, the sidebar and the
+  workspace menu, and the choice is kept in the data folder. It counts again when
+  Codex asks a new question, or when Claude Code's next reply asks again.
+  Without that choice, a hapi session stops waiting once stopped, and a Claude
+  Code conversation once its background job exits.
 
 ## Protocol and screen API
 
@@ -272,6 +279,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?, trustDirectory?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
 | `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
 | `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code accepts `{text?, file?, requestId, answerTo?, resume?}` and returns `{status, attachmentId?}`. The status is `queued` behind a working turn or `sent`. Use `answerTo` for the current question and `file` for a follow-up. `resume: true` (never with `answerTo`) first resumes a stopped conversation under its own ID without the message, unless Claude Code lists it running. The composer reuses its request ID when retrying the same caption, file and reply target. |
+| `POST /api/conversations/:agent/:id/not-waiting` | `{asked}`, the snapshot's `asked`: sets aside that question of a Codex conversation outside hapi, or that asking reply of a Claude Code one, so it stops counting as waiting; `409` when it asks nothing or something else now, `502` when its state cannot be read |
 | `POST /api/conversations/claude/:id/keep-running` | Sets the native idle-retention pin with `{enabled: boolean}`. |
 | `POST /api/conversations/claude/:id/resume` | `{}`: run a stopped Claude Code conversation again under its own ID, without a message. A conversation Claude Code lists as running is left as it is. |
 | `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
@@ -303,7 +311,7 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` and `machineId` from it, at startup and at each sign-in. |
 | `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
-| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins and Claude Code attachments. Defaults to `data`. |
+| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins, set-aside questions and Claude Code attachments. Defaults to `data`. |
 | `CODEX_PATH` | Codex CLI for account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. |
 | `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. |

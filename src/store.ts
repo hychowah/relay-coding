@@ -85,24 +85,34 @@ export class ConversationPins {
   }
 }
 
-/** Screen names for conversations outside hapi, keyed by agent and transcript id. */
-export class ConversationNames {
+/** One text value per conversation outside hapi, keyed by agent and transcript id, in one JSON file. */
+class ConversationValues {
   private readonly file: string;
-  private names: Record<string, string>;
+  private values: Record<string, string>;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, name: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "conversation-names.json");
-    this.names = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    this.file = join(dataDir, name);
+    this.values = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
   }
 
-  get(agent: Agent, id: string) { return this.names[`${agent}:${id}`]; }
+  get(agent: Agent, id: string): string | undefined { return this.values[`${agent}:${id}`]; }
 
-  set(agent: Agent, id: string, title: string) {
-    const names = { ...this.names, [`${agent}:${id}`]: title };
-    save(this.file, names);
-    this.names = names;
+  set(agent: Agent, id: string, value: string) {
+    const values = { ...this.values, [`${agent}:${id}`]: value };
+    save(this.file, values);
+    this.values = values;
   }
+}
+
+/** Screen names for conversations outside hapi. */
+export class ConversationNames extends ConversationValues {
+  constructor(dataDir: string) { super(dataDir, "conversation-names.json"); }
+}
+
+/** For a conversation outside hapi, what it asked when the user chose Not waiting (`Conversation.question`). */
+export class DismissedQuestions extends ConversationValues {
+  constructor(dataDir: string) { super(dataDir, "dismissed-questions.json"); }
 }
 
 /**

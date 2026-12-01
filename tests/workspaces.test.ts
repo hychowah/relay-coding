@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { test } from "node:test";
 import { fromStrings } from "../src/diff.ts";
-import { FolderStore } from "../src/store.ts";
+import { DismissedQuestions, FolderStore } from "../src/store.ts";
 import { claudeAgents, claudeLines, codexLines, gitTarget, setup, transcript } from "./fixture.ts";
 
 test("a large change keeps only its line counts, quickly", () => {
@@ -307,4 +307,91 @@ test("a Codex conversation with a live hapi attachment has one key in every work
   const working = async (path: string) => (await (await request(path)).json()).activity.find((entry: any) => entry.id === "repo")?.working;
   assert.deepEqual(await working("/api/sessions"), ["hapi:attached"]);
   assert.deepEqual(await working(`/api/workspaces/${workspace.id}?sessions=only`), ["hapi:attached"]);
+});
+
+test("Not waiting sets aside an abandoned Codex question until the conversation asks another", async (t) => {
+  const { request, post, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = randomUUID(), hour = 60 * 60_000;
+  const ask = (call_id: string) => ({ type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id, arguments: "{}" } });
+  const lines = [...codexLines(id).map((line: any) => line.type === "session_meta"
+    ? { ...line, payload: { ...line.payload, cwd: join(dir, "repo") } } : line), ask("ask-1")];
+  transcript(dir, "codex", id, lines, Date.now() - 2 * hour);
+  const state = async () => {
+    const listing = await (await request("/api/workspaces/repo?sessions=only")).json();
+    const row = listing.sessions.find((row: any) => row.conversation?.id === id);
+    const { session } = await (await request(`/api/conversations/codex/${id}`)).json();
+    return { row: [row.status, !!row.asking], view: [session.status, !!session.asking, session.asked], counts: counts(listing) };
+  };
+  const waiting = (asked: string) => ({ row: ["waiting", true], view: ["waiting", true, asked], counts: { repo: { id: "repo", working: 0, waiting: 1 } } });
+  assert.deepEqual(await state(), waiting("ask-1"));
+
+  const path = `/api/conversations/codex/${id}/not-waiting`;
+  for (const invalid of [{}, { asked: "" }, { asked: 1 }, { asked: "x".repeat(221) }]) assert.equal((await post(path, invalid)).status, 400);
+  assert.equal((await post(path, { asked: "ask-1" })).status, 200);
+  assert.deepEqual(await state(), { row: ["idle", false], view: ["idle", false, "ask-1"], counts: {} });
+  // Nothing to set aside: an unknown conversation, a Claude Code one, or a name that is not an id.
+  assert.equal((await post(`/api/conversations/codex/${randomUUID()}/not-waiting`, { asked: "ask-1" })).status, 409);
+  assert.equal((await post(`/api/conversations/claude/${id}/not-waiting`, { asked: "ask-1" })).status, 409);
+  assert.equal((await post("/api/conversations/codex/not-an-id/not-waiting", { asked: "ask-1" })).status, 404);
+
+  // Answered in Codex, then asked again: the new question waits for the user, and a page showing the old one cannot set
+  // the new one aside.
+  transcript(dir, "codex", id, [...lines, { type: "response_item", payload: { type: "function_call_output", call_id: "ask-1", output: "Yes" } },
+    ask("ask-2")], Date.now() - hour);
+  assert.deepEqual(await state(), waiting("ask-2"));
+  const stale = await post(path, { asked: "ask-1" });
+  assert.deepEqual([stale.status, (await stale.json()).error], [409, "This conversation asked something new. Read it before choosing again."]);
+  assert.deepEqual(await state(), waiting("ask-2"));
+});
+
+test("Not waiting sets aside a Claude Code reply that asks until its next reply", async (t) => {
+  const { request, post, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = randomUUID(), lines = claudeLines.map((line) => ({ ...line, cwd: join(dir, "repo") }));
+  transcript(dir, "claude", id, lines);
+  mkdirSync(join(dir, "other"));
+  const { workspace: other } = await (await post("/api/workspaces", { folder: join(dir, "other") })).json();
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "idle", state: "blocked" }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  // Past the roster cache window, also when an earlier test moved the clock a minute ahead.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 24 * 60 * 60_000 });
+  const state = async () => {
+    const listing = await (await request("/api/workspaces/repo?sessions=only")).json();
+    const row = listing.sessions.find((row: any) => row.conversation?.id === id);
+    const { session } = await (await request(`/api/conversations/claude/${id}`)).json();
+    // Seen from another workspace, the conversation is counted but not listed.
+    const elsewhere = counts(await (await request(`/api/workspaces/${other.id}?sessions=only`)).json());
+    assert.deepEqual(elsewhere, counts(listing));
+    return { row: [row.status, !!row.asking], view: [session.status, !!session.asking], counts: counts(listing), asked: session.asked };
+  };
+  const first = await state();
+  assert.match(first.asked, /^reply:\d+$/);
+  const waiting = { row: ["idle", true], view: ["idle", true], counts: { repo: { id: "repo", working: 0, waiting: 1 } } };
+  assert.deepEqual(first, { ...waiting, asked: first.asked });
+
+  const path = `/api/conversations/claude/${id}/not-waiting`;
+  assert.equal((await post(path, { asked: first.asked })).status, 200);
+  const setAside = { row: ["idle", false], view: ["idle", false], counts: {}, asked: first.asked };
+  assert.deepEqual(await state(), setAside);
+  // The choice is kept in the data folder.
+  assert.equal(new DismissedQuestions(join(dir, "data")).get("claude", id), first.asked);
+
+  // Claude Code appends records other than replies to an idle transcript: they leave the reply set aside.
+  const idle = [...lines, { type: "ai-title", aiTitle: "Login fix, renamed", sessionId: "x" }, { type: "last-prompt", lastPrompt: "Fix it" },
+    { type: "system", subtype: "away_summary", content: "While you were away." }];
+  transcript(dir, "claude", id, idle);
+  assert.deepEqual(await state(), setAside);
+
+  // The user's next message and Claude Code's next reply that asks: it waits for the user again.
+  transcript(dir, "claude", id, [...idle, { ...lines[1], uuid: "u2" }, { ...lines[4], uuid: "a2" }]);
+  const again = await state();
+  assert.notEqual(again.asked, first.asked);
+  assert.deepEqual(again, { ...waiting, asked: again.asked });
+  assert.equal((await post(path, { asked: first.asked })).status, 409);
+
+  // Claude Code cannot list its sessions, or no longer lists it as asking: nothing is set aside.
+  writeFileSync(claudeAgents.list, "not json");
+  const failed = await post(path, { asked: again.asked });
+  assert.deepEqual([failed.status, (await failed.json()).error], [502, "Claude Code could not say whether this conversation is waiting. Try again."]);
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "idle", state: "done" }]));
+  assert.equal((await post(path, { asked: again.asked })).status, 409);
 });

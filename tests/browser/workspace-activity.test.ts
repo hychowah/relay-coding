@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, type Route } from 'playwright';
 import { serve } from '@hono/node-server';
-import { base, gitTarget, parent, setup } from '../fixture.ts';
+import { base, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 
 const session = (id: string, path: string, fields: object = {}) =>
   ({ id, active: true, lastUserMessageAt: 1_000, metadata: { name: id, flavor: 'codex', path }, ...fields });
@@ -139,5 +140,49 @@ test('a workspace where an agent finished is flagged until it is chosen, across 
   await choose(here.name);
   await label('In other workspaces: 1 working, 1 waiting for you').waitFor();
   assert.equal(await frame.locator('.badge.finished').count(), 0);
+  assert.deepEqual(failures, []);
+});
+
+test('Not waiting clears an abandoned Codex question from the header and the workspace counts', { timeout: 30_000 }, async (t) => {
+  const { frame, dir, failures, picker, choose } = await openScreen(t, []);
+  const id = randomUUID();
+  transcript(dir, 'codex', id, [...codexLines(id).map((line: any) => line.type === 'session_meta'
+    ? { ...line, payload: { ...line.payload, cwd: join(dir, 'repo') } } : line),
+    { type: 'response_item', payload: { type: 'function_call', name: 'request_user_input', call_id: 'ask-1', arguments: '{}' } }],
+    Date.now() - 60 * 60_000);
+  await choose('Repo');
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await frame.locator('.session-row .session').first().click();
+  await picker.click();
+  assert.equal(await frame.locator('#activity-repo').getAttribute('aria-label'), 'Repo: 1 waiting for you');
+  await picker.click();
+  const heading = frame.locator('.session-heading');
+  const notWaiting = heading.getByRole('button', { name: 'Not waiting' });
+  await notWaiting.click();
+  await notWaiting.waitFor({ state: 'hidden' });
+  assert.equal(await heading.locator('.badge').getAttribute('class'), 'badge idle');
+  await picker.click();
+  await frame.getByRole('button', { name: 'Repo', exact: true }).waitFor();
+  assert.equal(await frame.locator('#activity-repo').count(), 0);
+  assert.deepEqual(failures, []);
+});
+
+test('Not waiting clears a Claude Code reply that asks from the header', { timeout: 30_000 }, async (t) => {
+  const { frame, dir, failures, choose } = await openScreen(t, []);
+  const id = randomUUID();
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: id.slice(0, 8), sessionId: id, pid: process.pid, status: 'idle', state: 'blocked' }]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  await new Promise((done) => setTimeout(done, 5_100)); // past the roster cache window
+  await choose('Repo');
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await frame.locator('.session-row .session').first().click();
+  const heading = frame.locator('.session-heading');
+  await heading.locator('.badge', { hasText: 'Waiting for your reply' }).waitFor();
+  const notWaiting = heading.getByRole('button', { name: 'Not waiting' });
+  await notWaiting.click();
+  await notWaiting.waitFor({ state: 'hidden' });
+  assert.equal(await heading.locator('.badge').getAttribute('class'), 'badge idle');
+  assert.equal(await frame.locator('.activity', { hasText: 'Waiting for your reply' }).count(), 0);
   assert.deepEqual(failures, []);
 });

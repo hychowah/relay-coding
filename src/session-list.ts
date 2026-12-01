@@ -1,7 +1,7 @@
 import { agentNames, type Agent } from "./config.ts";
 import type { SessionActivity } from "./conversation.ts";
 import { outsideOf, type Hapi, type ListedSession } from "./hapi.ts";
-import type { ConversationNames, ConversationPins } from "./store.ts";
+import type { ConversationNames, ConversationPins, DismissedQuestions } from "./store.ts";
 import { CODEX_ASKING, conversationActivity, list } from "./transcripts.ts";
 
 const LISTED_SESSIONS = 30;
@@ -43,7 +43,7 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
  * lists; `counted` also has every other hapi session and possibly running conversation, in any folder, for activity counts.
  */
 export function createSessionList(hapi: Hapi, claudePath: string, pins: ConversationPins, names: ConversationNames,
-  rememberAttachment: (id: string, sessionId: string) => void) {
+  dismissed: DismissedQuestions, rememberAttachment: (id: string, sessionId: string) => void) {
   return async function sessions(accept: (folder: string) => boolean = () => true) {
     const [own, { conversations, live, older, warning }] = await Promise.all([hapi.sessions(),
       list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id))]);
@@ -71,7 +71,7 @@ export function createSessionList(hapi: Hapi, claudePath: string, pins: Conversa
       const { agent, id, title, folder, running, lastWriteAt } = conversation;
       const attached = attachments.get(`${agent}:${id}`);
       // The Codex conversation screen takes status from its live hapi attachment. Claude Code takes it from its daemon.
-      const activity = agent === "codex" && attached ? attached : conversationActivity(conversation);
+      const activity = agent === "codex" && attached ? attached : conversationActivity(conversation, dismissed.get(agent, id));
       rows.push({ replyRevision: conversation.replyRevision, status: activity.status, asking: activity.asking, conversation: { agent, id },
         pinned: pins.has(agent, id), title: names.get(agent, id) ?? title, path: folder, agent, active: running || !!attached, lastUsedAt: lastWriteAt,
         ...(listable.has(keyOf(conversation)) ? {} : { unlisted: true }), ...(agent === "codex" && attached ? { key: `hapi:${attached.sessionId}` } : {}) });

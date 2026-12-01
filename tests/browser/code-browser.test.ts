@@ -408,7 +408,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await openTerminal();
     await page.locator('.terminal-box textarea').focus();
     await page.keyboard.type('pwd\n');
-    await page.locator('.terminal-box').getByText(addedFolder, { exact: true }).waitFor();
+    // Typed ahead of the prompt, the output can share the prompt's line.
+    await page.locator('.terminal-box').getByText(addedFolder).waitFor();
     await shellsAre({ opened: 3, live: 1 });
   });
   await t.test('a failed hapi listing leaves local code browsable and its error visible', async () => {

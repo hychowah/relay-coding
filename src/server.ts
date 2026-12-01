@@ -810,7 +810,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (!terminal) return c.json({ error: "This terminal is closed." }, 404);
     if (c.req.param("action") === "input") {
       if (typeof input.data !== "string") return c.json({ error: "Keys are sent as text." }, 400);
-      terminal.write(input.data);
+      if (!terminal.write(input.data)) return c.json({ error: "The shell is not taking keys yet. These were not typed." }, 503);
     } else {
       const size = terminalSize(input.cols, input.rows);
       if (!size) return c.json({ error: "A terminal size is 2 to 1000 columns and rows." }, 400);

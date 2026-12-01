@@ -42,7 +42,8 @@ conversation before its transcript exists; send, sending to a Codex conversation
 hapi, resume, approve, stop, rename, settings, a new Codex session with a chosen
 model, effort and permission mode and hapi's machine Codex model list against the real hapi;
 the terminal's streamed output and typing latency inside the Mac client and Relay's
-frame, the user's own login shell and profile, and whether a closed terminal's
+frame; that no other process holds a terminal's PTY on macOS (the test reads `/proc`,
+so it runs only on Linux); the user's own login shell and profile, and whether a closed terminal's
 background jobs end, which depends on that shell (bash ends them, dash does not); the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's

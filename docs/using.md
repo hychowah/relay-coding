@@ -89,7 +89,9 @@ collapsed, in any layout, on **+**, a draft or the home view, and while sessions
 the same worktree are shown, and closes when the code pane shows another worktree, when you leave the screen or when
 the shell exits. A folder outside every workspace has no terminal until you add it
 with **Choose a folder…**. The shell starts with the environment this app's server
-started with, minus this app's own settings.
+started with, minus this app's own settings and the launcher variables listed in
+[Setup](setup.md). A paste the shell is not reading is refused once about 1 MB of
+keys waits; the dock says so, and those keys are not typed.
 
 If hapi cannot list sessions, locally checked workspace roots remain available for
 browsing and the sidebar displays the session error.

@@ -46,7 +46,8 @@ export function TerminalTab({ root, hidden }) {
       typed = '';
       if (!data || closed || ended) return;
       const { ok, body } = await post('input', { data });
-      if (!ok && !closed && !ended) setMessage(body.error || 'The keys were not sent.');
+      // A refusal stays shown until keys go through again.
+      if (!closed && !ended) setMessage(ok ? '' : body.error || 'The keys were not sent.');
     });
     const resize = oneAtATime(async () => { if (!closed && !ended) await post('resize', { cols: term.cols, rows: term.rows }); });
     term.onData((data) => { typed += data; if (terminalId) send(); });

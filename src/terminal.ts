@@ -1,4 +1,5 @@
-import { spawn, type IPty } from "@lydell/node-pty";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 /** How the user's terminal starts: their login shell and the environment this server was started with, minus this app's own settings. */
 export interface TerminalLaunch { shell: string; env: Record<string, string> }
@@ -6,55 +7,61 @@ export interface TerminalSize { cols: number; rows: number }
 /**
  * The user's login shell running in a folder the caller has already checked. Output arrives in batches;
  * a reader that falls behind pauses the shell rather than losing output. The iteration ends quietly after
- * close(), and throws a phrase safe to show ("the shell exited with code 0") when the shell ends by itself.
- * write and resize after the end do nothing.
+ * close(), and throws a phrase safe to show ("the shell exited with code 0") when the shell ends by itself or
+ * cannot start. write answers false, and drops the keys, while the shell is not taking them and many are waiting.
+ * write and resize after the end do nothing. close hangs the shell up, and kills it if it stays.
  */
-export interface Terminal { output: AsyncIterable<string>; write(data: string): void; resize(size: TerminalSize): void; close(): void }
+export interface Terminal { output: AsyncIterable<string>; write(data: string): boolean; resize(size: TerminalSize): void; close(): void }
 
+const HOST = fileURLToPath(new URL("./terminal-host.ts", import.meta.url));
 const UNREAD_LIMIT = 1_000_000; // characters of unread output before the shell is paused
-const EXIT_CHECK = 50; // ms between checks that a paused shell still runs
-// Markers of whatever launched this server: an agent, a systemd service or `npm start`. A person's shell must not
-// inherit them: tools would take it for an agent's shell, log to this service's journal, or use this app's npm
-// settings and its node_modules/.bin commands.
-const LAUNCHER_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "INVOCATION_ID", "JOURNAL_STREAM", "MANAGERPID", "MANAGERPIDFDID",
-  "MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE", "SYSTEMD_EXEC_PID", "INIT_CWD", "NODE", "COLOR"];
-const isLauncherMarker = (name: string) => LAUNCHER_MARKERS.includes(name) || name.startsWith("npm_");
+const UNSENT_LIMIT = 1_000_000; // bytes of keys waiting for the shell before more are refused
+const HOST_LIMIT = 5_000; // ms a closed terminal's host has to end before it is killed, which hangs up its PTY
+// Markers of whatever launched this server: an agent, a systemd service, a terminal multiplexer or `npm start`.
+// A person's shell must not inherit them: tools would take it for an agent's shell, talk to this service's
+// systemd, or use this app's Node options, npm settings and node_modules/.bin commands. CODEX_HOME is the
+// user's Codex folder, not a marker.
+const LAUNCHER_MARKERS = ["CLAUDECODE", "INVOCATION_ID", "JOURNAL_STREAM", "MANAGERPID", "MANAGERPIDFDID", "MEMORY_PRESSURE_WATCH",
+  "MEMORY_PRESSURE_WRITE", "SYSTEMD_EXEC_PID", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES", "WATCHDOG_USEC",
+  "WATCHDOG_PID", "TMUX", "TMUX_PANE", "STY", "NODE_OPTIONS", "INIT_CWD", "NODE", "COLOR"];
+const isLauncherMarker = (name: string) => LAUNCHER_MARKERS.includes(name) || name.startsWith("npm_")
+  || name.startsWith("CLAUDE_CODE_") || (name.startsWith("CODEX_") && name !== "CODEX_HOME");
 // npm puts each node_modules/.bin above the app, and its own node-gyp folder, before the user's PATH.
 const npmPath = (folder: string) => folder.endsWith("/node_modules/.bin") || folder.includes("/@npmcli/run-script/");
 
-/** Starts the shell. Throws a phrase safe to show when it cannot start. */
+/** Starts the shell, in a PTY host process of its own (terminal-host.ts) so that this server never holds the PTY. */
 export function openTerminal(launch: TerminalLaunch, folder: string, size: TerminalSize): Terminal {
   const env = Object.fromEntries(Object.entries(launch.env).filter(([name]) => !isLauncherMarker(name)));
   if (env.PATH) env.PATH = env.PATH.split(":").filter((folder) => !npmPath(folder)).join(":");
   // The page draws with xterm.js, which speaks xterm-256color in true colour.
   Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor", LANG: env.LANG || "C.UTF-8" });
-  let shell: IPty;
-  try { shell = spawn(launch.shell, ["-l"], { name: "xterm-256color", cwd: folder, env, ...size }); }
-  catch (error) { throw new Error(`the shell could not start: ${(error as Error).message}`); }
+  const host = spawn(process.execPath, [HOST, launch.shell, folder, String(size.cols), String(size.rows)], { cwd: folder, env });
+  const send = (message: object) => host.stdin.write(`${JSON.stringify(message)}\n`);
+  host.stdin.on("error", () => {}); // The host has ended; its exit says why.
 
   const unread: string[] = [];
-  let unreadLength = 0, ended = false, endReason: Error | undefined, wake = () => {};
-  // node-pty reports an exit only after reading to the end, and drops what is left 200 ms after the shell ends.
-  // So a paused shell that ends resumes at once: what it left fits in the system's buffers.
-  let paused: ReturnType<typeof setInterval> | undefined;
-  const resume = () => { clearInterval(paused); paused = undefined; shell.resume(); };
-  shell.onData((data) => {
+  let unreadLength = 0, ended = false, endReason: Error | undefined, problem = "", wake = () => {};
+  const finish = (reason: Error) => {
+    if (ended) return;
+    ended = true;
+    endReason = reason;
+    wake();
+  };
+  host.stdout.setEncoding("utf8");
+  host.stdout.on("data", (data: string) => {
     if (ended) return;
     unread.push(data);
     unreadLength += data.length;
-    if (!paused && unreadLength > UNREAD_LIMIT) {
-      shell.pause();
-      paused = setInterval(() => { try { process.kill(shell.pid, 0); } catch { resume(); } }, EXIT_CHECK);
-    }
+    if (unreadLength > UNREAD_LIMIT) host.stdout.pause();
     wake();
   });
-  shell.onExit(({ exitCode, signal }) => {
-    clearInterval(paused);
-    if (ended) return;
-    ended = true;
-    endReason = new Error(signal ? `the shell ended with signal ${signal}` : `the shell exited with code ${exitCode}`);
-    wake();
-  });
+  // The host reports only its own failures here; the shell's errors go to the terminal.
+  host.stderr.setEncoding("utf8");
+  host.stderr.on("data", (text: string) => { problem = (problem + text).slice(0, 300); });
+  host.on("error", (error) => finish(new Error(`the shell could not start: ${error.message}`)));
+  // After the output has been read to its end.
+  host.on("close", (code, signal) => finish(new Error(problem ? `the shell could not start: ${problem.split("\n")[0]}`
+    : signal ? `the shell ended with ${signal}` : `the shell exited with code ${code}`)));
 
   async function* output() {
     for (;;) {
@@ -62,7 +69,7 @@ export function openTerminal(launch: TerminalLaunch, folder: string, size: Termi
         const batch = unread.join("");
         unread.length = 0;
         unreadLength = 0;
-        if (paused) resume();
+        host.stdout.resume();
         yield batch;
       } else if (ended) {
         if (endReason) throw endReason;
@@ -72,15 +79,22 @@ export function openTerminal(launch: TerminalLaunch, folder: string, size: Termi
   }
   return {
     output: output(),
-    write: (data) => { if (!ended) shell.write(data); },
-    resize: ({ cols, rows }) => { if (!ended) shell.resize(cols, rows); },
+    write: (data) => {
+      if (ended) return true;
+      if (host.stdin.writableLength > UNSENT_LIMIT) return false;
+      send({ keys: data });
+      return true;
+    },
+    resize: (size) => { if (!ended) send({ size }); },
     close: () => {
       if (ended) return;
       ended = true;
       unread.length = 0;
-      clearInterval(paused);
-      // As a terminal window closing. Whether its background jobs end too is the shell's choice: bash ends them, dash does not.
-      shell.kill("SIGHUP");
+      host.stdout.destroy();
+      host.stdin.end();
+      host.kill("SIGTERM");
+      const stop = setTimeout(() => host.kill("SIGKILL"), HOST_LIMIT).unref();
+      host.once("exit", () => clearTimeout(stop));
       wake();
     },
   };

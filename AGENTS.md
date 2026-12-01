@@ -12,8 +12,11 @@ surface.
 - The Terminal dock's shell is the user's alone. It opens only from the dock on
   this app's own screen, as the user's login shell that this app's server starts
   in the code pane's worktree (checked as for code browsing), stays open while
-  that worktree is shown, and closes when its output stream closes. It inherits
-  neither this app's own settings nor its launcher's markers. No Relay operation,
+  that worktree is shown, and closes when its output stream closes. Its PTY lives
+  in a host process of its own (`src/terminal-host.ts`) that starts nothing else,
+  so this server and the commands it starts never hold it. It inherits neither
+  this app's own settings nor the launcher markers `src/terminal.ts` lists (agent,
+  systemd, terminal multiplexer, Node and npm variables). No Relay operation,
   result or view context reaches a terminal or its output.
 - Reading a conversation started outside hapi reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. Only the
@@ -84,7 +87,9 @@ surface.
   `src/transcripts.ts`, hapi's API in `src/hapi.ts` and Claude Code's command and daemon channel in
   `src/claude.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
-  argument.
+  argument. The one exception is the Terminal dock: `src/terminal.ts` spawns its
+  PTY host (`src/terminal-host.ts`) with an argument list, and the host starts
+  the user's own interactive login shell with an argument list.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.

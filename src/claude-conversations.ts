@@ -43,6 +43,7 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
   // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
   // The user's Resume and send (`resume`) first resumes a stopped conversation without the message. The message
   // goes only through the socket, to the worker the resume confirmed; a copy or a failed resume sends nothing.
+  // A send that the daemon refuses because an idle worker runs an earlier Claude Code build restarts it the same way.
   function send(id: string, requestId: string, { text, answerTo, file, resume }: { text: string; answerTo?: string; file?: MessageFile; resume?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
@@ -50,9 +51,15 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, async (receipt) => {
       const context = await claudeSendContext(id, !!answerTo);
       if (!context) throw new Error("this conversation has no transcript here");
-      const confirmed = resume ? (await claudeCode.resume(claudePath, id, context.folder)).worker : undefined;
-      return claudeCode.send(claudePath, id, receipt, { text, answerTo, questionTurn: context.questionTurn,
-        attachment: file && { root: attachmentRoot, file }, confirmed });
+      const deliver = (confirmed?: claudeCode.Running) => claudeCode.send(claudePath, id, receipt, { text, answerTo,
+        questionTurn: context.questionTurn, attachment: file && { root: attachmentRoot, file }, confirmed });
+      try {
+        return await deliver(resume ? (await claudeCode.resume(claudePath, id, context.folder)).worker : undefined);
+      } catch (error) {
+        // Claude Code was updated under an idle worker: restart it once on the current build, then deliver to it.
+        if (!(error instanceof claudeCode.SkewedWorker) || !error.restartable) throw error;
+        return deliver(await claudeCode.restartOnCurrentBuild(claudePath, id, context.folder));
+      }
     })).then<SendOutcome, SendOutcome>(
       (delivery) => ({ kind: "accepted", delivery }),
       (error) => {

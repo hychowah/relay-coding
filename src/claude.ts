@@ -248,6 +248,16 @@ export async function pendingPrompt(id: string, running: Running | undefined, qu
 }
 
 export class UnconfirmedSend extends Error {}
+/**
+ * The daemon refused a new turn, before delivery, because this worker runs another Claude Code build. `restartable`:
+ * an idle worker that this send did not just resume, which the send may stop and resume once.
+ */
+export class SkewedWorker extends Error {
+  readonly restartable: boolean;
+  constructor(message: string, restartable: boolean) { super(message); this.restartable = restartable; }
+}
+const skewedAndBusy = "This session still runs the earlier Claude Code build and is in a turn, so its daemon refuses new messages. "
+  + "Send again when it is idle; Send then restarts it on the current build. Your draft is still here";
 export class QuestionAlreadySubmitted extends Error {}
 // Sends to one conversation are serialized. Keep its last submitted question while the job file catches up.
 const submittedQuestions = new Map<string, string>();
@@ -301,9 +311,14 @@ export async function send(claudePath: string, conversationId: string, receipt: 
   }
   receipt.outcome = reply === "unconfirmed" ? "unconfirmed" : "refused";
   if (reply === "unconfirmed") throw new UnconfirmedSend("Claude Code did not confirm it; check the conversation before sending again");
-  // Claude Code keeps an idle worker on its earlier build while a terminal is attached; `claude stop` parks it.
-  if (reply === "skewed") throw new Error("Claude Code was updated, but this session still runs the earlier Claude Code build, "
-    + `so its daemon refuses new messages to it. Run \`claude stop ${running.id}\` in a terminal, then choose Resume and send here. Your draft is still here`);
+  // Claude Code keeps an idle worker on its earlier build while a terminal is attached.
+  if (reply === "skewed") {
+    if (confirmed) throw new SkewedWorker("Even after the resume, Claude Code's daemon refuses messages to this session as another build. "
+      + "Check the session in Claude Code before trying again. Your draft is still here", false);
+    const busy = running.busy || running.blocked;
+    throw new SkewedWorker(busy ? skewedAndBusy : "This session still runs the earlier Claude Code build, so its daemon refuses this message. "
+      + "Send it again as a new message. Your draft is still here", !busy && !answerTo);
+  }
   if (running.blocked) throw new Error("Claude Code could not accept the message. Check the prompt and try again, or choose Stop run to dismiss it");
   throw new Error("Claude Code's daemon could not deliver to this session. Check the session in Claude Code before trying again");
 }
@@ -365,6 +380,27 @@ function daemonCall(socket: string, line: string): Promise<"ok" | "unavailable" 
   });
 }
 const STEER_WAIT = 5_000; // ms
+
+const STOP_WAIT = 10_000; // ms, for a stopped worker to leave Claude Code's list
+
+/**
+ * The user's send, refused because an idle worker runs an earlier Claude Code build: stops that worker, waits until
+ * Claude Code's list no longer shows its process, and resumes the conversation under its own id without the message,
+ * as Resume does. Answers the worker the resume confirmed; the send delivers only to it. A worker that started a turn
+ * or a prompt since the refusal keeps its run.
+ */
+export async function restartOnCurrentBuild(claudePath: string, conversationId: string, folder: string): Promise<Running> {
+  const old = (await roster(claudePath, true)).get(conversationId);
+  if (old?.busy || old?.blocked) throw new Error(skewedAndBusy);
+  if (old && !old.terminal && !old.ambiguous && old.id === conversationId.slice(0, 8)) {
+    await halt(claudePath, old.id);
+    for (const end = Date.now() + STOP_WAIT; (await roster(claudePath, true)).get(conversationId)?.pid === old.pid;) {
+      if (Date.now() >= end) throw new Error("Claude Code is still stopping the earlier build. Send again in a moment. Your draft is still here");
+      await new Promise((done) => setTimeout(done, 250));
+    }
+  }
+  return (await resume(claudePath, conversationId, folder)).worker;
+}
 
 /** Stops a conversation's background session; its transcript remains readable. */
 export async function stop(claudePath: string, conversationId: string) {

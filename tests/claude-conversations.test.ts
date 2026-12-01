@@ -166,13 +166,14 @@ test("a running Claude Code background session is steered through its daemon's c
   daemon.answer({ ok: false, code: "EAUTH" });
   assert.equal((await send("More."))[0], 502);
   assert.deepEqual(claudeAgents.ran(), []);
-  // After an update, the daemon refuses a new turn for a worker still on the earlier build. It is named, not retried.
-  listed("idle");
+  // After an update, the daemon refuses a new turn for a worker still on the earlier build. A worker in a turn keeps
+  // its run: nothing is stopped or retried.
+  listed("busy");
   daemon.requests.splice(0);
   daemon.answer({ ok: false, code: "ESKEW" }, ok);
   const [skewed, { error: skewReason }] = await send("After the update.");
   assert.equal(skewed, 502);
-  assert.match(skewReason, new RegExp(`earlier Claude Code build.*claude stop ${short}.*Resume and send`));
+  assert.match(skewReason, /earlier Claude Code build.*Send again when it is idle/);
   assert.equal(daemon.requests.splice(0).length, 1);
   assert.equal(receipts().at(-1).outcome, "refused");
   assert.deepEqual(claudeAgents.ran(), []);
@@ -330,6 +331,60 @@ test("Resume and send resumes a stopped Claude Code conversation without the mes
   assert.equal(copyStatus, 502);
   assert.match(copied.error, /started a copy/);
   assert.deepEqual(delivered(), []);
+});
+
+test("Send restarts an idle worker left on an earlier Claude Code build, then delivers once to the worker the resume confirmed", async (t) => {
+  const { dir, post } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  const idle = { id: short, sessionId: id, kind: "background", pid: process.pid, status: "idle", state: "done" };
+  writeFileSync(claudeAgents.list, JSON.stringify([idle]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const config = process.env.CLAUDE_CONFIG_DIR!;
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  t.mock.method(console, "info", () => {});
+  claudeAgents.ran();
+  const send = async (text: string, fields: object = {}) => {
+    const response = await post(`${path}/messages`, { text, requestId: randomUUID(), ...fields });
+    return [response.status, await response.json()];
+  };
+  const delivered = () => daemon.requests.splice(0).map((line) => [line.short, line.text, line.nextTurn]);
+  const restart = [{ cwd: process.cwd(), args: ["stop", short] }, { cwd: dir, args: ["--bg", "--resume", id] }];
+
+  // Refused before delivery, so the old worker stops, the conversation resumes under its own id without the
+  // message, and the message goes once to the resumed worker.
+  daemon.answer({ ok: false, code: "ESKEW" }, { ok: true, op: "reply" });
+  assert.deepEqual(await send("After the update."), [200, { status: "sent" }]);
+  assert.deepEqual(claudeAgents.ran(), restart);
+  assert.deepEqual(delivered(), [[short, "After the update.", true], [short, "After the update.", true]]);
+
+  // The resumed worker is refused too: one restart only, and the draft stays.
+  daemon.answer({ ok: false, code: "ESKEW" });
+  const [status, { error }] = await send("Still refused.");
+  assert.equal(status, 502);
+  assert.match(error, /Even after the resume.*refuses.*Your draft is still here/);
+  assert.deepEqual(claudeAgents.ran(), restart);
+  assert.equal(delivered().length, 2);
+
+  // A worker that starts a turn before the stop keeps its run.
+  writeFileSync(claudeAgents.list, JSON.stringify([idle]));
+  daemon.answer(() => { writeFileSync(claudeAgents.list, JSON.stringify([{ ...idle, status: "busy", state: "working" }])); return { ok: false, code: "ESKEW" }; });
+  const [busy, { error: busyReason }] = await send("Not mid-turn.");
+  assert.equal(busy, 502);
+  assert.match(busyReason, /Send again when it is idle/);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.equal(delivered().length, 1);
+
+  // Resume and send already resumed the worker: a refusal stops nothing and keeps the draft.
+  writeFileSync(claudeAgents.list, "[]");
+  daemon.answer({ ok: false, code: "ESKEW" });
+  const [resumed, { error: resumedReason }] = await send("Resumed already.", { resume: true });
+  assert.equal(resumed, 502);
+  assert.match(resumedReason, /Even after the resume/);
+  assert.deepEqual(claudeAgents.ran(), [restart[1]]);
+  assert.equal(delivered().length, 1);
 });
 
 test("Resume runs a stopped Claude Code conversation under its own id without a message, and only a send delivers", async (t) => {

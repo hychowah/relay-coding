@@ -22,8 +22,11 @@ surface.
   Claude Code conversation under its own id without a prompt, only when Claude Code's fresh
   list does not show it running (a job listed without a process gets a second
   look first), and counts only after a clean exit.
-  No other send resumes, and a resume never carries the message; it is delivered
-  only to the worker the resume confirmed. A send delivers only through the selected Claude Code worker’s daemon socket.
+  One other send resumes: a **Send** that Claude Code's daemon refuses because an
+  idle worker runs an earlier Claude Code build (`ESKEW`) stops that worker, and once
+  Claude Code's list no longer shows its process, resumes the conversation the same
+  way, once per send. A worker in a turn or at a prompt keeps its run. A resume never
+  carries the message; it is delivered only to the worker the resume confirmed. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
 - The composer's **Keep running when idle** writes Claude's native pin under its
   own pin-file lock, for the checked saved background job, only on a Claude Code

@@ -169,12 +169,16 @@ the page draws the server's snapshots.
   worker that has appeared is used instead of resuming. If Claude Code starts a copy, the resume command
   fails, or the worker changes before delivery, nothing is sent and the draft stays; a
   copy is left idle for you to stop. If the resume succeeds but delivery fails, the draft
-  stays and **Send** delivers it. No other send resumes. **Resume**, beside it,
+  stays and **Send** delivers it. **Resume**, beside it,
   runs the same resume without a message and leaves the draft, so the session can
   take messages from other agents again. If the
   daemon is unavailable, the composer keeps the draft. After a Claude Code
-  update, the daemon refuses messages to a worker still on the earlier build;
-  the error names `claude stop <id>`, then **Resume and send**. A send with a lost
+  update, the daemon refuses messages to a worker still on the earlier build (it
+  stays on it while a terminal is attached). **Send** then stops that idle worker,
+  which ends an attached terminal's view of it,
+  resumes the conversation as above and delivers to the resumed worker, once per
+  send. A worker in a turn or at a prompt is not stopped: send again when it is
+  idle. No other send resumes. A send with a lost
   acknowledgement keeps its request ID so retrying it does not repeat delivery. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and
   choices. Pick a choice or type an answer and use **Send reply**, or choose **Queue follow-up**
@@ -338,7 +342,8 @@ terminal lifetime, composer attachments, resuming (with and without sending) a s
 transcript appears after the session starts.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
-Claude Code background settings, **Resume**, **Resume and send** and attachment delivery have been verified
+Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
+build and attachment delivery have been verified
 with a stand-in Claude Code command, daemon and hapi server. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker remains unverified.

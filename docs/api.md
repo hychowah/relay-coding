@@ -1,0 +1,63 @@
+# Protocol and screen API
+
+The app implements Relay's HTTP protocol v2 and native presentation. Its
+operations are read or draft only:
+
+| Operation | Input | Result `data` |
+| --- | --- | --- |
+| `sessions.targets` | `{}` | `{targets:[{id,name,description,agents}]}` |
+| `sessions.draft` | `{targetId, agent?, request, title?}` | draft summary |
+| `sessions.status` | `{draftId}` | draft summary |
+
+`request` is at most 20,000 characters and `title` at most 120. A draft summary
+is `{draftId, status, title, target:{id,name}, agent, createdAt, startedAt?,
+reason?, presentation}`, with no hapi address or session id. `status` is
+`draft`, `starting`, `started`, `discarded` or `failed`. `presentation` is
+`{viewId:"draft", state:{draftId}}`. The screen reports `{viewId:"home",
+state:{targetId}}` (a target's or an added folder's id; no state for recent
+sessions in all projects),
+`{viewId:"session", state:{sessionId}}`, `{viewId:"conversation", state:{agent, id}}`
+for a conversation outside hapi, or `{viewId:"draft", state:{draftId}}`.
+
+Start, from a draft or from **+**, has three outcomes besides success. If hapi
+or Claude Code clearly refuses, nothing exists and the screen shows its reason.
+If the answer is unclear, a session may exist. If a hapi session was created but
+the request was not sent, the screen opens the session with that reason.
+
+The screen's own routes, same-origin only, writes JSON only:
+
+| Route | Use |
+| --- | --- |
+| `GET /api/version` | The running build's `{version}` for detecting a deployment |
+| `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions with `activity` (`?sessions=only` refreshes just the rows and `activity`) |
+| `activity` in each sidebar listing | `[{id, working: [key], waiting: [key]}]` with the sessions of `GET /api/sessions` and `GET /api/workspaces/:targetId`: which sessions in each workspace, as opaque keys that stay the same between listings, in any folder and beyond the listed rows, are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Beyond the listed rows, a Codex conversation outside hapi counts while it runs (see **Conversations started outside hapi** in [using.md](using.md#sessions-in-detail)), or for 3 days while it asks the user something. Workspaces with neither are left out; a workspace listing whose sessions could not be listed has `[]` beside its `warning`. A live folder that no worktree listing has lists the workspaces again, at most once a minute while it fits none. |
+| `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |
+| `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
+| `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |
+| `GET /api/workspaces/:targetId/worktrees/file?worktree=…&file=…` | One changed file's `{diff}` against HEAD; an untracked file is all added, and a patch over 2,000 lines keeps only its counts |
+| `GET /api/workspaces/:targetId/browser/directory?worktree=…&path=…` | Relative directory entries `{entries:[{name,kind}],truncated}`; an empty path is the root. |
+| `GET /api/workspaces/:targetId/browser/text?worktree=…&path=…` | One relative file's `{text}` or `{unavailable}` placeholder. |
+| `GET /api/workspaces/:targetId/browser/search?worktree=…&mode=names\|text&q=…` | Literal search, 1–200 characters: `{results:[{file,line?,text?}],truncated,skipped}`. |
+| `GET /api/usage` | Weekly account usage as `{claude, codex}`. Each value is `{usedPercent, resetsAt}` or `null`. Reset times are epoch milliseconds or `null`. Concurrent reads share a one-minute cache. |
+| `GET /api/sessions` | Recent sessions in all projects, with `activity` |
+| `GET /api/sessions/:id` | A session's snapshot: header, blocks from its latest 200 messages, and a `before` cursor for older messages. Hapi snapshots include `historyEpoch` and, when available, the raw `historyRange` for detecting skipped pages. An attached session returns `{conversation}`. |
+| `GET /api/conversations/:agent/:id` | A conversation outside hapi, the same snapshot from its transcript |
+| `GET /api/sessions/:id/history?before=…`, `GET /api/conversations/:agent/:id/history?before=…` | Read an older page as `{blocks, before}` using the cursor from the snapshot or previous page. A null cursor indicates the beginning of the history. Hapi snapshots and pages use `historyEpoch` to detect history rewrites and can include `sidechains: [{parentId, blocks}]` for child blocks whose parent is in a different page. |
+| `GET /api/conversations/:agent/:id/events` | Server-sent `{type: "conversation-changed"}` when the transcript watch starts and when the file changes |
+| `GET /api/events` | Server-sent `{type, sessionId, active?}` when a session changes |
+| `GET /api/choices/:agent` | A new session's `{models:[{id, label, efforts?}], efforts, permissionModes}`; a Codex model lists its own efforts, `efforts` is for the default model; Claude Code adds its default `permissionMode` |
+| `POST /api/sessions` | `{targetId, agent, worktree, text, model?, effort?, permissionMode?, trustDirectory?}`: a new session, `{sessionId}` in hapi, or `{agent, id}` for Claude Code |
+| `POST /api/sessions/:id/messages` | `{text?, file?}`, resuming a stopped session first. `file` contains `filename`, `mimeType` and base64 `content`. A message needs text or a file. |
+| `POST /api/conversations/:agent/:id/messages` | Codex accepts the same message as a hapi session. Claude Code accepts `{text?, file?, requestId, answerTo?, resume?}` and returns `{status, attachmentId?}`. The status is `queued` behind a working turn or `sent`. Use `answerTo` for the current question and `file` for a follow-up. `resume: true` (never with `answerTo`) first resumes a stopped conversation under its own ID without the message, unless Claude Code lists it running. The composer reuses its request ID when retrying the same caption, file and reply target. |
+| `POST /api/conversations/:agent/:id/not-waiting` | `{asked}`, the snapshot's `asked`: saves that question of a Codex conversation outside hapi, or that asking reply of a Claude Code one, as set aside. While the conversation still asks it, it shows idle and stops counting as waiting; a new question waits again. |
+| `POST /api/conversations/claude/:id/keep-running` | Sets the native idle-retention pin with `{enabled: boolean}`. |
+| `POST /api/conversations/claude/:id/resume` | `{}`: run a stopped Claude Code conversation again under its own ID, without a message. A conversation Claude Code lists as running is left as it is. |
+| `POST …/pin` | Under a session or conversation, saves `{pinned: boolean}` |
+| `POST …/rename` | Under a session or conversation, saves a single-line `{title}` of up to 200 characters |
+| `POST …/questions/:requestId` | Under a session or Codex conversation: `{text}` or `{dismiss: true}` for a pending optional Codex question |
+| `POST …/approvals/:requestId` | Under a session or Codex conversation: `{decision: "approve" \| "deny"}` |
+| `POST …/stop`, `…/settings` | Under a session or conversation: stop or change `{model?, effort?, permissionMode?}`. A Claude Code background conversation accepts one model preset (including `default`) or effort level per request and resumes without a prompt if stopped. |
+| `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
+| `POST /api/sessions/:id/terminal` | `{cols, rows}`: opens a shell in the session's folder through hapi, which needs the session running; answers `{terminalId}` or hapi's reason |
+| `GET /api/terminals/:id/output` | Server-sent output, each `data` a JSON string; a final `close` event carries the reason. Closing this stream closes the terminal |
+| `POST /api/terminals/:id/input`, `…/resize` | `{data}` typed keys; `{cols, rows}` |

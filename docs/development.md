@@ -1,0 +1,47 @@
+# Development
+
+See the [architecture map](architecture.md) for where code belongs.
+
+## Checks
+
+Install the repository's pre-commit hook once per clone with
+`git config core.hooksPath tools/hooks`. It requires Python 3.8 or later and
+checks the import boundaries of staged files; a large file gets a note and
+never fails it. Run `python3 tools/check_structure.py` to check the working
+tree.
+
+`npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
+command, a stand-in Codex app server and a stand-in daemon socket; `npm run check` runs the type check. Both
+build the hapi bundle first.
+
+`npm run test:browser` runs the browser regressions in headless Chromium
+against the same local stand-ins, including a stand-in terminal socket. Install its
+browser once with `npx playwright install chromium`. This separate suite covers
+selection-to-draft, search navigation, read-only input, resize, deployment restoration,
+terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, and opening a Claude Code conversation whose
+transcript appears after the session starts.
+
+## What is verified
+
+Weekly usage reads and reset times have been verified only with the stand-in CLIs.
+Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
+build and attachment delivery have been verified
+with a stand-in Claude Code command, daemon and hapi server. The browser suite
+exercises file selection and screenshot paste. Attachment consumption by a live
+Claude Code worker, and so whether 7 days of staged files is enough, remains
+unverified; pruning is tested only on a temporary data folder.
+
+Not yet verified: reading real Claude Code and Codex transcripts and
+`claude agents --json`; this app starting, waking, steering and stopping real
+Claude Code background sessions (live tests by hand ran the same commands and
+sent the same daemon line), text that starts with `-` (sent after `--`),
+steering during a real prompt, while the user is attached in a terminal, or
+across a Claude Code version skew, and a page that opens a real Claude Code
+conversation before its transcript exists; send, sending to a Codex conversation outside
+hapi, resume, approve, stop, rename, settings, a new Codex session with a chosen
+model, effort and permission mode, hapi's machine Codex model list and the
+terminal against the real hapi;
+typing latency in the terminal inside the Mac client; the screen
+inside the Mac client, in light and dark, beside the chat; links opening in the
+external browser; a remote client; the folder browser and an added folder's
+sessions against real Claude Code, Codex and hapi.

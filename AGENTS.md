@@ -1,7 +1,7 @@
 # Coding sessions app instructions
 
 This project connects Relay to hapi. Relay core holds no coding-specific code;
-keep all of it here. See the README for settings, the screen and the protocol
+keep all of it here. See `docs/` for settings, the screen and the protocol
 surface.
 
 ## Boundaries to keep
@@ -104,6 +104,10 @@ surface.
 - Test with a stand-in hapi server and a stand-in `claude` command. Never point
   tests at a real hapi, Claude Code or session, and say which behaviour is
   verified only against the stand-ins.
+- Keep the README short: what the app does and a quick start, for people on
+  GitHub. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,
+  settings in `docs/setup.md` and test and verification notes in
+  `docs/development.md`.
 - Run `npm test` and `npm run check` before handing work over.
 - After merging a worktree's branch into `main`, remove the merged worktree
   and tell its session agent the merge is complete. Include the merge commit.

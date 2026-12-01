@@ -37,7 +37,9 @@ test("the native idle setting preserves other pins, including concurrent updates
   assert.deepEqual(claudeAgents.ran(), []);
 });
 
-test("the app refuses unknown native formats, mismatched jobs and damaged pin data", async (t) => {
+test("the app refuses unknown native formats, mismatched jobs and damaged pin data", {
+  skip: process.platform !== "linux" && "native Claude pins require Linux",
+}, async (t) => {
   const { post, request, dir } = await setup(t);
   const id = randomUUID(), jobs = join(dir, "claude/jobs"), folder = join(jobs, id.slice(0, 8));
   const state = join(folder, "state.json"), pins = join(jobs, "pins.json");
@@ -66,7 +68,9 @@ test("the app refuses unknown native formats, mismatched jobs and damaged pin da
   writeFileSync(pins, "[]");
   assert.equal((await set()).status, 409);
   assert.equal(readFileSync(pins, "utf8"), "[]");
-  // An unchecked version keeps the setting on screen, greyed out with the reason, and its pin file is not read.
+  // An unchecked version keeps the setting on screen, greyed out with the reason, and its pin file is not read:
+  // reading this damaged file would drop the setting from the snapshot.
+  writeFileSync(pins, "invalid pin data");
   const unchecked = (await (await request(base)).json()).session;
   assert.equal(unchecked.keepRunningWhenIdle, undefined);
   assert.equal(unchecked.keepRunningUnavailable, "Not yet checked with Claude Code 2.1.999.");
@@ -74,6 +78,7 @@ test("the app refuses unknown native formats, mismatched jobs and damaged pin da
   assert.equal((await set()).status, 409);
   assert.equal((await (await request(base)).json()).session.keepRunningUnavailable, "Claude Code's version could not be read.");
   // 2.1.333's pin code was read and matches, so it is offered like 2.1.332.
+  writeFileSync(pins, "[]");
   writeFileSync(version, "2.1.333 (Claude Code)");
   assert.equal((await set()).status, 200);
   assert.deepEqual(JSON.parse(readFileSync(pins, "utf8")), [id.slice(0, 8)]);

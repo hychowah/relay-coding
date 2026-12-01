@@ -1,6 +1,6 @@
-// Claude Code's agent view and supervisor share a set of pinned short job IDs (checked versions: PIN_VERSIONS in
-// claude.ts). A native pin exempts a saved job from normal idle retirement, including after its next start.
-import { nativePinSupport } from "./claude.ts";
+// Claude Code's agent view and supervisor share a set of pinned short job IDs.
+// A native pin exempts a saved job from normal idle retirement, including after its next start.
+import { claudeVersion } from "./claude.ts";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, rename, unlink, writeFile } from "node:fs/promises";
@@ -8,6 +8,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
 
+// Claude Code versions whose own pins.json reader and writer were read and match pinsAt and setKeepRunningWhenIdle
+// below. The format is Claude Code's and undocumented, so add a version only after reading its pin code.
+const PIN_VERSIONS = new Set(["2.1.332", "2.1.333"]);
 const MAX_JOB_BYTES = 8 * 1024 * 1024;
 const jobsRoot = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "jobs");
 const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -37,24 +40,36 @@ async function pinsAt(path: string): Promise<Set<string>> {
   return new Set(contents);
 }
 
+/** Not offered off Linux; offered greyed out with a reason on an unchecked or unreadable version; offered on a checked one. */
+type PinGate = { kind: "hidden" } | { kind: "unchecked"; reason: string } | { kind: "checked" };
+
+async function pinGate(claudePath: string, fresh = false): Promise<PinGate> {
+  if (process.platform !== "linux") return { kind: "hidden" };
+  const version = await claudeVersion(claudePath, fresh);
+  if (!version) return { kind: "unchecked", reason: "Claude Code's version could not be read." };
+  return PIN_VERSIONS.has(version) ? { kind: "checked" } : { kind: "unchecked", reason: `Not yet checked with Claude Code ${version}.` };
+}
+
 /**
  * The snapshot's idle setting: `keepRunningWhenIdle` on a checked Claude Code version, `keepRunningUnavailable` with
- * the reason on an unchecked one, and neither when the transcript cannot be bound to a saved native job. Reading never
- * creates a pin file, and an unchecked version's pin file is not read.
+ * the reason on an unchecked one, and neither off Linux or when the transcript cannot be bound to a saved native job.
+ * Reading never creates a pin file. It reuses the version read for up to a minute, so just after Claude Code updates
+ * itself the snapshot may still read the pin file under the old version; a write always reads the version again.
  */
 export async function keepRunningState(claudePath: string, id: string): Promise<{ keepRunningWhenIdle?: boolean; keepRunningUnavailable?: string }> {
   const root = jobsRoot();
   try {
     if (!await matchesJob(root, id)) return {};
-    const support = await nativePinSupport(claudePath);
-    if (!support.supported) return support.reason ? { keepRunningUnavailable: support.reason } : {};
+    const gate = await pinGate(claudePath);
+    if (gate.kind === "hidden") return {};
+    if (gate.kind === "unchecked") return { keepRunningUnavailable: gate.reason };
     return { keepRunningWhenIdle: (await pinsAt(join(root, "pins.json"))).has(id.slice(0, 8)) };
   } catch { return {}; } // Unavailable job metadata must not prevent reading the conversation.
 }
 
 /** Called only on a screen setting change on a checked native CLI version. Interoperates with Ctrl+T. */
 export async function setKeepRunningWhenIdle(claudePath: string, id: string, enabled: boolean) {
-  if (!(await nativePinSupport(claudePath, true)).supported) return false;
+  if ((await pinGate(claudePath, true)).kind !== "checked") return false;
   const root = jobsRoot(), short = id.slice(0, 8), path = join(root, "pins.json");
   let compromised = false;
   const release = await lockfile.lock(path, { realpath: false, stale: 5_000, retries: { retries: 5, minTimeout: 20 },

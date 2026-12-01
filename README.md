@@ -132,7 +132,7 @@ the page draws the server's snapshots.
   The native pin writer supports Claude Code 2.1.332 and 2.1.333 on Linux, the
   versions whose pin code has been checked. On any other version the setting is
   greyed out and names the version, until that version is checked and added to
-  `PIN_VERSIONS` in `src/claude.ts`.
+  `PIN_VERSIONS` in `src/claude-retention.ts`.
 - **New-session settings.** After **+** creates a session, this browser remembers
   its worktree, agent, model, effort and permission choice for that workspace.
   The next **+** form opens with those choices and a blank request. If a choice

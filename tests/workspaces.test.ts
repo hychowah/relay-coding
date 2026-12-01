@@ -326,21 +326,18 @@ test("Not waiting sets aside an abandoned Codex question until the conversation 
   assert.deepEqual(await state(), waiting("ask-1"));
 
   const path = `/api/conversations/codex/${id}/not-waiting`;
-  for (const invalid of [{}, { asked: "" }, { asked: 1 }, { asked: "x".repeat(221) }]) assert.equal((await post(path, invalid)).status, 400);
-  assert.equal((await post(path, { asked: "ask-1" })).status, 200);
-  assert.deepEqual(await state(), { row: ["idle", false], view: ["idle", false, "ask-1"], counts: {} });
-  // Nothing to set aside: an unknown conversation, a Claude Code one, or a name that is not an id.
-  assert.equal((await post(`/api/conversations/codex/${randomUUID()}/not-waiting`, { asked: "ask-1" })).status, 409);
-  assert.equal((await post(`/api/conversations/claude/${id}/not-waiting`, { asked: "ask-1" })).status, 409);
+  for (const invalid of [{}, { asked: "" }, { asked: 1 }, { asked: "x".repeat(201) }]) assert.equal((await post(path, invalid)).status, 400);
   assert.equal((await post("/api/conversations/codex/not-an-id/not-waiting", { asked: "ask-1" })).status, 404);
+  assert.equal((await post(path, { asked: "ask-1" })).status, 200);
+  // Set aside, it no longer offers Not waiting.
+  assert.deepEqual(await state(), { row: ["idle", false], view: ["idle", false, undefined], counts: {} });
 
-  // Answered in Codex, then asked again: the new question waits for the user, and a page showing the old one cannot set
-  // the new one aside.
+  // Answered in Codex, then asked again: the new question waits for the user, and a page still showing the old one
+  // does not set the new one aside.
   transcript(dir, "codex", id, [...lines, { type: "response_item", payload: { type: "function_call_output", call_id: "ask-1", output: "Yes" } },
     ask("ask-2")], Date.now() - hour);
   assert.deepEqual(await state(), waiting("ask-2"));
-  const stale = await post(path, { asked: "ask-1" });
-  assert.deepEqual([stale.status, (await stale.json()).error], [409, "This conversation asked something new. Read it before choosing again."]);
+  assert.equal((await post(path, { asked: "ask-1" })).status, 200);
   assert.deepEqual(await state(), waiting("ask-2"));
 });
 
@@ -370,7 +367,7 @@ test("Not waiting sets aside a Claude Code reply that asks until its next reply"
 
   const path = `/api/conversations/claude/${id}/not-waiting`;
   assert.equal((await post(path, { asked: first.asked })).status, 200);
-  const setAside = { row: ["idle", false], view: ["idle", false], counts: {}, asked: first.asked };
+  const setAside = { row: ["idle", false], view: ["idle", false], counts: {}, asked: undefined };
   assert.deepEqual(await state(), setAside);
   // The choice is kept in the data folder.
   assert.equal(new DismissedQuestions(join(dir, "data")).get("claude", id), first.asked);
@@ -386,12 +383,7 @@ test("Not waiting sets aside a Claude Code reply that asks until its next reply"
   const again = await state();
   assert.notEqual(again.asked, first.asked);
   assert.deepEqual(again, { ...waiting, asked: again.asked });
-  assert.equal((await post(path, { asked: first.asked })).status, 409);
-
-  // Claude Code cannot list its sessions, or no longer lists it as asking: nothing is set aside.
-  writeFileSync(claudeAgents.list, "not json");
-  const failed = await post(path, { asked: again.asked });
-  assert.deepEqual([failed.status, (await failed.json()).error], [502, "Claude Code could not say whether this conversation is waiting. Try again."]);
-  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "idle", state: "done" }]));
-  assert.equal((await post(path, { asked: again.asked })).status, 409);
+  // A page still showing the earlier reply does not set the new one aside.
+  assert.equal((await post(path, { asked: first.asked })).status, 200);
+  assert.deepEqual(await state(), again);
 });

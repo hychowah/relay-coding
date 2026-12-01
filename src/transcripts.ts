@@ -176,9 +176,14 @@ function conversation(file: File, about: { folder: string; title: string }, runn
 // The position of Claude Code's latest reply names the reply that asks. Only its next reply changes it: Claude Code
 // also appends titles, costs, modes and summaries to an idle transcript.
 const claudeAsk = (replyRevision: number) => `reply:${replyRevision}`;
+/** The longest `Conversation.question`: a Codex call id is cut to it, and a Claude Code reply's name is shorter. */
+export const QUESTION_LENGTH = 200;
 
-/** `dismissed` is the question the user said no longer needs them; asking only that, the conversation is idle. */
-export function conversationActivity(conversation: Conversation, dismissed?: string): SessionActivity {
+/**
+ * `dismissed` is the question the user said no longer needs them, or undefined; asking only that, the conversation is
+ * idle. Every status of a conversation outside hapi comes from here, so none skips the user's choice.
+ */
+export function conversationActivity(conversation: Conversation, dismissed: string | undefined): SessionActivity {
   if (conversation.blocked) return { status: "blocked" };
   const asking = conversation.asking && (conversation.question === undefined || conversation.question !== dismissed);
   if (conversation.agent === "codex" && asking) return { status: "waiting", asking: true };
@@ -243,19 +248,6 @@ export async function read(claudePath: string, agent: Agent, id: string, attachm
   const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
   const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeQuestionTurn(page.messages)) : undefined;
   return { ...listed, prompt, startedAt: about.startedAt, ...page };
-}
-
-/** What a conversation outside hapi asks the user now, if anything, as `Conversation.question` names it. */
-export async function askedNow(claudePath: string, agent: Agent, id: string) {
-  const file = await find(agent, id);
-  if (!file) return;
-  if (agent === "claude") {
-    if (!(await roster(claudePath, true)).get(id)?.asking) return;
-    const { replyRevision } = await messagePage(file);
-    return replyRevision ? claudeAsk(replyRevision) : undefined;
-  }
-  const turn = await codexTurn(file);
-  return typeof turn === "object" ? turn.question : undefined;
 }
 
 /** Read older messages from the checked conversation without consulting live agent state. */
@@ -397,7 +389,7 @@ async function codexTurn(file: File): Promise<CodexTurn> {
       const payload = record?.payload;
       if (record?.type === "response_item" && typeof payload?.call_id === "string") {
         if (payload.type === "function_call_output") answered.add(payload.call_id);
-        if (payload.type === "function_call" && payload.name === "request_user_input" && !answered.has(payload.call_id)) return { question: payload.call_id.slice(0, 200) };
+        if (payload.type === "function_call" && payload.name === "request_user_input" && !answered.has(payload.call_id)) return { question: payload.call_id.slice(0, QUESTION_LENGTH) };
       }
       if (record?.type !== "event_msg") continue;
       switch (payload?.type) {

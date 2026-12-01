@@ -20,7 +20,7 @@ import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings, type Terminal } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { askedNow, conversationActivity, CONVERSATION_ID, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
+import { conversationActivity, CONVERSATION_ID, QUESTION_LENGTH, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import * as codeBrowser from "./code-browser.ts";
 import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
@@ -512,12 +512,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const session = directClaude && transcript.running && !transcript.terminal ? await claudeConversations.readAttachment(id) : codex;
     const models = codex ? await hapi.models(codex.id, codex) : undefined;
     const { blocks, contextUsed } = toBlocks(transcript.messages, codex?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
+    const activity = codex ? sessionActivity(codex) : conversationActivity(transcript, dismissed.get(agent, id));
     return c.json({ session: {
       replyRevision: transcript.replyRevision, id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
-      ...await header(agent, transcript.folder, session, models, directClaude),
-      ...(codex ? sessionActivity(codex) : conversationActivity(transcript, dismissed.get(agent, id))),
-      // What Not waiting would set aside: the question or reply this snapshot shows as waiting.
-      ...(!codex && transcript.question ? { asked: transcript.question } : {}),
+      ...await header(agent, transcript.folder, session, models, directClaude), ...activity,
+      // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
+      ...(!codex && activity.asking && transcript.question ? { asked: transcript.question } : {}),
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
       ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
       ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
@@ -673,18 +673,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
     } catch (error) { return c.json(failed("The message was not sent", error), 502); }
   });
-  // Not waiting: the user says what a conversation outside hapi asks no longer needs them. Only the question, or for
-  // Claude Code the reply, the page showed (`asked` from its snapshot) is set aside, and only while the conversation
-  // still asks it. The conversation waits again when it asks another.
+  // Not waiting: the user says what a conversation outside hapi asked, as the page showed it (`asked` from its
+  // snapshot), no longer needs them. conversationActivity compares it with what the conversation asks at each read, so
+  // a stale one sets nothing aside and a new question waits again.
   app.post(`${CONVERSATION}/not-waiting`, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id")!, { asked } = await body(c);
-    if (typeof asked !== "string" || !asked || asked.length > 220) return c.json({ error: "Invalid question." }, 400);
-    let question;
-    try { question = await askedNow(claudePath, agent, id); }
-    catch { return c.json({ error: `${agentNames[agent]} could not say whether this conversation is waiting. Try again.` }, 502); }
-    if (!question) return c.json({ error: "This conversation is not waiting for an answer." }, 409);
-    if (question !== asked) return c.json({ error: "This conversation asked something new. Read it before choosing again." }, 409);
-    try { dismissed.set(agent, id, question); return c.json({ ok: true }); }
+    if (typeof asked !== "string" || !asked || asked.length > QUESTION_LENGTH) return c.json({ error: "Invalid question." }, 400);
+    try { dismissed.set(agent, id, asked); return c.json({ ok: true }); }
     catch { return c.json({ error: "The choice could not be saved." }, 500); }
   });
   for (const base of ["/api/sessions/:id", CONVERSATION]) {

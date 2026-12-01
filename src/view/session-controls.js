@@ -63,7 +63,7 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
   const nativeId = session.conversation?.id || session.nativeSessionId;
   return html`<div class="session-heading">
     <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} />
-      ${session.asking && session.asked && html`<${NotWaiting} key=${sessionPath(session)} session=${session} app=${app} />`}
+      ${session.asked && html`<${NotWaiting} key=${sessionPath(session)} session=${session} app=${app} />`}
       <div class="header-actions">
         ${session.hapiUrl && html`<a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>`}
         ${busy && session.canSend && html`<button type="button" onClick=${stop}>Stop</button>`}
@@ -87,7 +87,7 @@ function NotWaiting({ session, app }) {
     const { ok, body } = await api(`${sessionPath(session)}/not-waiting`, { asked: session.asked });
     setSaving(false);
     setError(ok ? '' : body.error || 'The choice could not be saved.');
-    // A refusal can mean the conversation changed since this snapshot: show its current state.
+    // Show the conversation as it is now: it may have asked something new since this snapshot.
     app.refresh();
     app.reloadBar();
   };

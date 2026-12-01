@@ -62,30 +62,40 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
 }
 
 test('the workspace menu shows which workspaces have an agent working or waiting', { timeout: 30_000 }, async (t) => {
-  const { frame, hapi, dir, added: { added }, failures, picker, choose } = await openScreen(t, ['added']);
+  const long = 'a-folder-name-too-long-for-the-sidebar';
+  const { frame, hapi, dir, added: { added, [long]: wide }, failures, picker, choose } = await openScreen(t, ['added', long]);
   hapi.behaviour.sessions = [
     session('main', join(dir, 'repo'), { thinking: true }),
     session('tree', join(dir, 'repo-fix-x'), { thinking: true }),
     session('asking', added.folder, { pendingRequestsCount: 1, pendingRequestKinds: ['input'] }),
+    session('wide-working', wide.folder, { thinking: true }),
+    session('wide-asking', wide.folder, { pendingRequestsCount: 1, pendingRequestKinds: ['input'] }),
   ];
   const repo = frame.getByRole('button', { name: 'Repo', exact: true });
 
   // The counts come with the bar's own listing. Shown in Repo, the picker counts only the other workspaces.
   await choose('Repo');
-  await frame.getByRole('img', { name: 'In other workspaces: 1 waiting for you' }).waitFor();
+  await frame.getByRole('img', { name: 'In other workspaces: 1 working, 2 waiting for you' }).waitFor();
   await picker.click();
   assert.equal(await repo.getAttribute('aria-describedby'), 'activity-repo');
   assert.equal(await frame.locator('#activity-repo').getAttribute('aria-label'), 'Repo: 2 working');
   assert.equal(await frame.locator(`[id="activity-${added.id}"]`).getAttribute('aria-label'), `${added.name}: 1 waiting for you`);
   assert.equal(await frame.getByRole('button', { name: 'Notes site', exact: true }).getAttribute('aria-describedby'), null);
-  // Counts leave a menu row as tall as one without them.
-  const heights = await frame.locator('.menu li').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
+  // Counts leave a menu row as tall as one without them, and a long name stays on one line, shown whole on hover.
+  const rows = frame.locator('.menu li:has(.space)');
+  const heights = await rows.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
   assert.deepEqual(new Set(heights).size, 1, `menu rows differ in height: ${heights}`);
+  assert.equal(await frame.getByRole('button', { name: wide.name, exact: true }).locator('.space-name').getAttribute('title'), wide.name);
+  const inside = await rows.evaluateAll((items) => items.every((item) => [...item.children]
+    .every((child) => child.getBoundingClientRect().right <= item.getBoundingClientRect().right + 0.5)));
+  assert.ok(inside, 'a row pushes its counts or remove button out of the menu');
+  // The shown workspace's row is marked as current, not only coloured.
+  assert.equal(await frame.locator('.menu [aria-current="true"]').getAttribute('aria-label'), 'Repo');
 
   // A later listing replaces the counts: a third session starts working in Repo.
   hapi.behaviour.sessions.push(session('third', join(dir, 'repo'), { thinking: true }));
   await frame.getByRole('button', { name: 'Recent sessions in all projects' }).click();
-  await frame.getByRole('img', { name: 'In all workspaces: 3 working, 1 waiting for you' }).waitFor();
+  await frame.getByRole('img', { name: 'In all workspaces: 4 working, 2 waiting for you' }).waitFor();
   // The picker's counts stay clear of its chevron.
   const right = (selector: string) => frame.locator(selector).evaluate((element) => element.getBoundingClientRect().right);
   assert.ok(await right('.picker-label .workspace-activity') <= await right('.workspace-name'));

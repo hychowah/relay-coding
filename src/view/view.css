@@ -90,10 +90,16 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .picker-label .bar-icon { width: 15px; height: 15px; }
 .workspace-picker .chevron, .usage .chevron, .worktrees .chevron { flex: none; color: var(--muted); }
 .menu { list-style: none; margin: 0 12px 10px; padding: 4px; max-height: 32vh; overflow-y: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
-.menu button { display: block; width: 100%; text-align: left; border: none; padding: 6px 8px; overflow-wrap: anywhere; }
-.menu button.chosen { color: var(--accent); }
-.menu button.space { display: flex; align-items: center; gap: 8px; }
-.space-name { flex: 1; min-width: 0; }
+/* Each row keeps to one line and fills on hover; the shown one also gets the accent rail. The two actions sit apart. */
+.menu li { display: flex; align-items: center; border-radius: 6px; }
+.menu li + li { margin-top: 2px; }
+.menu li.chosen { background: var(--tint); box-shadow: inset 3px 0 var(--accent); }
+.menu li.chosen > button:not(.remove) { color: var(--accent); font-weight: 600; }
+.menu li:not(.menu-action) + .menu-action { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+.menu .menu-action > button { color: var(--muted); font-size: 13px; }
+.menu button { display: block; width: 100%; text-align: left; border: none; padding: 7px 10px; overflow-wrap: anywhere; }
+.menu button.space { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.space-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-activity { flex: none; display: inline-flex; gap: 4px; font-weight: 600; }
 .workspace-activity .badge { padding: 0 6px; line-height: 16px; }
 .picker-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -288,7 +294,6 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .folders button:hover { background: var(--raised); }
 .folders li.quiet { padding: 6px 8px; }
 .chosen-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.menu li { display: flex; align-items: center; }
 .menu button.remove { width: auto; flex: none; color: var(--muted); }
 .menu button.remove.armed { background: var(--danger); color: var(--bg); font-weight: 600; }
 
@@ -301,10 +306,12 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .settings-menu[hidden] { display: grid; visibility: hidden; opacity: 0; transform: translateY(4px) scale(.98); }
 @media (hover: hover) {
   button:enabled:not(.primary, .session, .tab):hover, a.button:hover { background-color: var(--raised); }
-  .menu button:hover { color: var(--text); background-color: color-mix(in srgb, var(--text) 5%, transparent); }
+  .menu li:not(.chosen):hover { background-color: color-mix(in srgb, var(--text) 7%, transparent); }
+  .menu li > button:enabled:hover { color: var(--text); background-color: transparent; }
+  .menu li.chosen > button:not(.remove):hover { color: var(--accent); }
   button.primary:enabled:hover { background-color: color-mix(in srgb, var(--accent) 92%, var(--text)); }
   .pin-session[data-pinned="true"]:hover { background: var(--tint); }
-  .menu button.remove.armed:hover { background: var(--danger); }
+  .menu button.remove.armed:hover { background: var(--danger); color: var(--bg); }
 }
 @media (max-width: 560px) {
   .column { padding-inline: 12px; }

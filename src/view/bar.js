@@ -49,12 +49,14 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
       <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
     </div>
     <${Fold} open=${menu}><ul class="menu">
-      ${workspaces.map((entry) => html`<li><button type="button" class="space ${entry.id === space ? 'chosen' : ''}" aria-label=${entry.name}
+      ${workspaces.map((entry) => html`<li class=${entry.id === space ? 'chosen' : ''}><button type="button" class="space" aria-label=${entry.name}
+        aria-current=${entry.id === space ? 'true' : undefined}
         aria-describedby=${activity.has(entry.id) ? `activity-${entry.id}` : undefined} onClick=${() => choose(entry.id)}>
-        <span class="space-name">${entry.name}</span><${Activity} id=${`activity-${entry.id}`} tally=${activity.get(entry.id)} label=${entry.name} /></button>
+        <span class="space-name" title=${entry.name}>${entry.name}</span><${Activity} id=${`activity-${entry.id}`} tally=${activity.get(entry.id)} label=${entry.name} /></button>
         ${entry.added ? html`<${Remove} key=${entry.id} onRemove=${() => app.removeWorkspace(entry.id)} />` : ''}</li>`)}
-      <li><button type="button" class=${space === 'all' ? 'chosen' : ''} onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
-      <li><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
+      <li class="menu-action ${space === 'all' ? 'chosen' : ''}"><button type="button" aria-current=${space === 'all' ? 'true' : undefined}
+        onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
+      <li class="menu-action"><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
     </ul></${Fold}>
     <div class="bar-body">
     ${trees.length ? html`<details class="worktrees" open>

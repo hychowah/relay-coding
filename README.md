@@ -206,8 +206,9 @@ the page draws the server's snapshots.
   prompt's answer in their terminal (status `waiting`, shown as blocked); an
   idle one in state `blocked` has asked the user something and still takes a
   message (shown as waiting for your reply). A Codex one counts as
-  running while its rollout was written in the last minute, and as working while
-  its newest turn has not ended. An unanswered synchronous Codex question stays
+  running while its rollout was written in the last minute, or in the last 15
+  minutes while its newest turn has not ended (a long command writes nothing until
+  it ends), and as working while it runs and that turn has not ended. An unanswered synchronous Codex question stays
   **Waiting for your reply** until its call receives an output or the turn ends.
 
 ## Protocol and screen API
@@ -242,7 +243,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | --- | --- |
 | `GET /api/version` | The running build's `{version}` for detecting a deployment |
 | `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions with `activity` (`?sessions=only` refreshes just the rows and `activity`) |
-| `activity` in each sidebar listing | `[{id, working, waiting}]` with the sessions of `GET /api/sessions` and `GET /api/workspaces/:targetId`: how many sessions in each workspace, in any folder and beyond the listed rows, are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Beyond the listed rows, a Codex conversation outside hapi counts while written in the last minute, or for 3 days while it asks the user something. Workspaces with neither are left out; a workspace listing whose sessions could not be listed has `[]` beside its `warning`. A live folder that no worktree listing has lists the workspaces again, at most once a minute while it fits none. |
+| `activity` in each sidebar listing | `[{id, working, waiting}]` with the sessions of `GET /api/sessions` and `GET /api/workspaces/:targetId`: how many sessions in each workspace, in any folder and beyond the listed rows, are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Beyond the listed rows, a Codex conversation outside hapi counts while it runs (see the session status above), or for 3 days while it asks the user something. Workspaces with neither are left out; a workspace listing whose sessions could not be listed has `[]` beside its `warning`. A live folder that no worktree listing has lists the workspaces again, at most once a minute while it fits none. |
 | `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |

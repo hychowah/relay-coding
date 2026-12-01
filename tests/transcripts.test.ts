@@ -120,7 +120,11 @@ test("an unattached Codex question waits for its own output or turn end, even af
   await check("waiting", true);
   append("response_item", { type: "function_call_output", call_id: "question-1", output: "Both" });
   await check("running");
+  // An open turn runs through a long command that writes nothing, for up to 15 minutes.
   utimesSync(file, old, old);
+  await check("running");
+  const stale = (Date.now() - 15 * 60_000 - 1_000) / 1_000;
+  utimesSync(file, stale, stale);
   await check("idle");
 
   ask("question-2");

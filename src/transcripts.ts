@@ -21,7 +21,7 @@ export interface Conversation {
   folder: string;
   lastWriteAt: number; // ms
   replyRevision: number; // byte position of the latest readable agent output, or zero
-  running: boolean; // Claude Code: in its list of running sessions; Codex: written in the last minute
+  running: boolean; // Claude Code: in its list of running sessions; Codex: see codexRuns
   busy: boolean; // working now
   blocked: boolean; // Claude Code: a prompt waits for an answer in its own terminal
   asking: boolean; // Claude Code asks for a reply, or Codex has an unanswered synchronous question
@@ -41,6 +41,7 @@ export interface TranscriptPosition { at: number; start: number }
 const MESSAGES_SHOWN = 200;
 const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
 const CODEX_RECENT = 60_000;
+const CODEX_TURN = 15 * 60_000;
 export const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
 /** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -157,14 +158,16 @@ async function codexTitles() {
 }
 
 type CodexTurn = "working" | "asking" | "idle";
-// A Codex conversation can be running only while its rollout was written in the last minute.
-const recentCodex = (file: File) => file.agent === "codex" && Date.now() - file.mtime < CODEX_RECENT;
+// A Codex conversation runs while its rollout was written in the last minute, or, while its turn is open, in the last
+// 15 minutes: a long command writes nothing until it ends.
+const codexRuns = (file: File, turn?: CodexTurn) =>
+  file.agent === "codex" && Date.now() - file.mtime < (turn === "working" ? CODEX_TURN : CODEX_RECENT);
 
 function conversation(file: File, about: { folder: string; title: string }, running: Roster, replyRevision: number, turn?: CodexTurn): Conversation {
   const live = file.agent === "claude" ? running.get(file.id) : undefined;
-  const recent = recentCodex(file);
+  const runs = codexRuns(file, turn);
   return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
-    running: !!live || recent, busy: !!live?.busy || (recent && turn === "working"),
+    running: !!live || runs, busy: !!live?.busy || (runs && turn === "working"),
     blocked: !!live?.blocked, asking: !!live?.asking || turn === "asking", terminal: !!live?.terminal };
 }
 
@@ -209,7 +212,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     if (!accepted && !mayRun) continue;
     if (file.agent === "codex") entryMetadata.turn ??= await codexTurn(file).catch(() => undefined);
     if (!accepted) {
-      if (file.agent === "claude" || recentCodex(file) || entryMetadata.turn === "asking") live.push(conversation(file, about, running.map, 0, entryMetadata.turn));
+      if (file.agent === "claude" || codexRuns(file, entryMetadata.turn) || entryMetadata.turn === "asking") live.push(conversation(file, about, running.map, 0, entryMetadata.turn));
       continue;
     }
     entryMetadata.replyRevision ??= await messagePage(file).then((page) => page.replyRevision, () => undefined);

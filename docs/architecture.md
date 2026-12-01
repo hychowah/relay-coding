@@ -41,13 +41,14 @@ by line. Keep the module path on the same line as `from` for the check to see it
 
 ## Known debt
 
-| File | What to move when extending it |
-|---|---|
-| `src/server.ts` | Give snapshot assembly its own module when that feature grows. Sidebar reconciliation now lives in `session-list.ts`. |
+| File | Problem | Where its code should go |
+|---|---|---|
+| `src/server.ts` | The opened session's snapshot has no single definition: the hapi session route and the conversation route each build it inline from several modules, so a new snapshot field is edited in both. | One snapshot module with a named type for what the page receives. Input checks, route wiring and status codes stay in `src/server.ts`. |
 
 ## Checks
 
-The pre-commit hook runs `python3 tools/check_structure.py --staged`. Run
-`python3 tools/check_structure.py --report` to see large files and their growth
-allowance. After a split reduces a recorded size, run the check with `--update`
-and include the resulting config change in the same commit.
+The pre-commit hook runs `python3 tools/check_structure.py --staged`. It fails
+on an import that breaks a rule above: fix the import; allowing it is the
+orchestrator's or the user's decision. It only notes a file over `maxLines`
+in `tools/structure.json`, and `--report` lists them. `AGENTS.md` says when to
+restructure.

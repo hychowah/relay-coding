@@ -9,8 +9,6 @@
   ],
   "exclude": [],
   "maxLines": 800,
-  "growth": 50,
-  "sizes": {},
   "rules": [
     {
       "name": "Relay operations stay draft-only",

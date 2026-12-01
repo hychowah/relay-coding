@@ -91,8 +91,12 @@ surface.
 
 - Read [the architecture map](docs/architecture.md) before adding code and use
   it to choose where the code belongs.
-- The pre-commit hook runs the structure check. Fix failures by moving code
-  and keep recorded sizes at or below their current values.
+- The pre-commit hook runs the structure check. It fails only on an import
+  that crosses a boundary in the map: fix the import, never allow it.
+- Never split or move code because a file is long. Restructure where a change
+  costs too much: one decision kept in several places, files that always
+  change together, a file whose parts change for different reasons, repeated
+  fixes in one area. The check's note about a large file is a reason to look.
 - Build the smallest thing a current requirement needs.
 - Test with a stand-in hapi server and a stand-in `claude` command. Never point
   tests at a real hapi, Claude Code or session, and say which behaviour is

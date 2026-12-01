@@ -1,35 +1,37 @@
 #!/usr/bin/env python3
-"""Check that large files stop growing and that import boundaries hold.
+"""Check that import boundaries hold, and note large files without failing on them.
 
     python3 tools/check_structure.py [--root PATH] [--config PATH] [--staged]
                                      [--update] [--baseline] [--report]
 
 Copy this file into the repository with a structure.json next to it (or pass
---config). It uses only the Python standard library. The config lists the
-files to measure (`include`, `exclude`), the line limit (`maxLines`), the
-growth a recorded large file may still take (`growth`), those recorded sizes
-(`sizes`), and boundary `rules` (a forbidden regex per set of files).
+--config). It uses only the Python standard library. The config lists
+boundary `rules` (a forbidden regex per set of files), the files whose size is
+noted (`include`, `exclude`) and the size above which a file is noted
+(`maxLines`).
+
+Only a broken rule fails the check. A file over `maxLines` gets a note and
+never fails it: size is a reason to look at a file, not a reason to split it.
+Split where a change costs too much (one decision spread over several files,
+parts that change for different reasons), not where a count was reached.
+Configs written for the earlier size limit may still carry `sizes` and
+`growth`; both are ignored and --update removes them.
 
 The default check reads the files Git tracks or would add
 (`git ls-files --cached --others --exclude-standard`), from the work tree.
 --staged reads only the staged files and the staged config, so an unstaged
 edit cannot loosen the check. It also compares the staged config with
-HEAD's and fails when the change loosens it: a recorded size added or raised,
-an allow entry added, a rule removed or its files or forbid changed, maxLines
-or growth raised, or fewer files checked (an exclude pattern added or changed,
-an include pattern removed or changed). Only the orchestrator or the user commits such a change,
-with STRUCTURE_ALLOW_CONFIG_CHANGE=1 in the environment and the reason in the
-commit message. A rename of a recorded file (staged, or made with git mv) carries its size.
+HEAD's and fails when the change loosens a rule: an allow entry added, or a
+rule removed or its files or forbid changed. Only the orchestrator or the user
+commits such a change, with STRUCTURE_ALLOW_CONFIG_CHANGE=1 in the environment
+and the reason in the commit message.
 --staged also fails when the config is deleted or untracked in the commit while HEAD has it,
 and reports an invalid HEAD config as a problem the same opt-in allows.
---update only ratchets the config down: it lowers or removes recorded sizes
-(moving a size to the new path of a file renamed since HEAD; after a plain mv it keeps
-the size and asks you to stage the rename first) and drops allow
-entries that no longer apply. It never adds or raises, so any worker may run it.
---baseline is for setup, run by the orchestrator or the user. It records
-files over the limit that have no recorded size and rule violations not yet
-allowed. It never changes an existing size; raising one is the orchestrator's
-or the user's decision.
+--update only tightens the config: it drops allow entries that no longer
+apply and the ignored `sizes` and `growth`. It never adds an allow entry, so
+any worker may run it.
+--baseline is for setup, run by the orchestrator or the user. It allows the
+rule violations that exist today, so the check starts green.
 --report prints large files and allow lists and judges nothing.
 
 Exit status: 0 when the structure holds, 1 when there are problems, 2 when
@@ -106,12 +108,7 @@ def load_config(text):
         strings(raw, key)
     if need('maxLines', int) < 1:
         raise CheckError('config "maxLines" must be a positive integer')
-    if need('growth', int, 50) < 0:
-        raise CheckError('config "growth" must be an integer of 0 or more')
     need('map', str, 'the architecture map')
-    sizes = need('sizes', dict, {})
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in sizes.values()):
-        raise CheckError('config "sizes" must map paths to integers')
     rules = need('rules', list, [])
     for rule in rules:
         if not isinstance(rule, dict):
@@ -205,7 +202,7 @@ def relevant(cfg, path):
 
 
 def scan(root, cfg, staged):
-    """Return {path: lines} for each readable file that a size limit or a rule covers."""
+    """Return {path: lines} for each readable file that the size note or a rule covers."""
     paths = [p for p in list_files(root, staged) if relevant(cfg, p)]
     return {p: lines for p in paths if (lines := read_lines(root, p, staged)) is not None}
 
@@ -223,16 +220,13 @@ ASK = ('ask the orchestrator or the user; they commit the change with '
        'STRUCTURE_ALLOW_CONFIG_CHANGE=1 and give the reason.')
 
 
-def loosening(cfg, old, moved):
-    """Return (what changed, what to do instead) for each way cfg is looser than old, the config at HEAD."""
+def loosening(cfg, old):
+    """Return (what changed, what to do instead) for each rule that cfg loosens against old, the config at HEAD.
+
+    Only rules can fail the check, so only rules are guarded: `include`, `exclude` and `maxLines` choose which
+    files get a size note and may change freely.
+    """
     found = []
-    old_sizes = old.get('sizes', {})
-    for path, size in cfg.get('sizes', {}).items():
-        origin = moved.get(path)
-        if path in old_sizes and size > old_sizes[path]:
-            found.append((f'recorded size for {path} raised from {old_sizes[path]} to {size}.', 'Move code out instead.'))
-        elif path not in old_sizes and not (origin in old_sizes and origin not in cfg.get('sizes', {}) and size <= old_sizes[origin]):
-            found.append((f'recorded size for {path} added ({size} lines).', 'Move code out instead of recording a size.'))
     old_rules = {rule['name']: rule for rule in old.get('rules', [])}
     new_rules = {rule['name']: rule for rule in cfg.get('rules', [])}
     for name, rule in old_rules.items():
@@ -244,15 +238,6 @@ def loosening(cfg, old, moved):
         for path in rule.get('allow', []):
             if path not in old_rules.get(name, {}).get('allow', []):
                 found.append((f'rule "{name}" now allows {path}.', 'Fix the violation instead.'))
-    for pattern in cfg.get('exclude', []):
-        if pattern not in old.get('exclude', []):
-            found.append((f'exclude pattern {pattern} added or changed, so fewer files are checked.', 'Keep the checked set as it was.'))
-    for pattern in old['include']:
-        if pattern not in cfg['include']:
-            found.append((f'include pattern {pattern} removed or changed, so fewer files are checked.', 'Keep the checked set as it was.'))
-    for key, default in (('maxLines', None), ('growth', 50)):
-        if cfg.get(key, default) > old.get(key, default):
-            found.append((f'{key} raised from {old.get(key, default)} to {cfg.get(key, default)}.', f'Keep {key} as it was.'))
     return found
 
 
@@ -264,10 +249,10 @@ def config_findings(root, config_path, cfg, moved):
     origin = rel if git(root, 'cat-file', '-e', f'HEAD:{rel}', check=False).returncode == 0 else moved.get(rel)
     head = git(root, 'show', f'HEAD:{origin}', check=False) if origin else None
     if head is None or head.returncode != 0:
-        return [], [f'{rel} is new in this commit. From the next commit its sizes, allow lists and limits may only go down.']
+        return [], [f'{rel} is new in this commit. From the next commit its rules may not be loosened and its allow lists may only shrink.']
     allowed = os.environ.get('STRUCTURE_ALLOW_CONFIG_CHANGE') == '1'
     try:
-        found = loosening(cfg, load_config(head.stdout.decode('utf-8', 'replace')), moved)
+        found = loosening(cfg, load_config(head.stdout.decode('utf-8', 'replace')))
     except CheckError as error:
         found = [(f"HEAD's structure config {origin} is invalid ({error}); compare by hand.", '')]
     if allowed:
@@ -277,35 +262,21 @@ def config_findings(root, config_path, cfg, moved):
 
 def check(root, cfg, staged, config_path=None):
     files = scan(root, cfg, staged)
-    limit, growth, sizes, map_name = cfg['maxLines'], cfg.get('growth', 50), cfg.get('sizes', {}), cfg.get('map', 'the architecture map')
+    limit, map_name = cfg['maxLines'], cfg.get('map', 'the architecture map')
     problems, notes = [], []
-    moved = renames(root, staged)
     if staged and config_path:
-        problems, notes = config_findings(root, config_path, cfg, moved)
+        problems, notes = config_findings(root, config_path, cfg, renames(root, staged))
     for path, lines in files.items():
-        count = len(lines)
-        if included(cfg, path):
-            recorded = sizes.get(path, sizes.get(moved.get(path)))
-            if recorded is None and count > limit:
-                problems.append((path, 0, f'{path}: {count} lines, over the {limit}-line limit. Split it by what each part '
-                                 f'owns; see {map_name}. Do not add a recorded size yourself; if the file should stay whole, ask the orchestrator or the user.'))
-            elif recorded is not None and count > recorded + growth:
-                where = f' (recorded for {moved[path]})' if path not in sizes else ''
-                problems.append((path, 0, f'{path}: {count} lines, {count - recorded} past its recorded size of {recorded}{where} '
-                                 f'(at most {growth} allowed). Put the new code in its own file or move code out of this one; see {map_name}. '
-                                 f'Do not raise the recorded size; if the file should stay whole, ask the orchestrator or the user.'))
+        if included(cfg, path) and len(lines) > limit:
+            notes.append(f'{path}: {len(lines)} lines (noted over {limit}). Size never fails the check. Split a file where '
+                         f'its parts change for different reasons, not because of its length; see {map_name}.')
         for rule in cfg.get('rules', []):
             if matches(path, rule['files']) and path not in rule.get('allow', []):
                 for n in violations(rule, lines):
                     problems.append((path, n, f'{path}:{n}: {rule["name"]}. {rule["why"]} Fix: {rule["fix"]}'))
     if not staged:
-        for path, size in sizes.items():
-            if path not in files:
-                notes.append(f'{path} is in sizes but no longer exists or is no longer covered. Run --update.')
-            elif len(files[path]) <= limit:
-                notes.append(f'{path} is in sizes but is now at or under {limit} lines. Run --update.')
-            elif len(files[path]) < size:
-                notes.append(f'{path} shrank below its recorded size of {size}. Run --update.')
+        if 'sizes' in cfg or 'growth' in cfg:
+            notes.append('"sizes" and "growth" are ignored: file size no longer fails the check. Run --update to remove them.')
         for rule in cfg.get('rules', []):
             for path in rule.get('allow', []):
                 if path not in files or not violations(rule, files[path]):
@@ -329,48 +300,23 @@ def write_config(path, cfg):
 
 def update(root, cfg, config_path):
     files = scan(root, cfg, False)
-    now_at = {old: new for new, old in renames(root, False).items()}
-    limit, sizes, changes, notes = cfg['maxLines'], cfg.get('sizes', {}), [], []
-    # A plain mv leaves the new file untracked, where Git cannot see a rename: keep the size until it is staged.
-    untracked = {p for p in git(root, 'ls-files', '-z', '--others', '--exclude-standard').stdout.decode('utf-8', 'replace').split('\0')
-                 if p in files and included(cfg, p) and p not in sizes}
-    for path, size in list(sizes.items()):
-        new = now_at.get(path)
-        if path not in files and new in files and included(cfg, new):
-            del sizes[path]
-            count = len(files[new])
-            if count <= limit:
-                changes.append(f'removed size for {path}: moved to {new}, {count} lines, at or under {limit}')
-            elif new not in sizes:
-                sizes[new] = min(size, count)
-                changes.append(f'moved size for {path} to {new}: {sizes[new]}')
-        elif path not in files and untracked:
-            notes.append(f'{path} is gone but untracked files are covered: if one is its move, stage the rename '
-                         f'(git add), then run --update again. Its size is kept for now.')
-        elif path not in files:
-            del sizes[path]
-            changes.append(f'removed size for {path}: file no longer exists or is no longer covered')
-        elif len(files[path]) <= limit:
-            del sizes[path]
-            changes.append(f'removed size for {path}: {len(files[path])} lines, at or under {limit}')
-        elif len(files[path]) < size:
-            sizes[path] = len(files[path])
-            changes.append(f'lowered size for {path}: {size} to {len(files[path])}')
+    changes = []
+    for key in ('sizes', 'growth'):
+        if key in cfg:
+            del cfg[key]
+            changes.append(f'removed "{key}": file size no longer fails the check')
     for rule in cfg.get('rules', []):
         for path in list(rule.get('allow', [])):
             if path not in files or not violations(rule, files[path]):
                 rule['allow'].remove(path)
                 changes.append(f'removed {path} from allow of "{rule["name"]}"')
-    return finish(config_path, cfg, changes, notes)
+    return finish(config_path, cfg, changes)
 
 
 def baseline(root, cfg, config_path):
     files = scan(root, cfg, False)
-    sizes, changes = cfg.setdefault('sizes', {}), []
+    changes = []
     for path, lines in files.items():
-        if included(cfg, path) and len(lines) > cfg['maxLines'] and path not in sizes:
-            changes.append(f'recorded size for {path}: {len(lines)}')
-            sizes[path] = len(lines)
         for rule in cfg.get('rules', []):
             allow = rule.setdefault('allow', [])
             if matches(path, rule['files']) and path not in allow and violations(rule, lines):
@@ -380,26 +326,19 @@ def baseline(root, cfg, config_path):
     return finish(config_path, cfg, changes)
 
 
-def finish(config_path, cfg, changes, notes=()):
+def finish(config_path, cfg, changes):
     if changes:
         write_config(config_path, cfg)
     print('\n'.join(changes) if changes else 'Nothing to update.')
-    for note in notes:
-        print(f'note: {note}')
     return 0
 
 
 def report(root, cfg):
     files = scan(root, cfg, False)
-    sizes, growth = cfg.get('sizes', {}), cfg.get('growth', 50)
-    print(f'Files over {cfg["maxLines"]} lines:')
+    print(f'Files over {cfg["maxLines"]} lines (a note, never a failure):')
     for path, lines in sorted(files.items(), key=lambda kv: -len(kv[1])):
         if included(cfg, path) and len(lines) > cfg['maxLines']:
-            if path in sizes:
-                room = max(0, sizes[path] + growth - len(lines))
-                print(f'  {path}: {len(lines)} lines, recorded {sizes[path]}, {room} lines of growth left')
-            else:
-                print(f'  {path}: {len(lines)} lines, no recorded size')
+            print(f'  {path}: {len(lines)} lines')
     for rule in cfg.get('rules', []):
         print(f'Allowed for "{rule["name"]}":')
         for path in rule.get('allow', []):
@@ -412,8 +351,8 @@ def main():
     parser.add_argument('--root', help='repository work tree (default: git top level of the current folder)')
     parser.add_argument('--config', help='config file (default: structure.json beside this script)')
     parser.add_argument('--staged', action='store_true', help='check only staged files and the staged config')
-    parser.add_argument('--update', action='store_true', help='lower recorded sizes and shorten allow lists; follows renames')
-    parser.add_argument('--baseline', action='store_true', help='setup only: record large files and violations not yet recorded')
+    parser.add_argument('--update', action='store_true', help='shorten allow lists and remove the ignored sizes and growth')
+    parser.add_argument('--baseline', action='store_true', help='setup only: allow the rule violations that exist today')
     parser.add_argument('--report', action='store_true', help='print large files and allow lists')
     args = parser.parse_args()
     modes = [m for m in ('update', 'baseline', 'report') if getattr(args, m)]

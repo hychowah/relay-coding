@@ -155,7 +155,8 @@ the page draws the server's snapshots.
   For a Claude Code background conversation, the app saves a private copy in
   `claude-attachments/` under its data directory and sends a file reference to
   the selected worker. Files from accepted or unconfirmed sends stay on disk
-  so queued turns can read them later. If Claude is waiting for an answer, the
+  for 7 days so queued turns can read them later; the app deletes older ones
+  when it starts and once a day. Earlier messages still show the filename. If Claude is waiting for an answer, the
   attachment goes in a separate follow-up.
 - **Claude Code sessions** start as `claude --bg` in the chosen folder, with the
   request, and open as their conversation. A running one gets a message through
@@ -346,7 +347,8 @@ Claude Code background settings, **Resume**, **Resume and send**, the restart of
 build and attachment delivery have been verified
 with a stand-in Claude Code command, daemon and hapi server. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
-Claude Code worker remains unverified.
+Claude Code worker, and so whether 7 days of staged files is enough, remains
+unverified; pruning is tested only on a temporary data folder.
 
 Not yet verified: reading real Claude Code and Codex transcripts and
 `claude agents --json`; this app starting, waking, steering and stopping real

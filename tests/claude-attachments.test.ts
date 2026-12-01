@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { claudeAttachmentRoot, displayedClaudeAttachment, stageClaudeAttachment } from "../src/claude-attachments.ts";
+import { CLAUDE_ATTACHMENT_RETENTION, claudeAttachmentRoot, displayedClaudeAttachment, pruneClaudeAttachments, stageClaudeAttachment } from "../src/claude-attachments.ts";
 import { createClaudeConversations } from "../src/claude-conversations.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
@@ -125,4 +125,33 @@ test("pending attachment sends stay deduplicated while other requests fill the s
   const retry = send(id, requestId, { text: "", file });
   await Promise.allSettled([pending, retry, ...others]);
   assert.equal(retry, pending);
+});
+
+test("pruning removes only this app's staged folders older than the retention period", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "coding-prune-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = claudeAttachmentRoot(dir), now = Date.now();
+  await pruneClaudeAttachments(root, now); // a missing folder is not an error
+  const file = { filename: "notes.txt", mimeType: "text/plain", content: Buffer.from("notes").toString("base64"), size: 5 };
+  const old = await stageClaudeAttachment(root, file, "");
+  const recent = await stageClaudeAttachment(root, file, "");
+  const age = (path: string, ms: number) => utimesSync(path, new Date(now - ms), new Date(now - ms));
+  // An old folder outside the root, reached through a link whose name matches a staged folder.
+  const outside = join(dir, "outside");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "keep"), "keep");
+  age(outside, CLAUDE_ATTACHMENT_RETENTION * 2);
+  mkdirSync(join(root, "other-folder"));
+  symlinkSync(outside, join(root, "file-linked"));
+  writeFileSync(join(root, "file-plain1"), "not a folder");
+  age(old.directory, CLAUDE_ATTACHMENT_RETENTION + 1000);
+  age(recent.directory, CLAUDE_ATTACHMENT_RETENTION - 60_000);
+  for (const name of ["other-folder", "file-plain1"]) age(join(root, name), CLAUDE_ATTACHMENT_RETENTION * 2);
+
+  await pruneClaudeAttachments(root, now);
+  assert.equal(existsSync(old.directory), false);
+  assert.deepEqual(readdirSync(root).sort(), [recent.id, "file-linked", "file-plain1", "other-folder"].sort());
+  assert.equal(readFileSync(join(outside, "keep"), "utf8"), "keep", "a link is never followed");
+  // The screen still shows a pruned attachment from its reference text.
+  assert.deepEqual(displayedClaudeAttachment(root, old.text)?.attachment, { id: old.id, filename: "notes.txt" });
 });

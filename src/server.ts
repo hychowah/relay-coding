@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
 import { keepRunningState, setKeepRunningWhenIdle } from "./claude-retention.ts";
-import { claudeAttachmentRoot } from "./claude-attachments.ts";
+import { claudeAttachmentRoot, keepClaudeAttachmentsPruned } from "./claude-attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
@@ -789,6 +789,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const settings = loadSettings();
   readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
   const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
+  keepClaudeAttachmentsPruned(claudeAttachmentRoot(settings.dataDir));
   const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },

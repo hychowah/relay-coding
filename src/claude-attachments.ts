@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { MessageFile } from "./hapi.ts";
 
@@ -31,6 +31,29 @@ export async function stageClaudeAttachment(root: string, file: MessageFile, cap
 
 export async function discardClaudeAttachment(directory: string) {
   await rm(directory, { recursive: true, force: true }).catch(() => {});
+}
+
+// A staged file is needed until the turn that takes the message reads it; the screen shows an old attachment from
+// the reference text alone. A week covers a send queued behind a long turn or left unconfirmed.
+export const CLAUDE_ATTACHMENT_RETENTION = 7 * 24 * 60 * 60 * 1000;
+const PRUNE_INTERVAL = 24 * 60 * 60 * 1000;
+
+/** Remove this app's staged attachment folders last written before the retention period. */
+export async function pruneClaudeAttachments(root: string, now = Date.now()) {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^file-[a-z0-9]{6}$/i.test(entry.name)) continue;
+    const directory = join(root, entry.name);
+    const stats = await lstat(directory).catch(() => undefined);
+    if (stats?.isDirectory() && now - stats.mtimeMs > CLAUDE_ATTACHMENT_RETENTION) await discardClaudeAttachment(directory);
+  }
+}
+
+/** Prune now and then once a day, for the life of the server. */
+export function keepClaudeAttachmentsPruned(root: string) {
+  const prune = () => void pruneClaudeAttachments(root);
+  prune();
+  setInterval(prune, PRUNE_INTERVAL).unref();
 }
 
 /** Recover the caption and filename from this app's attachment reference without reading the file. */

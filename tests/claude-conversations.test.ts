@@ -166,6 +166,16 @@ test("a running Claude Code background session is steered through its daemon's c
   daemon.answer({ ok: false, code: "EAUTH" });
   assert.equal((await send("More."))[0], 502);
   assert.deepEqual(claudeAgents.ran(), []);
+  // After an update, the daemon refuses a new turn for a worker still on the earlier build. It is named, not retried.
+  listed("idle");
+  daemon.requests.splice(0);
+  daemon.answer({ ok: false, code: "ESKEW" }, ok);
+  const [skewed, { error: skewReason }] = await send("After the update.");
+  assert.equal(skewed, 502);
+  assert.match(skewReason, new RegExp(`earlier Claude Code build.*claude stop ${short}.*Resume and send`));
+  assert.equal(daemon.requests.splice(0).length, 1);
+  assert.equal(receipts().at(-1).outcome, "refused");
+  assert.deepEqual(claudeAgents.ran(), []);
   // Taken but not answered: it may have arrived, so nothing sends it again.
   listed("idle");
   daemon.answer(null);

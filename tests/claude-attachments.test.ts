@@ -64,6 +64,11 @@ test("Claude Code stores the attachment privately and sends its reference only t
   daemon.answer({ ok: false, code: "ENOJOB" });
   assert.equal((await post(messages, fileOnly)).status, 502);
   assert.deepEqual(readdirSync(root), [delivery.attachmentId], "a definite refusal releases its staged file");
+  daemon.answer({ ok: false, code: "ESKEW" });
+  const skewed = await post(messages, { file, requestId: randomUUID() });
+  assert.equal(skewed.status, 502);
+  assert.match((await skewed.json()).error, /earlier Claude Code build/);
+  assert.deepEqual(readdirSync(root), [delivery.attachmentId], "a worker on an earlier build releases the staged file");
   daemon.answer(null);
   const uncertain = await post(messages, fileOnly);
   assert.equal(uncertain.status, 502);
@@ -72,7 +77,7 @@ test("Claude Code stores the attachment privately and sends its reference only t
   assert.equal(fileOnlyText.split("\n").length, 2);
   assert.equal(readdirSync(root).length, 2, "an uncertain send keeps its staged file");
   assert.equal((await post(messages, fileOnly)).status, 502);
-  assert.equal(daemon.requests.length, 3, "an uncertain retry does not deliver or stage again");
+  assert.equal(daemon.requests.length, 4, "an uncertain retry does not deliver or stage again");
   assert.equal(readdirSync(root).length, 2);
 
   appendFileSync(saved, [delivered.text, fileOnlyText].map((prompt, index) =>

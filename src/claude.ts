@@ -291,7 +291,7 @@ export async function send(claudePath: string, conversationId: string, receipt: 
   // The job may have changed while the file was being saved.
   const reply = staged && !await stillCurrent() ? "unavailable"
     : await steer(running.id, staged?.text ?? text, !!answerTo, stillCurrent);
-  if (staged && reply === "unavailable") await discardClaudeAttachment(staged.directory);
+  if (staged && (reply === "unavailable" || reply === "skewed")) await discardClaudeAttachment(staged.directory);
   if (answerTo && (reply === "ok" || reply === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
   if (reply === "ok") {
     const status = !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
@@ -301,6 +301,9 @@ export async function send(claudePath: string, conversationId: string, receipt: 
   }
   receipt.outcome = reply === "unconfirmed" ? "unconfirmed" : "refused";
   if (reply === "unconfirmed") throw new UnconfirmedSend("Claude Code did not confirm it; check the conversation before sending again");
+  // Claude Code keeps an idle worker on its earlier build while a terminal is attached; `claude stop` parks it.
+  if (reply === "skewed") throw new Error("Claude Code was updated, but this session still runs the earlier Claude Code build, "
+    + `so its daemon refuses new messages to it. Run \`claude stop ${running.id}\` in a terminal, then choose Resume and send here. Your draft is still here`);
   if (running.blocked) throw new Error("Claude Code could not accept the message. Check the prompt and try again, or choose Stop run to dismiss it");
   throw new Error("Claude Code's daemon could not deliver to this session. Check the session in Claude Code before trying again");
 }
@@ -316,7 +319,7 @@ export function daemonControlKeyPath(): string {
  * Code 2.1.330 names the socket's folder by the hash of its config folder. The key is read at each send and goes
  * only to the socket. Text starting with "/" or "!" must not come here: the daemon skips commands.
  */
-async function steer(short: string, text: string, answerQuestion: boolean, stillCurrent: () => Promise<boolean>): Promise<"ok" | "unavailable" | "unconfirmed"> {
+async function steer(short: string, text: string, answerQuestion: boolean, stillCurrent: () => Promise<boolean>): Promise<"ok" | "unavailable" | "unconfirmed" | "skewed"> {
   const config = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
   const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(config).digest("hex").slice(0, 8), "control.sock");
   const auth = (await readFile(daemonControlKeyPath(), "utf8").catch(() => "")).trim();
@@ -328,6 +331,8 @@ async function steer(short: string, text: string, answerQuestion: boolean, still
   for (;;) {
     const answer = await daemonCall(socket, line);
     if (typeof answer === "string") return answer;
+    // Since 2.1.333 the daemon refuses a new turn for a worker on another build, before delivery.
+    if (answer.code === "ESKEW") return "skewed";
     const waitMs = answer.code === "ESTARTING" ? 2_000 : answer.code === "ERESPAWNING" ? 12_000 : 0;
     if (answerQuestion || !waitMs || Date.now() - startedAt >= waitMs) return "unavailable";
     await new Promise(done => setTimeout(done, 200));

@@ -172,7 +172,9 @@ the page draws the server's snapshots.
   stays and **Send** delivers it. No other send resumes. **Resume**, beside it,
   runs the same resume without a message and leaves the draft, so the session can
   take messages from other agents again. If the
-  daemon is unavailable, the composer keeps the draft. A send with a lost
+  daemon is unavailable, the composer keeps the draft. After a Claude Code
+  update, the daemon refuses messages to a worker still on the earlier build;
+  the error names `claude stop <id>`, then **Resume and send**. A send with a lost
   acknowledgement keeps its request ID so retrying it does not repeat delivery. When a background session waits for a prompt, the composer can **Queue** a follow-up.
   For a single question in Claude Code’s job state, the composer shows the question and
   choices. Pick a choice or type an answer and use **Send reply**, or choose **Queue follow-up**

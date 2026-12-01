@@ -7,6 +7,7 @@ import { useCodeBrowser } from './code-browser.js';
 import { ResizeHandle, Workbench } from './workbench.js';
 import { useReloadState } from './refresh.js';
 import { Bar } from './bar.js';
+import { observe } from './workspace-activity.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { SessionHeading, useSessionStop } from './session-controls.js';
 import { FolderPicker } from './folders.js';
@@ -132,11 +133,12 @@ const readBar = oneAtATime(async () => {
   barLoading = false;
   if (space !== state.space || (rowsOnly && !state.bar)) return;
   if (!ok) return update({ barError: body.error || 'The sessions could not be listed.' });
+  observe(body, space);
   for (const session of barSessions(body)) if (session.sessionId) running.set(session.sessionId, session.active);
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
-  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, activity: body.activity, warning: body.warning } : body, barError: '' });
+  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, warning: body.warning } : body, barError: '' });
 });
 const loadBar = () => { fullBarRequested = true; return readBar(); };
 // Sessions outside hapi can change without an event, even while a different session is open.

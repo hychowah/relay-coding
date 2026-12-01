@@ -37,6 +37,7 @@ const files: Record<string, [string, string]> = {
   "/view/refresh.js": ["./view/refresh.js", "text/javascript"],
   "/view/bridge.js": ["./view/bridge.js", "text/javascript"],
   "/view/bar.js": ["./view/bar.js", "text/javascript"],
+  "/view/workspace-activity.js": ["./view/workspace-activity.js", "text/javascript"],
   "/view/conversation.js": ["./view/conversation.js", "text/javascript"],
   "/view/session-history.js": ["./view/session-history.js", "text/javascript"],
   "/view/session.js": ["./view/session.js", "text/javascript"],
@@ -378,8 +379,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });
-  // For the workspace menu, with each sidebar listing: how many sessions in each workspace are working or waiting for
-  // the user, by workspace id only. Placed by the worktrees git last listed, which a live folder they lack lists again.
+  // For the workspace menu, with each sidebar listing: which sessions in each workspace are working or waiting for the
+  // user, by workspace id and opaque session key only. Placed by the worktrees git last listed, which a live folder they lack lists again.
   // Each refresh reads the listings once for all folders, since one git cannot list is asked again each time.
   const activityOf = (rows: Row[]) => activityByWorkspace(rows, async (folders) => {
     await relistFor(workspaces(), folders);

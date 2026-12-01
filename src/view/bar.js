@@ -1,6 +1,7 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
-import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
+import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useState } from './ui.js';
+import { workspaceActivity } from './workspace-activity.js';
 
 const icons = {
   folder: 'M2 5h5l2 2h8v8H2z',
@@ -16,9 +17,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
   const { workspaces, space, bar, barError } = state;
   const workspace = workspaces.find((entry) => entry.id === space);
-  const activity = useActivity(bar);
-  const elsewhere = [...activity.values()].filter((entry) => entry.id !== space)
-    .reduce((sum, entry) => ({ working: sum.working + entry.working, waiting: sum.waiting + entry.waiting }), { working: 0, waiting: 0 });
+  const { byId: activity, elsewhere } = workspaceActivity(space, workspaces.map((entry) => entry.id));
   const choose = (id) => { setMenu(false); app.chooseSpace(id); };
   const trees = space === 'all' ? [] : bar?.worktrees ?? [];
   // A session names its worktree by branch, or by folder when detached. A filter for a worktree that is gone shows all.
@@ -87,22 +86,17 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   </aside>`;
 }
 
-// Which workspaces have an agent working or waiting for the user, as the bar's own listing last said. Kept while the
-// bar loads another workspace, so the counts do not blink.
-function useActivity(bar) {
-  const last = useRef(new Map());
-  if (bar?.activity) last.current = new Map(bar.activity.map((entry) => [entry.id, entry]));
-  return last.current;
-}
-
-// Session counts for a workspace, or for the ones not shown. Nothing when no agent is working or waiting there.
+// Session counts and the finished flag for a workspace, or for the ones not shown. Nothing when there is none.
 // The picker's narrow line shows only the numbers; its label and title say what they count.
 function Activity({ id, tally, label, compact = false }) {
-  if (!tally?.working && !tally?.waiting) return '';
-  const text = `${label}: ${[tally.working && `${tally.working} working`, tally.waiting && `${tally.waiting} waiting for you`].filter(Boolean).join(', ')}`;
+  if (!tally?.working && !tally?.waiting && !tally?.finished) return '';
+  const finished = compact ? `${tally.finished} with an agent finished` : 'an agent finished';
+  const text = `${label}: ${[tally.working && `${tally.working} working`, tally.waiting && `${tally.waiting} waiting for you`,
+    tally.finished && finished].filter(Boolean).join(', ')}`;
   return html`<span class="workspace-activity" id=${id} role="img" aria-label=${text} title=${text}>
     ${tally.working ? html`<span class="badge running"><${WorkingMark} />${tally.working}</span>` : ''}
-    ${tally.waiting ? html`<span class="badge waiting">${tally.waiting}${compact ? '' : ' waiting'}</span>` : ''}</span>`;
+    ${tally.waiting ? html`<span class="badge waiting">${tally.waiting}${compact ? '' : ' waiting'}</span>` : ''}
+    ${tally.finished ? html`<span class="badge finished">${compact ? `✓${tally.finished}` : 'Finished'}</span>` : ''}</span>`;
 }
 
 // Read account usage while the expanded panel is visible in the sidebar.

@@ -173,7 +173,8 @@ test('workspace roots survive a failed session service and expose its error sepa
 
 const workspaceSession = (id: string, path: string, fields: object = {}) =>
   ({ id, active: true, lastUserMessageAt: 1_000, metadata: { flavor: "codex", path }, ...fields });
-const counts = (body: any) => Object.fromEntries(body.activity.map((entry: any) => [entry.id, entry]));
+const counts = (body: any) => Object.fromEntries(body.activity.map(({ id, working, waiting }: any) =>
+  [id, { id, working: working.length, waiting: waiting.length }]));
 
 test("each sidebar listing counts working and waiting sessions per workspace, by id only, from one hapi listing", async (t) => {
   const { request, post, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -192,9 +193,14 @@ test("each sidebar listing counts working and waiting sessions per workspace, by
   ];
   const expected = { repo: { id: "repo", working: 2, waiting: 1 }, [added]: { id: added, working: 1, waiting: 1 } };
   const listings = () => hapi.calls.filter((call) => call.path === "/api/sessions?limit=500").length;
-  for (const path of ["/api/sessions", "/api/workspaces/repo?sessions=only", `/api/workspaces/${added}`]) {
+  // Each session has the same opaque key in every listing.
+  const keys = { repo: { id: "repo", working: ["hapi:main-working", "hapi:tree-working"], waiting: ["hapi:tree-asking"] },
+    [added]: { id: added, working: ["hapi:added-working"], waiting: ["hapi:approval"] } };
+  for (const path of ["/api/sessions", "/api/workspaces/repo?sessions=only", `/api/workspaces/${added}`, "/api/sessions"]) {
     const before = listings(), body = await (await request(path)).json();
     assert.deepEqual(counts(body), expected, path);
+    assert.deepEqual(Object.fromEntries(body.activity.map((entry: any) =>
+      [entry.id, { ...entry, working: [...entry.working].sort(), waiting: [...entry.waiting].sort() }])), keys, path);
     assert.equal(listings() - before, 1, path);
     assert.ok(!JSON.stringify(body.activity).includes(dir) && !JSON.stringify(body.activity).includes("/srv/"));
   }
@@ -283,4 +289,22 @@ test("an old Codex question counts where the sidebar shows it, and not where new
   }
   const repo = await (await request("/api/workspaces/repo?sessions=only")).json();
   assert.deepEqual([shownQuestion(repo), counts(repo)], [true, { repo: { id: "repo", working: 0, waiting: 1 } }]);
+});
+
+test("a Codex conversation with a live hapi attachment has one key in every workspace's listing", async (t) => {
+  const { request, post, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const other = join(dir, "other");
+  mkdirSync(other);
+  const { workspace } = await (await post("/api/workspaces", { folder: other })).json();
+  const id = randomUUID(), repo = join(dir, "repo");
+  // Quiet for 20 minutes in an open turn: only its hapi attachment says it is working.
+  transcript(dir, "codex", id, [...codexLines(id).map((line: any) => line.type === "session_meta"
+    ? { ...line, payload: { ...line.payload, cwd: repo } } : line), { type: "event_msg", payload: { type: "task_started" } }],
+    Date.now() - 20 * 60_000);
+  const attached = { id: "attached", active: true, thinking: true, lastUserMessageAt: 1_000, metadata: { flavor: "codex", path: repo, agentSessionId: id } };
+  hapi.behaviour.sessions = [attached];
+  hapi.behaviour.session.attached = { ...attached, metadata: { ...attached.metadata, codexLiveAttachment: true, codexSessionId: id } };
+  const working = async (path: string) => (await (await request(path)).json()).activity.find((entry: any) => entry.id === "repo")?.working;
+  assert.deepEqual(await working("/api/sessions"), ["hapi:attached"]);
+  assert.deepEqual(await working(`/api/workspaces/${workspace.id}?sessions=only`), ["hapi:attached"]);
 });

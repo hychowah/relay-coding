@@ -79,8 +79,11 @@ browsing and the sidebar displays the session error.
 **+** starts a session in an existing worktree, or in an added folder outside Git.
 An added folder allows both agents, is kept in the data folder and is the screen's
 alone: Relay operations and drafts use only the targets file. Beside each workspace,
-the menu counts its sessions that are working and those waiting for you; the closed
-picker counts those in the other workspaces. **✕** then **Confirm**
+the menu counts its sessions that are working and those waiting for you, and marks
+**Finished** a workspace where a session this browser saw working has since stopped
+without asking for you, until you show that workspace; the closed picker sums the
+other workspaces. A listing whose `warning` says it could not tell which sessions run
+raises no mark, and the marks stay in this browser across reloads. **✕** then **Confirm**
 in the workspace menu forgets it. The server owns the session model: hapi web's chat
 normalizer and reducer, bundled from hapi's source, turn messages into blocks, and
 the page draws the server's snapshots.
@@ -243,7 +246,7 @@ The screen's own routes, same-origin only, writes JSON only:
 | --- | --- |
 | `GET /api/version` | The running build's `{version}` for detecting a deployment |
 | `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions with `activity` (`?sessions=only` refreshes just the rows and `activity`) |
-| `activity` in each sidebar listing | `[{id, working, waiting}]` with the sessions of `GET /api/sessions` and `GET /api/workspaces/:targetId`: how many sessions in each workspace, in any folder and beyond the listed rows, are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Beyond the listed rows, a Codex conversation outside hapi counts while it runs (see the session status above), or for 3 days while it asks the user something. Workspaces with neither are left out; a workspace listing whose sessions could not be listed has `[]` beside its `warning`. A live folder that no worktree listing has lists the workspaces again, at most once a minute while it fits none. |
+| `activity` in each sidebar listing | `[{id, working: [key], waiting: [key]}]` with the sessions of `GET /api/sessions` and `GET /api/workspaces/:targetId`: which sessions in each workspace, as opaque keys that stay the same between listings, in any folder and beyond the listed rows, are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Beyond the listed rows, a Codex conversation outside hapi counts while it runs (see the session status above), or for 3 days while it asks the user something. Workspaces with neither are left out; a workspace listing whose sessions could not be listed has `[]` beside its `warning`. A live folder that no worktree listing has lists the workspaces again, at most once a minute while it fits none. |
 | `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |
 | `POST /api/workspaces`, `POST /api/workspaces/:id/remove` | `{folder}`: adds an existing folder and answers its `{workspace}`; `{}`: forgets an added folder, changing nothing on disk |
 | `GET /api/workspaces/:targetId/worktrees/changes?worktree=…` | That worktree's changed files: `{changes:[{file, status, added, removed}]}`; `status` is `modified`, `added`, `deleted` or `untracked`, and an untracked file's lines are not counted |

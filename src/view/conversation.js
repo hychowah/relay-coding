@@ -232,8 +232,7 @@ function Step({ step, session, app }) {
 function Approval({ step, session, app }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   if (step.approval.followUp) return html`<div class="approval"><span>Reply or dismiss it at the end of the conversation.</span></div>`;
-  if (step.approval.question) return html`<div class="approval"><span>This question waits for your answer.</span>
-    <a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Answer in hapi ↗</a></div>`;
+  if (step.approval.question) return html`<div class="approval"><span>This app cannot answer this type of question yet.</span></div>`;
   const answer = async (decision) => {
     setBusy(true);
     const { ok, body } = await api(`${sessionPath(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });

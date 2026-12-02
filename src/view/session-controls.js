@@ -94,10 +94,7 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
   return html`<div class="session-heading">
     <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} />
       ${session.asked && html`<${NotWaiting} key=${sessionPath(session)} session=${session} app=${app} />`}
-      <div class="header-actions">
-        ${session.hapiUrl && html`<a class="button" href=${session.hapiUrl} target="_blank" rel="noopener noreferrer">Open in hapi ↗</a>`}
-        ${busy && session.canSend && html`<button type="button" onClick=${stop}>Stop</button>`}
-      </div>
+      ${busy && session.canSend && html`<button type="button" class="header-stop" onClick=${stop}>Stop</button>`}
     </div>
     <div class="session-details">
       <span class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></span>

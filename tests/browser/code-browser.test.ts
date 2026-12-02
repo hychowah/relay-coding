@@ -111,7 +111,22 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   assert.equal(await page.locator('.cm-content').getAttribute('contenteditable'), 'false');
   await shellsAre({ opened: 0, live: 0 });
   await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
+  hapi.behaviour.session[session.id] = { ...session, agentState: { requests: {
+    blocking: { tool: 'request_user_input', createdAt: Date.now(), arguments: { isBlocking: true, questions: [
+      { id: 'scope', header: 'Scope', question: 'Which scope?', options: [
+        { label: 'Current file', description: 'Use this file.' },
+        { label: 'Whole project', description: 'Use the workspace.' },
+      ] },
+    ] } },
+  } } };
   await page.getByRole('button', { name: /Browser session/ }).first().click();
+  await t.test('an unsupported question notice stays in the app', async () => {
+    const conversation = page.locator('.conversation');
+    await conversation.locator('.approval').waitFor();
+    assert.equal(await conversation.locator('a[href^="https://hapi.test/"]').count(), 0);
+    assert.ok(await conversation.getByText('This app cannot answer this type of question yet.').isVisible());
+  });
+  hapi.behaviour.session[session.id] = session;
   await t.test('sidebar navigation opens native conversations and sessions in Focus', async () => {
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
@@ -257,7 +272,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       assert.equal(await header.locator('h1').innerText(), 'Browser session');
       assert.equal(await header.locator('.session-id code').innerText(), nativeId);
       assert.ok(await header.getByRole('button', { name: 'Rename', exact: true }).isVisible());
-      assert.ok(await header.getByRole('link', { name: 'Open in hapi ↗', exact: true }).isVisible());
+      assert.equal(await header.locator('a[href^="https://hapi.test/"]').count(), 0);
       const control = header.getByRole('button', { name: mode, exact: true });
       const description = ({ Focus: 'Conversation', Build: 'Code + conversation', 'Code only': 'Files + terminal' } as Record<string, string>)[mode];
       assert.equal(await control.getAttribute('title'), description);

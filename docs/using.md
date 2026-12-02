@@ -24,7 +24,7 @@ hover explanations and accessible descriptions explain each layout.
 Switching sidebar tabs switches between these single-pane layouts too. **Build**
 keeps both panes visible and remembers either sidebar choice. Browsing a worktree
 selects Files and reveals code. Sidebar changes keep unstarted session/draft forms visible.
-One shared header holds the session title, status, Rename, Open in hapi, Stop,
+One shared header holds the session title, status, Rename, Stop,
 layout controls and Review changes. The full selectable session ID stays below
 the title. Session branch/folder details remain labeled; when the code browser
 points elsewhere, a separate **Code:** label shows that worktree's branch and path.

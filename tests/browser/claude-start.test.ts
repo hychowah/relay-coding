@@ -29,6 +29,7 @@ test('a new Claude Code conversation opens when its transcript arrives after the
   await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
   const initialMessage = 'Fix the login check.';
   await page.getByRole('textbox', { name: 'Request', exact: true }).fill(initialMessage);
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('orchestrator-a');
   const started = page.waitForResponse((response) => response.url() === `${origin}/api/sessions` && response.request().method() === 'POST');
   const events = page.waitForResponse(`${origin}/api/conversations/claude/*/events`);
   await page.getByRole('button', { name: 'Start', exact: true }).click();
@@ -42,5 +43,7 @@ test('a new Claude Code conversation opens when its transcript arrives after the
 
   await page.locator('.user').getByText(initialMessage, { exact: true }).waitFor();
   await missing.waitFor({ state: 'hidden' });
-  assert.equal(claudeAgents.ran().filter(({ args }) => args[0] === '--bg').length, 1);
+  const starts = claudeAgents.ran().filter(({ args }) => args[0] === '--bg');
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].args[starts[0].args.indexOf('--name') + 1], 'orchestrator-a'); // the Name field's value
 });

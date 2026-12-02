@@ -113,7 +113,8 @@ async function standInHapi() {
 }
 
 // One stand-in for the `claude` command. `agents --json` prints its list file; `--bg` starts or wakes a session in
-// that list, and `stop` removes one, printing what the real one prints. A folder with an `untrusted` file is not
+// that list, under its `--name` or, for a copy, the copied session's name, and `stop` removes one, printing what the
+// real one prints. A `.stop-fails` file beside the list makes `stop` fail. A folder with an `untrusted` file is not
 // trusted. It records each other call's folder and arguments. The app keeps the list's answer for 5 s, so a test
 // that changes the file moves the clock on.
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
@@ -165,6 +166,7 @@ const save = () => fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agen
 if (args[0] === "stop") {
   const index = agents.findIndex((agent) => agent.id === args[1]);
   if (index < 0) { console.error("No background session " + args[1]); process.exit(1); }
+  if (fs.existsSync(${JSON.stringify(list)} + ".stop-fails")) { console.error("Could not stop " + args[1]); process.exit(1); }
   agents.splice(index, 1);
   save();
   console.log("stopped " + args[1]);
@@ -182,8 +184,11 @@ if (promptlessResume && fs.readFileSync(0, "utf8") !== "") process.exit(1);
 // A session listed with a process id still runs, and is copied under a new id.
 const parked = resumed ? agents.findIndex((agent) => agent.sessionId === resumed && !agent.pid) : -1;
 if (parked >= 0) agents.splice(parked, 1);
-const sessionId = resumed && !agents.some((agent) => agent.sessionId === resumed) ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
+const copied = resumed ? agents.find((agent) => agent.sessionId === resumed) : undefined;
+const sessionId = resumed && !copied ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
+const name = args.includes("--name") ? args[args.indexOf("--name") + 1] : copied?.name;
 agents.push({ id, sessionId, kind: "background", cwd: process.cwd(), status: promptlessResume ? "idle" : "busy", state: promptlessResume ? "done" : "working",
+  ...(name !== undefined ? { name } : {}),
   ...(fs.existsSync("listed-late") ? { late: true } : { pid: process.ppid }) });
 save();
 if (sessionId === resumed) console.log("note: woke session " + id + " with its saved options (--permission-mode, --model).");

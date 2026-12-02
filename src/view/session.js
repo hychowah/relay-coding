@@ -35,6 +35,9 @@ function TrustFolder({ directory, disabled, approve }) {
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [text, setText] = useReloadState(`new:${targetId}:text`, () => '');
+  // Claude Code's name for the new session, which other sessions use to reach it. Each name is for one session, so it
+  // is not saved with the settings below.
+  const [name, setName] = useReloadState(`new:${targetId}:name`, () => '');
   const [error, setError] = useReloadState(`new:${targetId}:error`, () => ''), [busy, setBusy] = useState(false);
   const [trust, setTrust] = useState(null);
   const storageKey = `coding-sessions:new-session:${targetId}`;
@@ -72,7 +75,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     const selection = { agent: chosenAgent, worktree: folder,
       ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}),
       ...(chosenPermission ? { permissionMode: chosenPermission } : {}) };
-    const { body } = await api('/api/sessions', { targetId, ...selection, text, trustDirectory });
+    const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
+    const { body } = await api('/api/sessions', { targetId, ...selection, ...named, text, trustDirectory });
     setBusy(false);
     // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
     if (!body.agent && !body.sessionId) {
@@ -99,6 +103,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
       ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'))}
       ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),
         chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
+      ${chosenAgent === 'claude' ? html`<label title="Other Claude Code sessions reach it by this name">Name <input value=${name}
+        maxLength="200" placeholder="Optional" onInput=${(event) => setName(event.target.value)} /></label>` : ''}
     </div>
     ${choices[chosenAgent] === null ? html`<p class="error" role="status">Could not load the session settings.
       <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : ''}

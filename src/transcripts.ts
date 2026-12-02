@@ -9,7 +9,7 @@ import { basename, join } from "node:path";
 import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
 import { hasUnreadMessageContent } from "../build/hapi-chat.js";
 import { displayedClaudeAttachment } from "./claude-attachments.ts";
-import { pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
+import { listedName, pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
 import type { SessionActivity } from "./conversation.ts";
 import type { Agent } from "./config.ts";
 
@@ -31,6 +31,7 @@ export interface Conversation {
 
 export interface Transcript extends Conversation {
   prompt?: PendingPrompt;
+  listedName?: ReturnType<typeof listedName>; // Claude Code: its name in Claude Code's list, from the same list read
   startedAt: number;
   messages: unknown[]; // hapi-shaped, oldest first
   before: TranscriptPosition | null;
@@ -247,7 +248,7 @@ export async function read(claudePath: string, agent: Agent, id: string, attachm
   const running = await asked;
   const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
   const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeQuestionTurn(page.messages)) : undefined;
-  return { ...listed, prompt, startedAt: about.startedAt, ...page };
+  return { ...listed, prompt, listedName: listedName(running, id), startedAt: about.startedAt, ...page };
 }
 
 /** Read older messages from the checked conversation without consulting live agent state. */

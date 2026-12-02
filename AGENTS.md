@@ -26,7 +26,8 @@ surface.
   **Resume**, **Resume and send**, or a model or effort choice, resumes a stopped
   Claude Code conversation under its own id without a prompt, only when Claude Code's fresh
   list does not show it running (a job listed without a process gets a second
-  look first), and counts only after a clean exit.
+  look first), and counts only after a clean exit. A copy that Claude Code starts
+  instead is stopped at once; it never gets a message.
   One other send resumes: a **Send** that Claude Code's daemon refuses because an
   idle worker runs an earlier Claude Code build (`ESKEW`) stops that worker, and once
   Claude Code's list no longer shows its process, resumes the conversation the same

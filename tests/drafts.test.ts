@@ -164,7 +164,8 @@ test("a new session from + starts in an existing worktree, with the same outcome
   const before = spawns();
   claudeAgents.ran();
   for (const bad of [{ worktree: "/srv/example/elsewhere" }, { agent: "gemini" }, { targetId: "missing" }, { text: " " }, { model: " " }, { effort: 1 },
-    { permissionMode: "auto" }, { agent: "claude", permissionMode: "default" }, { agent: "claude", worktree: "/srv/example/elsewhere" }])
+    { permissionMode: "auto" }, { agent: "claude", permissionMode: "default" }, { agent: "claude", worktree: "/srv/example/elsewhere" },
+    { name: "orchestrator-a" }])
     assert.equal((await create(bad)).status, 400);
   assert.equal(spawns(), before);
   assert.deepEqual(claudeAgents.ran(), []);
@@ -184,6 +185,17 @@ test("Claude Code starts its own background session in the folder, always with a
     [{ cwd: fix, args: ["--bg", "--permission-mode", "auto", "--model", "opus", "--effort", "max", "Fix x."] }]]);
   await create({ permissionMode: "plan" });
   assert.deepEqual(claudeAgents.ran()[0].args, ["--bg", "--permission-mode", "plan", "Fix x."]);
+  // A name from + becomes Claude Code's name for the session, trimmed; one led by a dash stays the option's value.
+  await create({ name: " orchestrator-a " });
+  assert.deepEqual(claudeAgents.ran()[0].args, ["--bg", "--permission-mode", "auto", "--name", "orchestrator-a", "Fix x."]);
+  assert.equal(JSON.parse(readFileSync(claudeAgents.list, "utf8")).at(-1).name, "orchestrator-a");
+  await create({ name: "-dash-led" });
+  assert.deepEqual(claudeAgents.ran()[0].args, ["--bg", "--permission-mode", "auto", "--name", "-dash-led", "Fix x."]);
+  for (const name of [" ", "two\nlines", "x".repeat(201), "clear\u001b[2J", 7]) {
+    const refused = await create({ name });
+    assert.deepEqual([refused.status, (await refused.json()).error], [400, "Enter a single-line name of up to 200 characters."]);
+  }
+  assert.deepEqual(claudeAgents.ran(), []);
 
   // A new session that joins Claude Code's list only at the next look still opens.
   writeFileSync(join(fix, "listed-late"), "");

@@ -187,6 +187,13 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   }
   // Text the user typed on the screen: the body limit bounds it, so only blank text is refused.
   const typed = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
+  // A name the user typed on the screen: this app's title for a session, or Claude Code's name for a new one, which
+  // other Claude Code sessions use to reach it. One trimmed line of 1 to 200 characters without control characters.
+  const singleLineName = (value: unknown) => {
+    const name = typeof value === "string" ? value.trim() : "";
+    return name && name.length <= 200 && !/\p{Cc}/u.test(name) ? name : undefined;
+  };
+  const nameRule = "Enter a single-line name of up to 200 characters.";
   // The settings the screen chose, or undefined when one given is not non-blank text; hapi checks the values.
   const chosen = (input: Record<string, unknown>, keys: (keyof Settings)[]) => {
     const settings: Settings = {};
@@ -238,6 +245,10 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
+    // Claude Code takes a name only at its start. hapi's start has none.
+    const name = input.name === undefined ? undefined : singleLineName(input.name);
+    if (input.name !== undefined && agent !== "claude") return c.json({ error: "Only a Claude Code session takes a name here." }, 400);
+    if (input.name !== undefined && !name) return c.json({ error: nameRule }, 400);
     const choice = chosen(input, ["model", "effort", "permissionMode"]);
     if (!choice) return c.json({ error: "Not a model, effort or permission mode." }, 400);
     const allowedModes = agent === "claude" ? claudeCode.PERMISSION_MODES : getPermissionModesForFlavor(agent);
@@ -251,7 +262,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (accepted !== undefined && (agent !== "claude" || typeof accepted !== "string" || !isAbsolute(accepted)))
       return c.json({ error: "Invalid trust directory." }, 400);
     if (agent === "claude") {
-      const result = await start(target, agent, input.worktree, text, { permissionMode: claudeCode.DEFAULT_MODE, ...choice, acceptedDirectory: accepted });
+      const result = await start(target, agent, input.worktree, text, { permissionMode: claudeCode.DEFAULT_MODE, ...choice, name, acceptedDirectory: accepted });
       return result.kind === "started" ? c.json({ agent, id: result.sessionId }) : c.json({ error: result.reason, trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
     }
     const result = await start(target, agent, input.worktree, text, choice);
@@ -525,6 +536,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const activity = codex ? sessionActivity(codex) : conversationActivity(transcript, dismissed.get(agent, id));
     return c.json({ session: {
       replyRevision: transcript.replyRevision, id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
+      // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
+      ...(transcript.listedName ? { claudeName: transcript.listedName.name,
+        ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
       ...await header(agent, transcript.folder, session, models, directClaude), ...activity,
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(!codex && activity.asking && transcript.question ? { asked: transcript.question } : {}),
@@ -707,9 +721,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return c.json({ ok: true });
     });
     app.post(`${base}/rename`, async (c) => {
-      const title = typed((await body(c)).title)?.trim();
-      if (!title || title.length > 200 || /[\r\n]/.test(title))
-        return c.json({ error: "Enter a single-line name of up to 200 characters." }, 400);
+      const title = singleLineName((await body(c)).title);
+      if (!title) return c.json({ error: nameRule }, 400);
       const agent = c.req.param("agent") as Agent | undefined, id = c.req.param("id")!;
       if (agent) {
         try {

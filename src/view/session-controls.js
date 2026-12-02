@@ -40,7 +40,8 @@ export function useSessionStop(path, session, app) {
     stopConfirmation: pending && html`<${StopConfirmation} key=${path} onCancel=${cancel} onConfirm=${confirm} />` };
 }
 
-function StopConfirmation({ onCancel, onConfirm }) {
+function StopConfirmation({ onCancel, onConfirm, title = 'Stop the current run?',
+  description = "This will interrupt the agent's current work. Your draft will stay here.", confirmLabel = 'Stop run' }) {
   const dialog = useRef(null);
   useEffect(() => {
     const element = dialog.current;
@@ -50,13 +51,42 @@ function StopConfirmation({ onCancel, onConfirm }) {
   return html`<dialog class="stop-dialog" ref=${dialog} aria-labelledby="stop-title" aria-describedby="stop-description"
     onCancel=${(event) => { event.preventDefault(); onCancel(); }}
     onKeyDown=${(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
-    <h2 id="stop-title">Stop the current run?</h2>
-    <p id="stop-description">This will interrupt the agent's current work. Your draft will stay here.</p>
+    <h2 id="stop-title">${title}</h2>
+    <p id="stop-description">${description}</p>
     <div class="composer-row"><span class="spacer"></span>
       <button type="button" onClick=${onCancel}>Cancel</button>
-      <button type="button" class="stop" onClick=${onConfirm}>Stop run</button>
+      <button type="button" class="stop" onClick=${onConfirm}>${confirmLabel}</button>
     </div>
   </dialog>`;
+}
+
+// Other running Claude Code sessions listed under this conversation's Claude Code name. Other sessions reach a session
+// only by that name, so while any of these runs, the name reaches none of them reliably. A background one can be
+// stopped here after confirmation; its conversation stays. One in a terminal is stopped there.
+function Namesakes({ session, app }) {
+  const [confirming, setConfirming] = useState(null), [stopping, setStopping] = useState(null), [error, setError] = useState('');
+  const stop = async (namesake) => {
+    setConfirming(null);
+    setStopping(namesake.id);
+    const { ok, body } = await api(`${sessionPath({ conversation: { agent: 'claude', id: namesake.id } })}/stop`, {});
+    setStopping(null);
+    setError(ok ? '' : body.error || 'The session was not stopped.');
+    app.refresh();
+    app.reloadBar();
+  };
+  return html`<div class="session-namesakes">
+    <p class="warning">Other running Claude Code sessions are also named <code>${session.claudeName}</code>.
+      While they run, other sessions cannot reach this one by name.</p>
+    <ul>${session.namesakes.map((namesake) => html`<li key=${namesake.id}><code>${namesake.id.slice(0, 8)}</code>
+      <${StatusBadge} session=${namesake} />
+      ${namesake.terminal ? html`<span class="quiet">in a terminal; stop it there</span>`
+        : html`<button type="button" disabled=${stopping === namesake.id} onClick=${() => setConfirming(namesake)}>
+          ${stopping === namesake.id ? 'Stopping…' : 'Stop'}</button>`}</li>`)}</ul>
+    ${error && html`<p class="error" role="alert">${error}</p>`}
+    ${confirming && html`<${StopConfirmation} title=${`Stop session ${confirming.id.slice(0, 8)}?`}
+      description="Claude Code stops that other session. Its conversation is kept and can be resumed." confirmLabel="Stop session"
+      onCancel=${() => setConfirming(null)} onConfirm=${() => stop(confirming)} />`}
+  </div>`;
 }
 
 export function SessionHeading({ session, app, busy, stop, stopError }) {
@@ -71,7 +101,9 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
     </div>
     <div class="session-details">
       <span class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></span>
+      ${session.claudeName && html`<span class="session-id quiet" title="Other Claude Code sessions reach it by this name">Claude Code name: <code>${session.claudeName}</code></span>`}
       <span class="session-location quiet" title=${session.folder}>Session: <code>${session.branch || 'no branch'}</code> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span>
+      ${session.namesakes && html`<${Namesakes} key=${sessionPath(session)} session=${session} app=${app} />`}
     </div>
     ${stopError && html`<p class="error session-stop-error" role="status">${stopError}</p>`}
   </div>`;
@@ -109,8 +141,9 @@ function SessionName({ session, app }) {
     setError('');
     requestAnimationFrame(() => renameButton.current?.focus());
   };
+  // A conversation outside hapi keeps its name only in this app; Claude Code and Codex keep their own.
   if (!editing) return html`<h1 title=${session.title}>${session.title || 'Untitled session'}</h1>
-    <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>Rename</button>`;
+    <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>${session.conversation ? 'Rename in this app' : 'Rename'}</button>`;
   const save = async (event) => {
     event.preventDefault();
     if (saving || !name.trim()) return;
@@ -131,5 +164,7 @@ function SessionName({ session, app }) {
     <button type="submit" disabled=${saving || !name.trim()}>${saving ? 'Saving…' : 'Save'}</button>
     <button type="button" disabled=${saving} onClick=${close}>Cancel</button>
     ${error ? html`<span class="error" role="alert">${error}</span>` : ''}
+    ${session.conversation && html`<span class="rename-hint quiet">Shown only in this app.${session.claudeName
+      ? html` Other Claude Code sessions still reach it as <code>${session.claudeName}</code>.` : ''}</span>`}
   </form>`;
 }

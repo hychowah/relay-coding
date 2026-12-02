@@ -283,6 +283,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .new-session h1 { margin-bottom: 4px; }
 .fields { display: flex; gap: 16px; flex-wrap: wrap; margin: 16px 0 12px; }
 .fields label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.fields input { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .new-session .composer { margin-top: 12px; }
 .show-bar { align-self: flex-start; }
 

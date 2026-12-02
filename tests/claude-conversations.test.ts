@@ -325,11 +325,17 @@ test("Resume and send resumes a stopped Claude Code conversation without the mes
   assert.deepEqual(claudeAgents.ran(), []);
   assert.deepEqual(delivered(), [[short, "Retry me."]]);
 
-  // Listed with a process that is gone, it may still run, so Claude Code answers the resume with a copy. Nothing is sent.
+  // Listed with a process that is gone, it may still run, so Claude Code answers the resume with a copy. The copy is
+  // stopped at once, nothing is sent, and the user is asked to try again.
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: 99_999_999 }]));
   const [copyStatus, copied] = await send("Not to a copy.", { resume: true });
   assert.equal(copyStatus, 502);
-  assert.match(copied.error, /started a copy/);
+  assert.match(copied.error, /stopped the copy.*Try again in a moment/);
+  const [resumedCall, stopCall] = claudeAgents.ran();
+  assert.deepEqual(resumedCall, resumeCall);
+  assert.equal(stopCall.args[0], "stop");
+  assert.notEqual(stopCall.args[1], short);
+  assert.deepEqual(JSON.parse(readFileSync(claudeAgents.list, "utf8")).map((agent: { id: string }) => agent.id), [short]);
   assert.deepEqual(delivered(), []);
 });
 
@@ -423,11 +429,24 @@ test("Resume runs a stopped Claude Code conversation under its own id without a 
   assert.deepEqual(await (await post(`${path}/messages`, { text: "Go on.", requestId: randomUUID() })).json(), { status: "sent" });
   assert.deepEqual(daemon.requests.map((line) => [line.short, line.text]), [[short, "Go on."]]);
 
-  // Listed with a process that is gone, it may still run, so Claude Code answers a resume with a copy, which is refused.
-  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: 99_999_999 }]));
+  // Listed with a process that is gone, it may still run, so Claude Code answers a resume with a copy. The copy, under
+  // the conversation's name, is stopped at once.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: 99_999_999, name: "orchestrator-a" }]));
+  claudeAgents.ran();
   const copied = await post(`${path}/resume`, {});
   assert.equal(copied.status, 502);
-  assert.match((await copied.json()).error, /started a copy/);
+  assert.match((await copied.json()).error, /stopped the copy.*Try again in a moment/);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args[0]), ["--bg", "stop"]);
+  assert.deepEqual(JSON.parse(readFileSync(claudeAgents.list, "utf8")).map((agent: { id: string }) => agent.id), [short]);
+
+  // A copy Claude Code does not stop stays listed, and the reason names it.
+  writeFileSync(`${claudeAgents.list}.stop-fails`, "");
+  t.after(() => unlinkSync(`${claudeAgents.list}.stop-fails`));
+  const kept = await (await post(`${path}/resume`, {})).json();
+  const copies = JSON.parse(readFileSync(claudeAgents.list, "utf8")).filter((agent: { id: string }) => agent.id !== short);
+  assert.equal(copies.length, 1);
+  assert.equal(copies[0].name, "orchestrator-a");
+  assert.match(kept.error, new RegExp(`started a copy \\(${copies[0].id}\\).*did not stop it: Could not stop`));
 });
 
 test("Resume and send looks again at a job listed without a process, resumes a parked one, and sends only to the worker it confirmed", async (t) => {
@@ -474,12 +493,13 @@ test("Resume and send looks again at a job listed without a process, resumes a p
   assert.match(failed.error, /exited with an error/);
   assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
   assert.deepEqual(delivered(), []);
-  // A failed exit that started a copy still names the copy, so the user can stop it.
+  // A copy that printed its id before a failed exit is still stopped.
   listed({ pid: 99_999_999 });
-  assert.match((await send("Not to a failed copy."))[1].error, /started a copy/);
+  assert.match((await send("Not to a failed copy."))[1].error, /stopped the copy/);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args[0]), ["--bg", "stop"]);
+  assert.deepEqual(JSON.parse(readFileSync(claudeAgents.list, "utf8")).map((agent: { id: string }) => agent.id), [short]);
   assert.deepEqual(delivered(), []);
   unlinkSync(join(dir, "bg-fails"));
-  claudeAgents.ran();
 
   // Still without a process id on the second look, as Claude Code lists a stopped job: it is parked, so it resumes.
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", state: "blocked",
@@ -487,4 +507,48 @@ test("Resume and send looks again at a job listed without a process, resumes a p
   assert.deepEqual(await send("Wake the parked job."), [200, { status: "sent" }]);
   assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
   assert.deepEqual(delivered(), [[short, "Wake the parked job."]]);
+});
+
+test("a running Claude Code conversation shows the name other sessions reach it by, and the other running sessions under it", async (t) => {
+  const { dir, post, request } = await setup(t);
+  const id = randomUUID(), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10_000 }); // past the list's cache window
+  const listed = (...entries: object[]) => { writeFileSync(claudeAgents.list, JSON.stringify(entries)); t.mock.timers.tick(5_000); };
+  const running = (sessionId: string, fields: object = {}) => ({ id: sessionId.slice(0, 8), sessionId, kind: "background",
+    pid: process.pid, status: "idle", state: "done", name: "orchestrator-a", ...fields });
+  const snapshot = async () => (await (await request(path)).json()).session;
+
+  // Stopped, Claude Code lists no name for it.
+  listed();
+  const stopped = await snapshot();
+  assert.deepEqual([stopped.claudeName, stopped.namesakes], [undefined, undefined]);
+
+  // Running alone, its listed name shows, bounded, and a rename in this app changes only the title.
+  // A name over 200 characters shows cut, and another name sharing its first 200 characters is not the same name.
+  listed(running(id, { name: "x".repeat(300) }), running(randomUUID(), { name: "x".repeat(250) }));
+  const long = await snapshot();
+  assert.deepEqual([long.claudeName, long.namesakes], [`${"x".repeat(199)}…`, undefined]);
+  listed(running(id));
+  assert.equal((await post(`${path}/rename`, { title: "Plan review" })).status, 200);
+  const renamed = await snapshot();
+  assert.deepEqual([renamed.title, renamed.claudeName, renamed.namesakes], ["Plan review", "orchestrator-a", undefined]);
+
+  // Other running sessions under the same name are its namesakes; a session under another name is not.
+  const busy = randomUUID(), inTerminal = randomUUID(), unrelated = randomUUID();
+  listed(running(id), running(busy, { status: "busy", state: "working" }), running(inTerminal, { kind: "interactive" }),
+    running(unrelated, { name: "orchestrator-b" }));
+  assert.deepEqual((await snapshot()).namesakes,
+    [{ id: busy, status: "running", terminal: false }, { id: inTerminal, status: "idle", terminal: true }]);
+
+  // A background namesake stops through its own conversation's Stop; one in a terminal is stopped there.
+  claudeAgents.ran();
+  assert.equal((await post(`/api/conversations/claude/${busy}/stop`, {})).status, 200);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", busy.slice(0, 8)]]);
+  const terminalStop = await post(`/api/conversations/claude/${inTerminal}/stop`, {});
+  assert.equal(terminalStop.status, 502);
+  assert.match((await terminalStop.json()).error, /stop it there/);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.deepEqual((await snapshot()).namesakes, [{ id: inTerminal, status: "idle", terminal: true }]);
 });

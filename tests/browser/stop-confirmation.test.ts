@@ -128,3 +128,55 @@ test('embedded Stop confirmation expires with its run and submits only once', { 
   assert.ok(claudeAgents.ran().some((call) => call.args[0] === 'stop' && call.args[1] === id.slice(0, 8)));
   assert.deepEqual(failures, []);
 });
+
+test('another session under a Claude Code conversation\'s name stops only after its own confirmation, once', { timeout: 20_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), id = '33333333-3333-4333-8333-333333333333', copy = '44444444-4444-4444-8444-444444444444';
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
+  const running = (sessionId: string) => ({ kind: 'background', id: sessionId.slice(0, 8), sessionId, pid: process.pid, cwd: root,
+    status: 'idle', state: 'done', name: 'orchestrator-a' });
+  writeFileSync(claudeAgents.list, JSON.stringify([running(id), running(copy)]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  claudeAgents.ran();
+  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
+    const url = new URL(request.url);
+    return app.fetch(new Request(base + url.pathname + url.search, request));
+  } });
+  t.after(() => server.close());
+  await new Promise<void>((done) => server.once('listening', done));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  t.after(() => browser.close());
+  page.setDefaultTimeout(5_000);
+  const failures: string[] = [], stops: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  page.on('request', (request) => { if (request.url().endsWith('/stop')) stops.push(request.url()); });
+  await page.route(`${origin}/api/events`, (route) => route.fulfill({ status: 204 }));
+  await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await page.getByRole('button', { name: /Open workspace/ }).click();
+  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await page.locator('.session-row .session').filter({ hasText: 'orchestrator-a' }).click();
+
+  // The header names what other sessions reach it by, and the other session listed under that name.
+  await page.locator('.session-details .session-id').filter({ hasText: 'Claude Code name:' })
+    .getByText('orchestrator-a', { exact: true }).waitFor();
+  const namesakes = page.locator('.session-namesakes');
+  await namesakes.getByText(copy.slice(0, 8), { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Rename in this app', exact: true }).waitFor();
+  const dialog = page.getByRole('dialog', { name: `Stop session ${copy.slice(0, 8)}?` });
+  await namesakes.getByRole('button', { name: 'Stop', exact: true }).click();
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(stops, []);
+  await namesakes.getByRole('button', { name: 'Stop', exact: true }).click();
+  await Promise.all([page.waitForResponse(`${origin}/api/conversations/claude/${copy}/stop`),
+    dialog.getByRole('button', { name: 'Stop session', exact: true }).click()]);
+  await namesakes.waitFor({ state: 'detached' });
+  assert.deepEqual(stops, [`${origin}/api/conversations/claude/${copy}/stop`]);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [['stop', copy.slice(0, 8)]]);
+  assert.deepEqual(failures, []);
+});

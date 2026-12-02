@@ -125,7 +125,18 @@ the page draws the server's snapshots.
   global pin. Conversations opened from transcripts keep their pins in this
   app’s data folder.
 - **Rename** in the session header saves the title in hapi. For conversations
-  opened from transcripts, it saves a display name in this app's data folder.
+  opened from transcripts the button reads **Rename in this app**: it saves a
+  display name in this app's data folder only, and Claude Code and Codex keep
+  their own names.
+- **Claude Code name.** Other Claude Code sessions reach a session only by the
+  name in Claude Code's list, never by its ID. For a running Claude Code
+  conversation the header shows that name beside the session ID. The app cannot
+  change it for a session that already exists; name a new one in the **+** form.
+- **Other sessions under the same name.** When other running Claude Code sessions
+  share the conversation's Claude Code name, the header says so: while they run,
+  other sessions cannot reach this one by name. It lists each one's short ID and
+  status. **Stop** on a background one asks for confirmation, then stops that
+  session; its conversation is kept. One running in a terminal is stopped there.
 - **Stop** asks for confirmation, including the composer's Stop buttons and Escape shortcut. Cancel keeps the run and your draft.
 - The session header shows the full, selectable Claude Code or Codex session ID.
   If the native ID is unavailable, it shows the **hapi session ID** instead.
@@ -158,6 +169,9 @@ the page draws the server's snapshots.
   its worktree, agent, model, effort and permission choice for that workspace.
   The next **+** form opens with those choices and a blank request. If a choice
   is no longer available, the form shows the current default.
+- **Name.** For Claude Code, the **+** form's optional **Name** becomes the
+  session's name in Claude Code, which other sessions use to reach it. It is one
+  line of up to 200 characters and is not remembered for the next session.
 - **Model and effort.** A new session from **+** may choose them from the
   composer's lists: Claude Code's presets, and the Codex models hapi lists for
   the machine (only Default when it cannot). Default leaves the agent's own.
@@ -186,8 +200,11 @@ the page draws the server's snapshots.
   to that worker only. Claude Code lists a stopped job without a process, and a starting
   one the same way for a moment, so such a session gets a second look after a second: a
   worker that has appeared is used instead of resuming. If Claude Code starts a copy, the resume command
-  fails, or the worker changes before delivery, nothing is sent and the draft stays; a
-  copy is left idle for you to stop. If the resume succeeds but delivery fails, the draft
+  fails, or the worker changes before delivery, nothing is sent and the draft stays. Claude Code
+  starts a copy while it still counts the session as running, as just after a restart while it
+  brings its sessions back: the app stops that copy at once, before anything reaches it, and asks
+  you to try again in a moment. If Claude Code does not stop the copy, the error names it and
+  Claude Code's words. If the resume succeeds but delivery fails, the draft
   stays and **Send** delivers it. **Resume**, beside it,
   runs the same resume without a message and leaves the draft, so the session can
   take messages from other agents again. If the

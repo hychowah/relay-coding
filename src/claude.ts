@@ -99,6 +99,25 @@ async function ask(claudePath: string): Promise<Listing> {
   return { running, withoutProcess };
 }
 
+/** Another running Claude Code session listed under the same name as a conversation; `id` is its conversation id. */
+export interface Namesake { id: string; status: "running" | "blocked" | "idle"; terminal: boolean }
+
+/**
+ * The name Claude Code lists for a running conversation, which is how other sessions reach it: SendMessage
+ * addresses a session only by its name. `namesakes` are the other running sessions listed under the same name;
+ * while any runs, the name does not reliably reach any of them. Nothing when Claude Code does not list the
+ * conversation running or lists it without a name. Names compare in full, exactly as listed; only the returned
+ * name is cut, to 200 characters ending in an ellipsis.
+ */
+export function listedName(roster: Roster, conversationId: string): { name: string; namesakes: Namesake[] } | undefined {
+  const name = roster.get(conversationId)?.name;
+  if (!name) return;
+  const namesakes: Namesake[] = [];
+  for (const [id, other] of roster) if (id !== conversationId && other.name === name)
+    namesakes.push({ id, status: other.busy ? "running" : other.blocked ? "blocked" : "idle", terminal: other.terminal });
+  return { name: name.length > 200 ? `${name.slice(0, 199)}…` : name, namesakes };
+}
+
 let versionRead: { command: string; checkedAt: number; version: Promise<string | undefined> } | undefined;
 
 /**
@@ -192,9 +211,10 @@ async function waitForBackground(claudePath: string, short: string, conversation
  * RECHECK, because a starting worker is listed that way for a moment; a worker that appears is used. Otherwise the
  * job is parked and is resumed under its own id with `claude --bg --resume` and no prompt or other flags: a saved
  * background conversation keeps its launch settings, and extra flags would start a copy. Roster absence does not
- * prove the worker stopped, so a copy started by mistake gets no user turn and is reported with its id. The resume
- * counts only after a clean exit that names this conversation and its listing. `resumed` says whether this call
- * started the worker. A failed list throws, and nothing is resumed.
+ * prove the worker stopped: Claude Code answers with a copy while it still counts the conversation as running, as
+ * just after a restart while its daemon brings its sessions back. That copy got no prompt and is stopped at once, and
+ * the call fails with a reason to try again. The resume counts only after a clean exit that names this conversation
+ * and its listing. `resumed` says whether this call started the worker. A failed list throws, and nothing is resumed.
  */
 export async function resume(claudePath: string, conversationId: string, folder: string): Promise<{ worker: Running; resumed: boolean }> {
   let { running, withoutProcess } = await listing(claudePath, true);
@@ -205,8 +225,16 @@ export async function resume(claudePath: string, conversationId: string, folder:
   const listed = running.get(conversationId);
   if (listed) return { worker: listed, resumed: false };
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
+  // A copy that printed its id is stopped even after a failed or slow exit.
+  if (ran.id && ran.id !== conversationId.slice(0, 8)) {
+    try { await halt(claudePath, ran.id); }
+    catch (error) {
+      throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation, and did not stop it: ${(error as Error).message}`);
+    }
+    throw new Error("Claude Code started a copy instead of continuing this conversation, so the app stopped the copy before anything "
+      + "reached it. If Claude Code restarted recently, it may still be restoring this session. Try again in a moment");
+  }
   if (ran.late) throw new Error("Claude Code did not answer in time. Check the conversation before trying again");
-  if (ran.id && ran.id !== conversationId.slice(0, 8)) throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation`);
   if (!ran.ok || !ran.id) throw new Error(ran.id
     ? `Claude Code exited with an error while resuming ${ran.id}. Check the conversation before trying again` : phrase(ran.said));
   const started = await waitForBackground(claudePath, ran.id, conversationId);

@@ -11,6 +11,12 @@
 .session-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 2px; font-size: 11px; }
 .session-location { overflow-wrap: anywhere; }
 .session-stop-error { margin: 4px 0 0; font-size: 12px; }
+.session-namesakes { flex-basis: 100%; margin-top: 4px; }
+.session-namesakes .warning { margin: 0 0 4px; color: var(--danger); }
+.session-namesakes ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.session-namesakes li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.session-namesakes .error { margin: 4px 0 0; }
+.rename-hint { flex-basis: 100%; font-size: 11px; }
 .code-context { flex-basis: 100%; flex-wrap: wrap; font-size: 11px; }
 .code-folder { overflow-wrap: anywhere; color: var(--muted); }
 .code-context small { color: var(--muted); }

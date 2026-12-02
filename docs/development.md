@@ -19,15 +19,18 @@ build the hapi bundle first.
 against the same local stand-ins, with a stand-in shell that notes each process it starts. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
-terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, and opening a Claude Code conversation whose
-transcript appears after the session starts.
+terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
+transcript appears after the session starts, naming one from **+**, and stopping another session listed under its name.
 
 ## What is verified
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
-build and attachment delivery have been verified
-with a stand-in Claude Code command, daemon and hapi server. The browser suite
+build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
+other sessions under it in the header have been verified
+with a stand-in Claude Code command, daemon and hapi server. The copy case follows what the real Claude Code did
+after a restart: it listed the conversation with a process that had ended and answered the resume with a copy.
+That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker, and so whether 7 days of staged files is enough, remains
 unverified; pruning is tested only on a temporary data folder.

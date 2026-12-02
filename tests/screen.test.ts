@@ -200,6 +200,7 @@ test("the screen renames a stopped hapi session and shows the saved name in the 
   hapi.behaviour.sessions = [session];
   const path = "/api/sessions/s-1", title = "<b>Plan review</b>";
   assert.equal((await post(path + "/rename", { title: " " })).status, 400);
+  assert.equal((await post(path + "/rename", { title: "clear\u001b[2J" })).status, 400);
   assert.equal((await post(path + "/rename", { title })).status, 200);
   assert.deepEqual(hapi.calls.map((call) => call.path), ["/api/auth", path]);
   assert.deepEqual(hapi.calls.at(-1)?.body, { name: title });

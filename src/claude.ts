@@ -211,10 +211,10 @@ async function waitForBackground(claudePath: string, short: string, conversation
  * RECHECK, because a starting worker is listed that way for a moment; a worker that appears is used. Otherwise the
  * job is parked and is resumed under its own id with `claude --bg --resume` and no prompt or other flags: a saved
  * background conversation keeps its launch settings, and extra flags would start a copy. Roster absence does not
- * prove the worker stopped: Claude Code answers with a copy while it still counts the conversation as running, as
- * just after a restart while its daemon brings its sessions back. That copy got no prompt and is stopped at once, and
- * the call fails with a reason to try again. The resume counts only after a clean exit that names this conversation
- * and its listing. `resumed` says whether this call started the worker. A failed list throws, and nothing is resumed.
+ * prove the worker stopped: Claude Code can answer with a copy instead, as it did for every resume of a conversation
+ * that was running when the computer restarted, hours later too. That copy got no prompt and is stopped at once, and
+ * the call fails saying so. The resume counts only after a clean exit that names this conversation and its listing.
+ * `resumed` says whether this call started the worker. A failed list throws, and nothing is resumed.
  */
 export async function resume(claudePath: string, conversationId: string, folder: string): Promise<{ worker: Running; resumed: boolean }> {
   let { running, withoutProcess } = await listing(claudePath, true);
@@ -232,7 +232,8 @@ export async function resume(claudePath: string, conversationId: string, folder:
       throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation, and did not stop it: ${(error as Error).message}`);
     }
     throw new Error("Claude Code started a copy instead of continuing this conversation, so the app stopped the copy before anything "
-      + "reached it. If Claude Code restarted recently, it may still be restoring this session. Try again in a moment");
+      + "reached it. Trying again is likely to do the same: Claude Code has done this for every resume of a conversation that "
+      + "was running when the computer restarted");
   }
   if (ran.late) throw new Error("Claude Code did not answer in time. Check the conversation before trying again");
   if (!ran.ok || !ran.id) throw new Error(ran.id

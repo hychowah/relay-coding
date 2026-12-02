@@ -201,9 +201,9 @@ the page draws the server's snapshots.
   one the same way for a moment, so such a session gets a second look after a second: a
   worker that has appeared is used instead of resuming. If Claude Code starts a copy, the resume command
   fails, or the worker changes before delivery, nothing is sent and the draft stays. Claude Code
-  starts a copy while it still counts the session as running, as just after a restart while it
-  brings its sessions back: the app stops that copy at once, before anything reaches it, and asks
-  you to try again in a moment. If Claude Code does not stop the copy, the error names it and
+  has started a copy for every resume of a conversation that was running when the computer
+  restarted, hours later too: the app stops the copy at once, before anything reaches it, and says
+  that trying again is likely to do the same. If Claude Code does not stop the copy, the error names it and
   Claude Code's words. If the resume succeeds but delivery fails, the draft
   stays and **Send** delivers it. **Resume**, beside it,
   runs the same resume without a message and leaves the draft, so the session can

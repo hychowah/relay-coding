@@ -326,11 +326,11 @@ test("Resume and send resumes a stopped Claude Code conversation without the mes
   assert.deepEqual(delivered(), [[short, "Retry me."]]);
 
   // Listed with a process that is gone, it may still run, so Claude Code answers the resume with a copy. The copy is
-  // stopped at once, nothing is sent, and the user is asked to try again.
+  // stopped at once, nothing is sent, and the user is told that trying again is likely to do the same.
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, sessionId: id, kind: "background", pid: 99_999_999 }]));
   const [copyStatus, copied] = await send("Not to a copy.", { resume: true });
   assert.equal(copyStatus, 502);
-  assert.match(copied.error, /stopped the copy.*Try again in a moment/);
+  assert.match(copied.error, /stopped the copy.*Trying again is likely to do the same/);
   const [resumedCall, stopCall] = claudeAgents.ran();
   assert.deepEqual(resumedCall, resumeCall);
   assert.equal(stopCall.args[0], "stop");
@@ -435,7 +435,7 @@ test("Resume runs a stopped Claude Code conversation under its own id without a 
   claudeAgents.ran();
   const copied = await post(`${path}/resume`, {});
   assert.equal(copied.status, 502);
-  assert.match((await copied.json()).error, /stopped the copy.*Try again in a moment/);
+  assert.match((await copied.json()).error, /stopped the copy.*Trying again is likely to do the same/);
   assert.deepEqual(claudeAgents.ran().map((call) => call.args[0]), ["--bg", "stop"]);
   assert.deepEqual(JSON.parse(readFileSync(claudeAgents.list, "utf8")).map((agent: { id: string }) => agent.id), [short]);
 

@@ -28,8 +28,11 @@ Weekly usage reads and reset times have been verified only with the stand-in CLI
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified
-with a stand-in Claude Code command, daemon and hapi server. The copy case follows what the real Claude Code did
-after a restart: it listed the conversation with a process that had ended and answered the resume with a copy.
+with a stand-in Claude Code command, daemon and hapi server. The copy case follows what the real Claude Code 2.1.334 did
+after a WSL restart: every resume of a background conversation that was running at the restart started a copy, hours
+later too, while a conversation stopped cleanly resumed under its own id. The cause is inferred, not reproduced: such a
+conversation keeps a session record from before the restart that names another process namespace, which Claude Code
+does not sweep. The stand-in models such a conversation as listed with a process that has ended.
 That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker, and so whether 7 days of staged files is enough, remains

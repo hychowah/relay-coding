@@ -5,3 +5,4 @@ targets.json
 *.log
 /build/
 /tmp/
+.playwright-mcp/

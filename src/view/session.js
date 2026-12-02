@@ -28,20 +28,26 @@ function TrustFolder({ directory, disabled, approve }) {
   </div>`;
 }
 
+// Each workspace's + form as the user left it, until a Start creates the session: leaving for another view and pressing
+// + again brings it back. It lasts as long as this page; a reload for a new build keeps only the form on screen.
+const unstarted = new Map(); // targetId → { text, name, settings }
+
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
  * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies.
  * Codex inherits the workspace's permission mode unless the user chooses another.
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
-  const [text, setText] = useReloadState(`new:${targetId}:text`, () => '');
+  const kept = unstarted.get(targetId) ?? {};
+  const [text, setText] = useReloadState(`new:${targetId}:text`, () => kept.text ?? '');
   // Claude Code's name for the new session, which other sessions use to reach it. Each name is for one session, so it
   // is not saved with the settings below.
-  const [name, setName] = useReloadState(`new:${targetId}:name`, () => '');
+  const [name, setName] = useReloadState(`new:${targetId}:name`, () => kept.name ?? '');
   const [error, setError] = useReloadState(`new:${targetId}:error`, () => ''), [busy, setBusy] = useState(false);
   const [trust, setTrust] = useState(null);
   const storageKey = `coding-sessions:new-session:${targetId}`;
   const [settings, setSettings] = useReloadState(`new:${targetId}:settings`, () => {
+    if (kept.settings) return kept.settings;
     try { return JSON.parse(localStorage.getItem(storageKey)) ?? {}; }
     catch { return {}; } // Storage may be unavailable in an embedded browser.
   });
@@ -54,6 +60,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   useEffect(() => {
     if (chosenAgent && !choices[chosenAgent]) loadChoices(chosenAgent);
   }, [chosenAgent]);
+  useEffect(() => { if (targetId) unstarted.set(targetId, { text, name, settings }); }, [targetId, text, name, settings]);
   if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
   if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
@@ -86,6 +93,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
       }
       return setError(body.error || 'The session was not started.');
     }
+    unstarted.delete(targetId);
     try { localStorage.setItem(storageKey, JSON.stringify(selection)); }
     catch { /* The session still opens when the browser cannot save preferences. */ }
     app.reloadBar();

@@ -167,8 +167,12 @@ the page draws the server's snapshots.
   `PIN_VERSIONS` in `src/claude-retention.ts`.
 - **New-session settings.** After **+** creates a session, this browser remembers
   its worktree, agent, model, effort and permission choice for that workspace.
-  The next **+** form opens with those choices and a blank request. If a choice
+  After a Start, the next **+** form opens with those choices and a blank request. If a choice
   is no longer available, the form shows the current default.
+- **Unstarted request.** The **+** form keeps its request, name and choices for
+  each workspace while you open other sessions or views in the same tab: **+**
+  brings them back until Start creates the session. Closing or reloading the
+  tab forgets them, except that a reload for a new build keeps the form on screen.
 - **Name.** For Claude Code, the **+** form's optional **Name** becomes the
   session's name in Claude Code, which other sessions use to reach it. It is one
   line of up to 200 characters and is not remembered for the next session.

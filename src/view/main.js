@@ -20,7 +20,7 @@ const state = {
   space: 'all', // a target id, or 'all' for recent sessions in all projects
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
-  newSessionNumber: 0, // Each explicit + opens a fresh form, even in the same workspace.
+  newSessionNumber: 0, // Each explicit + remounts the form, clearing its error and trust prompt; its unstarted request returns.
   route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches, browserRoot: null, alignedPath: '', folderPickerOpen: false,

@@ -140,6 +140,16 @@ the page draws the server's snapshots.
 - **Stop** asks for confirmation, including the composer's Stop buttons and Escape shortcut. Cancel keeps the run and your draft.
 - The session header shows the full, selectable Claude Code or Codex session ID.
   If the native ID is unavailable, it shows the **hapi session ID** instead.
+- **Model and thinking effort.** For a Claude Code session the header shows
+  **Model** and **Thinking effort**: a background job's saved model or effort,
+  else what hapi reports, else **Default** when the job saved the agent's own
+  default. With no model from either, it shows the model of the latest reply
+  as **Last used model**.
+  A value nothing reports shows as **Unavailable**. The saved choice is read
+  only on Linux and on Claude Code versions whose job format was checked; the
+  header updates when Claude Code saves a new choice for the open conversation.
+  The composer's **Claude Code** menu still shows what hapi reports, so the two
+  can differ while hapi has not seen a change made elsewhere.
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
   Paused at a prompt, Idle or Stopped. A pending approval takes priority over
   a question or ongoing work. An idle session shows **Unread reply** until you

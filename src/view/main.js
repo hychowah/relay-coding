@@ -112,7 +112,8 @@ async function readSnapshot() {
   update({ snapshot: body, snapshotError: '' });
 }
 
-// While a conversation outside hapi is shown, refresh when its transcript watch connects or the file changes.
+// While a conversation outside hapi is shown, refresh when its transcript watch connects, the file changes or, for
+// a Claude Code background job, its saved model or effort changes.
 let watching = null;
 function watchConversation() {
   const path = opened()?.startsWith('/api/conversations/') ? `${opened()}/events` : '';

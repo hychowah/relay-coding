@@ -19,7 +19,10 @@ surface.
   systemd, terminal multiplexer, Node and npm variables). No Relay operation,
   result or view context reaches a terminal or its output.
 - Reading a conversation started outside hapi reads its transcript file, found
-  only by a checked conversation id, and starts or attaches nothing. Only the
+  only by a checked conversation id, and starts or attaches nothing. For a Claude
+  Code background job it also reads the model and effort saved in that job's
+  state, checked as for the pin and only on a Claude Code version whose format
+  was read; nothing else of that file leaves `src/claude-retention.ts`. Only the
   user's send, resume, stop, answer or setting on the screen acts on one. hapi's
   open call attaches to a Codex conversation, or to an idle Claude Code background
   conversation for a model or effort change through its session-only picker.

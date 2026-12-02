@@ -164,7 +164,8 @@ test("a session snapshot has its header and blocks, and nothing from hapi's sett
   const { choices, ...header } = snapshot.session;
   assert.deepEqual(header, { replyRevision: 0, id: "s-1", title: "Fix login", agent: "claude", agentName: "Claude Code", model: "sonnet", effort: "high",
     permissionMode: "default", status: "waiting", folder: "/srv/example/notes", branch: "", startedAt: 1_000,
-    contextUsed: snapshot.session.contextUsed, hapiUrl: "https://hapi.test/sessions/s-1", canSend: true, maxAttachmentBytes: 8 * 1024 * 1024 });
+    contextUsed: snapshot.session.contextUsed, hapiUrl: "https://hapi.test/sessions/s-1", canSend: true, maxAttachmentBytes: 8 * 1024 * 1024,
+    claudeSettings: { model: "sonnet", effort: "high" } });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));
   assert.ok(choices.permissionModes.some((mode: { id: string }) => mode.id === "default"));
   assert.deepEqual([snapshot.blocks.length, snapshot.before], [4, null]);
@@ -173,6 +174,39 @@ test("a session snapshot has its header and blocks, and nothing from hapi's sett
   assert.equal(missing.status, 502);
   assert.equal((await missing.json()).error, 'The session could not be read: hapi said "Session not found; token [hidden]" with HTTP 404.');
   for (const text of seen) for (const secret of secrets) assert.ok(!text.includes(secret), `leaked ${secret}`);
+});
+
+test("a Claude Code header without a known model shows the model of the last reply, and never a sidechain's or a failed one's", async (t) => {
+  const { hapi, request, dir } = await setup(t);
+  const settings = async (path: string) => (await (await request(path)).json()).session.claudeSettings;
+  // A hapi session: hapi's model is the selection; without one, the latest reply's model is labelled last used.
+  hapi.behaviour.session["s-1"] = runningSession("s-1");
+  hapi.behaviour.messages = claudeMessages;
+  assert.deepEqual(await settings("/api/sessions/s-1"), { model: "sonnet", effort: "high" });
+  hapi.behaviour.session["s-1"] = runningSession("s-1", { model: null, effort: null });
+  assert.deepEqual(await settings("/api/sessions/s-1"), { model: "claude-sonnet-4-5", effort: null, lastUsed: true });
+  // A subagent's later reply is not the session's model.
+  const subagent = claude("sub1", { role: "assistant", model: "claude-haiku-4-5", content: [{ type: "text", text: "Found it." }] });
+  (subagent.content.content.data as Record<string, unknown>).isSidechain = true;
+  hapi.behaviour.messages = [...claudeMessages, subagent];
+  assert.deepEqual(await settings("/api/sessions/s-1"), { model: "claude-sonnet-4-5", effort: null, lastUsed: true });
+  hapi.behaviour.messages = claudeMessages;
+  const snapshot = (await (await request("/api/sessions/s-1")).json()).session;
+  assert.deepEqual([snapshot.model, snapshot.effort], [null, null]); // the composer's values stay hapi's
+
+  // A conversation outside hapi, from its transcript.
+  const id = randomUUID();
+  const reply = (uuid: string, model: string, fields: object = {}) => said(uuid, 5, "assistant", [], {
+    ...fields, message: { role: "assistant", model, content: [{ type: "text", text: "Done." }] } });
+  const file = transcript(dir, "claude", id, [...claudeLines, reply("first", "claude-sonnet-4-6"),
+    reply("sidechain", "claude-haiku-4-5", { isSidechain: true }), reply("failed", "<synthetic>")]);
+  assert.deepEqual(await settings(`/api/conversations/claude/${id}`), { model: "claude-sonnet-4-6", effort: null, lastUsed: true });
+  appendFileSync(file, JSON.stringify(reply("next", "claude-opus-4-8")) + "\n");
+  assert.deepEqual(await settings(`/api/conversations/claude/${id}`), { model: "claude-opus-4-8", effort: null, lastUsed: true });
+  // Without any reply that names a model, nothing reports one.
+  const bare = randomUUID();
+  transcript(dir, "claude", bare, claudeLines);
+  assert.deepEqual(await settings(`/api/conversations/claude/${bare}`), { model: null, effort: null });
 });
 
 test("Send passes the exact text, and a stopped session is resumed first with an explicit permission mode", async (t) => {

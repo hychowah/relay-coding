@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
-import { keepRunningState, setKeepRunningWhenIdle } from "./claude-retention.ts";
+import { keepRunningState, savedSelections, setKeepRunningWhenIdle, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import { claudeAttachmentRoot, keepClaudeAttachmentsPruned } from "./claude-attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
@@ -74,6 +74,8 @@ const screenLimit = limit(BODY_BYTES), messageLimit = limit(BODY_BYTES + 4 * Mat
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
+/** What else is known about a Claude Code session's model and effort, besides hapi's values. */
+interface ClaudeKnown { saved?: SavedSelections; lastUsedModel?: string }
 const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message}.` });
 
 export interface CodingAppOptions {
@@ -457,12 +459,15 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
   // Native Claude Code's picker accepts the preset aliases or Default and an explicit effort level.
   const nativeClaudeModels = [{ id: "default", label: "Default" }, ...claudeModels()];
 
-  // What a session's or a conversation's header and composer show, from hapi's own lists.
-  async function header(agent: string, folder: string, session: any, models: CodexModel[] | undefined, directClaude: boolean) {
+  // What a session's or a conversation's header and composer show, from hapi's own lists. The composer shows `model`
+  // and `effort`, as hapi reports them.
+  async function header(agent: string, folder: string, session: any, models: CodexModel[] | undefined, directClaude: boolean,
+    known: ClaudeKnown = {}) {
     const place = await placeOf(folder);
     const model: string | null = session?.model ?? null;
     const effort: string | null = (agent === "codex" ? session?.modelReasoningEffort : session?.effort) ?? null;
     return { agent, agentName: agentNames[agent as Agent] ?? agent, maxAttachmentBytes: FILE_BYTES, model, effort,
+      ...(agent === "claude" ? { claudeSettings: claudeSettings(model, effort, known) } : {}),
       permissionMode: directClaude ? null : session?.permissionMode ?? null,
       folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       choices: directClaude ? { models: nativeClaudeModels, efforts: CLAUDE_EFFORT_LEVELS, permissionModes: [] } : {
@@ -470,6 +475,17 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
         efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
         permissionModes: modes(agent),
       } };
+  }
+  /**
+   * The model and thinking effort the header shows for a Claude Code session. A job's explicit saved choice follows
+   * every change Claude Code makes, also outside hapi, so it wins; then hapi's value; then a saved Default. With no
+   * model from any of these, `lastUsed` marks the model of the latest reply instead. Null: nothing reports it.
+   */
+  function claudeSettings(model: string | null, effort: string | null, { saved, lastUsedModel }: ClaudeKnown) {
+    const pick = (savedValue: string | undefined, reported: string | null) =>
+      savedValue && savedValue !== "default" ? savedValue : reported || savedValue || null;
+    const selected = pick(saved?.model, model);
+    return { model: selected ?? lastUsedModel ?? null, effort: pick(saved?.effort, effort), ...(!selected && lastUsedModel ? { lastUsed: true } : {}) };
   }
   // The status line's elapsed time counts from hapi's start of the current turn, when it has one.
   const turnOf = (session: any) => session?.activeTurnStartedAt ? { turnStartedAt: session.activeTurnStartedAt as number } : {};
@@ -503,9 +519,10 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     if (conversation) return c.json({ conversation });
     const agent: string = typeof meta.flavor === "string" ? meta.flavor : "claude";
     const folder: string = typeof meta.path === "string" ? meta.path : "";
-    const { blocks, contextUsed, sidechains } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
+    const { blocks, contextUsed, sidechains, lastUsedModel } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
     return c.json({ session: {
-      replyRevision: data.replyRevision, id: sessionId, title: titleOf(meta) || lastName(folder), ...await header(agent, folder, session, data.models, false),
+      replyRevision: data.replyRevision, id: sessionId, title: titleOf(meta) || lastName(folder),
+      ...await header(agent, folder, session, data.models, false, { lastUsedModel }),
       ...(data.nativeSessionId ? { nativeSessionId: data.nativeSessionId } : {}),
       ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
       ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
@@ -530,16 +547,19 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const [transcript, codex] = await Promise.all([read(claudePath, agent, id, attachmentRoot), agent === "codex" ? attached(id) : undefined]);
     if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
     const directClaude = agent === "claude";
-    const session = directClaude && transcript.running && !transcript.terminal ? await claudeConversations.readAttachment(id) : codex;
+    const [session, saved] = await Promise.all([
+      directClaude && transcript.running && !transcript.terminal ? claudeConversations.readAttachment(id) : codex,
+      directClaude && !transcript.terminal ? savedSelections(claudePath, id) : undefined,
+    ]);
     const models = codex ? await hapi.models(codex.id, codex) : undefined;
-    const { blocks, contextUsed } = toBlocks(transcript.messages, codex?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
+    const { blocks, contextUsed, lastUsedModel } = toBlocks(transcript.messages, codex?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
     const activity = codex ? sessionActivity(codex) : conversationActivity(transcript, dismissed.get(agent, id));
     return c.json({ session: {
       replyRevision: transcript.replyRevision, id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
       // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
       ...(transcript.listedName ? { claudeName: transcript.listedName.name,
         ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
-      ...await header(agent, transcript.folder, session, models, directClaude), ...activity,
+      ...await header(agent, transcript.folder, session, models, directClaude, { saved, lastUsedModel }), ...activity,
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(!codex && activity.asking && transcript.question ? { asked: transcript.question } : {}),
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
@@ -583,13 +603,19 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
       return result.kind === "missing" ? c.json({ error: "This conversation has no transcript here." }, 404) : c.json({ ok: true });
     } catch (error) { return c.json(failed("The conversation was not resumed", error), 502); }
   });
-  // Refresh when the transcript watch connects and when the file changes, while the page shows it.
+  // Refresh when the transcript watch connects, when the file changes and when a Claude Code job's saved model or
+  // effort changes, while the page shows it. The saved settings' watch starts first, so the refresh at connect also
+  // sees a change made while it started.
   app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {
-    const stop = await watch(c.req.param("agent") as Agent, c.req.param("id"),
-      () => { stream.writeSSE({ data: JSON.stringify({ type: "conversation-changed" }) }).catch(() => {}); });
+    const agent = c.req.param("agent") as Agent, id = c.req.param("id")!;
+    const changed = () => { stream.writeSSE({ data: JSON.stringify({ type: "conversation-changed" }) }).catch(() => {}); };
+    // Claude Code saves a job's choices only while it runs in the background, so a terminal session's job stays quiet.
+    const stopSaved = agent === "claude" ? await watchSavedSelections(claudePath, id, changed) : undefined;
+    const stop = await watch(agent, id, changed);
     // A page gone while the watch started never aborts again.
     if (stop && !stream.aborted) await new Promise<void>((done) => stream.onAbort(done));
     stop?.();
+    stopSaved?.();
   }));
 
   // "Session X changed" ({type, sessionId, active?}), from hapi's event stream. When hapi's stream ends,

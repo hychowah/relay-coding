@@ -9,7 +9,7 @@
 .session-heading .header-stop { margin-left: auto; }
 .session-heading button { font-size: 11px; padding: 4px 7px; }
 .session-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 2px; font-size: 11px; }
-.session-location { overflow-wrap: anywhere; }
+.session-location, .session-model { overflow-wrap: anywhere; }
 .session-stop-error { margin: 4px 0 0; font-size: 12px; }
 .session-namesakes { flex-basis: 100%; margin-top: 4px; }
 .session-namesakes .warning { margin: 0 0 4px; color: var(--danger); }

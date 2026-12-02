@@ -41,6 +41,13 @@ export const PERMISSION_MODES = ["acceptEdits", "auto", "bypassPermissions", "ma
 export const DEFAULT_MODE = "auto";
 
 /**
+ * A model name read from Claude Code's files, such as an alias (`opus`, `sonnet[1m]`), a full model id or a provider's
+ * id, or nothing for any other value. It is still untrusted text, shown only as text.
+ */
+export const claudeModelId = (value: unknown): string | undefined =>
+  typeof value === "string" && /^[a-z0-9][a-z0-9._:/@+[\]-]{0,159}$/i.test(value) ? value : undefined;
+
+/**
  * A running Claude Code session. `terminal`: an interactive one, which takes input only in its own terminal.
  * `blocked`: a prompt waits for an answer in its terminal. `asking`: idle, its last reply asks the user something.
  */

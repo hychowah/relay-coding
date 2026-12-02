@@ -1,6 +1,7 @@
 // hapi's messages as the screen's blocks. hapi web's own normalizer and reducer (bundled by build.ts)
 // read the Claude Code and Codex formats; this module only maps hapi's block shapes and tool names.
 import { getContextBudgetTokens, normalizeDecryptedMessage, reduceChatBlocks, renderEventLabel } from "../build/hapi-chat.js";
+import { claudeModelId } from "./claude.ts";
 import { fromPatch, fromStrings, type Diff } from "./diff.ts";
 
 export interface SessionActivity {
@@ -44,9 +45,11 @@ interface ConversationBlocks {
   blocks: Block[];
   contextUsed?: number;
   sidechains?: { parentId: string; blocks: Block[] }[];
+  /** The model of the latest main-thread reply that names one. */
+  lastUsedModel?: string;
 }
 
-/** Screen blocks, current context usage, and children whose parent call is on another page. */
+/** Screen blocks, current context usage, children whose parent call is on another page, and the last used model. */
 export function toBlocks(messages: unknown[], agentState: { requests?: Record<string, unknown> } | null | undefined, about: About): ConversationBlocks {
   const normalized = messages.map(normalizeDecryptedMessage).filter(Boolean);
   const { blocks, latestUsage } = reduceChatBlocks(normalized, agentState);
@@ -68,8 +71,17 @@ export function toBlocks(messages: unknown[], agentState: { requests?: Record<st
     }
   }
   const sidechains = detachedSidechains(normalized, about);
-  return { blocks: screenBlocks(blocks, about), ...(sidechains.length ? { sidechains } : {}),
+  const lastUsedModel = latestModel(normalized);
+  return { blocks: screenBlocks(blocks, about), ...(sidechains.length ? { sidechains } : {}), ...(lastUsedModel ? { lastUsedModel } : {}),
     ...(window ? { contextUsed: Math.min(1, Math.round(latestUsage.contextSize / window * 100) / 100) } : {}) };
+}
+
+// A failed request's reply names no real model (`<synthetic>`), so the search goes on to an earlier reply.
+function latestModel(messages: any[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const model = messages[i].role === "agent" && !messages[i].isSidechain ? claudeModelId(messages[i].model) : undefined;
+    if (model) return model;
+  }
 }
 
 const screenBlocks = (blocks: any[], about: About): Block[] =>

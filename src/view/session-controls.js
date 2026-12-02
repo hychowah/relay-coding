@@ -100,10 +100,19 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
       <span class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></span>
       ${session.claudeName && html`<span class="session-id quiet" title="Other Claude Code sessions reach it by this name">Claude Code name: <code>${session.claudeName}</code></span>`}
       <span class="session-location quiet" title=${session.folder}>Session: <code>${session.branch || 'no branch'}</code> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span>
+      ${session.agent === 'claude' && html`<${ClaudeSettings} session=${session} />`}
       ${session.namesakes && html`<${Namesakes} key=${sessionPath(session)} session=${session} app=${app} />`}
     </div>
     ${stopError && html`<p class="error session-stop-error" role="status">${stopError}</p>`}
   </div>`;
+}
+
+// A Claude Code session's model and thinking effort, as the server chose them for the header (`claudeSettings`).
+function ClaudeSettings({ session }) {
+  const { model, effort, lastUsed } = session.claudeSettings ?? {};
+  const shown = (value) => value === 'default' ? 'Default' : value || 'Unavailable';
+  return html`<span class="session-model quiet">${lastUsed ? 'Last used model' : 'Model'}: <code>${shown(model)}</code>${' '}
+    · Thinking effort: <code>${shown(effort)}</code></span>`;
 }
 
 // A conversation outside hapi left asking something: a Codex question, or a Claude Code reply that asks. The user sets

@@ -60,3 +60,6 @@ background jobs end, which depends on that shell (bash ends them, dash does not)
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's
 sessions against real Claude Code, Codex and hapi.
+
+Transcripts are decoded 256 KiB at a time. That this gives the same pages, cursors and reply positions as one
+whole-buffer read, and the lower peak memory, were checked only on synthetic transcripts.

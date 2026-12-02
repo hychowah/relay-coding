@@ -3,7 +3,7 @@
 // and the messages come out in hapi's shapes for conversation.ts.
 import { randomUUID } from "node:crypto";
 import { watch as watchFile } from "node:fs";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
@@ -42,6 +42,7 @@ export interface TranscriptPosition { at: number; start: number }
 
 const MESSAGES_SHOWN = 200;
 const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
+const BATCH = 256 * 1024; // bytes decoded at a time, so a long read holds one batch and the page it keeps, not all its lines
 const CODEX_RECENT = 60_000;
 const CODEX_TURN = 15 * 60_000;
 export const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
@@ -84,21 +85,48 @@ async function find(agent: Agent, id: string) {
   return (await present((await readdir(root).catch(() => [])).map((project) => info(agent, id, join(root, project, `${id}.jsonl`)))))[0];
 }
 
-/** The file's whole lines from byte `start`, each with its byte offset; a line cut by `start` is dropped. */
+interface Line { at: number; text: string }
+
+/**
+ * The nonblank lines in bytes [start, end), each with its byte offset, read BATCH bytes at a time. A nonzero `start`
+ * drops everything through the first newline, even a line that begins at `start`; a last line without a newline is
+ * kept. A line that spans batches is joined as bytes before it is decoded, so a character split between them survives.
+ */
+async function* lineBatches(handle: FileHandle, start: number, end: number): AsyncGenerator<Line[]> {
+  const buffer = Buffer.allocUnsafe(Math.max(0, Math.min(BATCH, end - start)));
+  const partial: Buffer[] = [];
+  let skipping = start > 0, at = start;
+  for (let pos = start; pos < end;) {
+    const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, end - pos), pos);
+    if (!bytesRead) break;
+    const bytes = buffer.subarray(0, bytesRead), batch: Line[] = [];
+    for (let from = 0; from < bytesRead;) {
+      const newline = bytes.indexOf(10, from);
+      if (newline < 0) {
+        if (!skipping) partial.push(Buffer.from(bytes.subarray(from)));
+        break;
+      }
+      if (!skipping && pos + newline > at)
+        batch.push({ at, text: partial.length ? Buffer.concat([...partial, bytes.subarray(from, newline)]).toString() : bytes.toString("utf8", from, newline) });
+      skipping = false;
+      partial.length = 0;
+      from = newline + 1;
+      at = pos + from;
+    }
+    pos += bytesRead;
+    if (batch.length) yield batch;
+  }
+  if (partial.length) yield [{ at, text: Buffer.concat(partial).toString() }];
+}
+
+/** All of `lineBatches` at once, for the bounded windows read for a title or a turn. */
 async function lines(path: string, start: number, end: number) {
   const handle = await open(path, "r");
-  const buffer = Buffer.alloc(Math.max(0, end - start));
-  try { await handle.read(buffer, 0, buffer.length, start); } finally { await handle.close(); }
-  const found: { at: number; text: string }[] = [];
-  let from = start ? buffer.indexOf(10) + 1 : 0;
-  if (start && !from) return found;
-  while (from < buffer.length) {
-    let next = buffer.indexOf(10, from);
-    if (next < 0) next = buffer.length;
-    if (next > from) found.push({ at: start + from, text: buffer.toString("utf8", from, next) });
-    from = next + 1;
-  }
-  return found;
+  try {
+    const found: Line[] = [];
+    for await (const batch of lineBatches(handle, start, end)) for (const line of batch) found.push(line);
+    return found;
+  } finally { await handle.close(); }
 }
 const parse = (text: string): any => { try { return JSON.parse(text); } catch { return undefined; } };
 const oneLine = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
@@ -224,7 +252,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     const accepted = listable && accept(about.folder);
     if (!accepted && !mayRun) continue;
     if (file.agent === "codex") entryMetadata.turn ??= await codexTurn(file).catch(() => undefined);
-    const readReply = async () => entryMetadata.replyRevision ??= await messagePage(file).then((page) => page.replyRevision, () => undefined);
+    const readReply = async () => entryMetadata.replyRevision ??= await messagePage(file, { bodies: false }).then((page) => page.replyRevision, () => undefined);
     if (!accepted) {
       // Only an asking Claude Code conversation needs its reply here, to tell whether the user set that reply aside.
       if (file.agent === "claude" || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object")
@@ -261,35 +289,73 @@ export async function readHistory(agent: Agent, id: string, before: TranscriptPo
 
 // Codex can buffer a final reply until a later record confirms it. An older page
 // includes the boundary record to recover replies from outside the newer decode window.
-async function messagePage(file: File, { before, attachmentRoot }: { before?: TranscriptPosition; attachmentRoot?: string } = {}) {
+// Each window is decoded a batch at a time into a PageTail, so memory follows the page, not the window.
+// Without `bodies` (a listing, which needs only the reply revision), the page keeps no message content.
+async function messagePage(file: File, { before, attachmentRoot, bodies = true }: { before?: TranscriptPosition; attachmentRoot?: string; bodies?: boolean } = {}) {
   const cutoff = before?.at ?? file.size;
   const end = before && file.agent === "codex" ? await lineEnd(file, cutoff) : cutoff;
-  let start = cutoff, decodedFrom = cutoff, messages: TranscriptMessage[] = [];
-  for (let window = WINDOW; start > 0 && messages.length <= MESSAGES_SHOWN; window *= 2) {
-    start = Math.max(0, cutoff - window);
-    const found = await lines(file.path, start, end);
-    decodedFrom = found[0]?.at ?? cutoff;
-    if (file.agent === "claude") messages = claudeMessages(found, attachmentRoot);
-    else {
-      messages = codexMessages(found, !before).flatMap((message) => {
-        if (!before || message.source < cutoff) return [message];
-        // A mirror produces a semantic message at the boundary itself and was
-        // already counted. Only recover raw replies the newer decode could not see.
-        if (message.position <= before.start) return [{ ...message, source: message.position - 1 }];
-        return [];
-      });
+  const handle = await open(file.path, "r");
+  try {
+    let start = cutoff, decodedFrom = cutoff, page = new PageTail(bodies);
+    for (let window = WINDOW; start > 0 && page.count <= MESSAGES_SHOWN; window *= 2) {
+      const from = start = Math.max(0, cutoff - window);
+      let first: number | undefined;
+      const range = (to: number) => lineBatches(handle, from, to);
+      const decoded = (async function* () {
+        for await (const batch of range(end)) { first ??= batch[0].at; yield batch; }
+      })();
+      const tail = page = new PageTail(bodies);
+      if (file.agent === "claude") await claudeMessages(decoded, (message) => tail.add(message), attachmentRoot);
+      else {
+        await codexMessages(decoded, range, (message) => {
+          if (!before || message.source < cutoff) return tail.add(message);
+          // A mirror produces a semantic message at the boundary itself and was
+          // already counted. Only recover raw replies the newer decode could not see.
+          if (message.position <= before.start) return tail.add({ ...message, source: message.position - 1 });
+        }, !before);
+      }
+      decodedFrom = first ?? cutoff;
     }
-  }
-  let first = Math.max(0, messages.length - MESSAGES_SHOWN);
-  // One Codex record can emit several messages. Keep them on the same side of the cursor.
-  while (first > 0 && messages[first - 1].source === messages[first].source) first--;
-  const page = messages.slice(first);
-  const replyRevision = page.findLast((message) => hasUnreadMessageContent(message.content))?.position ?? 0;
-  // Usage records do not flush Codex's buffered replies. Put the cursor at
-  // the first visible action when leading usage records precede that action.
-  const at = page.find((message) => !message.contextOnly)?.source ?? page[0]?.source;
-  return { replyRevision, messages: page, before: (start > 0 || first > 0) && at > 0 ? { at, start: Math.min(decodedFrom, at) } : null };
+    const { messages, replyRevision, earlier } = page.page();
+    // Usage records do not flush Codex's buffered replies. Put the cursor at
+    // the first visible action when leading usage records precede that action.
+    const at = messages.find((message) => !message.contextOnly)?.source ?? messages[0]?.source;
+    return { replyRevision, messages, before: (start > 0 || earlier) && at > 0 ? { at, start: Math.min(decodedFrom, at) } : null };
+  } finally { await handle.close(); }
 }
+
+/**
+ * The newest page of one decode, kept as its messages arrive: the last MESSAGES_SHOWN, and before them the rest of the
+ * first one's source record, because one Codex record can emit several messages and they stay on one side of the cursor.
+ * Older messages are dropped in steps, so it holds at most about twice a page.
+ */
+class PageTail {
+  count = 0; // messages decoded
+  private kept: PageEntry[] = [];
+  private bodies: boolean;
+  constructor(bodies: boolean) { this.bodies = bodies; }
+
+  add(message: TranscriptMessage): PageEntry {
+    const entry = { message: this.bodies ? message : { ...message, content: null }, unread: hasUnreadMessageContent(message.content) };
+    this.count++;
+    if (this.kept.push(entry) >= 2 * MESSAGES_SHOWN) this.kept.splice(0, this.first());
+    return entry;
+  }
+
+  // A later message only moves the page's first record forward, so dropping what lies before it now loses nothing.
+  private first() {
+    let first = Math.max(0, this.kept.length - MESSAGES_SHOWN);
+    while (first > 0 && this.kept[first - 1].message.source === this.kept[first].message.source) first--;
+    return first;
+  }
+
+  page() {
+    const shown = this.kept.slice(this.first());
+    return { messages: shown.map((entry) => entry.message), replyRevision: shown.findLast((entry) => entry.unread)?.message.position ?? 0,
+      earlier: this.count > shown.length };
+  }
+}
+interface PageEntry { message: TranscriptMessage; unread: boolean }
 
 async function lineEnd(file: File, offset: number) {
   const handle = await open(file.path, "r");
@@ -345,22 +411,24 @@ export async function watch(agent: Agent, id: string, onChange: () => void) {
 // cli/src/modules/common/claudeSessions.ts): the root chat's user and assistant lines, once each.
 const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
 interface TranscriptMessage { position: number; source: number; contextOnly?: boolean; id: string; localId: null; createdAt: number; content: unknown }
-function claudeMessages(found: { at: number; text: string }[], attachmentRoot?: string) {
-  const seen = new Set<string>(), messages: TranscriptMessage[] = [];
-  for (const { at, text } of found) {
+async function claudeMessages(found: AsyncIterable<Line[]>, add: (message: TranscriptMessage) => void, attachmentRoot?: string) {
+  const seen = new Set<string>();
+  for await (const batch of found) for (const { at, text } of batch) {
     let raw = parse(text);
     const queued = raw?.attachment;
     // A prompt typed during a turn is stored as a queued command.
     if (raw?.type === "attachment" && queued?.type === "queued_command" && queued.origin?.kind === "human" && queued.commandMode === "prompt"
       && queued.humanTurn === true && typeof queued.prompt === "string")
       raw = { ...raw, type: "user", uuid: queued.source_uuid ?? raw.uuid, message: { role: "user", content: queued.prompt } };
+    // The schema picks its case by `type`, so no other line parses as either. Skipping the parse of the others keeps a
+    // long read's garbage, and its peak memory, down.
+    if (raw?.type !== "user" && raw?.type !== "assistant") continue;
     const parsed = RawJSONLinesSchema.safeParse(raw);
     const body = parsed.success ? parsed.data : undefined;
     if (!body || (body.type !== "user" && body.type !== "assistant") || body.isSidechain || body.isMeta || body.isCompactSummary || seen.has(body.uuid)) continue;
     seen.add(body.uuid);
-    messages.push({ position: at + 1, source: at, id: body.uuid, localId: null, createdAt: Date.parse(body.timestamp) || 0, content: projectClaude(body, attachmentRoot) });
+    add({ position: at + 1, source: at, id: body.uuid, localId: null, createdAt: Date.parse(body.timestamp) || 0, content: projectClaude(body, attachmentRoot) });
   }
-  return messages;
 }
 
 // hapi's projectClaudeSessionMessage (cli/src/api/apiSession.ts, which does not bundle on its own): text a person
@@ -408,25 +476,31 @@ async function codexTurn(file: File): Promise<CodexTurn> {
 
 // hapi's Codex converter, as its local launcher sends it on (cli/src/codex/codexLocalLauncher.ts): a proposed plan
 // becomes a plan tool call. Ids come from the line's place in the file, so they stay the same across reads.
-function codexMessages(found: { at: number; text: string }[], latest: boolean) {
-  const convert = createCodexEventConverter(), messages: TranscriptMessage[] = [];
+// `found` is the window and `replay(to)` reads it again up to byte `to`; `emit` returns the kept entry of a message it keeps.
+async function codexMessages(found: AsyncIterable<Line[]>, replay: (to: number) => AsyncIterable<Line[]>,
+  emit: (message: TranscriptMessage) => PageEntry | undefined, latest: boolean) {
+  const convert = createCodexEventConverter();
   const responsePositions = new Map<string, number>(), generatedIdPrefix = randomUUID();
-  let last = { at: 0, createdAt: 0 };
+  let last = { at: 0, createdAt: 0 }, lastEntry: PageEntry | undefined, lastUnread: PageEntry | undefined;
+  const push = (message: TranscriptMessage) => {
+    lastEntry = emit(message);
+    if (lastEntry?.unread) lastUnread = lastEntry;
+  };
   const add = (actions: any[], prefix: number | string) => actions.forEach((action, index) => {
     const message = action.message, { at, createdAt } = last;
     const origin = message?.type === "message" ? responsePositions.get(message.id) : undefined;
     const position = origin ?? at + 1;
     const id = origin === undefined ? `${prefix}:${index}` : `response:${origin}`;
     if (action.type === "user-message")
-      messages.push({ position, source: at, id, localId: null, createdAt, content: { role: "user", content: { type: "text", text: action.message }, meta: { sentFrom: "cli" } } });
+      push({ position, source: at, id, localId: null, createdAt, content: { role: "user", content: { type: "text", text: action.message }, meta: { sentFrom: "cli" } } });
     if (action.type !== "agent-message") return;
     const callId = `codex-proposed-plan:${id}`;
     const data = message.type !== "proposed_plan" ? [message] : [{ type: "tool-call", name: "ExitPlanMode", callId, input: { plan: message.plan } },
       { type: "tool-call-result", callId, output: null }];
-    data.forEach((entry, part) => messages.push({ position, source: at, ...(entry.type === "token_count" ? { contextOnly: true } : {}), id: `${id}:${part}`, localId: null, createdAt,
+    data.forEach((entry, part) => push({ position, source: at, ...(entry.type === "token_count" ? { contextOnly: true } : {}), id: `${id}:${part}`, localId: null, createdAt,
       content: { role: "agent", content: { type: "codex", data: { ...entry, id: `${id}:${part}` } }, meta: { sentFrom: "cli" } } }));
   });
-  const recordAt = (line: { at: number; text: string }) => {
+  const recordAt = (line: Line) => {
     const raw = parse(line.text);
     // The converter carries a response item's id through buffering, including a flush on
     // user input. Supply the otherwise-generated id here so its source byte stays known.
@@ -436,29 +510,28 @@ function codexMessages(found: { at: number; text: string }[], latest: boolean) {
     }
     return raw;
   };
-  let possibleMirror: { index: number; flushedBefore: number; reply: TranscriptMessage } | undefined;
-  for (const [index, line] of found.entries()) {
+  let possibleMirror: { at: number; flushedBefore: number; reply: PageEntry | undefined } | undefined;
+  for await (const batch of found) for (const line of batch) {
     const raw = recordAt(line);
     last = { at: line.at, createdAt: Date.parse(raw?.timestamp) || 0 };
     const actions = convert(raw);
     add(actions, line.at);
     if (responsePositions.size && raw?.type === "event_msg" && actions.at(-1)?.message?.type === "message" &&
         (raw.payload?.type === "agent_message" || raw.payload?.type === "item_completed")) {
-      possibleMirror = { index, flushedBefore: actions.length - 1, reply: messages.at(-1)! };
+      possibleMirror = { at: line.at, flushedBefore: actions.length - 1, reply: lastEntry };
     }
   }
   // Only finalize at the live end. At a history boundary a later record may
   // already have flushed these buffered replies on the next page.
-  if (!latest) return messages;
+  if (!latest) return;
   add(convert.finalize(), `${last.at}:end`);
-  if (possibleMirror && possibleMirror.reply === messages.findLast((message) => hasUnreadMessageContent(message.content))) {
+  if (possibleMirror?.reply && possibleMirror.reply === lastUnread) {
     // At the preceding EOF the converter would show all buffered finals, in order. A
     // semantic event flushes the ones before its match, then emits the semantic copy.
     // If it instead flushed them all, this is a new reply, even if its text repeats.
     const prefix = createCodexEventConverter();
-    for (let i = 0; i < possibleMirror.index; i++) prefix(recordAt(found[i]));
+    for await (const batch of replay(possibleMirror.at)) for (const line of batch) prefix(recordAt(line));
     const matched = prefix.finalize()[possibleMirror.flushedBefore];
-    possibleMirror.reply.position = responsePositions.get(matched?.message.id) ?? found[possibleMirror.index].at + 1;
+    possibleMirror.reply.message.position = responsePositions.get(matched?.message.id) ?? possibleMirror.at + 1;
   }
-  return messages;
 }

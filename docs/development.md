@@ -20,7 +20,8 @@ against the same local stand-ins, with a stand-in shell that notes each process 
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
 terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
-transcript appears after the session starts, naming one from **+**, and stopping another session listed under its name.
+transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
+and a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`).
 
 ## What is verified
 
@@ -37,6 +38,11 @@ That the real one keeps a copy's name, and that SendMessage matches names exactl
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker, and so whether 7 days of staged files is enough, remains
 unverified; pruning is tested only on a temporary data folder.
+The model and effort read from a Claude Code background job's saved `respawnFlags`, and the watch that refreshes
+the header when they change, have been verified only against stand-in job files, never a real background job. Their
+format, for Claude Code 2.1.332 to 2.1.334, comes from reading the CLI's own code. Known limit: when no matching job
+exists at the moment the page's event stream connects, a later saved change shows only at the next transcript
+write or when the conversation is reopened.
 
 Not yet verified: reading real Claude Code and Codex transcripts and
 `claude agents --json`; this app starting, waking, steering and stopping real

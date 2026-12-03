@@ -31,9 +31,13 @@ build, attachment delivery, stopping a copy that a resume started, a **+** name,
 other sessions under it in the header have been verified
 with a stand-in Claude Code command, daemon and hapi server. The copy case follows what the real Claude Code 2.1.334 did
 after a WSL restart: every resume of a background conversation that was running at the restart started a copy, hours
-later too, while a conversation stopped cleanly resumed under its own id. The cause is inferred, not reproduced: such a
-conversation keeps a session record from before the restart that names another process namespace, which Claude Code
-does not sweep. The stand-in models such a conversation as listed with a process that has ended.
+later too, while a conversation stopped cleanly resumed under its own id. The stand-in models such a conversation as
+listed with a process that has ended, and also as named by a record in `sessions/` from another pid namespace.
+The cause comes from reading Claude Code 2.1.333 to 2.1.335's own code: a resume counts a record of another pid
+namespace as live without looking at its process, and the sweep removes dead records of the current namespace only.
+Clearing a stale record before **Resume** is tested only against stand-in records; by hand, after a real WSL
+restart, deleting such a record and its key made the next resume continue under its own id, twice. The step that puts
+back a record replaced while it was being cleared is not tested.
 That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker, and so whether 7 days of staged files is enough, remains

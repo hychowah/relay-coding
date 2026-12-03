@@ -44,7 +44,9 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
   // The user's Resume and send (`resume`) first resumes a stopped conversation without the message. The message
   // goes only through the socket, to the worker the resume confirmed; a copy or a failed resume sends nothing.
   // A send that the daemon refuses because an idle worker runs an earlier Claude Code build restarts it the same way.
-  function send(id: string, requestId: string, { text, answerTo, file, resume }: { text: string; answerTo?: string; file?: MessageFile; resume?: boolean }): Promise<SendOutcome> {
+  // `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
+  function send(id: string, requestId: string, { text, answerTo, file, resume, clearStaleClaim }:
+    { text: string; answerTo?: string; file?: MessageFile; resume?: boolean; clearStaleClaim?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
@@ -54,7 +56,7 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
       const deliver = (confirmed?: claudeCode.Running) => claudeCode.send(claudePath, id, receipt, { text, answerTo,
         questionTurn: context.questionTurn, attachment: file && { root: attachmentRoot, file }, confirmed });
       try {
-        return await deliver(resume ? (await claudeCode.resume(claudePath, id, context.folder)).worker : undefined);
+        return await deliver(resume ? (await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim })).worker : undefined);
       } catch (error) {
         // Claude Code was updated under an idle worker: restart it once on the current build, then deliver to it.
         if (!(error instanceof claudeCode.SkewedWorker) || !error.restartable) throw error;
@@ -83,12 +85,15 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     return sending;
   }
 
-  /** The user's Resume, in turn with sends, stops and settings: runs a stopped conversation again without a prompt. */
-  function resume(id: string): Promise<{ kind: "running" } | { kind: "missing" }> {
+  /**
+   * The user's Resume, in turn with sends, stops and settings: runs a stopped conversation again without a prompt.
+   * `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
+   */
+  function resume(id: string, clearStaleClaim = false): Promise<{ kind: "running" } | { kind: "missing" }> {
     return inTurn(id, async () => {
       const context = await claudeSendContext(id, false);
       if (!context) return { kind: "missing" as const };
-      await claudeCode.resume(claudePath, id, context.folder);
+      await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim });
       return { kind: "running" as const };
     });
   }

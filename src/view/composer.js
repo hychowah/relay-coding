@@ -146,6 +146,24 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   // this send asks for it, and the server delivers only after the resume is confirmed. Resume alone sends nothing.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
   const resumable = claude && stopped, [resuming, setResuming] = useState(false);
+  // When Claude Code would answer a resume with a copy because of a stale record, the button the user pressed becomes
+  // a confirmation ('resume' or 'send') for about 10 seconds. Only a click on it confirms; Enter never does.
+  const [offer, setOffer] = useState(null), staleOffer = offer?.button ?? null, offerText = useRef('');
+  useEffect(() => {
+    if (!offer) return;
+    // When the offer lapses, its instruction goes too, unless another message replaced it.
+    const timer = setTimeout(() => {
+      setOffer(null);
+      setError((current) => current === offerText.current ? '' : current);
+    }, 10_000);
+    return () => clearTimeout(timer);
+  }, [offer]);
+  useEffect(() => setOffer(null), [session.id]);
+  const offerClear = (button, reason) => {
+    setOffer({ button });
+    offerText.current = `${reason} Choose ${button === 'send' ? 'Clear stale record, resume and send' : 'Clear stale record and resume'} to delete that record and resume.`;
+    setError(offerText.current);
+  };
   const edit = (value) => {
     setDraft({ text: value, draftQuestion: question?.id });
     if (attempt.current?.text !== value) attempt.current = null;
@@ -176,16 +194,21 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const resume = async () => {
     if (resuming || sending) return;
     setResuming(true);
-    const { ok, body } = await api(`${sessionPath(session)}/resume`, {});
+    const confirmed = staleOffer === 'resume';
+    setOffer(null);
+    const { ok, body } = await api(`${sessionPath(session)}/resume`, confirmed ? { clearStaleClaim: true } : {});
     if (!mounted.current) { app.reloadBar(); return; }
-    setError(ok ? '' : body.error || 'Claude Code did not resume this conversation.');
+    if (!ok && body.staleClaim) offerClear('resume', body.error);
+    else setError(ok ? '' : body.error || 'Claude Code did not resume this conversation.');
     await app.refresh();
     app.reloadBar();
     if (mounted.current) setResuming(false);
   };
-  const send = async (answerTo) => {
+  // `clearStale`: the click on the send button while it offers to clear a stale record.
+  const send = async (answerTo, clearStale = false) => {
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
+    setOffer(null);
     if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
       attempt.current = { text, answerTo, requestId: uuid() };
     // A text-only send leaves the editor open, so clear only the submitted text.
@@ -194,6 +217,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (answerTo) payload.answerTo = answerTo;
     if (claude) payload.requestId = attempt.current.requestId;
     if (claude && stopped) payload.resume = true;
+    if (claude && stopped && clearStale) payload.clearStaleClaim = true;
     if (file) {
       try { payload.file = await readFile(file); }
       catch (error) { setSending(false); setError(error.message); return; }
@@ -205,6 +229,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     const moved = body.sessionId && body.sessionId !== session.id
       ? `Session ${session.id} resumed as ${body.sessionId}.` : '';
     if (!ok && moved) return app.openSession(body.sessionId, { notice: `${moved} ${body.error || 'Delivery was not confirmed.'}`, text, file });
+    if (!ok && body.staleClaim) { offerClear(stopped ? 'send' : 'resume', body.error); return app.refresh(); }
     if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
     setError('');
     changeFile(null);
@@ -245,7 +270,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         placeholder=${file ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
-        <${SettingsMenu} session=${session} app=${app} />
+        <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
         ${session.maxAttachmentBytes ? html`<input ref=${picker} type="file" hidden onChange=${(event) => {
           selectFile(event.target.files);
           event.target.value = '';
@@ -255,8 +280,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
         ${replyTo ? html`<button type="button" disabled=${sending || !canSend} onClick=${() => send()}>Queue follow-up</button>` : ''}
-        ${resumable ? html`<button type="button" aria-busy=${resuming} disabled=${resuming || sending} title="Run this conversation again without sending a message" onClick=${resume}>${resuming ? 'Resuming…' : 'Resume'}</button>` : ''}
-        <button type="button" class="primary" aria-busy=${sending} disabled=${sending || resuming || !canSend || (replyTo && promptChanged)} onClick=${() => send(replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? 'Resume and send' : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+        ${resumable ? html`<button type="button" class=${staleOffer === 'resume' ? 'armed' : ''} aria-busy=${resuming} disabled=${resuming || sending}
+          title=${staleOffer === 'resume' ? "Delete Claude Code's stale record of this conversation, then resume it" : 'Run this conversation again without sending a message'}
+          onClick=${resume}>${resuming ? 'Resuming…' : staleOffer === 'resume' ? 'Clear stale record and resume' : 'Resume'}</button>` : ''}
+        <button type="button" class=${staleOffer === 'send' && stopped ? 'primary armed' : 'primary'} aria-busy=${sending} disabled=${sending || resuming || !canSend || (replyTo && promptChanged)}
+          onClick=${() => send(replyTo, staleOffer === 'send' && stopped && !replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? (staleOffer === 'send' ? 'Clear stale record, resume and send' : 'Resume and send') : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
     ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
@@ -268,7 +296,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
 }
 
 // One menu for model, effort and permission mode, using the choices in the snapshot.
-function SettingsMenu({ session, app }) {
+function SettingsMenu({ session, app, onStaleClaim }) {
   const [open, setOpen] = useState(false), [error, setError] = useState(''), [saving, setSaving] = useState(null);
   const directClaude = session.conversation?.agent === 'claude';
   const resumes = directClaude && session.status === 'stopped';
@@ -284,7 +312,10 @@ function SettingsMenu({ session, app }) {
     const { ok, body } = retention
       ? await api(`${sessionPath(session)}/keep-running`, { enabled: value })
       : await api(`${sessionPath(session)}/settings`, { [key]: value });
-    setError(ok ? '' : body.error || 'The setting could not be changed.');
+    // A stale record: the composer's Resume offers to clear it; the setting is chosen again after the resume.
+    if (!ok && body.staleClaim) onStaleClaim(body.error);
+    setError(ok ? '' : body.staleClaim ? 'Resume below offers to clear a stale record first. Once the conversation runs, change the setting again.'
+      : body.error || 'The setting could not be changed.');
     await app.refresh();
     if (resumes && !retention) app.reloadBar();
     setSaving(null);

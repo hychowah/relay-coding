@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
@@ -447,6 +447,104 @@ test("Resume runs a stopped Claude Code conversation under its own id without a 
   assert.equal(copies.length, 1);
   assert.equal(copies[0].name, "orchestrator-a");
   assert.match(kept.error, new RegExp(`started a copy \\(${copies[0].id}\\).*did not stop it: Could not stop`));
+});
+
+test("a stale record from before a restart is offered for clearing, and only the user's confirmation removes it before resuming", async (t) => {
+  const { dir, post } = await setup(t);
+  const id = randomUUID(), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const version = claudeAgents.list + ".version";
+  t.after(() => rmSync(version, { force: true }));
+  const config = process.env.CLAUDE_CONFIG_DIR!, sessions = join(config, "sessions");
+  mkdirSync(join(config, "daemon"), { recursive: true });
+  writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: true, op: "reply" });
+  t.mock.method(console, "info", () => {});
+  mkdirSync(sessions, { recursive: true });
+  const machine = existsSync("/etc/machine-id") ? readFileSync("/etc/machine-id", "utf8").trim() : "";
+  const before = `linux:${machine}:pid:[1]`, pid = 99_999_998, key = `${pid}.${"a".repeat(64)}.key`;
+  // A record of a process from before the computer's start, in another pid namespace, with its key file.
+  const leave = (fields: object = {}, sessionId = id, at = pid) => {
+    writeFileSync(join(sessions, `${at}.json`), JSON.stringify({ pid: at, sessionId, kind: "bg", startedAt: 1_000, pidDomain: before, ...fields }));
+    writeFileSync(join(sessions, `${at}.${"a".repeat(64)}.key`), "synthetic");
+  };
+  const files = () => readdirSync(sessions).sort();
+  const copyStopped = async (body: object = {}) => {
+    const response = await post(`${path}/resume`, body);
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).error, /stopped the copy/);
+    assert.deepEqual(claudeAgents.ran().map((call) => call.args[0]), ["--bg", "stop"]);
+  };
+  // Another conversation's stale record stays through all of this.
+  leave({}, randomUUID(), 99_999_997);
+  leave();
+  claudeAgents.ran();
+
+  // On a Claude Code version whose records were not read, Resume behaves as before.
+  await copyStopped();
+  assert.deepEqual(files(), [`99999997.${"a".repeat(64)}.key`, "99999997.json", key, `${pid}.json`]);
+
+  // On a listed version, nothing starts: the answer offers to clear the record.
+  writeFileSync(version, "2.1.335 (Claude Code)");
+  const offered = await post(`${path}/resume`, {});
+  assert.equal(offered.status, 409);
+  const offer = await offered.json();
+  assert.equal(offer.staleClaim, true);
+  assert.match(offer.error, /record .* before the computer restarted.*nothing was started/);
+  assert.deepEqual(claudeAgents.ran(), []);
+
+  // A record that may belong to a running process is never offered: Resume behaves as before.
+  const pidFile = join(sessions, `${pid}.json`), other = join(dir, "record.json");
+  for (const [fields, arrange] of [
+    [{ startedAt: Date.now() }], [{ pidDomain: "linux:another-machine:pid:[1]" }], [{ pid: 12 }],
+    [{ pid: process.pid }, () => renameSync(pidFile, join(sessions, `${process.pid}.json`))],
+    [{}, () => { renameSync(pidFile, other); symlinkSync(other, pidFile); }],
+    [{}, () => linkSync(pidFile, other)],
+  ] as [object, (() => void)?][]) {
+    leave(fields);
+    arrange?.();
+    await copyStopped();
+    for (const file of readdirSync(sessions)) if (file.startsWith(`${process.pid}.`)) rmSync(join(sessions, file));
+    rmSync(pidFile, { force: true });
+    rmSync(other, { force: true });
+  }
+  leave();
+
+  // Input is checked once, and a confirmation only goes with a resume.
+  assert.equal((await post(`${path}/resume`, { clearStaleClaim: "yes" })).status, 400);
+  assert.equal((await post(`${path}/messages`, { text: "No.", requestId: randomUUID(), clearStaleClaim: true })).status, 400);
+  assert.deepEqual(claudeAgents.ran(), []);
+
+  // The confirmation removes exactly that conversation's record and key, then resumes under its own id.
+  assert.deepEqual(await (await post(`${path}/resume`, { clearStaleClaim: true })).json(), { ok: true });
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.deepEqual(files(), [`99999997.${"a".repeat(64)}.key`, "99999997.json"]);
+
+  // Resume and send: offered without starting anything or sending, then the confirmed retry resumes and delivers.
+  writeFileSync(claudeAgents.list, "[]");
+  leave();
+  const requestId = randomUUID();
+  const refused = await post(`${path}/messages`, { text: "After the restart.", requestId, resume: true });
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).staleClaim, true);
+  assert.deepEqual([claudeAgents.ran(), daemon.requests.length], [[], 0]);
+  const sent = await post(`${path}/messages`, { text: "After the restart.", requestId, resume: true, clearStaleClaim: true });
+  assert.deepEqual(await sent.json(), { status: "sent" });
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  assert.deepEqual(daemon.requests.map((line) => line.text), ["After the restart."]);
+  assert.ok(!existsSync(pidFile));
+
+  // A model or effort change offers it too, and leaves the clearing to Resume.
+  writeFileSync(claudeAgents.list, "[]");
+  leave();
+  const setting = await post(`${path}/settings`, { model: "opus" });
+  assert.equal(setting.status, 409);
+  assert.equal((await setting.json()).staleClaim, true);
+  assert.deepEqual(claudeAgents.ran(), []);
+  assert.ok(existsSync(pidFile));
 });
 
 test("Resume and send looks again at a job listed without a process, resumes a parked one, and sends only to the worker it confirmed", async (t) => {

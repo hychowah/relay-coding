@@ -41,6 +41,15 @@ surface.
   own pin-file lock, for the checked saved background job, only on a Claude Code
   version whose pin code was read and listed. Another version shows the setting
   greyed out with its version. The sidebar pin is separate.
+- A resume deletes a Claude Code process record (`sessions/<pid>.json` and that
+  pid's `.key` files, never read) only on the user's second press, after the
+  screen offered it, and only in `src/claude-claims.ts`. The record names the
+  checked conversation id, this machine and another pid namespace that no
+  visible process runs in, its own pid, and a start before the computer's; no
+  process here has that pid; the file is regular with one link; Claude Code's
+  fresh list does not show the conversation running; and the Claude Code
+  version's record code was read and listed. The press checks it all again and
+  removes only a file still the one checked, keys first.
 - Claude Code's daemon control key is read only to send a message, at that
   send, and is never logged, returned or stored.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than

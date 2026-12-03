@@ -13,6 +13,7 @@ import { cliControl } from "./cli-control.ts";
 import type { SendReceipt } from "./send-log.ts";
 import { weeklyWindow } from "./usage.ts";
 import { discardClaudeAttachment, stageClaudeAttachment } from "./claude-attachments.ts";
+import { CLAIM_VERSIONS, clearStaleRecords, staleRecords } from "./claude-claims.ts";
 import type { MessageFile, StartOutcome } from "./hapi.ts";
 
 const run = promisify(execFile);
@@ -234,9 +235,13 @@ async function waitForBackground(claudePath: string, short: string, conversation
  * prove the worker stopped: Claude Code can answer with a copy instead, as it did for every resume of a conversation
  * that was running when the computer restarted, hours later too. That copy got no prompt and is stopped at once, and
  * the call fails saying so. The resume counts only after a clean exit that names this conversation and its listing.
+ * Before it, on a Claude Code version whose records were read, a record left by a process from before the computer's
+ * restart, which makes Claude Code start that copy, stops the resume with StaleClaim; `clearStaleClaim`, the user's
+ * confirmation, removes it instead and resumes.
  * `resumed` says whether this call started the worker. A failed list throws, and nothing is resumed.
  */
-export async function resume(claudePath: string, conversationId: string, folder: string): Promise<{ worker: Running; resumed: boolean }> {
+export async function resume(claudePath: string, conversationId: string, folder: string,
+  { clearStaleClaim = false }: { clearStaleClaim?: boolean } = {}): Promise<{ worker: Running; resumed: boolean }> {
   let { running, withoutProcess } = await listing(claudePath, true);
   if (!running.has(conversationId) && withoutProcess.has(conversationId)) {
     await new Promise((done) => setTimeout(done, RECHECK));
@@ -244,6 +249,7 @@ export async function resume(claudePath: string, conversationId: string, folder:
   }
   const listed = running.get(conversationId);
   if (listed) return { worker: listed, resumed: false };
+  await settleStaleClaim(claudePath, conversationId, clearStaleClaim);
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
   // A copy that printed its id is stopped even after a failed or slow exit.
   if (ran.id && ran.id !== conversationId.slice(0, 8)) {
@@ -261,6 +267,23 @@ export async function resume(claudePath: string, conversationId: string, folder:
   const started = await waitForBackground(claudePath, ran.id, conversationId);
   if (!started) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
   return { worker: started[1], resumed: true };
+}
+
+/** Nothing was started: a stale Claude Code record would turn the resume into a copy. The user may clear it. */
+export class StaleClaim extends Error {}
+
+// The version is read again for each decision: Claude Code may have updated itself.
+async function settleStaleClaim(claudePath: string, conversationId: string, clear: boolean) {
+  if (!clear) {
+    if (await staleRecords(conversationId) && (await versionGate(claudePath, CLAIM_VERSIONS, true)).kind === "checked")
+      throw new StaleClaim("Claude Code still has a record saying this conversation runs in a process from before the "
+        + "computer restarted. That process is gone, but while the record stays, Claude Code answers every resume with a "
+        + "copy, so nothing was started");
+    return;
+  }
+  if ((await versionGate(claudePath, CLAIM_VERSIONS, true)).kind !== "checked") return;
+  try { await clearStaleRecords(conversationId); }
+  catch (error) { throw new Error(`The stale record was not cleared, so nothing was started: ${(error as Error).message}`); }
 }
 
 interface Question { id: string; text: string; options: { label: string; description?: string }[] }

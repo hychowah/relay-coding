@@ -77,6 +77,9 @@ const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "
 /** What else is known about a Claude Code session's model and effort, besides hapi's values. */
 interface ClaudeKnown { saved?: SavedSelections; lastUsedModel?: string }
 const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message}.` });
+// Nothing started: the screen offers to clear the stale Claude Code record, and only the user's next press does.
+const staleClaim = (c: Context, what: string, error: unknown) =>
+  error instanceof claudeCode.StaleClaim ? c.json({ ...failed(what, error), staleClaim: true }, 409) : undefined;
 
 export interface CodingAppOptions {
   hosts: string[];
@@ -595,13 +598,18 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.json({ ok: true });
   });
   // The user's Resume: a stopped Claude Code conversation runs again without a prompt, so other agents' and later
-  // messages can reach it. A conversation Claude Code lists as running is left as it is.
+  // messages can reach it. A conversation Claude Code lists as running is left as it is. `clearStaleClaim`: the
+  // user's second press, after the screen offered to clear a stale record.
   app.post(`${CONVERSATION}/resume`, async (c) => {
     if (c.req.param("agent") !== "claude") return c.json({ error: "Only a Claude Code conversation resumes here." }, 400);
+    const { clearStaleClaim } = await body(c);
+    if (clearStaleClaim !== undefined && clearStaleClaim !== true) return c.json({ error: "Expected a confirmation." }, 400);
     try {
-      const result = await claudeConversations.resume(c.req.param("id")!);
+      const result = await claudeConversations.resume(c.req.param("id")!, clearStaleClaim === true);
       return result.kind === "missing" ? c.json({ error: "This conversation has no transcript here." }, 404) : c.json({ ok: true });
-    } catch (error) { return c.json(failed("The conversation was not resumed", error), 502); }
+    } catch (error) {
+      return staleClaim(c, "The conversation was not resumed", error) ?? c.json(failed("The conversation was not resumed", error), 502);
+    }
   });
   // Refresh when the transcript watch connects, when the file changes and when a Claude Code job's saved model or
   // effort changes, while the page shows it. The saved settings' watch starts first, so the refresh at connect also
@@ -715,13 +723,16 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     // Resume and send: only the user's send to a stopped conversation, never as a reply to a question.
     const resume = input.resume;
     if (resume !== undefined && (resume !== true || answerTo !== undefined)) return c.json({ error: "Resume only to send a new message." }, 400);
+    const clearStaleClaim = input.clearStaleClaim;
+    if (clearStaleClaim !== undefined && (clearStaleClaim !== true || resume !== true))
+      return c.json({ error: "Clear a stale record only to resume." }, 400);
     // Claude Code takes commands only in a terminal; its daemon skips them.
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     try {
-      const result = await claudeConversations.send(id, requestId, { text, file, answerTo, resume: resume === true });
+      const result = await claudeConversations.send(id, requestId, { text, file, answerTo, resume: resume === true, clearStaleClaim: clearStaleClaim === true });
       if (result.kind === "accepted") return c.json(result.delivery);
       return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
-    } catch (error) { return c.json(failed("The message was not sent", error), 502); }
+    } catch (error) { return staleClaim(c, "The message was not sent", error) ?? c.json(failed("The message was not sent", error), 502); }
   });
   // Not waiting: the user says what a conversation outside hapi asked, as the page showed it (`asked` from its
   // snapshot), no longer needs them. conversationActivity compares it with what the conversation asks at each read, so
@@ -801,7 +812,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
           if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
           if (result.kind === "unavailable") return c.json({ error: result.reason }, 409);
           return c.json({ ok: true });
-        } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
+        } catch (error) { return staleClaim(c, "The setting was not changed", error) ?? c.json(failed("The setting was not changed", error), 502); }
       }
       try {
         const sessionId = await acting(c);

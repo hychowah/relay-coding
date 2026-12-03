@@ -181,10 +181,21 @@ const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] :
 const promptlessResume = resumed && args.length === 3;
 if (promptlessResume && fs.readFileSync(0, "utf8") !== "") process.exit(1);
 // A parked session, listed without a process id as the real list shows a stopped job, wakes under its own id.
-// A session listed with a process id still runs, and is copied under a new id.
+// A session listed with a process id still runs, and is copied under a new id. So is one that a record in
+// CLAUDE_CONFIG_DIR/sessions names under another pid namespace: Claude Code 2.1.335 counts such a record as live.
 const parked = resumed ? agents.findIndex((agent) => agent.sessionId === resumed && !agent.pid) : -1;
 if (parked >= 0) agents.splice(parked, 1);
-const copied = resumed ? agents.find((agent) => agent.sessionId === resumed) : undefined;
+const heldElsewhere = (sessionId) => {
+  const folder = require("node:path").join(process.env.CLAUDE_CONFIG_DIR, "sessions");
+  const machine = fs.existsSync("/etc/machine-id") ? fs.readFileSync("/etc/machine-id", "utf8").trim() : "";
+  const domain = "linux:" + machine + ":" + fs.readlinkSync("/proc/self/ns/pid");
+  if (!fs.existsSync(folder)) return false;
+  return fs.readdirSync(folder).filter((name) => /^\\d+\\.json$/.test(name)).some((name) => {
+    const record = JSON.parse(fs.readFileSync(require("node:path").join(folder, name), "utf8"));
+    return record.sessionId === sessionId && record.pidDomain !== undefined && record.pidDomain !== domain;
+  });
+};
+const copied = resumed ? agents.find((agent) => agent.sessionId === resumed) ?? (heldElsewhere(resumed) ? {} : undefined) : undefined;
 const sessionId = resumed && !copied ? resumed : crypto.randomUUID(), id = sessionId.slice(0, 8);
 const name = args.includes("--name") ? args[args.indexOf("--name") + 1] : copied?.name;
 agents.push({ id, sessionId, kind: "background", cwd: process.cwd(), status: promptlessResume ? "idle" : "busy", state: promptlessResume ? "done" : "working",

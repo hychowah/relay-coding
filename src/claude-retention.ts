@@ -2,7 +2,7 @@
 // only through a checked conversation id: the native idle pin, and the model and effort a job restarts with.
 // Claude Code's agent view and supervisor share a set of pinned short job IDs.
 // A native pin exempts a saved job from normal idle retirement, including after its next start.
-import { claudeModelId, claudeVersion } from "./claude.ts";
+import { claudeModelId, versionGate } from "./claude.ts";
 import { randomUUID } from "node:crypto";
 import { constants, watch } from "node:fs";
 import { lstat, open, rename, unlink, writeFile } from "node:fs/promises";
@@ -46,19 +46,6 @@ async function pinsAt(path: string): Promise<Set<string>> {
   catch (error) { if (absent(error)) return new Set(); throw error; }
   if (!Array.isArray(contents) || !contents.every((pin) => typeof pin === "string")) throw new Error("Invalid native pins");
   return new Set(contents);
-}
-
-/**
- * Whether a job file format may be used: not off Linux; not on an unreadable version or one missing from `versions`
- * (with the reason, for a setting shown greyed out); yes on a listed one.
- */
-type VersionGate = { kind: "hidden" } | { kind: "unchecked"; reason: string } | { kind: "checked" };
-
-async function versionGate(claudePath: string, versions: Set<string>, fresh = false): Promise<VersionGate> {
-  if (process.platform !== "linux") return { kind: "hidden" };
-  const version = await claudeVersion(claudePath, fresh);
-  if (!version) return { kind: "unchecked", reason: "Claude Code's version could not be read." };
-  return versions.has(version) ? { kind: "checked" } : { kind: "unchecked", reason: `Not yet checked with Claude Code ${version}.` };
 }
 
 /**

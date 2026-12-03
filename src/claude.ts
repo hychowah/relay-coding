@@ -140,6 +140,19 @@ export function claudeVersion(command: string, fresh = false): Promise<string | 
   return versionRead.version;
 }
 
+/**
+ * Whether a format of Claude Code's own files may be used: not off Linux; not on an unreadable version or one missing
+ * from `versions` (with the reason, for a setting shown greyed out); yes on a listed one.
+ */
+export type VersionGate = { kind: "hidden" } | { kind: "unchecked"; reason: string } | { kind: "checked" };
+
+export async function versionGate(claudePath: string, versions: Set<string>, fresh = false): Promise<VersionGate> {
+  if (process.platform !== "linux") return { kind: "hidden" };
+  const version = await claudeVersion(claudePath, fresh);
+  if (!version) return { kind: "unchecked", reason: "Claude Code's version could not be read." };
+  return versions.has(version) ? { kind: "checked" } : { kind: "unchecked", reason: `Not yet checked with Claude Code ${version}.` };
+}
+
 /** Runs Claude Code and answers what it printed. `late`: it was ended for taking too long, so it may have acted. */
 async function cli(claudePath: string, args: string[], cwd?: string) {
   last = undefined; // the list changes

@@ -219,7 +219,8 @@ the page draws the server's snapshots.
   restarted, hours later too, because it keeps that run's record in `~/.claude/sessions` and counts it
   as running. On Claude Code 2.1.333 to 2.1.335 on Linux, **Resume**, **Resume and send** and a model or
   effort change look for that record first. If one is there, and its process provably ended (it started before the
-  computer did and names this machine's earlier process namespace), they start nothing, and for about 10 seconds the
+  computer did and names this machine's earlier process namespace; a computer without a readable machine id never
+  offers it), they start nothing, and for about 10 seconds the
   button you pressed reads **Clear stale record and resume** (or **Clear stale record, resume and send**; after a
   model or effort change, **Resume** offers it). Clicking it checks the record again, deletes it and that run's key
   file, and resumes; Enter does not confirm it. After a model or effort change, choose the setting again once the

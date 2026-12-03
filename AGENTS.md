@@ -44,7 +44,8 @@ surface.
 - A resume deletes a Claude Code process record (`sessions/<pid>.json` and that
   pid's `.key` files, never read) only on the user's second press, after the
   screen offered it, and only in `src/claude-claims.ts`. The record names the
-  checked conversation id, this machine and another pid namespace that no
+  checked conversation id, this machine (by a readable, nonempty machine id;
+  without one nothing is stale) and another pid namespace that no
   visible process runs in, its own pid, and a start before the computer's; no
   process here has that pid; the file is regular with one link; Claude Code's
   fresh list does not show the conversation running; and the Claude Code

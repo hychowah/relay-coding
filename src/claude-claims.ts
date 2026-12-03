@@ -24,9 +24,14 @@ interface Found { name: string; dev: number; ino: number }
 const sessionsFolder = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "sessions");
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 
-/** This machine's id and pid namespace, as Claude Code writes them into a record's `pidDomain` on Linux. */
+/**
+ * This machine's id and pid namespace, as Claude Code writes them into a record's `pidDomain` on Linux. Claude Code
+ * writes an empty machine part when it cannot read the id, so without one a record cannot be told to be from this
+ * machine, and nothing is stale.
+ */
 async function currentDomain() {
   const machine = await readFile("/etc/machine-id", "utf8").then((text) => text.trim(), () => "");
+  if (!machine) throw new Error("No machine id");
   return { machine, space: await readlink("/proc/self/ns/pid") };
 }
 

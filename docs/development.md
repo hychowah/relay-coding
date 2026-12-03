@@ -37,7 +37,8 @@ The cause comes from reading Claude Code 2.1.333 to 2.1.335's own code: a resume
 namespace as live without looking at its process, and the sweep removes dead records of the current namespace only.
 Clearing a stale record before **Resume** is tested only against stand-in records; by hand, after a real WSL
 restart, deleting such a record and its key made the next resume continue under its own id, twice. The step that puts
-back a record replaced while it was being cleared is not tested.
+back a record replaced while it was being cleared is not tested. That a computer without a machine id offers nothing is
+tested only with a mocked read of `/etc/machine-id`; the stale-record tests skip on a computer without one.
 That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
 exercises file selection and screenshot paste. Attachment consumption by a live
 Claude Code worker, and so whether 7 days of staged files is enough, remains

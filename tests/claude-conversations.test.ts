@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
@@ -449,7 +451,10 @@ test("Resume runs a stopped Claude Code conversation under its own id without a 
   assert.match(kept.error, new RegExp(`started a copy \\(${copies[0].id}\\).*did not stop it: Could not stop`));
 });
 
-test("a stale record from before a restart is offered for clearing, and only the user's confirmation removes it before resuming", async (t) => {
+// The app finds no stale record on a computer without a machine id, as Claude Code then cannot tell machines apart.
+const machine = existsSync("/etc/machine-id") ? readFileSync("/etc/machine-id", "utf8").trim() : "";
+test("a stale record from before a restart is offered for clearing, and only the user's confirmation removes it before resuming",
+  { skip: !machine && "this computer has no /etc/machine-id" }, async (t) => {
   const { dir, post } = await setup(t);
   const id = randomUUID(), path = `/api/conversations/claude/${id}`;
   transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
@@ -464,7 +469,6 @@ test("a stale record from before a restart is offered for clearing, and only the
   daemon.answer({ ok: true, op: "reply" });
   t.mock.method(console, "info", () => {});
   mkdirSync(sessions, { recursive: true });
-  const machine = existsSync("/etc/machine-id") ? readFileSync("/etc/machine-id", "utf8").trim() : "";
   const before = `linux:${machine}:pid:[1]`, pid = 99_999_998, key = `${pid}.${"a".repeat(64)}.key`;
   // A record of a process from before the computer's start, in another pid namespace, with its key file.
   const leave = (fields: object = {}, sessionId = id, at = pid) => {
@@ -510,6 +514,19 @@ test("a stale record from before a restart is offered for clearing, and only the
     for (const file of readdirSync(sessions)) if (file.startsWith(`${process.pid}.`)) rmSync(join(sessions, file));
     rmSync(pidFile, { force: true });
     rmSync(other, { force: true });
+  }
+  // Without a machine id (Claude Code then writes an empty machine part), no record is known to be from this machine.
+  const readFile = fs.promises.readFile;
+  const unreadable = t.mock.method(fs.promises, "readFile", ((file: unknown, ...rest: unknown[]) => file === "/etc/machine-id"
+    ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" })) : (readFile as Function)(file, ...rest)) as typeof readFile);
+  // The app imports readFile by name, so the built-in module's exports are synced both ways.
+  syncBuiltinESMExports();
+  try {
+    leave({ pidDomain: "linux::pid:[1]" });
+    await copyStopped();
+  } finally {
+    unreadable.mock.restore();
+    syncBuiltinESMExports();
   }
   leave();
 

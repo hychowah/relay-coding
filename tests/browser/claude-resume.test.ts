@@ -119,7 +119,10 @@ test('Resume runs a stopped Claude conversation again without sending, and keeps
   assert.equal(await message.inputValue(), 'Not yet.');
 });
 
-test('A stale record turns the pressed button into a confirmation, and only a click on it clears the record', { timeout: 30_000 }, async (t) => {
+// The app finds no stale record on a computer without a machine id, as Claude Code then cannot tell machines apart.
+const machine = existsSync('/etc/machine-id') ? readFileSync('/etc/machine-id', 'utf8').trim() : '';
+test('A stale record turns the pressed button into a confirmation, and only a click on it clears the record',
+  { timeout: 30_000, skip: !machine && 'this computer has no /etc/machine-id' }, async (t) => {
   const { app, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = '55555555-5555-4555-8555-555555555555', short = id.slice(0, 8);
   const root = join(dir, 'repo'), config = join(dir, 'claude'), sessions = join(config, 'sessions');
@@ -135,7 +138,6 @@ test('A stale record turns the pressed button into a confirmation, and only a cl
   daemon.answer({ ok: true, op: 'reply' });
   // A record left by a process from before the computer's start, in another pid namespace.
   mkdirSync(sessions, { recursive: true });
-  const machine = existsSync('/etc/machine-id') ? readFileSync('/etc/machine-id', 'utf8').trim() : '';
   const record = join(sessions, '99999996.json');
   const leave = () => writeFileSync(record, JSON.stringify({ pid: 99_999_996, sessionId: id, kind: 'bg', startedAt: 1_000, pidDomain: `linux:${machine}:pid:[1]` }));
   leave();

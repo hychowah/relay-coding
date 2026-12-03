@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
 import * as claudeCode from "./claude.ts";
+import { StaleClaim } from "./claude-claims.ts";
 import { keepRunningState, savedSelections, setKeepRunningWhenIdle, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import { claudeAttachmentRoot, keepClaudeAttachmentsPruned } from "./claude-attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
@@ -79,7 +80,7 @@ interface ClaudeKnown { saved?: SavedSelections; lastUsedModel?: string }
 const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message}.` });
 // Nothing started: the screen offers to clear the stale Claude Code record, and only the user's next press does.
 const staleClaim = (c: Context, what: string, error: unknown) =>
-  error instanceof claudeCode.StaleClaim ? c.json({ ...failed(what, error), staleClaim: true }, 409) : undefined;
+  error instanceof StaleClaim ? c.json({ ...failed(what, error), staleClaim: true }, 409) : undefined;
 
 export interface CodingAppOptions {
   hosts: string[];

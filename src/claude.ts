@@ -13,7 +13,7 @@ import { cliControl } from "./cli-control.ts";
 import type { SendReceipt } from "./send-log.ts";
 import { weeklyWindow } from "./usage.ts";
 import { discardClaudeAttachment, stageClaudeAttachment } from "./claude-attachments.ts";
-import { CLAIM_VERSIONS, clearStaleRecords, staleRecords } from "./claude-claims.ts";
+import { settleStaleRecords } from "./claude-claims.ts";
 import type { MessageFile, StartOutcome } from "./hapi.ts";
 
 const run = promisify(execFile);
@@ -126,34 +126,6 @@ export function listedName(roster: Roster, conversationId: string): { name: stri
   return { name: name.length > 200 ? `${name.slice(0, 199)}…` : name, namesakes };
 }
 
-let versionRead: { command: string; checkedAt: number; version: Promise<string | undefined> } | undefined;
-
-/**
- * Claude Code's version, such as "2.1.333", or nothing when it cannot be read. One read is shared for up to a minute
- * across transcript updates; `fresh` reads again.
- */
-export function claudeVersion(command: string, fresh = false): Promise<string | undefined> {
-  if (!versionRead || fresh || versionRead.command !== command || Date.now() - versionRead.checkedAt > 60_000) {
-    const version = run(command, ["--version"], { timeout: 5_000, maxBuffer: 4096 })
-      .then(({ stdout }) => /^(\d{1,4}\.\d{1,4}\.\d{1,6})(?: \(Claude Code\))?$/.exec(stdout.trim())?.[1], () => undefined);
-    versionRead = { command, checkedAt: Date.now(), version };
-  }
-  return versionRead.version;
-}
-
-/**
- * Whether a format of Claude Code's own files may be used: not off Linux; not on an unreadable version or one missing
- * from `versions` (with the reason, for a setting shown greyed out); yes on a listed one.
- */
-export type VersionGate = { kind: "hidden" } | { kind: "unchecked"; reason: string } | { kind: "checked" };
-
-export async function versionGate(claudePath: string, versions: Set<string>, fresh = false): Promise<VersionGate> {
-  if (process.platform !== "linux") return { kind: "hidden" };
-  const version = await claudeVersion(claudePath, fresh);
-  if (!version) return { kind: "unchecked", reason: "Claude Code's version could not be read." };
-  return versions.has(version) ? { kind: "checked" } : { kind: "unchecked", reason: `Not yet checked with Claude Code ${version}.` };
-}
-
 /** Runs Claude Code and answers what it printed. `late`: it was ended for taking too long, so it may have acted. */
 async function cli(claudePath: string, args: string[], cwd?: string) {
   last = undefined; // the list changes
@@ -249,7 +221,7 @@ export async function resume(claudePath: string, conversationId: string, folder:
   }
   const listed = running.get(conversationId);
   if (listed) return { worker: listed, resumed: false };
-  await settleStaleClaim(claudePath, conversationId, clearStaleClaim);
+  await settleStaleRecords(claudePath, conversationId, clearStaleClaim);
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
   // A copy that printed its id is stopped even after a failed or slow exit.
   if (ran.id && ran.id !== conversationId.slice(0, 8)) {
@@ -267,23 +239,6 @@ export async function resume(claudePath: string, conversationId: string, folder:
   const started = await waitForBackground(claudePath, ran.id, conversationId);
   if (!started) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
   return { worker: started[1], resumed: true };
-}
-
-/** Nothing was started: a stale Claude Code record would turn the resume into a copy. The user may clear it. */
-export class StaleClaim extends Error {}
-
-// The version is read again for each decision: Claude Code may have updated itself.
-async function settleStaleClaim(claudePath: string, conversationId: string, clear: boolean) {
-  if (!clear) {
-    if (await staleRecords(conversationId) && (await versionGate(claudePath, CLAIM_VERSIONS, true)).kind === "checked")
-      throw new StaleClaim("Claude Code still has a record saying this conversation runs in a process from before the "
-        + "computer restarted. That process is gone, but while the record stays, Claude Code answers every resume with a "
-        + "copy, so nothing was started");
-    return;
-  }
-  if ((await versionGate(claudePath, CLAIM_VERSIONS, true)).kind !== "checked") return;
-  try { await clearStaleRecords(conversationId); }
-  catch (error) { throw new Error(`The stale record was not cleared, so nothing was started: ${(error as Error).message}`); }
 }
 
 interface Question { id: string; text: string; options: { label: string; description?: string }[] }

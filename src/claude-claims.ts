@@ -8,6 +8,7 @@ import { constants } from "node:fs";
 import { link, lstat, open, readdir, readFile, readlink, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { versionGate } from "./claude-version.ts";
 
 /**
  * Claude Code versions whose own record writer, sweep and resume check were read and match staleRecords below: a
@@ -15,7 +16,7 @@ import { join } from "node:path";
  * the sweep removes only dead records of the current domain, and `--bg --resume` starts a copy while any record of
  * another domain names the conversation. Add a version only after reading that code.
  */
-export const CLAIM_VERSIONS = new Set(["2.1.333", "2.1.334", "2.1.335"]);
+const CLAIM_VERSIONS = new Set(["2.1.333", "2.1.334", "2.1.335"]);
 const MAX_RECORD_BYTES = 256 * 1024; // Claude Code's own limit for a record
 
 interface Found { name: string; dev: number; ino: number }
@@ -66,7 +67,7 @@ async function readRecord(path: string) {
  * computer's current start; no process here has its pid, so no new process is about to write its name. Its key files
  * (never read) go with it, listed before it.
  */
-export async function staleRecords(conversationId: string): Promise<Found[] | undefined> {
+async function staleRecords(conversationId: string): Promise<Found[] | undefined> {
   try {
     const folder = sessionsFolder(), names = await readdir(folder), id = conversationId.toLowerCase();
     const { machine, space } = await currentDomain(), domain = `linux:${machine}:${space}`, booted = await bootTime();
@@ -103,7 +104,7 @@ export async function staleRecords(conversationId: string): Promise<Found[] | un
  * aside first and removed only if it is still the file that was checked; one that changed is put back and nothing
  * else is removed. Answers whether there was anything to remove.
  */
-export async function clearStaleRecords(conversationId: string): Promise<boolean> {
+async function clearStaleRecords(conversationId: string): Promise<boolean> {
   const files = await staleRecords(conversationId);
   if (!files) return false;
   const folder = sessionsFolder();
@@ -118,4 +119,26 @@ export async function clearStaleRecords(conversationId: string): Promise<boolean
     throw new Error("A Claude Code record changed while it was being cleared");
   }
   return true;
+}
+
+/** Nothing was started: a stale Claude Code record would turn the resume into a copy. The user may clear it. */
+export class StaleClaim extends Error {}
+
+/**
+ * Called just before `claude --bg --resume`, once Claude Code's fresh list does not show the conversation running, on
+ * a Claude Code version listed in CLAIM_VERSIONS (read again each time: Claude Code may have updated itself). Without
+ * `clear`, throws StaleClaim when stale records would make the resume start a copy. With `clear`, the user's
+ * confirmation, removes them; a failure throws, so nothing is resumed.
+ */
+export async function settleStaleRecords(claudePath: string, conversationId: string, clear: boolean) {
+  if (!clear) {
+    if (await staleRecords(conversationId) && (await versionGate(claudePath, CLAIM_VERSIONS, true)).kind === "checked")
+      throw new StaleClaim("Claude Code still has a record saying this conversation runs in a process from before the "
+        + "computer restarted. That process is gone, but while the record stays, Claude Code answers every resume with a "
+        + "copy, so nothing was started");
+    return;
+  }
+  if ((await versionGate(claudePath, CLAIM_VERSIONS, true)).kind !== "checked") return;
+  try { await clearStaleRecords(conversationId); }
+  catch (error) { throw new Error(`The stale record was not cleared, so nothing was started: ${(error as Error).message}`); }
 }

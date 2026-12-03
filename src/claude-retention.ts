@@ -2,7 +2,8 @@
 // only through a checked conversation id: the native idle pin, and the model and effort a job restarts with.
 // Claude Code's agent view and supervisor share a set of pinned short job IDs.
 // A native pin exempts a saved job from normal idle retirement, including after its next start.
-import { claudeModelId, versionGate } from "./claude.ts";
+import { claudeModelId } from "./claude.ts";
+import { versionGate } from "./claude-version.ts";
 import { randomUUID } from "node:crypto";
 import { constants, watch } from "node:fs";
 import { lstat, open, rename, unlink, writeFile } from "node:fs/promises";

@@ -24,8 +24,9 @@ transcript appears after the session starts, naming one from **+**, stopping ano
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 and the Weekly usage panel keeping its reading, also when the server does not answer, and asking again soon after
 an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`),
-and the update stream: one per shown screen, none for a hidden one, and a fifth screen that still loads at once
-while four show conversations (`tests/browser/update-stream.test.ts`).
+and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
+while four show conversations, and a screen that reads what it shows again when its stream comes after its first
+reads or when it is shown again, also while hapi refuses its event stream (`tests/browser/update-stream.test.ts`).
 
 ## What is verified
 

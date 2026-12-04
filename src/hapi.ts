@@ -76,7 +76,7 @@ export interface Settings { model?: string; effort?: string; permissionMode?: st
 
 export interface MessageFile { filename: string; mimeType: string; content: string; size: number }
 
-/** A session that changed, or `missed`: hapi's stream (re)opened, so a change may have come while it was closed. */
+/** A session that changed, or `missed`: hapi's stream opened again, so a change may have come while it was closed. */
 export type SessionEvent = { type: string; sessionId: string; active?: boolean } | { type: "missed" };
 const EVENTS_RETRY = 3_000; // ms before hapi's event stream is opened again
 
@@ -385,14 +385,14 @@ export class Hapi {
    * The sessions that change, from hapi's event stream, until `signal` aborts: hapi's event type and, when the
    * event says it, whether the session now runs. hapi repeats session-updated for every active session every few
    * seconds, so `active` tells a real change from a repeat. When hapi's stream ends or cannot open, as while hapi
-   * restarts, it is opened again a few seconds later, and each open first yields `missed`.
+   * restarts, it is opened again a few seconds later, and each open after the first yields `missed` first.
    */
   async *events(signal: AbortSignal): AsyncGenerator<SessionEvent> {
-    while (!signal.aborted) {
+    for (let reopened = false; !signal.aborted; reopened = true) {
       try {
         const { response } = await this.call("GET", "/api/events?all=true", undefined, signal);
         if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error("hapi's event stream did not open"); }
-        yield { type: "missed" };
+        if (reopened) yield { type: "missed" };
         let buffer = "";
         for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
           buffer += chunk;

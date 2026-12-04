@@ -126,7 +126,6 @@ test("a saved job's model and effort show in the header over hapi's, never hide 
   assert.deepEqual((await snapshot()).claudeSettings, { model: "opus", effort: "low" });
 
   const updates = await updateStream(app, t);
-  assert.deepEqual(await updates.next(), { type: "missed" });
   assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
   const event = { type: "conversation-changed" };
   assert.deepEqual(await updates.next(), event); // the transcript watch's start

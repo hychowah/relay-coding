@@ -313,8 +313,7 @@ const updates = connectUpdates({
 });
 updates.follow(followed());
 draw();
-loadSnapshot();
-loadBar();
+Promise.allSettled([loadSnapshot(), loadBar()]).then(updates.firstReadsAnswered);
 
 const settle = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 const params = new URLSearchParams(location.search);

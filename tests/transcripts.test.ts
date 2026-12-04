@@ -57,7 +57,6 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 }); // Claude Code's list is asked again after 5 s
   const updates = await updateStream(app, t);
-  assert.deepEqual(await updates.next(), { type: "missed" });
   assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
   const notification = { type: "conversation-changed" };
   assert.deepEqual(await updates.next(), notification);

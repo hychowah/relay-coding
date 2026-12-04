@@ -588,7 +588,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
   // It opens with {type: "ready", streamId}, then carries hapi's "session X changed" ({type, sessionId, active?}),
-  // `missed` when hapi's stream (re)opens, and `conversation-changed` for the conversation the screen follows.
+  // `missed` when hapi's stream opens again after it ended or failed, and `conversation-changed` for the conversation
+  // the screen follows. A screen reads again what it shows on `ready` (unless its first reads are still being
+  // answered), so the first open of hapi's stream sends no `missed`.
   const updateStreams = new Map<string, ConversationFollow["follow"]>();
   const conversationWatches: ConversationWatches = {
     saved: (id, onChange) => watchSavedSelections(claudePath, id, onChange), transcript: watch };

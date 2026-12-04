@@ -309,9 +309,9 @@ test("hapi's events become the sessions that changed, and whether they run", asy
   assert.equal(updates.ready.type, "ready");
   assert.match(String(updates.ready.streamId), /^[0-9a-f-]{36}$/);
   const events: object[] = [];
-  for (let count = 0; count < 6; count++) events.push(await updates.next());
-  assert.deepEqual(events, [{ type: "missed" },
-    { type: "message-received", sessionId: "s-1" }, { type: "session-updated", sessionId: "s-2" },
+  for (let count = 0; count < 5; count++) events.push(await updates.next());
+  // hapi's stream opening for the first time says nothing was missed: the screen has just read what it shows.
+  assert.deepEqual(events, [{ type: "message-received", sessionId: "s-1" }, { type: "session-updated", sessionId: "s-2" },
     { type: "session-updated", sessionId: "s-2", active: true }, { type: "session-ended", sessionId: "s-2", active: false },
     { type: "session-added", sessionId: "s-3" }]);
   assert.equal(hapi.calls.at(-1)!.path, "/api/events?all=true");
@@ -324,8 +324,8 @@ test("hapi's event stream opens again a few seconds after it ends, first saying 
   const controller = new AbortController();
   t.after(() => controller.abort());
   const events = client.events(controller.signal);
-  const opened = [{ type: "missed" }, { type: "session-added", sessionId: "s-1" }];
-  assert.deepEqual([(await events.next()).value, (await events.next()).value], opened);
+  const added = { type: "session-added", sessionId: "s-1" };
+  assert.deepEqual((await events.next()).value, added);
   // The stand-in's stream has ended, as when hapi restarts. The adapter sees the end, then waits 3 s.
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let next: IteratorResult<unknown> | undefined;
@@ -342,6 +342,30 @@ test("hapi's event stream opens again a few seconds after it ends, first saying 
     await new Promise((done) => setImmediate(done));
   }
   t.mock.timers.reset();
-  assert.deepEqual([next.value, (await events.next()).value], opened);
+  assert.deepEqual([next.value, (await events.next()).value], [{ type: "missed" }, added]);
   assert.equal(hapi.calls.filter((call) => call.path === "/api/events?all=true").length, 2);
+});
+
+test("hapi's event stream that could not open says changes may have been missed once it opens", async (t) => {
+  const { hapi, client } = await setup(t);
+  hapi.behaviour.events = [{ type: "session-added", namespace: "default", sessionId: "s-1" }];
+  hapi.behaviour.eventsStatus = 503;
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const events = client.events(controller.signal), first = events.next();
+  const asked = () => hapi.calls.filter((call) => call.path === "/api/events?all=true").length;
+  for (const deadline = performance.now() + 5_000; asked() < 1;) {
+    assert.ok(performance.now() < deadline, "hapi's stream was never asked for");
+    await new Promise((done) => setImmediate(done));
+  }
+  // hapi has refused it, as while hapi starts, and now answers.
+  hapi.behaviour.eventsStatus = 200;
+  for (const deadline = performance.now() + 5_000; asked() < 2;) {
+    assert.ok(performance.now() < deadline, "hapi's stream was not asked for again");
+    t.mock.timers.tick(3_000);
+    await new Promise((done) => setImmediate(done));
+  }
+  t.mock.timers.reset();
+  assert.deepEqual([(await first).value, (await events.next()).value], [{ type: "missed" }, { type: "session-added", sessionId: "s-1" }]);
 });

@@ -2,7 +2,42 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { at, base, claudeAgents, claudeLines, codexLines, recentConversation, said, setup, transcript } from "./fixture.ts";
+import { watch } from "../src/transcripts.ts";
+import { at, base, claudeAgents, claudeLines, codexLines, recentConversation, said, setup, transcript, updateStream } from "./fixture.ts";
+
+test("a watch of a transcript that does not exist yet fires when it appears", async (t) => {
+  const { dir } = await setup(t);
+  const id = randomUUID();
+  let changes = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stop = await watch("claude", id, () => { changes++; });
+  t.after(stop);
+  t.mock.timers.tick(30_000);
+  assert.equal(changes, 0);
+  transcript(dir, "claude", id, claudeLines);
+  for (const deadline = performance.now() + 5_000; !changes;) {
+    assert.ok(performance.now() < deadline, "the watch did not see the transcript appear");
+    t.mock.timers.tick(1_000);
+    await new Promise((done) => setImmediate(done));
+  }
+  assert.equal(changes, 1);
+});
+
+test("a followed conversation keeps updating while hapi refuses its event stream", async (t) => {
+  const { app, hapi, dir } = await setup(t);
+  hapi.behaviour.eventsStatus = 503;
+  const id = randomUUID(), file = transcript(dir, "claude", id, claudeLines), changed = { type: "conversation-changed" };
+  const updates = await updateStream(app, t);
+  for (let tries = 0; !hapi.calls.some((call) => call.path === "/api/events?all=true"); tries++) {
+    assert.ok(tries < 100, "hapi's event stream was never asked for");
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
+  assert.deepEqual(await updates.next(), changed);
+  const next = updates.next();
+  appendFileSync(file, JSON.stringify(said("a2", 5, "assistant", [{ type: "text", text: "Done." }])) + "\n");
+  assert.deepEqual(await next, changed);
+});
 
 test("a conversation outside hapi is read from its transcript, and a new line changes its snapshot and fires its watch", { timeout: 10_000 }, async (t) => {
   const { app, hapi, request, dir } = await setup(t);
@@ -21,13 +56,14 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "busy", name: "Fix login" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 }); // Claude Code's list is asked again after 5 s
-  const events = (await app.request(base + `/api/conversations/claude/${id}/events`, { headers: same })).body!.pipeThrough(new TextDecoderStream()).getReader();
-  t.after(() => events.cancel());
-  const notification = `data: ${JSON.stringify({ type: "conversation-changed" })}\n\n`;
-  assert.equal((await events.read()).value, notification);
-  const changed = events.read();
+  const updates = await updateStream(app, t);
+  assert.deepEqual(await updates.next(), { type: "missed" });
+  assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
+  const notification = { type: "conversation-changed" };
+  assert.deepEqual(await updates.next(), notification);
+  const changed = updates.next();
   appendFileSync(file, JSON.stringify(said("a2", 5, "assistant", [{ type: "text", text: "Done." }])) + "\n");
-  assert.equal((await changed).value, notification);
+  assert.deepEqual(await changed, notification);
   const second = await snapshot();
   assert.deepEqual([second.blocks.length, second.session.title, second.session.status, second.session.canSend], [3, "Fix login", "running", true]);
   // Reading starts and attaches nothing in hapi.
@@ -36,6 +72,18 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   // Only conversation ids name a transcript.
   for (const path of ["/api/conversations/claude/not-an-id", `/api/conversations/cursor/${id}`, "/api/conversations/claude/..%2F..%2Fx"])
     assert.equal((await request(path, { headers: same })).status, 404);
+  // A follow names a conversation, or nothing; only an open stream takes it, and only from the screen, as JSON.
+  for (const choice of [{ agent: "claude", id: "not-an-id" }, { agent: "cursor", id }, { agent: "claude" }, { id }])
+    assert.equal((await updates.follow(choice)).status, 400);
+  assert.equal((await updates.follow({ agent: "claude", id }, randomUUID())).status, 404);
+  const followPath = base + `/api/events/${updates.ready.streamId}/follow`, choice = JSON.stringify({ agent: "claude", id });
+  assert.equal((await app.request(followPath, { method: "POST", headers: { "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json" }, body: choice })).status, 403);
+  assert.equal((await app.request(followPath, { method: "POST", headers: { ...same, "Content-Type": "text/plain" }, body: choice })).status, 403);
+  // Following nothing stops the watch.
+  assert.equal((await updates.follow({})).status, 200);
+  const next = updates.next();
+  appendFileSync(file, JSON.stringify(said("a3", 6, "assistant", [{ type: "text", text: "Still here." }])) + "\n");
+  assert.equal(await Promise.race([next.then(() => "event"), new Promise((done) => setTimeout(done, 300, "quiet"))]), "quiet");
 });
 
 test("a Codex rollout renders through hapi's converter", async (t) => {

@@ -2,7 +2,7 @@
 // formats stay in this module; hapi's own line schema and Codex converter (bundled by build.ts) read them,
 // and the messages come out in hapi's shapes for conversation.ts.
 import { randomUUID } from "node:crypto";
-import { watch as watchFile } from "node:fs";
+import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, readdir, readFile, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -45,6 +45,7 @@ const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (h
 const BATCH = 256 * 1024; // bytes decoded at a time, so a long read holds one batch and the page it keeps, not all its lines
 const CODEX_RECENT = 60_000;
 const CODEX_TURN = 15 * 60_000;
+const TRANSCRIPT_RETRY = 3_000; // ms between looks for a watched transcript that does not exist yet
 export const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
 /** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -397,14 +398,22 @@ export async function claudeSendContext(id: string, answering: boolean) {
   return { folder: about.folder, questionTurn: answering ? claudeQuestionTurn((await messagePage(file)).messages) : undefined };
 }
 
-/** Calls `onChange` when the transcript watch starts and on later writes, until the returned stop. */
+/** Calls `onChange` when the transcript watch starts, or when the transcript appears, and on later writes, until the returned stop. */
 export async function watch(agent: Agent, id: string, onChange: () => void) {
-  const file = await find(agent, id);
-  if (!file) return;
-  const watcher = watchFile(file.path, onChange).on("error", () => {});
-  // The transcript may have appeared or changed before the watch could start.
-  onChange();
-  return () => watcher.close();
+  let stopped = false, watcher: FSWatcher | undefined, timer: NodeJS.Timeout | undefined;
+  // A conversation just started may have no transcript yet: it is looked for again until it appears.
+  const start = async () => {
+    const file = await find(agent, id).catch(() => undefined);
+    if (stopped) return;
+    try {
+      if (file) watcher = watchFile(file.path, onChange).on("error", () => {});
+    } catch { /* It went away before the watch started. */ }
+    if (!watcher) { timer = setTimeout(start, TRANSCRIPT_RETRY); return; }
+    // The transcript may have appeared or changed before the watch could start.
+    onChange();
+  };
+  await start();
+  return () => { stopped = true; clearTimeout(timer); watcher?.close(); };
 }
 
 // hapi's reader of a Claude Code transcript (cli/src/claude/utils/sessionScanner.ts and followClaudeSavedSession in

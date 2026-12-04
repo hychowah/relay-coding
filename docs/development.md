@@ -23,7 +23,9 @@ terminal lifetime, composer attachments, resuming (with and without sending) a s
 transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 and the Weekly usage panel keeping its reading, also when the server does not answer, and asking again soon after
-an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`).
+an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`),
+and the update stream: one per shown screen, none for a hidden one, and a fifth screen that still loads at once
+while four show conversations (`tests/browser/update-stream.test.ts`).
 
 ## What is verified
 
@@ -31,6 +33,10 @@ Weekly usage reads and reset times have been verified only with the stand-in CLI
 The bundled screen, its gzip and its kept files are verified in the unit tests and in headless Chromium, which also
 checks that the code view's and the terminal's chunks load only when first shown. Caching in the Relay macOS client
 is not verified.
+The update stream's connection budget is verified only in headless Chromium, with hidden screens emulated by
+overriding `document.hidden`. The Relay macOS client, and how it hides an inactive frame, are not verified.
+Reopening hapi's event stream is verified only against the stand-in hapi ending or refusing its stream, never a real
+hapi restart. That a closed update stream stops its conversation's watch is not tested.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified
@@ -51,7 +57,7 @@ unverified; pruning is tested only on a temporary data folder.
 The model and effort read from a Claude Code background job's saved `respawnFlags`, and the watch that refreshes
 the header when they change, have been verified only against stand-in job files, never a real background job. Their
 format, for Claude Code 2.1.332 to 2.1.334, comes from reading the CLI's own code. Known limit: when no matching job
-exists at the moment the page's event stream connects, a later saved change shows only at the next transcript
+exists at the moment the page's update stream starts following the conversation, a later saved change shows only at the next transcript
 write or when the conversation is reopened.
 
 Not yet verified: reading real Claude Code and Codex transcripts and

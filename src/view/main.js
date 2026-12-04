@@ -12,6 +12,7 @@ import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { SessionHeading, useSessionStop } from './session-controls.js';
 import { FolderPicker } from './folders.js';
 import { connectBridge } from './bridge.js';
+import { connectUpdates } from './updates.js';
 import { restored, watchVersion } from './refresh.js';
 
 const narrow = matchMedia('(max-width: 760px)');
@@ -46,12 +47,16 @@ function markRead(session) {
 }
 window.addEventListener('storage', (event) => { if (event.key?.startsWith(readPrefix)) draw(); });
 const update = (patch) => { Object.assign(state, patch); draw(); };
-// The API path of what the right side shows, which its bar row shares. A started draft shows its hapi session or
-// its Claude Code conversation.
-function opened() {
+// The session or conversation the right side shows. A started draft shows its hapi session or its Claude Code
+// conversation.
+function showing() {
   const { route } = state;
-  const shown = route.view === 'conversation' ? { conversation: route } : route.view === 'session' ? route : route.draft ?? {};
-  return (shown.sessionId || shown.conversation) && pathOf(shown);
+  return route.view === 'conversation' ? { conversation: route } : route.view === 'session' ? route : route.draft ?? {};
+}
+// The API path of what the right side shows, which its bar row shares.
+function opened() {
+  const open = showing();
+  return (open.sessionId || open.conversation) && pathOf(open);
 }
 
 function context() {
@@ -112,15 +117,11 @@ async function readSnapshot() {
   update({ snapshot: body, snapshotError: '' });
 }
 
-// While a conversation outside hapi is shown, refresh when its transcript watch connects, the file changes or, for
-// a Claude Code background job, its saved model or effort changes.
-let watching = null;
-function watchConversation() {
-  const path = opened()?.startsWith('/api/conversations/') ? `${opened()}/events` : '';
-  if (watching?.path === path) return;
-  watching?.events.close();
-  watching = path ? { path, events: new EventSource(path) } : null;
-  if (watching) watching.events.onmessage = () => loadSnapshot();
+// While a conversation outside hapi is shown, the update stream follows it: its transcript watch starting, the file
+// changing or, for a Claude Code background job, its saved model or effort changing refreshes it.
+function followed() {
+  const { conversation } = showing();
+  return conversation ? { agent: conversation.agent, id: conversation.id } : null;
 }
 
 const barSessions = (bar = state.bar) => !bar ? [] : bar.groups ? bar.groups.flatMap((group) => group.sessions) : bar.sessions;
@@ -168,7 +169,7 @@ function go(route, patch = {}) {
   // snapshot arrives.
   if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '' });
   if (narrow.matches) state.barOpen = false;
-  watchConversation();
+  updates.follow(followed());
   draw();
   return loadSnapshot();
 }
@@ -303,15 +304,17 @@ if (restored) {
     else state.snapshotError = body.error || 'This request cannot be opened.';
   }
 }
+// The page's own loads never wait for the stream, so a stream the browser holds back cannot hold up the screen.
+const updates = connectUpdates({
+  session: onEvent,
+  conversation: () => loadSnapshot(),
+  // A bar still loading reads after the change anyway; a bar that failed, as while hapi was down, loads again.
+  missed: () => { loadSnapshot(); if (state.bar || state.barError) readBar(); },
+});
+updates.follow(followed());
 draw();
-watchConversation();
 loadSnapshot();
 loadBar();
-
-const events = new EventSource('/api/events');
-// The bar loads here the first time, and again after a reconnect, since events may have been missed.
-events.onopen = () => { loadSnapshot(); loadBar(); };
-events.onmessage = (event) => onEvent(JSON.parse(event.data));
 
 const settle = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 const params = new URLSearchParams(location.search);

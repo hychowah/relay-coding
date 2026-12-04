@@ -507,8 +507,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // Read the native transcript. An existing hapi attachment can supply settings, plus approvals and status for Codex.
   const CONVERSATION = "/api/conversations/:agent/:id";
+  const isConversation = (agent: unknown, id: unknown) => (agent === "claude" || agent === "codex") && typeof id === "string" && CONVERSATION_ID.test(id);
   for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
-    if (!["claude", "codex"].includes(c.req.param("agent")!) || !CONVERSATION_ID.test(c.req.param("id")!)) return c.json({ error: "Not a conversation." }, 404);
+    if (!isConversation(c.req.param("agent"), c.req.param("id"))) return c.json({ error: "Not a conversation." }, 404);
     await next();
   });
   async function attached(id: string) {
@@ -584,30 +585,47 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return staleClaim(c, "The conversation was not resumed", error) ?? c.json(failed("The conversation was not resumed", error), 502);
     }
   });
-  // Refresh when the transcript watch connects, when the file changes and when a Claude Code job's saved model or
-  // effort changes, while the page shows it. The saved settings' watch starts first, so the refresh at connect also
-  // sees a change made while it started.
-  app.get(`${CONVERSATION}/events`, (c) => streamSSE(c, async (stream) => {
-    const agent = c.req.param("agent") as Agent, id = c.req.param("id")!;
-    const changed = () => { stream.writeSSE({ data: JSON.stringify({ type: "conversation-changed" }) }).catch(() => {}); };
-    // Claude Code saves a job's choices only while it runs in the background, so a terminal session's job stays quiet.
-    const stopSaved = agent === "claude" ? await watchSavedSelections(claudePath, id, changed) : undefined;
-    const stop = await watch(agent, id, changed);
-    // A page gone while the watch started never aborts again.
-    if (stop && !stream.aborted) await new Promise<void>((done) => stream.onAbort(done));
-    stop?.();
-    stopSaved?.();
-  }));
-
-  // "Session X changed" ({type, sessionId, active?}), from hapi's event stream. When hapi's stream ends,
-  // this one ends too, and the page's EventSource reconnects and fetches again.
+  // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
+  // It opens with {type: "ready", streamId}, then carries hapi's "session X changed" ({type, sessionId, active?}),
+  // `missed` when hapi's stream (re)opens, and `conversation-changed` for the conversation the screen follows.
+  const updateStreams = new Map<string, (conversation?: { agent: Agent; id: string }) => Promise<void>>();
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
-    const controller = new AbortController();
-    stream.onAbort(() => controller.abort());
+    const streamId = randomUUID(), controller = new AbortController();
+    const send = (event: object) => stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {});
+    // Refresh when the watch starts, when the transcript changes and when a Claude Code job's saved model or effort
+    // changes. The saved settings' watch starts first, so the refresh at start also sees a change made while it
+    // started. Follows run one at a time, so the stop queued when the stream closes ends a watch still starting.
+    let stopWatch: (() => void) | undefined, following = Promise.resolve();
+    const follow = (conversation?: { agent: Agent; id: string }) => following = following.then(async () => {
+      stopWatch?.();
+      stopWatch = undefined;
+      if (!conversation || controller.signal.aborted) return;
+      const { agent, id } = conversation, changed = () => { void send({ type: "conversation-changed" }); };
+      // Claude Code saves a job's choices only while it runs in the background, so a terminal session's job stays quiet.
+      const stopSaved = agent === "claude" ? await watchSavedSelections(claudePath, id, changed) : undefined;
+      const stop = await watch(agent, id, changed);
+      stopWatch = () => { stop(); stopSaved?.(); };
+    }).catch(() => {});
+    // Closing stops the watch at once, not when hapi's stream ends, which can wait on a hapi that does not answer.
+    const close = () => { controller.abort(); updateStreams.delete(streamId); return follow(); };
+    stream.onAbort(() => { void close(); });
+    updateStreams.set(streamId, follow);
     try {
-      for await (const event of hapi.events(controller.signal)) await stream.writeSSE({ data: JSON.stringify(event) });
-    } catch {}
+      await send({ type: "ready", streamId });
+      for await (const event of hapi.events(controller.signal)) await send(event);
+    } finally {
+      await close();
+    }
   }));
+  // The conversation, {agent, id}, whose changes the screen's update stream carries from now on; {} for none.
+  app.post("/api/events/:streamId/follow", async (c) => {
+    const follow = updateStreams.get(c.req.param("streamId"));
+    if (!follow) return c.json({ error: "This update stream has closed." }, 404);
+    const { agent, id } = await body(c);
+    if ((agent !== undefined || id !== undefined) && !isConversation(agent, id)) return c.json({ error: "Not a conversation." }, 400);
+    await follow(agent === undefined ? undefined : { agent: agent as Agent, id: id as string });
+    return c.json({ ok: true });
+  });
 
   // The hapi session an action goes to. For a Codex conversation outside hapi without a running attachment, hapi
   // attaches to it first, only on the user's action (see Hapi.attach), and the action waits a little for it to run.

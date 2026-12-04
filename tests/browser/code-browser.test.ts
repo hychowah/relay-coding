@@ -32,9 +32,6 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   const nativeId = '77777777-7777-4777-8777-777777777777';
   const session = { id: 'browser-session', active: true, thinking: false, createdAt: Date.now(), metadata: { name: 'Browser session', path: root, flavor: 'codex', codexSessionId: nativeId }, agentState: {} };
   hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
-  let releaseEvents!: () => void;
-  hapi.behaviour.eventsHeld = new Promise<void>((done) => { releaseEvents = done; });
-  t.after(() => releaseEvents());
   // The fixture app keeps its checked origin while the browser uses an ephemeral local listener.
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);

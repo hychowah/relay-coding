@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { base, claudeAgents, claudeLines, setup, transcript } from "./fixture.ts";
+import { claudeAgents, claudeLines, setup, transcript, updateStream } from "./fixture.ts";
 
 test("the native idle setting preserves other pins, including concurrent updates, without waking either job", {
   skip: process.platform !== "linux" && "native Claude pins require Linux",
@@ -125,18 +125,18 @@ test("a saved job's model and effort show in the header over hapi's, never hide 
   save({ respawnFlags: ["--model=opus"] });
   assert.deepEqual((await snapshot()).claudeSettings, { model: "opus", effort: "low" });
 
-  const response = await app.request(base + path + "/events");
-  const events = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-  t.after(() => events.cancel());
-  const event = 'data: {"type":"conversation-changed"}\n\n';
-  assert.equal((await events.read()).value, event); // the transcript watch's connect
-  const next = events.read();
+  const updates = await updateStream(app, t);
+  assert.deepEqual(await updates.next(), { type: "missed" });
+  assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
+  const event = { type: "conversation-changed" };
+  assert.deepEqual(await updates.next(), event); // the transcript watch's start
+  const next = updates.next();
   const quiet = () => Promise.race([next.then(() => "event"), new Promise((done) => setTimeout(done, 300, "quiet"))]);
   // Claude Code writes the job's state for other reasons; only a model or effort change refreshes the page.
   save({ respawnFlags: ["--model=opus"], updatedAt: "2026-01-01T00:00:00.000Z" });
   assert.equal(await quiet(), "quiet");
   save({ respawnFlags: ["--model", "sonnet[1m]", "--effort", "high"] });
-  assert.equal((await next).value, event);
+  assert.deepEqual(await next, event);
   assert.deepEqual((await snapshot()).claudeSettings, { model: "sonnet[1m]", effort: "high" });
   assert.deepEqual(claudeAgents.ran(), []);
   assert.ok(!hapi.calls.some((call) => call.body && call.path !== "/api/auth"));

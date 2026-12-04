@@ -119,6 +119,10 @@ the page draws the server's snapshots.
   a conversation reading position that depends on a fetched page.
   Restarting this app ends any terminal's shell; the refreshed screen leaves the terminal closed until you select Terminal again. Screens that predate this
   feature need one manual refresh to pick it up.
+- **Live updates.** A screen that is shown keeps one update stream open, and a screen in a background tab keeps
+  none; it reads what it shows again when it returns. A browser opens at most six connections to this app for all
+  its tabs, and each shown screen and each open terminal holds one, so keep at most five of them open at once, or
+  the screens' requests wait. While hapi restarts, conversations outside hapi keep updating.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Hapi sessions use hapi’s

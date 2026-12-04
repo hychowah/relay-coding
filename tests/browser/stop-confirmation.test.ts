@@ -16,9 +16,6 @@ test('embedded Stop confirmation expires with its run and submits only once', { 
   const session = { id: 'running', active: true, thinking: true, createdAt: Date.now(), activeTurnStartedAt: Date.now(),
     metadata: { name: 'Running session', path: root, flavor: 'codex' }, agentState: { requests: {} as Record<string, object> } };
   hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
-  let releaseEvents!: () => void;
-  hapi.behaviour.eventsHeld = new Promise<void>((done) => { releaseEvents = done; });
-  t.after(() => releaseEvents());
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);
     return app.fetch(new Request(base + url.pathname + url.search, request));
@@ -153,7 +150,6 @@ test('another session under a Claude Code conversation\'s name stops only after 
   const failures: string[] = [], stops: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('request', (request) => { if (request.url().endsWith('/stop')) stops.push(request.url()); });
-  await page.route(`${origin}/api/events`, (route) => route.fulfill({ status: 204 }));
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Open workspace/ }).click();
   await page.getByRole('button', { name: 'Repo', exact: true }).click();

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { ConversationNames, ConversationPins } from "../src/store.ts";
-import { base, claudeAgents, claudeLines, codexLines, gitTarget, parent, secrets, setup, transcript } from "./fixture.ts";
+import { base, claudeAgents, claudeLines, codexLines, gitTarget, parent, secrets, setup, transcript, updateStream } from "./fixture.ts";
 
 /**
  * hapi session summaries, last used last, with fields the screen must not pass on. updatedAt runs the
@@ -294,7 +294,7 @@ test("a screen action from another site, or without JSON, reaches nothing", asyn
 });
 
 test("hapi's events become the sessions that changed, and whether they run", async (t) => {
-  const { hapi, request } = await setup(t);
+  const { hapi, app } = await setup(t);
   hapi.behaviour.events = [
     { type: "connection-changed", data: { status: "connected" } },
     { type: "message-received", namespace: "default", sessionId: "s-1", message: { id: "m", content: "Private text" } },
@@ -305,12 +305,43 @@ test("hapi's events become the sessions that changed, and whether they run", asy
     { type: "session-added", namespace: "default", sessionId: "s-3" },
     { type: "machine-updated", namespace: "default", machineId: "machine-from-settings", data: null },
   ];
-  const response = await request("/api/events", { headers: { "Sec-Fetch-Site": "same-origin" } });
-  assert.match(response.headers.get("content-type")!, /^text\/event-stream/);
-  const lines = (await response.text()).split("\n").filter((line) => line.startsWith("data:"));
-  assert.deepEqual(lines.map((line) => JSON.parse(line.slice(5))), [
+  const updates = await updateStream(app, t);
+  assert.equal(updates.ready.type, "ready");
+  assert.match(String(updates.ready.streamId), /^[0-9a-f-]{36}$/);
+  const events: object[] = [];
+  for (let count = 0; count < 6; count++) events.push(await updates.next());
+  assert.deepEqual(events, [{ type: "missed" },
     { type: "message-received", sessionId: "s-1" }, { type: "session-updated", sessionId: "s-2" },
     { type: "session-updated", sessionId: "s-2", active: true }, { type: "session-ended", sessionId: "s-2", active: false },
     { type: "session-added", sessionId: "s-3" }]);
   assert.equal(hapi.calls.at(-1)!.path, "/api/events?all=true");
+});
+
+test("hapi's event stream opens again a few seconds after it ends, first saying changes may have been missed", async (t) => {
+  const { hapi, client } = await setup(t);
+  hapi.behaviour.events = [{ type: "session-added", namespace: "default", sessionId: "s-1" }];
+  hapi.behaviour.eventsEnd = true;
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const events = client.events(controller.signal);
+  const opened = [{ type: "missed" }, { type: "session-added", sessionId: "s-1" }];
+  assert.deepEqual([(await events.next()).value, (await events.next()).value], opened);
+  // The stand-in's stream has ended, as when hapi restarts. The adapter sees the end, then waits 3 s.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let next: IteratorResult<unknown> | undefined;
+  void events.next().then((result) => { next = result; });
+  const turns = async (ms: number) => { for (const until = performance.now() + ms; performance.now() < until;) await new Promise((done) => setImmediate(done)); };
+  await turns(200);
+  t.mock.timers.tick(2_999);
+  await turns(100);
+  assert.equal(next as unknown, undefined); // as unknown, so the assertion does not narrow `next` for the code below
+  assert.equal(hapi.calls.filter((call) => call.path === "/api/events?all=true").length, 1);
+  t.mock.timers.tick(1);
+  for (const deadline = performance.now() + 5_000; !next;) {
+    assert.ok(performance.now() < deadline, "hapi's stream was not opened again");
+    await new Promise((done) => setImmediate(done));
+  }
+  t.mock.timers.reset();
+  assert.deepEqual([next.value, (await events.next()).value], opened);
+  assert.equal(hapi.calls.filter((call) => call.path === "/api/events?all=true").length, 2);
 });

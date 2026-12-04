@@ -20,8 +20,6 @@ test('a new Claude Code conversation opens when its transcript arrives after the
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(7_000);
-  // Disable hapi's global stream so only the conversation's stream can refresh the pane.
-  await page.route(`${origin}/api/events`, (route) => route.fulfill({ status: 204 }));
 
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Open workspace/ }).click();
@@ -31,14 +29,15 @@ test('a new Claude Code conversation opens when its transcript arrives after the
   await page.getByRole('textbox', { name: 'Request', exact: true }).fill(initialMessage);
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('orchestrator-a');
   const started = page.waitForResponse((response) => response.url() === `${origin}/api/sessions` && response.request().method() === 'POST');
-  const events = page.waitForResponse(`${origin}/api/conversations/claude/*/events`);
+  const followed = page.waitForRequest((request) => /\/api\/events\/[^/]+\/follow$/.test(request.url()) && !!request.postDataJSON()?.id);
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   const { agent, id } = await (await started).json();
   assert.equal(agent, 'claude');
+  assert.deepEqual((await followed).postDataJSON(), { agent: 'claude', id });
   const missing = page.getByText('This conversation has no transcript here.', { exact: true });
   await missing.waitFor();
-  // The first stream ends without a watch. The new file then sits idle until somebody reads it.
-  assert.equal(await (await events).finished(), null);
+  // The page's update stream follows the conversation before its transcript exists. The new file then sits idle
+  // until somebody reads it, so only the watch, which looks for the transcript again, refreshes the pane.
   transcript(dir, 'claude', id, [said('u1', 1, 'user', initialMessage, { cwd: join(dir, 'repo') })]);
 
   await page.locator('.user').getByText(initialMessage, { exact: true }).waitFor();

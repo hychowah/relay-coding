@@ -33,8 +33,9 @@ async function standInHapi() {
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
     messagePage: undefined as ((query: Record<string, string>) => object) | undefined,
     readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200, settingError: "", pickerNotReady: false,
-    // Until this settles, hapi keeps its event stream open.
-    eventsHeld: undefined as Promise<void> | undefined };
+    // hapi keeps its event stream open, as the real one does, until the request ends. Set, each stream ends once it
+    // has sent `events`, as when hapi restarts; `eventsStatus` other than 200 refuses it, as while hapi starts.
+    eventsEnd: false, eventsStatus: 200 };
   const hapi = new Hono();
   hapi.use(async (c, next) => {
     const { pathname, search } = new URL(c.req.url);
@@ -103,9 +104,9 @@ async function standInHapi() {
   hapi.get("/api/machines/:id/codex-models", (c) => behaviour.machineModelsStatus === 200
     ? c.json({ success: true, models: [{ id: "gpt-5-mini", displayName: "GPT-5 Mini", isDefault: false, supportedReasoningEfforts: ["low"] }, ...codexModels] })
     : c.json({ success: false, error: "Not connected" }, behaviour.machineModelsStatus as 503));
-  hapi.get("/api/events", (c) => stream(c, async (events) => {
+  hapi.get("/api/events", (c) => behaviour.eventsStatus !== 200 ? c.json({ error: "Starting" }, behaviour.eventsStatus as 503) : stream(c, async (events) => {
     await events.write(behaviour.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
-    await behaviour.eventsHeld;
+    if (!behaviour.eventsEnd) await new Promise<void>((done) => events.onAbort(done));
   }));
   const server = serve({ fetch: hapi.fetch, hostname: "127.0.0.1", port: 0 });
   await new Promise((done) => server.once("listening", done));
@@ -348,6 +349,32 @@ export const codexLines = (id: string) => [
   { timestamp: at(2), type: "event_msg", payload: { type: "user_message", message: "Add a test." } },
   { timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "Added it." } },
 ];
+
+/**
+ * The screen's update stream, read as the page reads it: `next()` answers its next event. It has already given
+ * `ready`, whose stream id `follow` posts to.
+ */
+export async function updateStream(app: Hono, t: { after: (fn: () => unknown) => void }) {
+  const response = await app.request(base + "/api/events", { headers: { "Sec-Fetch-Site": "same-origin" } });
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  t.after(() => reader.cancel());
+  let buffer = "";
+  const next = async (): Promise<Record<string, unknown>> => {
+    let end;
+    while ((end = buffer.indexOf("\n\n")) < 0) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("The update stream ended.");
+      buffer += value;
+    }
+    const frame = buffer.slice(0, end);
+    buffer = buffer.slice(end + 2);
+    return JSON.parse(frame.slice(frame.indexOf("data:") + 5));
+  };
+  const ready = await next();
+  const follow = (conversation: object, streamId = ready.streamId) => app.request(base + `/api/events/${streamId}/follow`, {
+    method: "POST", headers: { "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify(conversation) });
+  return { ready, next, follow };
+}
 
 export async function recentConversation(request: (path: string) => Promise<Response>, id: string) {
   const { groups } = await (await request("/api/sessions")).json();

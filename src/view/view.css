@@ -316,6 +316,21 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   .column { padding-inline: 12px; }
 }
+/* A phone folds the composer behind a small floating button; its status lines float above it. */
+.composer-fold, .composer-unfold { display: none; }
+@media (max-width: 760px) {
+  .composer-fold { display: inline-flex; margin-left: auto; font-size: 13px; }
+  .composer-meta .context ~ .composer-fold { margin-left: 0; }
+  .session-view { position: relative; }
+  .session-view:has(> .composer-area.folded) .conversation .column { padding-bottom: 72px; }
+  .chat-panel .composer-area.folded { position: absolute; right: 0; bottom: 0; max-width: 100%; padding: 0 12px 12px; pointer-events: none; }
+  .chat-panel .composer-area.folded .column { width: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 0; }
+  .composer-area.folded .column > :not(.composer-unfold, [role="status"]) { display: none; }
+  .composer-area.folded [role="status"] { margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 13px; pointer-events: auto; }
+  .composer-area.folded .composer-unfold { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 16px; border-radius: 20px;
+    background: var(--raised); box-shadow: 0 4px 14px rgb(0 0 0 / .28); pointer-events: auto; }
+  .composer-area.folded .composer-unfold.primary { background: var(--accent); }
+}
 @media (prefers-reduced-motion: no-preference) {
   .working-mark i { animation: working-bars 1.25s ease-in-out infinite alternate; }
   .working-mark i:nth-child(2) { animation-delay: -.8s; }

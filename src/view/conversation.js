@@ -88,6 +88,13 @@ export function Conversation({ snapshot, app }) {
     markVisible();
     if (el.scrollTop <= 1 && el.scrollHeight > el.clientHeight && !el.closest('[inert]')) showEarlier();
   };
+  // When the pane changes height, as when a phone's composer opens or folds, a reader at the tail stays there.
+  useEffect(() => {
+    const el = scroller.current;
+    const observer = new ResizeObserver(() => { if (stick.current && el.clientHeight) el.scrollTop = el.scrollHeight; });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const previousTail = useRef(undefined);
   const boundary = items.findIndex((item) => item.id === previousTail.current);
   const appended = previousTail.current === null || boundary >= 0;

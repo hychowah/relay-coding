@@ -121,22 +121,30 @@
   .workbench-header { padding: 8px; gap: 6px; height: auto; min-height: 50px; flex-wrap: wrap; }
   .workbench-header > button { font-size: 11px; }
 }
+.details-toggle { display: none; }
+.session-heading.open .details-toggle .chevron { transform: rotate(-180deg); }
 @media (max-width: 760px) {
-  /* Flatten presentation wrappers onto shared rows without moving or duplicating controls. */
-  .workbench-header:has(.session-heading) { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; padding: 6px 8px; row-gap: 4px; }
-  .workbench-header:has(.session-heading) > .show-bar { grid-area: 1 / 1; align-self: center; }
+  /* Flatten presentation wrappers onto shared rows without moving or duplicating controls. The title row stays;
+     the rest shows once the heading is open. Errors, the rename form and a namesakes warning show either way. */
+  .workbench-header:has(.session-heading) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 4px 8px; min-height: 0; }
   .workbench-header .session-heading, .session-heading .title-row,
   .workbench-header:has(.session-heading) .workbench-controls { display: contents; }
-  .session-heading h1 { grid-area: 1 / 2; min-width: 0; }
-  .session-heading .title-row > .ghost { grid-area: 1 / 3; }
-  .session-heading .badge { grid-area: 1 / 4; }
-  .session-heading .rename-session { grid-area: 1 / 2 / 2 / 4; }
-  .session-heading .header-stop { grid-area: 2 / 1 / 3 / 5; justify-self: start; align-self: center; margin: 0; }
-  .workbench-header:has(.session-heading) .review-changes { grid-area: 2 / 1 / 3 / 5; justify-self: end; align-self: center; }
-  .session-details { grid-area: 3 / 1 / 4 / 5; margin: 0; }
-  .workbench-header:has(.session-heading) .view-modes { grid-area: 4 / 1 / 5 / 5; }
-  .session-stop-error { grid-area: 5 / 1 / 6 / 5; }
-  .workbench-header:has(.session-heading) .code-context { grid-area: 6 / 1 / 7 / 5; }
+  .workbench-header:has(.session-heading) > .show-bar { align-self: center; min-width: 32px; min-height: 32px; padding: 0; font-size: 16px; }
+  .session-heading h1 { order: 1; flex: 1 1 0; min-width: 0; font-size: 15px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .session-heading .title-row > .badge { order: 2; margin-left: auto; }
+  .session-heading .header-stop { order: 3; margin: 0; }
+  .session-heading .details-toggle { order: 4; display: grid; place-items: center; min-width: 36px; min-height: 32px; padding: 0; }
+  .workbench-header:has(.session-heading.open)::before { content: ""; order: 5; flex-basis: 100%; margin-top: -6px; }
+  .session-heading .title-row > :is(.ghost, .error), .workbench-header:has(.session-heading) .review-changes { order: 6; }
+  .workbench-header:has(.session-heading) .review-changes { margin-left: auto; }
+  .session-heading .rename-session { order: 6; flex-basis: 100%; }
+  .session-details { order: 7; flex-basis: 100%; margin: 0; }
+  .workbench-header:has(.session-heading) .view-modes { order: 8; }
+  .session-stop-error { order: 9; flex-basis: 100%; }
+  .workbench-header:has(.session-heading) .code-context { order: 10; }
+  .session-heading:not(.open) :is(.title-row > .ghost, .session-details > :not(.session-namesakes)),
+  .session-heading:not(.open) .session-details:not(:has(> .session-namesakes)),
+  .workbench-header:has(.session-heading:not(.open)) :is(.view-modes, .review-changes, .code-context) { display: none; }
   .workbench-controls { width: 100%; }
   .workbench-controls > button { margin-left: auto; font-size: 11px; }
   .view-modes { width: 100%; }

@@ -462,23 +462,32 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.workbench-header .show-bar').waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    assert.equal(await header.locator('.session-id code').innerText(), nativeId);
-    assert.equal(await header.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
+    // A phone shows one row: the sidebar button, the title, Stop and the details toggle.
+    const details = header.getByRole('button', { name: 'Session details', exact: true });
     const heading = (await header.locator('h1').boundingBox())!;
     const sidebarButton = (await header.locator('.show-bar').boundingBox())!;
-    const review = (await header.getByRole('button', { name: /Review changes/ }).boundingBox())!;
     const stop = (await header.getByRole('button', { name: 'Stop', exact: true }).boundingBox())!;
-    assert.ok(Math.abs(sidebarButton.y + sidebarButton.height / 2 - heading.y - heading.height / 2) < 8);
-    assert.ok(Math.abs(review.y + review.height / 2 - stop.y - stop.height / 2) < 8);
+    for (const box of [sidebarButton, stop, (await details.boundingBox())!])
+      assert.ok(Math.abs(box.y + box.height / 2 - heading.y - heading.height / 2) < 8);
     assert.ok(sidebarButton.x + sidebarButton.width <= heading.x);
-    assert.ok(stop.x + stop.width <= review.x);
-    assert.ok((await header.boundingBox())!.height <= 160);
+    assert.ok(heading.x + heading.width <= stop.x);
+    assert.ok((await header.boundingBox())!.height <= 50);
+    assert.equal(await header.locator('.session-id').isVisible(), false);
+    // Ask agent opened the composer, so a phone still shows the draft rather than its folded button.
+    assert.ok(await message.isVisible());
+    // The toggle opens the session's details and the layout controls.
+    await details.click();
+    assert.equal(await header.locator('.session-id code').innerText(), nativeId);
+    assert.equal(await header.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
+    await header.getByRole('button', { name: /Review changes/ }).waitFor();
+    assert.ok((await header.boundingBox())!.height <= 200);
     for (const label of ['Focus', 'Build', 'Code only']) {
       const control = header.getByRole('button', { name: label, exact: true });
       assert.ok(await control.isVisible());
       await control.focus();
       assert.ok(await control.evaluate((element) => element === document.activeElement));
     }
+    await details.click();
     await page.setViewportSize({ width: 1500, height: 950 });
     await header.getByRole('button', { name: 'Rename', exact: true }).click();
     await page.getByRole('textbox', { name: 'Session name', exact: true }).fill('Browser session');

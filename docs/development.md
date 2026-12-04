@@ -22,6 +22,7 @@ selection-to-draft, search navigation, read-only input, resize, deployment resto
 terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
 transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
+a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
 and the Weekly usage panel keeping its reading, also when the server does not answer, and asking again soon after
 an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
@@ -34,6 +35,8 @@ Weekly usage reads and reset times have been verified only with the stand-in CLI
 The bundled screen, its gzip and its kept files are verified in the unit tests and in headless Chromium, which also
 checks that the code view's and the terminal's chunks load only when first shown. Caching in the Relay macOS client
 is not verified.
+The phone layout is verified only in headless Chromium with a 390 or 412 px viewport and touch emulation, never on
+an Android device or inside Relay's Android client.
 The update stream's connection budget is verified only in headless Chromium, with hidden screens emulated by
 overriding `document.hidden`. The Relay macOS client, and how it hides an inactive frame, are not verified.
 Reopening hapi's event stream is verified only against the stand-in hapi ending or refusing its stream, never a real

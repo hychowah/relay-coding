@@ -31,6 +31,18 @@ points elsewhere, a separate **Code:** label shows that worktree's branch and pa
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
 On smaller screens, Build stacks code above the conversation.
 
+On a phone (760 px wide or less) the header is one row: the sidebar button, the
+title, its status, **Stop** while it runs and a toggle. Tap the title or the toggle
+to show the rest of the header, layout controls included; errors and a warning about
+other sessions under the same Claude Code name show either way. The composer folds
+behind a small button at the bottom right, so the conversation fills the screen.
+The button reads **Reply** while Claude Code asks something, **Draft** when the
+composer holds unsent text, and **Message** otherwise. Opening it focuses the
+message box, except for a question, which shows its choices first. **Hide** folds
+it again with the draft kept, and a confirmed send folds it too. Code sent from the
+code view opens it. A reader at the end of the conversation stays there when the
+composer opens or folds.
+
 ## Conversations
 
 Long conversations open at the newest 20 entries. Scroll to the top or select

@@ -123,6 +123,9 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const mounted = useRef(true);
   useLayoutEffect(() => () => { mounted.current = false; }, []);
   const [error, setError] = useReloadState(`${key}:error`, () => ''), [sending, setSending] = useState(false);
+  // On a phone the composer folds behind a small button so the conversation has the screen (view.css); it opens with
+  // text the page brought back, and folds again once a send is confirmed. Wider layouts always show it.
+  const [open, setOpen] = useReloadState(`${key}:open`, () => !!initial || !!initialFile), message = useRef(null);
   useHoldReload(!!file);
   // Keep the queue notice until the conversation shows the submitted follow-up.
   const [queued, setQueued] = useReloadState(`${key}:queue`, () => null);
@@ -172,6 +175,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   useLayoutEffect(() => app.registerCodeDraft(sessionPath(session), (selection) => {
     const reference = `Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`;
     edit(text ? `${text}\n\n${reference}` : reference);
+    setOpen(true);
     requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
   }), [app, session.id, text, question?.id]);
   // Keep the file in composer state and the reload checkpoint limited to retry metadata.
@@ -233,6 +237,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
     setError('');
     changeFile(null);
+    setOpen(false);
     app.sent();
     setQueued(body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
     if (attempt.current?.text === sent) attempt.current = null;
@@ -250,10 +255,17 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (event.key === 'Escape' && busy) { event.preventDefault(); stop(); }
   };
   const used = session.contextUsed;
-  return html`<div class="composer-area"><div class="column">
+  const asking = blocked && !!(question || session.prompt?.group);
+  // A question shows its choices first, so only a plain message box takes the keyboard on opening.
+  const unfold = () => {
+    setOpen(true);
+    if (!asking) requestAnimationFrame(() => message.current?.focus());
+  };
+  return html`<div class=${open ? 'composer-area' : 'composer-area folded'}><div class="column">
     <div class="composer-meta">
       ${session.branch ? html`<span class="chip"><span class="glyph">⑂</span> ${session.branch}</span>` : ''}
       ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
+      <button type="button" class="ghost composer-fold" onClick=${() => setOpen(false)}>Hide</button>
     </div>
     ${blocked && session.prompt?.group && session.canSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
@@ -261,7 +273,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
         <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { changeFile(null); setError(''); }}>Remove</button></div>` : ''}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
-      <textarea rows="2" value=${text} readOnly=${sending && !!file}
+      <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!file}
         onPaste=${(event) => {
           if (!session.maxAttachmentBytes || !event.clipboardData?.files.length) return;
           event.preventDefault();
@@ -292,6 +304,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
       : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}
+    <button type="button" class=${asking ? 'composer-unfold primary' : 'composer-unfold'} onClick=${unfold}>
+      <span aria-hidden="true">✎</span> ${asking ? 'Reply' : text.trim() || file ? 'Draft' : 'Message'}</button>
   </div></div>`;
 }
 

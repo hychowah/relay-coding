@@ -91,10 +91,18 @@ function Namesakes({ session, app }) {
 
 export function SessionHeading({ session, app, busy, stop, stopError }) {
   const nativeId = session.conversation?.id || session.nativeSessionId;
-  return html`<div class="session-heading">
-    <div class="title-row"><${SessionName} session=${session} app=${app} /><${StatusBadge} session=${session} />
+  // A phone shows only the title row until the user opens the rest, the header's layout controls included (code.css).
+  // Wider layouts always show everything and hide the toggle.
+  const [open, setOpen] = useState(false), toggleButton = useRef(null);
+  const toggle = () => setOpen(!open);
+  // The title opens the details only where the toggle shows, so a click on a wide screen changes nothing.
+  const tapTitle = () => { if (toggleButton.current?.getClientRects().length) toggle(); };
+  return html`<div class=${open ? 'session-heading open' : 'session-heading'}>
+    <div class="title-row"><${SessionName} session=${session} app=${app} onTitle=${tapTitle} /><${StatusBadge} session=${session} />
       ${session.asked && html`<${NotWaiting} key=${sessionPath(session)} session=${session} app=${app} />`}
       ${busy && session.canSend && html`<button type="button" class="header-stop" onClick=${stop}>Stop</button>`}
+      <button type="button" class="icon details-toggle" ref=${toggleButton} aria-expanded=${open} aria-label="Session details"
+        title=${open ? 'Hide session details' : 'Show session details'} onClick=${toggle}><span class="chevron" aria-hidden="true"></span></button>
     </div>
     <div class="session-details">
       <span class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></span>
@@ -134,7 +142,7 @@ function NotWaiting({ session, app }) {
     ${error && html`<span class="error" role="alert">${error}</span>`}`;
 }
 
-function SessionName({ session, app }) {
+function SessionName({ session, app, onTitle }) {
   const [name, setName] = useReloadState(`${sessionPath(session)}:name`, () => null);
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const input = useRef(null), renameButton = useRef(null);
@@ -148,7 +156,8 @@ function SessionName({ session, app }) {
     requestAnimationFrame(() => renameButton.current?.focus());
   };
   // A conversation outside hapi keeps its name only in this app; Claude Code and Codex keep their own.
-  if (!editing) return html`<h1 title=${session.title}>${session.title || 'Untitled session'}</h1>
+  // A tap on the title opens the heading's details too; the toggle beside it is the control for keyboards and readers.
+  if (!editing) return html`<h1 title=${session.title} onClick=${onTitle}>${session.title || 'Untitled session'}</h1>
     <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>${session.conversation ? 'Rename in this app' : 'Rename'}</button>`;
   const save = async (event) => {
     event.preventDefault();

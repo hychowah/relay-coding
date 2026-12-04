@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { accountUsage } from "../src/usage.ts";
 import { setup } from "./fixture.ts";
 
 test("weekly usage reads only the two account windows and shares concurrent reads", async (t) => {
@@ -32,6 +33,28 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   rmSync(join(dir, "codex-cli"));
   assert.deepEqual(await read(), expected);
   assert.deepEqual(hapi.calls, []);
+});
+
+test("a reading over a minute old answers at once while one new reading replaces it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  let calls = 0, percent = 10, gate = Promise.resolve();
+  const claude = async () => { calls++; await gate; return { usedPercent: percent, resetsAt: null }; };
+  const usage = accountUsage({ claude, codex: async () => { throw new Error("Codex is not installed."); } });
+  const first = { claude: { usedPercent: 10, resetsAt: null }, codex: null };
+  assert.deepEqual(await Promise.all([usage.read(), usage.read()]), [first, first]);
+  percent = 20;
+  t.mock.timers.setTime(1_000_000 + 59_999);
+  assert.deepEqual(await usage.read(), first);
+  assert.equal(calls, 1);
+  let release!: () => void;
+  gate = new Promise((done) => { release = done; });
+  t.mock.timers.setTime(1_000_000 + 60_000);
+  assert.deepEqual(await Promise.all([usage.read(), usage.read()]), [{ ...first, updating: true }, { ...first, updating: true }]);
+  assert.equal(calls, 2);
+  release();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(await usage.read(), { claude: { usedPercent: 20, resetsAt: null }, codex: null });
+  assert.equal(calls, 2);
 });
 
 test("weekly usage still reports Claude Code when Codex is unavailable", async (t) => {

@@ -21,7 +21,9 @@ browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
 terminal lifetime, composer attachments, resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
 transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
-and a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`).
+a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
+and the Weekly usage panel keeping its reading, also when the server does not answer, and asking again soon after
+an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`).
 
 ## What is verified
 

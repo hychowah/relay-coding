@@ -1,4 +1,5 @@
-// Short-lived CLI control channels for account usage. Only the percentage and reset time leave the server.
+// Short-lived CLI control channels for account usage, and the one reading all screens share. Only the percentage and
+// reset time leave the server.
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { cliControl } from "./cli-control.ts";
@@ -6,6 +7,31 @@ import { cliControl } from "./cli-control.ts";
 export interface WeeklyUsage {
   usedPercent: number;
   resetsAt: number | null; // epoch milliseconds, when reported
+}
+
+/** Each account's weekly usage, or null when its CLI could not be read. `updating` marks a reading being replaced. */
+export interface AccountUsage { claude: WeeklyUsage | null; codex: WeeklyUsage | null; updating?: true }
+
+/**
+ * One reading of both accounts, shared by every screen on this server, since they share the CLI accounts. The first
+ * read waits for the CLIs; later reads answer the kept reading at once. A read of a reading over a minute old starts
+ * one new reading in the background and adds `updating: true`. The readers are given, because claude.ts imports this
+ * module.
+ */
+export function accountUsage(readers: Record<"claude" | "codex", () => Promise<WeeklyUsage | null>>) {
+  let kept: { at: number; usage: AccountUsage } | undefined;
+  let reading: Promise<AccountUsage> | undefined;
+  const start = () => reading ??= Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null)])
+    .then(([claude, codex]) => (kept = { at: Date.now(), usage: { claude, codex } }).usage)
+    .finally(() => { reading = undefined; });
+  return {
+    async read(): Promise<AccountUsage> {
+      if (!kept) return start();
+      if (Date.now() - kept.at < 60_000) return kept.usage;
+      start();
+      return { ...kept.usage, updating: true };
+    },
+  };
 }
 
 export function weeklyWindow(percent: unknown, reset: number): WeeklyUsage | null {

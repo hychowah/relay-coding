@@ -1,5 +1,6 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
+import { useReloadState } from './refresh.js';
 import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useState } from './ui.js';
 import { workspaceActivity } from './workspace-activity.js';
 
@@ -101,28 +102,32 @@ function Activity({ id, tally, label, compact = false }) {
     ${tally.finished ? html`<span class="badge finished">${compact ? `✓${tally.finished}` : 'Finished'}</span>` : ''}</span>`;
 }
 
-// Read account usage while the expanded panel is visible in the sidebar.
+// Read account usage while the expanded panel is visible in the sidebar. The panel keeps its last reading, also while
+// closed and across a deployment reload, and shows it until a new one arrives. A reading the server is updating is
+// asked for again shortly.
 function WeeklyUsage({ visible }) {
   const [open, setOpen] = useState(false);
-  const [usage, setUsage] = useState(null);
+  const [usage, setUsage] = useReloadState('weekly-usage', () => null);
   useEffect(() => {
     if (!open || !visible) return;
-    let closed = false, loading = false;
+    let closed = false, loading = false, timer;
     async function refresh() {
       if (document.hidden || loading) return;
+      clearTimeout(timer);
       loading = true;
       const { ok, body } = await api('/api/usage');
       loading = false;
-      if (!closed) setUsage(ok ? body : {});
+      if (closed) return;
+      setUsage((kept) => ok ? body : kept ?? {});
+      timer = setTimeout(refresh, ok && body.updating ? 2_000 : 120_000);
     }
     refresh();
-    const timer = setInterval(refresh, 120_000);
     document.addEventListener('visibilitychange', refresh);
-    return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+    return () => { closed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [open, visible]);
 
   return html`<section class="usage">
-    <button type="button" aria-expanded=${open} onClick=${() => { setUsage(null); setOpen(!open); }}>
+    <button type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
     ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<div class="usage-meters">${['claude', 'codex'].map((agent) => {
       const name = agent === 'claude' ? 'Claude Code' : 'Codex', week = usage[agent];

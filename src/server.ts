@@ -17,6 +17,7 @@ import { StaleClaim } from "./claude-claims.ts";
 import { keepRunningState, savedSelections, setKeepRunningWhenIdle, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import { claudeAttachmentRoot, keepClaudeAttachmentsPruned } from "./claude-attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
+import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
@@ -588,28 +589,19 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
   // It opens with {type: "ready", streamId}, then carries hapi's "session X changed" ({type, sessionId, active?}),
   // `missed` when hapi's stream (re)opens, and `conversation-changed` for the conversation the screen follows.
-  const updateStreams = new Map<string, (conversation?: { agent: Agent; id: string }) => Promise<void>>();
+  const updateStreams = new Map<string, ConversationFollow["follow"]>();
+  const conversationWatches: ConversationWatches = {
+    saved: (id, onChange) => watchSavedSelections(claudePath, id, onChange), transcript: watch };
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
     const streamId = randomUUID(), controller = new AbortController();
     const send = (event: object) => stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {});
-    // Refresh when the watch starts, when the transcript changes and when a Claude Code job's saved model or effort
-    // changes. The saved settings' watch starts first, so the refresh at start also sees a change made while it
-    // started. Follows run one at a time, so the stop queued when the stream closes ends a watch still starting.
-    let stopWatch: (() => void) | undefined, following = Promise.resolve();
-    const follow = (conversation?: { agent: Agent; id: string }) => following = following.then(async () => {
-      stopWatch?.();
-      stopWatch = undefined;
-      if (!conversation || controller.signal.aborted) return;
-      const { agent, id } = conversation, changed = () => { void send({ type: "conversation-changed" }); };
-      // Claude Code saves a job's choices only while it runs in the background, so a terminal session's job stays quiet.
-      const stopSaved = agent === "claude" ? await watchSavedSelections(claudePath, id, changed) : undefined;
-      const stop = await watch(agent, id, changed);
-      stopWatch = () => { stop(); stopSaved?.(); };
-    }).catch(() => {});
+    // The followed conversation refreshes when its watch starts, when its transcript changes and when its Claude Code
+    // job's saved model or effort changes.
+    const following = createConversationFollow(conversationWatches, () => { void send({ type: "conversation-changed" }); });
     // Closing stops the watch at once, not when hapi's stream ends, which can wait on a hapi that does not answer.
-    const close = () => { controller.abort(); updateStreams.delete(streamId); return follow(); };
+    const close = () => { controller.abort(); updateStreams.delete(streamId); return following.close(); };
     stream.onAbort(() => { void close(); });
-    updateStreams.set(streamId, follow);
+    updateStreams.set(streamId, following.follow);
     try {
       await send({ type: "ready", streamId });
       for await (const event of hapi.events(controller.signal)) await send(event);

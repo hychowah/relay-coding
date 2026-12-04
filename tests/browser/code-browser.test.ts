@@ -58,6 +58,13 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   const failures: string[] = [], imageRequests: string[] = [];
   page.on('request', (request) => { if (/readme-image|private-image/.test(request.url())) imageRequests.push(request.url()); });
   page.on('pageerror', (error) => failures.push(error.message));
+  // CodeMirror and xterm, in the code view's and the terminal's chunks, load only when one is first shown.
+  // A deployment reload asks for them again.
+  const lazyParts: string[] = [];
+  page.on('request', (request) => {
+    const part = /\/view\/(code-view|terminal)-[A-Z0-9]+\.js$/.exec(new URL(request.url()).pathname)?.[1];
+    if (part && !lazyParts.includes(part)) lazyParts.push(part);
+  });
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   await page.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Open workspace/ }).click();
@@ -87,8 +94,10 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.ok((await preview.locator('table').boundingBox())!.width <= (await preview.boundingBox())!.width);
     await page.setViewportSize({ width: 1500, height: 950 });
     await preview.evaluate((element) => { element.scrollTop = 900; });
+    assert.deepEqual(lazyParts, []);
     await page.getByRole('button', { name: 'Source', exact: true }).click();
     await page.locator('.cm-content').waitFor();
+    assert.deepEqual(lazyParts, ['code-view']);
     assert.match(await page.locator('.cm-content').innerText(), /# Sample project/);
     await page.locator('.cm-scroller').evaluate((element) => { element.scrollTop = 500; });
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
@@ -363,7 +372,9 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await shellsAre({ opened: 0, live: 0 });
   // Explicit Terminal opens one stand-in shell in the code pane's worktree, fix-x here; it takes keys and shows output.
   // Collapsing it, layouts and choosing the same worktree again keep it.
+  assert.deepEqual(lazyParts, ['code-view']);
   await openTerminal();
+  assert.deepEqual(lazyParts, ['code-view', 'terminal']);
   await page.locator('.terminal-box textarea').focus();
   await page.keyboard.type('echo shell-$((20 + 22)) in $PWD\n');
   await page.locator('.terminal-box').getByText(`shell-42 in ${fix}`).waitFor();
@@ -551,6 +562,18 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       assert.equal(await request.inputValue(), 'Keep this unstarted request.');
       assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
     }
+  });
+  await t.test('a part of the screen that cannot load, as after a deployment, asks for a reload', async () => {
+    const late = await browser.newPage({ viewport: { width: 1500, height: 950 } });
+    late.setDefaultTimeout(5_000);
+    await late.route(/\/view\/code-view-[A-Z0-9]+\.js$/, (route) => route.fulfill({ status: 404 }));
+    await late.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+    await late.getByRole('button', { name: /Open workspace/ }).click();
+    await late.getByRole('button', { name: 'Repo', exact: true }).click();
+    await late.getByRole('button', { name: /README.md/ }).first().click();
+    await late.getByRole('button', { name: 'Source', exact: true }).click();
+    await late.getByText('This part of the screen could not be loaded. Reload the screen to try again.', { exact: true }).waitFor();
+    await late.close();
   });
   assert.deepEqual(failures, []);
 });

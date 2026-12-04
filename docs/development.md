@@ -13,7 +13,7 @@ tree.
 `npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
 command, a stand-in Codex app server and a stand-in daemon socket; the terminal tests run a real `/bin/sh`
 in a temporary folder. `npm run check` runs the type check. Both
-build the hapi bundle first.
+build the screen and the hapi bundle first.
 
 `npm run test:browser` runs the browser regressions in headless Chromium
 against the same local stand-ins, with a stand-in shell that notes each process it starts. Install its
@@ -26,6 +26,9 @@ and a Claude Code session's model and thinking effort in the header (`tests/brow
 ## What is verified
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
+The bundled screen, its gzip and its kept files are verified in the unit tests and in headless Chromium, which also
+checks that the code view's and the terminal's chunks load only when first shown. Caching in the Relay macOS client
+is not verified.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

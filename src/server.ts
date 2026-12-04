@@ -1,7 +1,8 @@
 import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { html } from "hono/html";
+import { compress } from "hono/compress";
+import { html, raw } from "hono/html";
 import { stream, streamSSE } from "hono/streaming";
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -10,6 +11,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexWeeklyUsage, type WeeklyUsage } from "./usage.ts";
+import { readScreenFiles } from "./screen-files.ts";
 import * as claudeCode from "./claude.ts";
 import { StaleClaim } from "./claude-claims.ts";
 import { keepRunningState, savedSelections, setKeepRunningWhenIdle, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
@@ -28,39 +30,11 @@ import * as codeBrowser from "./code-browser.ts";
 import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
 
-// The screen's files: its own modules and the two libraries it loads, read once at startup.
-const files: Record<string, [string, string]> = {
-  "/view/code-browser.js": ["./view/code-browser.js", "text/javascript"],
-  "/view/code-view.js": ["./view/code-view.js", "text/javascript"],
-  "/view/workbench.js": ["./view/workbench.js", "text/javascript"],
-  "/view/code-library.js": ["../build/code-library.js", "text/javascript"],
-  "/view/code.css": ["./view/code.css", "text/css"],
-  "/view/main.js": ["./view/main.js", "text/javascript"],
-  "/view/refresh.js": ["./view/refresh.js", "text/javascript"],
-  "/view/bridge.js": ["./view/bridge.js", "text/javascript"],
-  "/view/bar.js": ["./view/bar.js", "text/javascript"],
-  "/view/workspace-activity.js": ["./view/workspace-activity.js", "text/javascript"],
-  "/view/conversation.js": ["./view/conversation.js", "text/javascript"],
-  "/view/session-history.js": ["./view/session-history.js", "text/javascript"],
-  "/view/session.js": ["./view/session.js", "text/javascript"],
-  "/view/session-controls.js": ["./view/session-controls.js", "text/javascript"],
-  "/view/composer.js": ["./view/composer.js", "text/javascript"],
-  "/view/changes.js": ["./view/changes.js", "text/javascript"],
-  "/view/terminal.js": ["./view/terminal.js", "text/javascript"],
-  "/view/ui.js": ["./view/ui.js", "text/javascript"],
-  "/view/folders.js": ["./view/folders.js", "text/javascript"],
-  "/view/view.css": ["./view/view.css", "text/css"],
-  "/view/preact.js": ["../node_modules/htm/preact/standalone.module.js", "text/javascript"],
-  "/view/markdown-it.js": ["../node_modules/markdown-it/dist/markdown-it.min.js", "text/javascript"],
-  "/view/xterm.js": ["../node_modules/@xterm/xterm/lib/xterm.mjs", "text/javascript"],
-  "/view/xterm.css": ["../node_modules/@xterm/xterm/css/xterm.css", "text/css"],
-  "/view/addon-fit.js": ["../node_modules/@xterm/addon-fit/lib/addon-fit.mjs", "text/javascript"],
-};
-const assets = new Map(Object.entries(files).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url), "utf8"), type }]));
-// Take the fingerprint once, with the assets this process serves. A restart of the same build keeps its version.
+const screen = readScreenFiles();
+// The fingerprint of this build: the screen's files and the server's own code. Open screens reload when it changes.
+// A restart of the same build keeps its version.
 const version = (() => {
-  const hash = createHash("sha256");
-  for (const [path, asset] of assets) hash.update(path).update("\0").update(asset.body).update("\0");
+  const hash = createHash("sha256").update(screen.version).update("\0");
   const serverFiles = readdirSync(new URL(".", import.meta.url)).filter((file) => file.endsWith(".ts")).sort();
   for (const file of [...serverFiles, "../build/hapi-chat.js", "../build/hapi-cli.js", "../package-lock.json"]) {
     hash.update(file).update("\0").update(readFileSync(new URL(file, import.meta.url))).update("\0");
@@ -118,7 +92,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
-    c.header("Cache-Control", "no-store");
+    // Only the screen's hashed files, marked immutable, may be kept. Event streams set their own no-cache, which a
+    // cache may still store, so it is replaced too.
+    if (!/\bimmutable\b/.test(c.res.headers.get("Cache-Control") ?? "")) c.header("Cache-Control", "no-store");
   });
 
   app.route("/_relay", relayRoutes(targets, store));
@@ -132,13 +108,14 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>
 <meta name="app-version" content="${version}">
-<link rel="stylesheet" href="/view/xterm.css"><link rel="stylesheet" href="/view/view.css"><link rel="stylesheet" href="/view/code.css">
-<script defer src="/view/markdown-it.js"></script>
-<script type="module" src="/view/main.js"></script></head><body><div id="root"></div></body></html>`);
+${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
+  // A file's name carries a hash of its contents, so the browser keeps it for good.
   app.get("/view/:file", (c) => {
-    const asset = assets.get(c.req.path);
-    return asset ? c.body(asset.body, 200, { "Content-Type": asset.type }) : c.notFound();
+    const file = screen.file(c.req.param("file"), /\bgzip\b/.test(c.req.header("Accept-Encoding") ?? ""));
+    if (!file) return c.notFound();
+    return c.body(file.body, 200, { "Content-Type": file.type, "Cache-Control": "public, max-age=31536000, immutable",
+      Vary: "Accept-Encoding", ...(file.gzip ? { "Content-Encoding": "gzip" } : {}) });
   });
 
   // The screen's own API, used only by its same-origin fetches. Other sites already get no cross-origin
@@ -152,6 +129,9 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl,
     const acceptsFile = c.req.method === "POST" && /^\/api\/(?:sessions|conversations\/(?:claude|codex))\/[^/]+\/messages$/.test(c.req.path);
     return (acceptsFile ? messageLimit : screenLimit)(c, next);
   });
+  // JSON answers only: event streams and the terminal's output must reach the page as they are written. Its answers
+  // carry no secret, and cross-site requests are refused above, so compression reveals nothing.
+  app.use("/api/*", compress({ encoding: "gzip", contentTypeFilter: /^application\/json/ }));
   app.get("/api/version", (c) => c.json({ version }));
   const body = async (c: Context): Promise<Record<string, unknown>> => {
     const value = await c.req.json().catch(() => null);

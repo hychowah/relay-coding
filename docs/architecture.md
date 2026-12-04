@@ -6,7 +6,7 @@ Update this map when a change adds, moves or removes an area.
 
 | Area | Files | Owns | Uses |
 |---|---|---|---|
-| HTTP and screen actions | `src/server.ts`, `src/send-log.ts` | HTTP routes, input validation, session start and action coordination, identifier-only send records, screen snapshots, event streams and asset serving | Relay operations, app modules and the generated hapi bundle |
+| HTTP and screen actions | `src/server.ts`, `src/send-log.ts`, `src/screen-files.ts` | HTTP routes, input validation, session start and action coordination, identifier-only send records, screen snapshots, event streams, and serving the built screen (hashed files kept for good, gzipped, and gzipped JSON) | Relay operations, app modules, the generated hapi bundle and the screen build |
 | Session listings | `src/session-list.ts` | Reconcile hapi sessions and native transcripts, pins, live attachments and recent cutoff; working and waiting sessions per workspace over all sessions | hapi, transcript reader, names, pins and set-aside questions |
 | Claude Code conversation actions | `src/claude-conversations.ts` | Ordering for send (resuming first for **Resume and send**, or restarting an idle worker left on an earlier Claude Code build), **Resume**, stop and settings changes, send retries and known live attachments | Claude Code and hapi adapters and transcript lookup |
 | Relay operations | `src/relay.ts` | Manifest, operation inputs, configured target summaries and draft creation and status | Target types and the draft store interface |
@@ -16,19 +16,19 @@ Update this map when a change adds, moves or removes an area.
 | Workspaces and local data | `src/workspace.ts`, `src/config.ts`, `src/store.ts` | Git worktree discovery and changes, app settings, drafts, added folders, names, pins and set-aside questions | Git, the file system and shared diff formatting |
 | Terminals | `src/terminal.ts`, `src/terminal-host.ts` | The user's login shell in a checked folder through a PTY held only by a host process per terminal: its environment, key and output flow control, hangup and exit | `@lydell/node-pty` in the host only; `config.ts` builds the launch it is given |
 | Code reads | `src/code-browser.ts` | Bounded directory/file reads, no-follow path access, protected-file exclusion, literal filename/text search | File system and Git file listing; checked roots/paths from the server |
-| Browser screen | `src/view/` | Navigation and refresh in `main.js` and `refresh.js`, Relay presentation in `bridge.js`, each workspace's activity and this browser's finished flags in `workspace-activity.js`, and rendering and interaction in the feature modules | Same-origin screen API, browser modules and libraries served by `server.ts` |
+| Browser screen | `src/view/` | Navigation and refresh in `main.js` and `refresh.js`, Relay presentation in `bridge.js`, each workspace's activity and this browser's finished flags in `workspace-activity.js`, and rendering and interaction in the feature modules | Same-origin screen API, browser modules and the libraries `build.ts` bundles with them |
 | Code browser and layout | `src/view/code-browser.js`, `src/view/code-view.js`, `src/view/workbench.js`, `src/view/code.css` | Worktree-owned tabs/search/explorer and file presentation state, Markdown preview, read-only CodeMirror view, controlled pane layout and the worktree's terminal dock, opened only by the user | Screen API, local code library, safe document Markdown policy in `ui.js`, existing diff renderer, composer insertion callback; `main.js` owns layout selection and sidebar Focus navigation |
 | Conversation history | `src/view/conversation.js`, `src/view/session-history.js` | The visible message range, scroll restoration, conversation blocks and tool controls, and the fetched history for the open conversation | Screen snapshots and older pages, shared Markdown and diff rendering, composer follow-ups |
 | Existing-session composer | `src/view/composer.js` | Draft text, attachments, replies to questions, retry state and session settings controls and explicit selected-code draft insertion | Screen snapshots, the same-origin API and reload state |
 | Session controls | `src/view/session-controls.js` | Session heading, rename and Not waiting; one Stop callback with confirmation and errors scoped to the current navigation lifetime, shared by the header and composer; other running sessions under the same Claude Code name, each with a confirmed Stop | Same-origin screen API, snapshots and reload state; `main.js` coordinates the shared controls and `workbench.js` composes the single header |
-| Build | `build.ts` | Generated hapi bundles and browser code library under `build/` | hapi source and pinned CodeMirror packages at build time |
+| Build | `build.ts` | Generated hapi bundles, and the screen bundle under `build/view`: files named by a hash of their contents, separate chunks for the code view and the terminal, and the manifest of what the page loads | hapi source, the screen's modules and pinned Preact, markdown-it, xterm and CodeMirror packages at build time |
 | Tests | `tests/fixture.ts`, `tests/*.test.ts` | Stand-ins and focused suites for the screen, drafts, transcripts, conversation actions, workspaces, the terminal (with a stand-in shell) and usage | App entry points and shared test fixtures |
 
 ## Where new code goes
 
 - Keep screen input validation, authorization and route wiring in `src/server.ts`. Give stateful workflows a module that receives checked input. Keep draft Start and **+** on the shared start path.
 - Extend the matching agent adapter for new protocol calls. Decode hapi messages in `src/conversation.ts` and transcript formats in `src/transcripts.ts`.
-- Put a screen feature with its own state in `src/view/` and register its assets in `src/server.ts`. Draw from the server's snapshots and keep terminal I/O in its tab.
+- Put a screen feature with its own state in `src/view/`. `build.ts` bundles everything `main.js` reaches; a new library gets a name in its `LIBRARIES` table. Draw a large part that most views do not show through `lazy()` in `ui.js`, so it loads when first shown. Draw from the server's snapshots and keep terminal I/O in its tab.
 - Add tests to a focused `tests/*.test.ts` and put common stand-ins in `tests/fixture.ts`.
 
 ## Import boundaries
@@ -37,7 +37,7 @@ The rules in `tools/structure.json` check conventional import statements line
 by line. Keep the module path on the same line as `from` for the check to see it.
 
 - Relay operations use `config.ts` and `store.ts` for their local dependencies. Session actions and terminal access belong to the screen API.
-- Browser modules import other browser modules served under `/view/`. They get server data through the same-origin API.
+- Browser modules import other modules in `src/view/`, or a library by the name `build.ts` gives it. They get server data through the same-origin API.
 - Tests can import app code. Test fixtures and helpers stay in `tests/`.
 
 ## Known debt

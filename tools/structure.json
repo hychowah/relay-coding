@@ -26,8 +26,8 @@
         "src/view/**/*.js"
       ],
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:(?!\\./)|\\./(?:[^\"']*/)?\\.\\.(?:/|[\"']))",
-      "why": "The screen loads modules served under /view/ and reads server data through the screen API.",
-      "fix": "Import a browser module served with the screen, or fetch the data through the same-origin API.",
+      "why": "build.ts bundles the screen from its local modules and the libraries named in its LIBRARIES table, and the screen reads server data through the screen API.",
+      "fix": "Import another module in src/view/ or a library by its name in build.ts, or fetch the data through the same-origin API.",
       "allow": []
     },
     {

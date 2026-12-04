@@ -1,10 +1,32 @@
 // Shared drawing: htm bound to Preact, Markdown without HTML, the one diff renderer, and small formats.
 // All session text is untrusted: it is rendered as text, or as Markdown with raw HTML escaped.
 export { html, render, useState, useEffect, useLayoutEffect, useRef } from './preact.js';
-import { html, useLayoutEffect, useMemo, useRef, useState } from './preact.js';
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from './preact.js';
 import { holdReload } from './refresh.js';
+import markdownit from './markdown-it.js';
 
-const markdown = window.markdownit({ html: false, linkify: true });
+/**
+ * A component whose module loads the first time it is drawn, so the page starts without it. Until then it shows
+ * `waiting`. A module that cannot load, because the browser is offline or the file belongs to a build this server no
+ * longer has, shows a reload message.
+ */
+export function lazy(load, name, waiting = '') {
+  let loading = null, component = null, failed = false;
+  return function Lazy(props) {
+    const [, redraw] = useState(0);
+    useEffect(() => {
+      if (component || failed) return;
+      let shown = true;
+      loading ??= load().then((module) => { component = module[name]; }, () => { failed = true; });
+      loading.then(() => { if (shown) redraw((count) => count + 1); });
+      return () => { shown = false; };
+    }, []);
+    if (component) return html`<${component} ...${props} />`;
+    return failed ? html`<p class="error line" role="status">This part of the screen could not be loaded. Reload the screen to try again.</p>` : waiting;
+  };
+}
+
+const markdown = markdownit({ html: false, linkify: true });
 const openLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
   // Repository documents cannot navigate relative to the app or load embedded resources.

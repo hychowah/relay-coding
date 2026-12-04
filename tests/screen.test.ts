@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { ConversationNames, ConversationPins } from "../src/store.ts";
 import { base, claudeAgents, claudeLines, codexLines, gitTarget, parent, secrets, setup, transcript } from "./fixture.ts";
 
@@ -47,11 +48,41 @@ test("publishes the v2 manifest, operations and view described by the integratio
   assert.equal(view.status, 200);
   assert.match(view.headers.get("content-security-policy")!, /frame-ancestors https:\/\/relay\.test;.*form-action 'none'/);
   assert.doesNotMatch(view.headers.get("content-security-policy")!, /frame-src/);
-  assert.match(await view.text(), /<script type="module" src="\/view\/main.js"><\/script>/);
-  const composer = await request("/view/composer.js");
-  assert.equal(composer.status, 200);
-  assert.match(composer.headers.get("content-type")!, /^text\/javascript/);
   assert.equal((await request("/_relay/view?token=t&parentOrigin=https://other.test")).status, 403);
+});
+
+test("the screen's built files are kept for good, gzipped when the browser accepts it", async (t) => {
+  const { request, app } = await setup(t);
+  const page = await (await request(`/_relay/view?token=t&parentOrigin=${encodeURIComponent(parent)}`)).text();
+  const entry = page.match(/<script type="module" src="(\/view\/main-[A-Z0-9]+\.js)"><\/script>/)?.[1];
+  assert.ok(entry);
+  assert.match(page, /<link rel="stylesheet" href="\/view\/view-[A-Z0-9]+\.css">/);
+  const plain = await request(entry, { headers: { "Accept-Encoding": "identity" } });
+  assert.equal(plain.status, 200);
+  assert.match(plain.headers.get("content-type")!, /^text\/javascript/);
+  assert.equal(plain.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
+  assert.equal(plain.headers.get("Vary"), "Accept-Encoding");
+  assert.equal(plain.headers.get("Content-Encoding"), null);
+  const source = Buffer.from(await plain.arrayBuffer());
+  const zipped = await request(entry, { headers: { "Accept-Encoding": "gzip, deflate" } });
+  assert.equal(zipped.headers.get("Content-Encoding"), "gzip");
+  assert.deepEqual(gunzipSync(Buffer.from(await zipped.arrayBuffer())), source);
+  // The screen's JSON is gzipped too, never its event stream, which must reach the page as it is written.
+  const gzip = { "Accept-Encoding": "gzip", "Sec-Fetch-Site": "same-origin" };
+  const workspaces = await request("/api/workspaces", { headers: gzip });
+  assert.equal(workspaces.headers.get("Content-Encoding"), "gzip");
+  assert.equal(workspaces.headers.get("Cache-Control"), "no-store");
+  assert.ok(JSON.parse(gunzipSync(Buffer.from(await workspaces.arrayBuffer())).toString()).workspaces.length > 0);
+  const events = await app.request(base + "/api/events", { headers: gzip });
+  assert.equal(events.headers.get("Content-Encoding"), null);
+  assert.equal(events.headers.get("Cache-Control"), "no-store");
+  await events.body?.cancel();
+  // Only this build's files: no source module, no library by its old name.
+  for (const path of ["/view/main.js", "/view/composer.js", "/view/manifest.json", "/view/..%2Fhapi-cli.js"]) {
+    const missing = await request(path);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("Cache-Control"), "no-store");
+  }
 });
 
 test("the screen checks the running build's version without reaching hapi or Claude Code", async (t) => {

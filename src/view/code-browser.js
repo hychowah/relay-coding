@@ -1,9 +1,11 @@
 // Worktree-owned navigation survives session changes. Every request captures its root; late replies cannot
 // replace the next worktree. Only relative paths and UI preferences are retained, never file contents.
-import { api, DiffView, html, Markdown, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, DiffView, html, lazy, Markdown, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { preserveScroll, useReloadState } from './refresh.js';
 import { Changes } from './changes.js';
-import { CodeView } from './code-view.js';
+
+// CodeMirror is most of the screen's code, and only a file shown as code needs it.
+const CodeView = lazy(() => import('./code-view.js'), 'CodeView', html`<p class="quiet explorer-note">Loading file…</p>`);
 
 const isMarkdown = (file) => /\.(md|markdown)$/i.test(file);
 const defaultMode = (file) => isMarkdown(file) ? 'preview' : 'code';

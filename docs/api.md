@@ -24,11 +24,16 @@ or Claude Code clearly refuses, nothing exists and the screen shows its reason.
 If the answer is unclear, a session may exist. If a hapi session was created but
 the request was not sent, the screen opens the session with that reason.
 
+The screen's files are `GET /view/:file`: the names `build/view/manifest.json` lists, the chunks they load and
+their source maps. A name carries a hash of the file's contents, so the browser may keep it for good; any other name
+is 404. Scripts, stylesheets and the routes' JSON answers are gzipped when the browser accepts gzip; source maps,
+event streams and terminal output are not.
+
 The screen's own routes, same-origin only, writes JSON only:
 
 | Route | Use |
 | --- | --- |
-| `GET /api/version` | The running build's `{version}` for detecting a deployment |
+| `GET /api/version` | The running build's `{version}` for detecting a deployment: it changes with the screen's files or the server's code |
 | `GET /api/workspaces`, `GET /api/workspaces/:targetId` | Targets, then added folders (`added: true`); one workspace's configured `permissionMode`, worktrees (with `files`, `added`, `removed` uncommitted against HEAD; none for an added folder outside git) and sessions with `activity` (`?sessions=only` refreshes just the rows and `activity`) |
 | `activity` in each sidebar listing | `[{id, working: [key], waiting: [key]}]` with the sessions of `GET /api/sessions` and `GET /api/workspaces/:targetId`: which sessions in each workspace, as opaque keys that stay the same between listings, in any folder and beyond the listed rows, are working or waiting for the user (a reply, an approval or a prompt), for the workspace menu. Beyond the listed rows, a Codex conversation outside hapi counts while it runs (see **Conversations started outside hapi** in [using.md](using.md#sessions-in-detail)), or for 3 days while it asks the user something. Workspaces with neither are left out; a workspace listing whose sessions could not be listed has `[]` beside its `warning`. A live folder that no worktree listing has lists the workspaces again, at most once a minute while it fits none. |
 | `GET /api/folders?folder=…` | An absolute folder's `{folder, parent, folders}`: subfolder names only, hidden ones last; the home folder by default |

@@ -1,9 +1,11 @@
 // Layout owns pane sizes and visibility. Session content remains mounted when chat is collapsed;
 // terminal activation is local to the code pane's worktree and is never restored after a reload.
-import { html, useRef, useState } from './ui.js';
+import { html, lazy, useRef, useState } from './ui.js';
 import { useReloadState } from './refresh.js';
-import { TerminalTab } from './terminal.js';
 import { CodePane } from './code-browser.js';
+
+// xterm loads only when the user first opens a terminal.
+const TerminalTab = lazy(() => import('./terminal.js'), 'TerminalTab', html`<p class="quiet line" role="status">Opening the terminal…</p>`);
 
 export function ResizeHandle({ label, value, onChange, min, max, vertical = false, reverse = false }) {
   const drag = useRef(null);

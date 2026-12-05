@@ -49,7 +49,6 @@ export interface Settings {
   hosts: string[];
   parentOrigins: string[];
   hapiUrl: string;
-  hapiBrowserUrl: string;
   hapiSettingsFile: string;
   targets: Target[];
   dataDir: string;
@@ -74,7 +73,6 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     parentOrigins: (env.RELAY_ALLOWED_ORIGINS ?? "http://127.0.0.1:3210,http://localhost:3210,http://127.0.0.1:3250,http://localhost:3250")
       .split(",").map((origin) => httpOrigin(origin.trim())),
     hapiUrl,
-    hapiBrowserUrl: httpOrigin(env.HAPI_BROWSER_URL ?? hapiUrl),
     hapiSettingsFile: env.HAPI_SETTINGS_FILE,
     targets: parseTargets(JSON.parse(readFileSync(env.CODING_TARGETS_FILE ?? "targets.json", "utf8"))),
     dataDir: env.CODING_DATA_DIR ?? "data",

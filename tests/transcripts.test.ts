@@ -48,9 +48,9 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   assert.equal(first.session.id, id);
   assert.deepEqual(first.blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]),
     [["user", "Fix the login check."], ["agent", "I will **fix** it."]]);
-  const { title, status, canSend, conversation, hapiUrl, settingsUnavailable } = first.session;
-  assert.deepEqual({ title, status, canSend, conversation, hapiUrl, settingsUnavailable },
-    { title: "Login fix", status: "stopped", canSend: true, conversation: { agent: "claude", id }, hapiUrl: undefined,
+  const { title, status, canSend, conversation, settingsUnavailable } = first.session;
+  assert.deepEqual({ title, status, canSend, conversation, settingsUnavailable },
+    { title: "Login fix", status: "stopped", canSend: true, conversation: { agent: "claude", id },
       settingsUnavailable: "" });
 
   writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "busy", name: "Fix login" }]));

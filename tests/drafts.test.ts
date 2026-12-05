@@ -46,9 +46,9 @@ test("Start creates one session with the configured folder and mode, and sends t
   const reported = await status(draftId);
   assert.equal(reported.status, "started");
   assert.ok(reported.startedAt);
-  assert.ok(!("sessionId" in reported) && !("hapiUrl" in reported));
+  assert.ok(!("sessionId" in reported));
   const shown = await screen(draftId);
-  assert.deepEqual([shown.sessionId, shown.hapiUrl], ["session-1", "https://hapi.test/sessions/session-1"]);
+  assert.equal(shown.sessionId, "session-1");
   assert.equal((await action(draftId, "start", { text: edited })).status, 409);
 });
 

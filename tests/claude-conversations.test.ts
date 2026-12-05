@@ -241,7 +241,6 @@ test("Claude settings wake the same conversation without a prompt and use its li
   assert.equal((await post(settingsPath, { model: "opus" })).status, 200);
   const configured = await snapshot();
   assert.equal(configured.hapiSessionId, `opened-${id}`);
-  assert.equal(configured.hapiUrl, `https://hapi.test/sessions/opened-${id}`);
   assert.deepEqual([configured.id, configured.model, configured.effort, configured.permissionMode, configured.settingsUnavailable],
     [id, "opus", null, null, ""]);
   assert.equal((await post(settingsPath, { effort: "high" })).status, 200);

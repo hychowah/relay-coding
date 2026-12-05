@@ -16,7 +16,6 @@ import { ConversationNames, ConversationPins, DraftStore, FolderStore } from "..
 
 export const base = "http://127.0.0.1:3263";
 export const parent = "https://relay.test";
-const hapiBrowserUrl = "https://hapi.test";
 // A synthetic hapi settings file. Only cliApiToken and machineId may be used; nothing from it may be shown.
 export const hapiSettings = { cliApiToken: "synthetic-access-token", machineId: "machine-from-settings",
   serverUrl: "https://private-address.test", otherSecret: "synthetic-other-secret" };
@@ -282,7 +281,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   process.env.CODEX_HOME = join(dir, "codex");
   const client = new Hapi(hapi.url, settingsFile);
   const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
-    parentOrigins: [parent], hapiBrowserUrl, dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
+    parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
     pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"),
     terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   const seen: string[] = [];

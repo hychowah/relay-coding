@@ -151,7 +151,6 @@ test("opened hapi snapshots expose only the current agent's native ID and preser
     const { session } = await (await request("/api/sessions/hapi-id")).json();
     assert.equal(session.id, "hapi-id");
     assert.equal(session.nativeSessionId, expected);
-    assert.equal(session.hapiUrl, "https://hapi.test/sessions/hapi-id");
   }
   assert.ok(!hapi.calls.some((call) => call.body && call.path !== "/api/auth"));
 });
@@ -164,7 +163,7 @@ test("a session snapshot has its header and blocks, and nothing from hapi's sett
   const { choices, ...header } = snapshot.session;
   assert.deepEqual(header, { replyRevision: 0, id: "s-1", title: "Fix login", agent: "claude", agentName: "Claude Code", model: "sonnet", effort: "high",
     permissionMode: "default", status: "waiting", folder: "/srv/example/notes", branch: "", startedAt: 1_000,
-    contextUsed: snapshot.session.contextUsed, hapiUrl: "https://hapi.test/sessions/s-1", canSend: true, maxAttachmentBytes: 8 * 1024 * 1024,
+    contextUsed: snapshot.session.contextUsed, canSend: true, maxAttachmentBytes: 8 * 1024 * 1024,
     claudeSettings: { model: "sonnet", effort: "high" } });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));
   assert.ok(choices.permissionModes.some((mode: { id: string }) => mode.id === "default"));

@@ -61,7 +61,6 @@ export interface CodingAppOptions {
   hosts: string[];
   targets: Target[];
   parentOrigins: string[];
-  hapiBrowserUrl: string;
   hapi: Hapi;
   hapiSettingsFile: string; // excluded from code reads, including hard links
   store: DraftStore;
@@ -74,7 +73,7 @@ export interface CodingAppOptions {
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapiBrowserUrl, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = claudeAttachmentRoot(dataDir);
   const claudeConversations = createClaudeConversations(claudePath, hapi, attachmentRoot);
@@ -139,7 +138,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   };
 
-  const hapiUrl = (sessionId: string) => `${hapiBrowserUrl}/sessions/${encodeURIComponent(sessionId)}`;
   // A session's mode from its target. Claude Code always gets one of its own modes, else its default.
   const modeOf = (target: Target, agent: Agent) => agent === "codex" || claudeCode.PERMISSION_MODES.includes(target.permissionMode)
     ? target.permissionMode : claudeCode.DEFAULT_MODE;
@@ -149,7 +147,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return { ...draftSummary(draft, target?.name), agentName: agentNames[draft.agent], request: draft.request,
       permissionMode: target ? modeOf(target, draft.agent) : "",
       ...(draft.conversationId ? { conversation: { agent: draft.agent, id: draft.conversationId } }
-        : draft.sessionId ? { sessionId: draft.sessionId, hapiUrl: hapiUrl(draft.sessionId) } : {}) };
+        : draft.sessionId ? { sessionId: draft.sessionId } : {}) };
   };
   app.get("/api/drafts/:id", (c) => {
     const draft = store.get(c.req.param("id"));
@@ -502,7 +500,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       ...await header(agent, folder, session, data.models, false, { lastUsedModel }),
       ...(data.nativeSessionId ? { nativeSessionId: data.nativeSessionId } : {}),
       ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
-      ...(contextUsed !== undefined ? { contextUsed } : {}), hapiUrl: hapiUrl(sessionId), canSend: true,
+      ...(contextUsed !== undefined ? { contextUsed } : {}), canSend: true,
     }, blocks, sidechains, before: hapiCursor(data.before), historyEpoch: data.epoch, historyRange: data.range });
   });
 
@@ -541,7 +539,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(!codex && activity.asking && transcript.question ? { asked: transcript.question } : {}),
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
-      ...(session ? { hapiSessionId: session.id, hapiUrl: hapiUrl(session.id) } : {}),
+      ...(session ? { hapiSessionId: session.id } : {}),
       ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
         ...await keepRunningState(claudePath, id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.

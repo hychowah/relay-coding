@@ -44,7 +44,7 @@ by line. Keep the module path on the same line as `from` for the check to see it
 
 | File | Problem | Where its code should go |
 |---|---|---|
-| `src/server.ts` | The opened session's snapshot has no single definition: the hapi session route and the conversation route each build it inline from several modules, so a new snapshot field is edited in both. | One snapshot module with a named type for what the page receives. Input checks, route wiring and status codes stay in `src/server.ts`. |
+| `src/server.ts` | A few common snapshot fields (`replyRevision`, `startedAt`, the turn start, `contextUsed`, `canSend`) are built inline in both the hapi session route and the conversation route. Left as it is on purpose: the header and choices already have one definition, and one module over both routes would carry both sources' branches and must keep which failures answer 502 and which 404. | Act when a third snapshot source appears, or when changes again have to edit these fields in both routes. Then one builder for the common fields; input checks, route wiring and status codes stay in `src/server.ts`. |
 
 ## Checks
 

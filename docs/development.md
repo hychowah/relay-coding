@@ -56,9 +56,10 @@ restart, deleting such a record and its key made the next resume continue under 
 back a record replaced while it was being cleared is not tested. That a computer without a machine id offers nothing is
 tested only with a mocked read of `/etc/machine-id`; the stale-record tests skip on a computer without one.
 That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
-exercises file selection and screenshot paste. Attachment consumption by a live
-Claude Code worker, and so whether 7 days of staged files is enough, remains
-unverified; pruning is tested only on a temporary data folder.
+exercises selecting several files, screenshot paste and image previews in headless Chromium; previews on phone
+browsers are checked only by hand. Attachment consumption by a live Claude Code worker, including several files in one
+message, and so whether 7 days of staged files is enough, remains unverified; several files in one hapi message are
+tested only against the stand-in hapi; pruning is tested only on a temporary data folder.
 The model and effort read from a Claude Code background job's saved `respawnFlags`, and the watch that refreshes
 the header when they change, have been verified only against stand-in job files, never a real background job. Their
 format, for Claude Code 2.1.332 to 2.1.334, comes from reading the CLI's own code. Known limit: when no matching job

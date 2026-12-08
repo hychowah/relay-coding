@@ -90,7 +90,7 @@ async function readSnapshot() {
   if (!ok) return update({ snapshotError: body.error || 'The session could not be read.' }); // the last snapshot stays
   // A hapi session attached to a conversation outside hapi shows as that conversation.
   if (body.conversation) {
-    go({ view: 'conversation', ...body.conversation }, { notice: state.notice, text: state.text, file: state.file });
+    go({ view: 'conversation', ...body.conversation }, { notice: state.notice, text: state.text, files: state.files });
     return;
   }
   // The open session's title and running state also show in the bar, without reloading it.
@@ -163,7 +163,7 @@ function onEvent({ type, sessionId, active }) {
 function go(route, patch = {}) {
   const before = opened();
   // A notice and a composer text belong to the view they were opened with.
-  Object.assign(state, { route, notice: '', text: '', file: null, ...patch });
+  Object.assign(state, { route, notice: '', text: '', files: [], ...patch });
   // Opening a view keeps the code pane's worktree, and so its terminal. Choosing a workspace or worktree, or a
   // presented home view of another workspace, changes it; an opened session or conversation aligns it once its
   // snapshot arrives.
@@ -182,7 +182,7 @@ const app = {
   markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
   // what its composer starts with, so the user can send that request again.
-  openSession: (sessionId, { notice = '', text = '', file = null } = {}) => byUser({ view: 'session', sessionId }, { notice, text, file, alignedPath: '' }),
+  openSession: (sessionId, { notice = '', text = '', files = [] } = {}) => byUser({ view: 'session', sessionId }, { notice, text, files, alignedPath: '' }),
   openConversation: ({ agent, id }) => byUser({ view: 'conversation', agent, id }, { alignedPath: '' }),
   chooseSpace(space) {
     const patch = { space, bar: null, barError: '', filter: '', browserRoot: null, alignedPath: opened() || '' };
@@ -225,7 +225,7 @@ const app = {
     await loadBar();
   },
   showDraft: (draft) => go({ view: 'draft', draftId: draft.draftId, draft }),
-  sent: () => update({ notice: '', file: null, text: '' }),
+  sent: () => update({ notice: '', files: [], text: '' }),
   refresh: loadSnapshot,
   // After the user's own start, send or stop.
   reloadBar: loadBar,
@@ -266,7 +266,7 @@ function App() {
   let main;
   if (path)
     // A session whose request was not sent shows the reason and retains the request in its composer.
-    main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} file=${state.file}
+    main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
       notice=${notice} busy=${busy} stop=${stop} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
     : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;

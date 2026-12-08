@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
 import { hasUnreadMessageContent } from "../build/hapi-chat.js";
-import { displayedClaudeAttachment } from "./claude-attachments.ts";
+import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { listedName, pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
 import type { SessionActivity } from "./conversation.ts";
 import type { Agent } from "./config.ts";
@@ -449,7 +449,7 @@ function projectClaude(body: any, attachmentRoot?: string) {
   if (typed === null || INJECTED.some((prefix) => typed.trimStart().startsWith(prefix)))
     return { role: "agent", content: { type: "output", data: body }, meta: { sentFrom: "cli" } };
   const text = unwrapClaudePastedText(typed);
-  const displayed = attachmentRoot ? displayedClaudeAttachment(attachmentRoot, text) : undefined;
+  const displayed = attachmentRoot ? displayedClaudeAttachments(attachmentRoot, text) : undefined;
   return { role: "user", content: { type: "text", text: displayed?.text ?? text },
     meta: displayed ? { sentFrom: "webapp", screenAttachment: displayed.attachment } : { sentFrom: "cli" } };
 }

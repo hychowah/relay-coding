@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CLAUDE_ATTACHMENT_RETENTION, claudeAttachmentRoot, displayedClaudeAttachment, pruneClaudeAttachments, stageClaudeAttachment } from "../src/claude-attachments.ts";
+import { CLAUDE_ATTACHMENT_RETENTION, claudeAttachmentRoot, displayedClaudeAttachments, pruneClaudeAttachments, stageClaudeAttachments } from "../src/claude-attachments.ts";
 import { createClaudeConversations } from "../src/claude-conversations.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
@@ -31,16 +31,16 @@ test("Claude Code stores the attachment privately and sends its reference only t
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   claudeAgents.ran();
 
-  const first = { text, file, requestId: randomUUID() };
+  const first = { text, files: [file], requestId: randomUUID() };
   assert.equal((await post(messages, first)).status, 502);
   assert.equal(existsSync(root), false, "a missing worker stages nothing");
   writeFileSync(claudeAgents.list, JSON.stringify(workers));
   assert.equal((await post(messages, { ...first, answerTo: "a".repeat(64) })).status, 400);
   assert.equal((await post(messages, { ...first, text: "/compact" })).status, 400);
-  assert.equal((await post(messages, { ...first, file: { ...file, filename: "../photo.png" } })).status, 400);
+  assert.equal((await post(messages, { ...first, files: [{ ...file, filename: "../photo.png" }] })).status, 400);
   assert.equal((await post(messages, first, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal((await post(messages, first, { "Content-Type": "text/plain" })).status, 403);
-  assert.equal((await post(messages, { ...first, file: { ...file, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") } })).status, 413);
+  assert.equal((await post(messages, { ...first, files: [{ ...file, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") }] })).status, 413);
   assert.equal(existsSync(root), false, "invalid and cross-origin sends stage nothing");
   assert.equal(daemon.requests.length, 0);
 
@@ -60,12 +60,12 @@ test("Claude Code stores the attachment privately and sends its reference only t
   assert.equal(statSync(join(root, delivery.attachmentId)).mode & 0o777, 0o700);
   assert.deepEqual(readdirSync(root), [delivery.attachmentId]);
 
-  const fileOnly = { file, requestId: randomUUID() };
+  const fileOnly = { files: [file], requestId: randomUUID() };
   daemon.answer({ ok: false, code: "ENOJOB" });
   assert.equal((await post(messages, fileOnly)).status, 502);
   assert.deepEqual(readdirSync(root), [delivery.attachmentId], "a definite refusal releases its staged file");
   daemon.answer({ ok: false, code: "ESKEW" });
-  const skewed = await post(messages, { file, requestId: randomUUID() });
+  const skewed = await post(messages, { files: [file], requestId: randomUUID() });
   assert.equal(skewed.status, 502);
   assert.match((await skewed.json()).error, /earlier Claude Code build/);
   assert.deepEqual(readdirSync(root), [delivery.attachmentId], "a worker on an earlier build releases the staged file");
@@ -83,7 +83,7 @@ test("Claude Code stores the attachment privately and sends its reference only t
   appendFileSync(saved, [delivered.text, fileOnlyText].map((prompt, index) =>
     JSON.stringify(said(randomUUID(), 40 + index, "user", prompt))).join("\n") + "\n");
   const snapshot = await (await request(path)).json();
-  assert.equal(snapshot.session.maxAttachmentBytes, 8 * 1024 * 1024);
+  assert.equal(snapshot.session.attachmentLimits.files, 10);
   assert.deepEqual(snapshot.blocks.slice(-2).map((block: any) => [block.text, block.filenames]), [[text, [filename]], ["", [filename]]]);
   assert.equal(snapshot.blocks.at(-2).attachmentId, delivery.attachmentId);
 
@@ -107,11 +107,36 @@ test("a screenshot without a filename extension can use a Read reference when th
   const root = claudeAttachmentRoot(join(dir, 'data "with quotes"'));
   const caption = "Review this.";
   const file = { filename: "image", mimeType: "image/png", content: "YQ==", size: 1 };
-  const staged = await stageClaudeAttachment(root, file, caption);
+  const staged = await stageClaudeAttachments(root, [file], caption);
   const path = join(root, staged.id, "attachment.png");
   assert.equal(staged.text, `Attached file "image"\nRead the attached file at ${JSON.stringify(path)}\n\n${caption}`);
   assert.equal(readFileSync(path, "utf8"), "a");
-  assert.deepEqual(displayedClaudeAttachment(root, staged.text), { text: caption, attachment: { id: staged.id, filename: "image" } });
+  assert.deepEqual(displayedClaudeAttachments(root, staged.text), { text: caption, attachment: { id: staged.id, filenames: ["image"] } });
+});
+
+test("one message's files share a folder and read back in order; a one-file message keeps the released format", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "coding-attachments-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const root = claudeAttachmentRoot(dir);
+  // Written by the release before several files, and still in users' transcripts.
+  const released = `Attached file "shot.png"\nRead the attached file at @"${root}/file-AbC123/attachment.png"\n\nWhat is this?`;
+  assert.deepEqual(displayedClaudeAttachments(root, released), { text: "What is this?", attachment: { id: "file-AbC123", filenames: ["shot.png"] } });
+
+  const files = ["a.png", "b", "c.txt"].map((filename) => ({ filename, mimeType: "image/png", content: Buffer.from(filename).toString("base64"), size: 1 }));
+  const staged = await stageClaudeAttachments(root, files, "Compare them.");
+  assert.deepEqual(readdirSync(staged.directory).sort(), ["attachment-2.png", "attachment-3.txt", "attachment.png"]);
+  assert.equal(readFileSync(join(staged.directory, "attachment-3.txt"), "utf8"), "c.txt");
+  assert.deepEqual(displayedClaudeAttachments(root, staged.text), { text: "Compare them.", attachment: { id: staged.id, filenames: ["a.png", "b", "c.txt"] } });
+  assert.deepEqual(displayedClaudeAttachments(root, staged.text.split("\n\n")[0]!)?.attachment.filenames, ["a.png", "b", "c.txt"]);
+
+  // References into different folders, out of order or outside the root are ordinary text.
+  const pair = (name: string, path: string) => `Attached file "${name}"\nRead the attached file at @"${path}"`;
+  for (const text of [
+    [pair("a", `${root}/file-AbC123/attachment.png`), pair("b", `${root}/file-XyZ789/attachment-2.png`)].join("\n"),
+    [pair("a", `${root}/file-AbC123/attachment-2.png`), pair("b", `${root}/file-AbC123/attachment.png`)].join("\n"),
+    pair("a", `${dir}/elsewhere/file-AbC123/attachment.png`),
+    `${pair("a", `${root}/file-AbC123/attachment.png`)}\nAttached file "b"`,
+  ]) assert.equal(displayedClaudeAttachments(root, text), undefined, text);
 });
 
 test("pending attachment sends stay deduplicated while other requests fill the send history", async (t) => {
@@ -120,9 +145,9 @@ test("pending attachment sends stay deduplicated while other requests fill the s
   const { send } = createClaudeConversations(claudeAgents.command, client, claudeAttachmentRoot(join(dir, "data")));
   const id = randomUUID(), requestId = randomUUID();
   const file = { filename: "image.png", mimeType: "image/png", content: "YQ==", size: 1 };
-  const pending = send(id, requestId, { text: "", file });
-  const others = Array.from({ length: 64 }, () => send(id, randomUUID(), { text: "Follow up." }));
-  const retry = send(id, requestId, { text: "", file });
+  const pending = send(id, requestId, { text: "", files: [file] });
+  const others = Array.from({ length: 64 }, () => send(id, randomUUID(), { text: "Follow up.", files: [] }));
+  const retry = send(id, requestId, { text: "", files: [file] });
   await Promise.allSettled([pending, retry, ...others]);
   assert.equal(retry, pending);
 });
@@ -133,8 +158,8 @@ test("pruning removes only this app's staged folders older than the retention pe
   const root = claudeAttachmentRoot(dir), now = Date.now();
   await pruneClaudeAttachments(root, now); // a missing folder is not an error
   const file = { filename: "notes.txt", mimeType: "text/plain", content: Buffer.from("notes").toString("base64"), size: 5 };
-  const old = await stageClaudeAttachment(root, file, "");
-  const recent = await stageClaudeAttachment(root, file, "");
+  const old = await stageClaudeAttachments(root, [file], "");
+  const recent = await stageClaudeAttachments(root, [file], "");
   const age = (path: string, ms: number) => utimesSync(path, new Date(now - ms), new Date(now - ms));
   // An old folder outside the root, reached through a link whose name matches a staged folder.
   const outside = join(dir, "outside");
@@ -153,5 +178,5 @@ test("pruning removes only this app's staged folders older than the retention pe
   assert.deepEqual(readdirSync(root).sort(), [recent.id, "file-linked", "file-plain1", "other-folder"].sort());
   assert.equal(readFileSync(join(outside, "keep"), "utf8"), "keep", "a link is never followed");
   // The screen still shows a pruned attachment from its reference text.
-  assert.deepEqual(displayedClaudeAttachment(root, old.text)?.attachment, { id: old.id, filename: "notes.txt" });
+  assert.deepEqual(displayedClaudeAttachments(root, old.text)?.attachment, { id: old.id, filenames: ["notes.txt"] });
 });

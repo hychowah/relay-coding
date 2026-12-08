@@ -45,8 +45,8 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
   // goes only through the socket, to the worker the resume confirmed; a copy or a failed resume sends nothing.
   // A send that the daemon refuses because an idle worker runs an earlier Claude Code build restarts it the same way.
   // `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
-  function send(id: string, requestId: string, { text, answerTo, file, resume, clearStaleClaim }:
-    { text: string; answerTo?: string; file?: MessageFile; resume?: boolean; clearStaleClaim?: boolean }): Promise<SendOutcome> {
+  function send(id: string, requestId: string, { text, answerTo, files, resume, clearStaleClaim }:
+    { text: string; answerTo?: string; files: MessageFile[]; resume?: boolean; clearStaleClaim?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
@@ -54,7 +54,7 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
       const context = await claudeSendContext(id, !!answerTo);
       if (!context) throw new Error("this conversation has no transcript here");
       const deliver = (confirmed?: claudeCode.Running) => claudeCode.send(claudePath, id, receipt, { text, answerTo,
-        questionTurn: context.questionTurn, attachment: file && { root: attachmentRoot, file }, confirmed });
+        questionTurn: context.questionTurn, attachments: files.length ? { root: attachmentRoot, files } : undefined, confirmed });
       try {
         return await deliver(resume ? (await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim })).worker : undefined);
       } catch (error) {

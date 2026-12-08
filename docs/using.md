@@ -212,16 +212,18 @@ the page draws the server's snapshots.
   sending a message. Apply changes while Claude Code is idle. This requires
   hapi's live Claude attachment with native picker support. A model change
   clears the displayed effort until you choose a level for that model.
-- **Attachments.** In an existing session, choose **Attach** to select a file
-  or paste a screenshot into the message box. You can remove or replace it
-  before sending. Each message takes one nonempty file up to 8 MiB and an
-  optional caption. Hapi uploads files for its sessions and Codex conversations.
-  For a Claude Code background conversation, the app saves a private copy in
-  `claude-attachments/` under its data directory and sends a file reference to
-  the selected worker. Files from accepted or unconfirmed sends stay on disk
+- **Attachments.** In an existing session, choose **Attach** to select one or
+  more files, or paste a screenshot into the message box; each pick or paste adds
+  to the files already chosen. Selected images show a small preview, and each
+  file has its own **Remove**. A message takes up to 10 nonempty files, 8 MiB each
+  and 32 MiB in all, and an optional caption; a pick that would pass a limit is
+  refused whole. Hapi uploads the files for its sessions and Codex conversations
+  and sends them as one message. For a Claude Code background conversation, the
+  app saves private copies in one folder per message in `claude-attachments/`
+  under its data directory and sends a reference to each to the selected worker. Files from accepted or unconfirmed sends stay on disk
   for 7 days so queued turns can read them later; the app deletes older ones
-  when it starts and once a day. Earlier messages still show the filename. If Claude is waiting for an answer, the
-  attachment goes in a separate follow-up.
+  when it starts and once a day. Earlier messages still show the filenames. If Claude is waiting for an answer,
+  attachments go in a separate follow-up.
 - **Claude Code sessions** start as `claude --bg` in the chosen folder, with the
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is

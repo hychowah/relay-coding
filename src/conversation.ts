@@ -118,8 +118,8 @@ function toBlock(block: any, about: About): Block | null {
       const user: Block = { kind: "user", ...base, text: String(block.text),
         ...(block.localId && block.invokedAt === null ? { queued: true } : {}) };
       const attachment = block.meta?.screenAttachment;
-      if (typeof attachment?.id === "string" && typeof attachment.filename === "string")
-        return { ...user, filenames: [attachment.filename], attachmentId: attachment.id };
+      if (typeof attachment?.id === "string" && Array.isArray(attachment.filenames) && attachment.filenames.every((name: unknown) => typeof name === "string"))
+        return { ...user, filenames: attachment.filenames, attachmentId: attachment.id };
       return { ...user,
         ...(block.attachments?.length ? { filenames: block.attachments.map((file: { filename: string }) => file.filename) } : {}) };
     }

@@ -200,7 +200,7 @@ export class Hapi {
     if (typeof result?.sessionId === "string" && result.sessionId) {
       const sessionId: string = result.sessionId;
       try {
-        await this.send(sessionId, text);
+        await this.send(sessionId, text, []);
         return { kind: "started", sessionId };
       } catch (error) {
         return { kind: "unsent", sessionId, reason: (error as Error).message };
@@ -298,25 +298,33 @@ export class Hapi {
     await this.expect("PATCH", `/api/sessions/${id(sessionId)}`, { name: title });
   }
 
-  /** Sends exactly this text. hapi refuses an inactive session. */
-  async send(sessionId: string, text: string, file?: MessageFile) {
+  /**
+   * Sends exactly this text with every file as one message; hapi refuses an inactive session. Files are uploaded in
+   * order first. When an upload fails, nothing is sent and the uploads already made are deleted; a clear refusal of
+   * the message deletes them all, and an unconfirmed send keeps them all, since the agent may read them.
+   */
+  async send(sessionId: string, text: string, files: MessageFile[]) {
     const base = `/api/sessions/${id(sessionId)}`;
-    if (!file) {
+    const attachments: { id: string; filename: string; mimeType: string; size: number; path: string }[] = [];
+    const discard = () => Promise.all(attachments.map(({ path }) => this.json("POST", `${base}/upload/delete`, { path }).catch(() => {})));
+    for (const { filename, mimeType, content, size } of files) {
+      const upload = await this.json("POST", `${base}/upload`, { filename, mimeType, content }).catch(() => null);
+      if (!upload?.response.ok || upload.body?.success !== true || typeof upload.body.path !== "string" || !upload.body.path) {
+        await discard();
+        throw new Error("hapi could not upload the file");
+      }
+      attachments.push({ id: randomUUID(), filename, mimeType, size, path: upload.body.path });
+    }
+    if (!attachments.length) {
       await this.expect("POST", `${base}/messages`, { text });
       return;
     }
-    const { filename, mimeType, content, size } = file;
-    const upload = await this.json("POST", `${base}/upload`, { filename, mimeType, content });
-    if (!upload.response.ok || upload.body?.success !== true || typeof upload.body.path !== "string" || !upload.body.path)
-      throw new Error("hapi could not upload the file");
-    const path: string = upload.body.path;
-    const attachments = [{ id: randomUUID(), filename, mimeType, size, path }];
     const sent = await this.json("POST", `${base}/messages`, { text, attachments }).catch(() => null);
-    // Keep the upload when the message might have reached the agent.
+    // Keep the uploads when the message might have reached the agent.
     if (!sent || sent.response.status >= 500)
       throw new Error("hapi did not confirm delivery. Check the conversation before sending again");
     if (!sent.response.ok) {
-      await this.json("POST", `${base}/upload/delete`, { path }).catch(() => {});
+      await discard();
       throw new Error(explain(sent.auth.accessToken, sent.body, sent.response.status));
     }
   }

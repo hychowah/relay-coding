@@ -6,8 +6,8 @@ import { useHoldReload, useReloadState } from './refresh.js';
 
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
-export function SessionView({ app, snapshot, error, notice, text, file, barOpen, busy, stop }) {
-  useHoldReload(!!file && !snapshot);
+export function SessionView({ app, snapshot, error, notice, text, files, barOpen, busy, stop }) {
+  useHoldReload(!!files?.length && !snapshot);
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
@@ -16,7 +16,7 @@ export function SessionView({ app, snapshot, error, notice, text, file, barOpen,
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error ? html`<p class="error line" role="status">${error}</p>` : ''}
     <${Conversation} key=${historyEpoch} snapshot=${snapshot} app=${app} />
-    <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFile=${file} />
+    <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFiles=${files} />
   </div>`;
 }
 

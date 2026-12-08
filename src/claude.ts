@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { cliControl } from "./cli-control.ts";
 import type { SendReceipt } from "./send-log.ts";
 import { weeklyWindow } from "./usage.ts";
-import { discardClaudeAttachment, stageClaudeAttachment } from "./claude-attachments.ts";
+import { discardClaudeAttachment, stageClaudeAttachments } from "./claude-attachments.ts";
 import { settleStaleRecords } from "./claude-claims.ts";
 import type { MessageFile, StartOutcome } from "./hapi.ts";
 
@@ -314,12 +314,12 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
  * confirmed as `confirmed`, and delivery goes only to that worker.
  */
 export async function send(claudePath: string, conversationId: string, receipt: SendReceipt,
-  { text, answerTo, questionTurn, attachment, confirmed }: { text: string; answerTo?: string; questionTurn?: string;
-    attachment?: { root: string; file: MessageFile }; confirmed?: Running }) {
+  { text, answerTo, questionTurn, attachments, confirmed }: { text: string; answerTo?: string; questionTurn?: string;
+    attachments?: { root: string; files: MessageFile[] }; confirmed?: Running }) {
   const running = await workerForSend(claudePath, conversationId, answerTo, questionTurn);
   if (confirmed && running.pid !== confirmed.pid)
     throw new Error("Claude Code's worker for this conversation changed after the resume. Your draft is still here");
-  const staged = attachment && await stageClaudeAttachment(attachment.root, attachment.file, text);
+  const staged = attachments && await stageClaudeAttachments(attachments.root, attachments.files, text);
   receipt.method = "socket";
   const stillCurrent = async () => {
     const current = await workerForSend(claudePath, conversationId).catch(() => undefined);

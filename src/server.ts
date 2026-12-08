@@ -44,9 +44,11 @@ const version = (() => {
 })();
 
 const BODY_BYTES = 256 * 1024;
-const FILE_BYTES = 8 * 1024 * 1024;
+// One message's files. `message()` is the check; the screen gets these in the snapshot only to avoid a wasted upload.
+const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
 const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
-const screenLimit = limit(BODY_BYTES), messageLimit = limit(BODY_BYTES + 4 * Math.ceil(FILE_BYTES / 3) + 1024);
+const screenLimit = limit(BODY_BYTES),
+  messageLimit = limit(BODY_BYTES + 4 * Math.ceil(ATTACHMENT_LIMITS.messageBytes / 3) + ATTACHMENT_LIMITS.files * 1024);
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
@@ -104,7 +106,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, hapi, hapiSetti
     if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
     // xterm draws its colours and cell sizes with <style> elements it writes, so inline styles are allowed.
     c.header("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
-      `img-src 'self'; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
+      `img-src 'self' blob:; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>
 <meta name="app-version" content="${version}">
@@ -441,7 +443,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const place = await placeOf(folder);
     const model: string | null = session?.model ?? null;
     const effort: string | null = (agent === "codex" ? session?.modelReasoningEffort : session?.effort) ?? null;
-    return { agent, agentName: agentNames[agent as Agent] ?? agent, maxAttachmentBytes: FILE_BYTES, model, effort,
+    return { agent, agentName: agentNames[agent as Agent] ?? agent, attachmentLimits: ATTACHMENT_LIMITS, model, effort,
       ...(agent === "claude" ? { claudeSettings: claudeSettings(model, effort, known) } : {}),
       permissionMode: directClaude ? null : session?.permissionMode ?? null,
       folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
@@ -631,23 +633,37 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return sessionId;
   }
 
-  // The screen supplies bytes and a name. The agent adapter supplies the path.
-  function message(c: Context, input: Record<string, unknown>): Response | { text: string; file?: MessageFile } {
+  // The screen supplies bytes and names. The agent adapter supplies the paths.
+  function message(c: Context, input: Record<string, unknown>): Response | { text: string; files: MessageFile[] } {
     const text = typed(input.text);
     if (typeof input.text === "string" && Buffer.byteLength(input.text) > BODY_BYTES)
       return c.json({ error: "The message text is too large." }, 413);
-    if (input.file === undefined) return text ? { text } : c.json({ error: "The message is empty." }, 400);
+    // A page from before several files would otherwise send the caption without its file, and holding a file keeps it
+    // from reloading.
+    if (input.file !== undefined)
+      return c.json({ error: "This page is out of date. Remove the attachment so it can reload, then attach it again." }, 400);
+    if (input.files === undefined || (Array.isArray(input.files) && !input.files.length))
+      return text ? { text, files: [] } : c.json({ error: "The message is empty." }, 400);
     if (input.text !== undefined && typeof input.text !== "string") return c.json({ error: "The caption must be text." }, 400);
-    const { filename, mimeType, content } = (input.file ?? {}) as Partial<MessageFile>;
-    if (typeof filename !== "string" || !filename.trim() || filename.length > 255 || /[\/\\\x00-\x1f\x7f]/.test(filename)
-      || filename === "." || filename === ".." || typeof mimeType !== "string" || mimeType.length > 255
-      || !/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(mimeType))
-      return c.json({ error: "Invalid attachment name or file type." }, 400);
-    if (typeof content !== "string" || !content.length || content.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content))
-      return c.json({ error: "The file is empty or its contents are invalid." }, 400);
-    const size = Buffer.byteLength(content, "base64");
-    if (size > FILE_BYTES) return c.json({ error: "Choose a file of 8 MiB or less." }, 413);
-    return { text: text ?? "", file: { filename, mimeType, content, size } };
+    if (!Array.isArray(input.files) || input.files.length > ATTACHMENT_LIMITS.files)
+      return c.json({ error: `Attach up to ${ATTACHMENT_LIMITS.files} files.` }, 400);
+    const files: MessageFile[] = [];
+    let total = 0;
+    for (const file of input.files) {
+      const { filename, mimeType, content } = (file ?? {}) as Partial<MessageFile>;
+      if (typeof filename !== "string" || !filename.trim() || filename.length > 255 || /[\/\\\x00-\x1f\x7f]/.test(filename)
+        || filename === "." || filename === ".." || typeof mimeType !== "string" || mimeType.length > 255
+        || !/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(mimeType))
+        return c.json({ error: "Invalid attachment name or file type." }, 400);
+      if (typeof content !== "string" || !content.length || content.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content))
+        return c.json({ error: "A file is empty or its contents are invalid." }, 400);
+      const size = Buffer.byteLength(content, "base64");
+      total += size;
+      if (size > ATTACHMENT_LIMITS.fileBytes || total > ATTACHMENT_LIMITS.messageBytes)
+        return c.json({ error: "Attach files of 8 MiB or less, 32 MiB in all." }, 413);
+      files.push({ filename, mimeType, content, size });
+    }
+    return { text: text ?? "", files };
   }
 
   // Sends exactly the user's text. A stopped session is started again first, always with an explicit
@@ -672,11 +688,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         } else receipt.method = "hapi";
         receipt.resultingSessionId = sessionId;
         receipt.outcome = "unconfirmed";
-        await hapi.send(sessionId, parsed.text, parsed.file);
+        await hapi.send(sessionId, parsed.text, parsed.files);
         receipt.outcome = "sent";
         return c.json({ sessionId });
       } catch (error) {
-        return c.json({ ...failed(parsed.file ? "Attachment send failed" : "The message was not sent", error), sessionId }, 502);
+        return c.json({ ...failed(parsed.files.length ? "Attachment send failed" : "The message was not sent", error), sessionId }, 502);
       }
     });
   });
@@ -684,7 +700,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
     const parsed = message(c, input);
     if (parsed instanceof Response) return parsed;
-    const { text, file } = parsed;
+    const { text, files } = parsed;
     if (c.req.param("agent") === "codex") {
       return withSendLog(id, async (receipt) => {
         try {
@@ -692,17 +708,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           receipt.method = "hapi";
           receipt.resultingSessionId = sessionId;
           receipt.outcome = "unconfirmed";
-          await hapi.send(sessionId, text, file);
+          await hapi.send(sessionId, text, files);
           receipt.outcome = "sent";
           return c.json({});
-        } catch (error) { return c.json(failed(file ? "Attachment send failed" : "The message was not sent", error), 502); }
+        } catch (error) { return c.json(failed(files.length ? "Attachment send failed" : "The message was not sent", error), 502); }
       });
     }
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
     const answerTo = input.answerTo;
     if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
       return c.json({ error: "Invalid question." }, 400);
-    if (file && answerTo) return c.json({ error: "Send the attachment as a follow-up to Claude Code." }, 400);
+    if (files.length && answerTo) return c.json({ error: "Send attachments as a follow-up to Claude Code." }, 400);
     // Resume and send: only the user's send to a stopped conversation, never as a reply to a question.
     const resume = input.resume;
     if (resume !== undefined && (resume !== true || answerTo !== undefined)) return c.json({ error: "Resume only to send a new message." }, 400);
@@ -712,7 +728,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // Claude Code takes commands only in a terminal; its daemon skips them.
     if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
     try {
-      const result = await claudeConversations.send(id, requestId, { text, file, answerTo, resume: resume === true, clearStaleClaim: clearStaleClaim === true });
+      const result = await claudeConversations.send(id, requestId, { text, files, answerTo, resume: resume === true, clearStaleClaim: clearStaleClaim === true });
       if (result.kind === "accepted") return c.json(result.delivery);
       return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
     } catch (error) { return staleClaim(c, "The message was not sent", error) ?? c.json(failed("The message was not sent", error), 502); }

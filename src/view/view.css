@@ -186,6 +186,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 }
 .user .who { justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; }
 .user p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.user .attached-name { margin: 4px 4px 0 0; }
 .agent { margin: 0 0 12px; }
 .markdown { overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
@@ -255,7 +256,9 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .composer textarea { width: 100%; border: none; background: transparent; resize: vertical; outline: none; min-height: 44px; }
 .composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-row button.armed, .composer-row button.armed:enabled:hover { background: var(--danger); color: var(--bg); border-color: var(--danger); font-weight: 600; }
-.selected-file { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.attachment-tray { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; max-height: 30vh; overflow: auto; }
+.attachment-chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.attachment-preview { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }
 .attached-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; background: var(--raised); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
 .spacer { flex: 1; }
 .stop { color: var(--accent); }

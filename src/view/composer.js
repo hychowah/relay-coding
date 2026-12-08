@@ -106,27 +106,52 @@ export function FollowUp({ approval, session, app }) {
 const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
   (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 
-// Encode only after Send. Choosing, pasting and removing a file stay local to this composer.
-function readFile(file) {
-  return new Promise((resolve, reject) => {
+// Encode only after Send. Choosing, pasting and removing files stay local to this composer.
+function readFiles(files) {
+  return Promise.all(files.map((file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve({ filename: file.name, mimeType: file.type || 'application/octet-stream',
       content: reader.result.slice(reader.result.indexOf(',') + 1) });
-    reader.onerror = () => reject(new Error('The file could not be read. Choose it again.'));
+    reader.onerror = () => reject(new Error(`${file.name} could not be read. Remove it and attach it again.`));
     reader.readAsDataURL(file);
-  });
+  })));
 }
 
-export function Composer({ session, blocks, app, busy, stop, initial, initialFile }) {
+// A whole pick or paste goes in, or none of it does; the files already chosen stay. The server checks the same limits.
+function addFiles(current, added, { files, fileBytes, messageBytes }) {
+  const next = [...current, ...added];
+  const total = next.reduce((sum, file) => sum + file.size, 0);
+  if (next.length > files || next.some((file) => !file.size || file.size > fileBytes) || total > messageBytes)
+    return { error: `Attach up to ${files} nonempty files, ${fileBytes / (1024 * 1024)} MiB each and ${messageBytes / (1024 * 1024)} MiB in all.` };
+  return { files: next };
+}
+
+// One chosen file. An image shows a preview made by this page from the user's own file; its URL lives as long as the chip.
+function AttachmentChip({ file, remove, disabled }) {
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (!file.type.startsWith('image/')) return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => { URL.revokeObjectURL(url); setPreview(null); };
+  }, [file]);
+  return html`<div class="attachment-chip">
+    ${preview && html`<img class="attachment-preview" src=${preview} alt="" onError=${() => setPreview(null)} />`}
+    <span class="attached-name" title=${file.name}>${file.name}</span>
+    <button type="button" class="ghost" disabled=${disabled} aria-label=${'Remove ' + file.name} onClick=${remove}>Remove</button>
+  </div>`;
+}
+
+export function Composer({ session, blocks, app, busy, stop, initial, initialFiles }) {
   const key = `${sessionPath(session)}:composer`;
-  const [file, setFile] = useState(initialFile ?? null), picker = useRef(null);
+  const [files, setFiles] = useState(initialFiles ?? []), picker = useRef(null);
   const mounted = useRef(true);
   useLayoutEffect(() => () => { mounted.current = false; }, []);
   const [error, setError] = useReloadState(`${key}:error`, () => ''), [sending, setSending] = useState(false);
   // On a phone the composer folds behind a small button so the conversation has the screen (view.css); it opens with
   // text the page brought back, and folds again once a send is confirmed. Wider layouts always show it.
-  const [open, setOpen] = useReloadState(`${key}:open`, () => !!initial || !!initialFile), message = useRef(null);
-  useHoldReload(!!file);
+  const [open, setOpen] = useReloadState(`${key}:open`, () => !!initial || !!initialFiles?.length), message = useRef(null);
+  useHoldReload(!!files.length);
   // Keep the queue notice until the conversation shows the submitted follow-up.
   const [queued, setQueued] = useReloadState(`${key}:queue`, () => null);
   useEffect(() => {
@@ -142,8 +167,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const blocked = claude && session.status === 'blocked';
   const question = blocked ? session.prompt?.question : null;
   const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => ({ text: initial ?? '', draftQuestion: question?.id }));
-  const replyTo = file ? undefined : question?.id;
-  const promptChanged = !file && !!text && draftQuestion !== question?.id;
+  const replyTo = files.length ? undefined : question?.id;
+  const promptChanged = !files.length && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
   // Resume and send: hapi resumes a stopped session itself. A stopped Claude Code conversation is resumed only when
   // this send asks for it, and the server delivers only after the resume is confirmed. Resume alone sends nothing.
@@ -178,23 +203,20 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setOpen(true);
     requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
   }), [app, session.id, text, question?.id]);
-  // Keep the file in composer state and the reload checkpoint limited to retry metadata.
-  const changeFile = (selected) => {
-    if (selected === file) return;
+  // Keep the files in composer state and the reload checkpoint limited to retry metadata.
+  const changeFiles = (next) => {
     attempt.current = null;
-    setFile(selected);
+    setFiles(next);
   };
-  const selectFile = (files) => {
-    if (sending || !files.length) return;
-    const selected = files[0];
-    if (files.length > 1) return setError('Attach one file per message.');
-    if (!selected.size || selected.size > session.maxAttachmentBytes)
-      return setError(`Choose a nonempty file of ${session.maxAttachmentBytes / (1024 * 1024)} MiB or less.`);
-    changeFile(selected);
+  const selectFiles = (added) => {
+    if (sending || !added.length) return;
+    const result = addFiles(files, [...added], session.attachmentLimits);
+    if (result.error) return setError(result.error);
+    changeFiles(result.files);
     setError('');
   };
-  const canSend = !!file || !!text.trim();
-  // The draft and file stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
+  const canSend = !!files.length || !!text.trim();
+  // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
     if (resuming || sending) return;
     setResuming(true);
@@ -222,8 +244,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (claude) payload.requestId = attempt.current.requestId;
     if (claude && stopped) payload.resume = true;
     if (claude && stopped && clearStale) payload.clearStaleClaim = true;
-    if (file) {
-      try { payload.file = await readFile(file); }
+    if (files.length) {
+      try { payload.files = await readFiles(files); }
       catch (error) { setSending(false); setError(error.message); return; }
     }
     const { ok, body } = await api(`${sessionPath(session)}/messages`, payload);
@@ -232,11 +254,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     // On a failure the error and the typed text stay: here, or on the session a resume moved to.
     const moved = body.sessionId && body.sessionId !== session.id
       ? `Session ${session.id} resumed as ${body.sessionId}.` : '';
-    if (!ok && moved) return app.openSession(body.sessionId, { notice: `${moved} ${body.error || 'Delivery was not confirmed.'}`, text, file });
+    if (!ok && moved) return app.openSession(body.sessionId, { notice: `${moved} ${body.error || 'Delivery was not confirmed.'}`, text, files });
     if (!ok && body.staleClaim) { offerClear(stopped ? 'send' : 'resume', body.error); return app.refresh(); }
     if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
     setError('');
-    changeFile(null);
+    changeFiles([]);
     setOpen(false);
     app.sent();
     setQueued(body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
@@ -270,24 +292,24 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     ${blocked && session.prompt?.group && session.canSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${session.canSend ? html`<div class="composer">
-      ${file ? html`<div class="selected-file"><span class="attached-name" title=${file.name}>${file.name}</span>
-        <button type="button" class="ghost" disabled=${sending} aria-label=${'Remove ' + file.name} onClick=${() => { changeFile(null); setError(''); }}>Remove</button></div>` : ''}
+      ${files.length ? html`<div class="attachment-tray">${files.map((file) => html`<${AttachmentChip} file=${file} disabled=${sending}
+        remove=${() => { changeFiles(files.filter((chosen) => chosen !== file)); setError(''); }} />`)}</div>` : ''}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
-      <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!file}
+      <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!files.length}
         onPaste=${(event) => {
-          if (!session.maxAttachmentBytes || !event.clipboardData?.files.length) return;
+          if (!session.attachmentLimits || !event.clipboardData?.files.length) return;
           event.preventDefault();
-          selectFile(event.clipboardData.files);
+          selectFiles(event.clipboardData.files);
         }} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
-        placeholder=${file ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
+        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
-        ${session.maxAttachmentBytes ? html`<input ref=${picker} type="file" hidden onChange=${(event) => {
-          selectFile(event.target.files);
+        ${session.attachmentLimits ? html`<input ref=${picker} type="file" multiple hidden onChange=${(event) => {
+          selectFiles(event.target.files);
           event.target.value = '';
         }} />
-        <button type="button" class="ghost" disabled=${sending} title="Attach a picture or file" onClick=${() => picker.current.click()}>Attach</button>` : ''}
+        <button type="button" class="ghost" disabled=${sending} title="Attach pictures or files" onClick=${() => picker.current.click()}>Attach</button>` : ''}
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
@@ -305,7 +327,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     ${error ? html`<p class="error" role="status">${error}</p>`
       : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}
     <button type="button" class=${asking ? 'composer-unfold primary' : 'composer-unfold'} onClick=${unfold}>
-      <span aria-hidden="true">✎</span> ${asking ? 'Reply' : text.trim() || file ? 'Draft' : 'Message'}</button>
+      <span aria-hidden="true">✎</span> ${asking ? 'Reply' : text.trim() || files.length ? 'Draft' : 'Message'}</button>
   </div></div>`;
 }
 

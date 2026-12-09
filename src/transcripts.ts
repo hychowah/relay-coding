@@ -41,6 +41,7 @@ export interface Transcript extends Conversation {
   startedAt: number;
   entries: Entry[];
   before: number | null; // the byte offset of the page's first record, when records come before it
+  codex?: codexTranscript.Latest; // Codex: its latest settings, turn start and open follow-up questions
 }
 
 const ENTRIES_SHOWN = 200;
@@ -116,7 +117,8 @@ let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?:
  * Codex ones from the last 3 days that ask the user something.
  * Throws nothing; `warning` says when Claude Code could not say which of its conversations run.
  */
-export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean, isPinned: (agent: Agent, id: string) => boolean) {
+export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean, isPinned: (agent: Agent, id: string) => boolean,
+  isFollowed: (id: string) => boolean = () => false) {
   const [claude, codex, titles, running] = await Promise.all([files("claude"), files("codex"), codexTranscript.titles(),
     roster(claudePath).then((map) => ({ map }), () => ({ map: new Map(), failed: true }))]);
   const conversations: Conversation[] = [], live: Conversation[] = [];
@@ -124,8 +126,10 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
   const older = new Set<string>();
   for (const file of [...claude, ...codex].sort((a, b) => b.mtime - a.mtime)) {
     const listable = conversations.length < limit || isPinned(file.agent, file.id);
-    // A Codex conversation waiting for an answer stops writing, so one from the last 3 days is read for its turn.
-    const mayRun = file.agent === "claude" ? running.map.has(file.id) : Date.now() - file.mtime < CODEX_ASKING;
+    // A Codex conversation waiting for an answer stops writing, so one from the last 3 days is read for its turn. One
+    // this app's Codex connection follows may run however long it has been quiet.
+    const followed = file.agent === "codex" && isFollowed(file.id);
+    const mayRun = file.agent === "claude" ? running.map.has(file.id) : followed || Date.now() - file.mtime < CODEX_ASKING;
     if (!listable) older.add(`${file.agent}:${file.id}`);
     if (!listable && !mayRun) continue;
     const cached = descriptions.get(file.path), indexedTitle = titles.get(file.id);
@@ -140,7 +144,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     const readReply = async () => entryMetadata.replyRevision ??= await page(file, decoderOf(file), { bodies: false }).then((page) => page.replyRevision, () => undefined);
     if (!accepted) {
       // Only an asking Claude Code conversation needs its reply here, to tell whether the user set that reply aside.
-      if (file.agent === "claude" || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object")
+      if (file.agent === "claude" || followed || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object")
         live.push(conversation(file, about, running.map, running.map.get(file.id)?.asking ? await readReply() ?? 0 : 0, entryMetadata.turn));
       continue;
     }
@@ -163,7 +167,16 @@ export async function read(claudePath: string, agent: Agent, id: string, attachm
   const running = await asked;
   const listed = conversation(file, about, running, newest.replyRevision, agent === "codex" ? await codexTranscript.turn(file.path, file.size) : undefined);
   const prompt = listed.blocked && claudePage ? await pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(claudePage.entries)) : undefined;
-  return { ...listed, prompt, listedName: listedName(running, id), startedAt: about.startedAt, entries: newest.entries, before: newest.before };
+  const codex = agent === "codex" ? await codexTranscript.latest(file.path, file.size) : undefined;
+  return { ...listed, prompt, listedName: listedName(running, id), startedAt: about.startedAt, entries: newest.entries, before: newest.before,
+    ...(codex ? { codex } : {}) };
+}
+
+/** A Codex conversation's folder and latest settings, from its rollout, for an action on it. */
+export async function codexLatest(id: string) {
+  const file = await find("codex", id);
+  const about = file && await describe(file, new Map());
+  return file && about ? { folder: about.folder, ...await codexTranscript.latest(file.path, file.size) } : undefined;
 }
 
 /** The page before byte `before` of the checked conversation, read without consulting live agent state. */

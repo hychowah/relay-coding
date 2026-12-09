@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { MAX_REQUEST } from "../src/relay.ts";
 import { DraftStore } from "../src/store.ts";
 import { claudeAgents, gitTarget, hapiSettings, secrets, setup } from "./fixture.ts";
+import { StandInError } from "./codex-stand-in.ts";
 
 test("lists targets without folders, and a draft is stored without contacting hapi", async (t) => {
   const { hapi, call, draft, screen } = await setup(t);
@@ -29,26 +30,25 @@ test("lists targets without folders, and a draft is stored without contacting ha
   assert.equal(hapi.calls.length, 0);
 });
 
-test("Start creates one session with the configured folder and mode, and sends the edited text", async (t) => {
-  const { hapi, draft, status, screen, action } = await setup(t);
+test("Start creates one Codex conversation in the configured folder and mode, and sends the edited text", async (t) => {
+  const { hapi, codex, draft, status, screen, action } = await setup(t);
   const { draftId } = await draft();
   const edited = "Add the paper at https://example.org/paper.\n\nFollow the repository rules. ";
   const [first, second] = await Promise.all([action(draftId, "start", { text: edited }), action(draftId, "start", { text: "other" })]);
   assert.deepEqual([first.status, second.status].sort(), [200, 409]);
 
-  assert.deepEqual(hapi.calls.map((c) => c.path), ["/api/auth", "/api/machines/machine-from-settings/spawn", "/api/sessions/session-1/messages"]);
-  assert.deepEqual(hapi.calls[0].body, { accessToken: hapiSettings.cliApiToken });
-  assert.deepEqual(hapi.calls[1].body, { directory: "/srv/example/notes", agent: "codex", permissionMode: "default" });
-  assert.deepEqual(hapi.calls[2].body, { text: edited });
-  assert.ok(hapi.calls.slice(1).every((c) => c.auth === "Bearer jwt-1"));
+  const sent = (method: string) => codex.calls.filter((call) => call.method === method).map((call) => call.params);
+  assert.deepEqual(sent("thread/start"), [{ cwd: "/srv/example/notes", approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" }]);
+  assert.deepEqual(sent("turn/start"), [{ threadId: "019f0000-0000-7000-8000-00000000c0de", input: [{ type: "text", text: edited, text_elements: [] }] }]);
+  assert.equal(hapi.calls.length, 0);
 
-  // The agent learns that it started, but not where; the user's screen shows the session.
+  // The agent learns that it started, but not where; the user's screen shows the conversation.
   const reported = await status(draftId);
   assert.equal(reported.status, "started");
   assert.ok(reported.startedAt);
-  assert.ok(!("sessionId" in reported));
+  assert.ok(!("sessionId" in reported) && !("conversation" in reported));
   const shown = await screen(draftId);
-  assert.equal(shown.sessionId, "session-1");
+  assert.deepEqual(shown.conversation, { agent: "codex", id: "019f0000-0000-7000-8000-00000000c0de" });
   assert.equal((await action(draftId, "start", { text: edited })).status, 409);
 });
 
@@ -72,40 +72,30 @@ test("Start and Discard are refused unless they come from this app's own screen"
   assert.equal(hapi.calls.length, 0);
 });
 
-test("Start outcomes: a clear refusal keeps the draft, an unclear answer or unsent request fails plainly", async (t) => {
-  const { hapi, draft, status, screen, action, dataFile, settingsFile, seen } = await setup(t);
-  const refusedBy = async (behaviour: Partial<typeof hapi.behaviour>, pattern: RegExp) => {
-    Object.assign(hapi.behaviour, behaviour);
+test("Start outcomes: a clear refusal keeps the draft, an unclear answer fails plainly", async (t) => {
+  const { codex, draft, status, action, dataFile, seen } = await setup(t);
+  const refusedBy = async (pattern: RegExp) => {
     const { draftId } = await draft();
     const response = await action(draftId, "start", { text: "x" });
     assert.equal(response.status, 502);
     assert.match((await response.json()).error, pattern);
     assert.equal((await status(draftId)).status, "draft");
   };
-  // The settings file is read at sign-in, which is kept until hapi refuses it.
-  writeFileSync(settingsFile, JSON.stringify({ ...hapiSettings, machineId: "" }));
-  await refusedBy({}, /settings file has no machineId/);
-  writeFileSync(settingsFile, JSON.stringify(hapiSettings));
-  await refusedBy({ spawnStatus: 503, spawn: { error: "Not connected" } }, /Not connected.*HTTP 503.*press Start again/);
-  await refusedBy({ spawnStatus: 200, spawn: { type: "error", message: "Agent unavailable", childStarted: false } }, /Agent unavailable/);
+  codex.answers["thread/start"] = () => { throw new StandInError("model not available"); };
+  await refusedBy(/not created: model not available.*press Start again/);
+  // Codex writes nothing of a conversation until its first turn, so a refused first message leaves nothing either.
+  codex.answers["thread/start"] = () => ({ thread: { id: "019f0000-0000-7000-8000-00000000c0de" } });
+  codex.answers["turn/start"] = () => { throw new StandInError("input too long"); };
+  await refusedBy(/input too long/);
 
-  hapi.behaviour.spawn = { type: "error", message: "RPC timed out" };
+  codex.answers["turn/start"] = () => { throw "close"; };
   const unclear = await draft();
   await action(unclear.draftId, "start", { text: "x" });
   const unclearStatus = await status(unclear.draftId);
   assert.equal(unclearStatus.status, "failed");
-  assert.match(unclearStatus.reason, /RPC timed out.*may or may not have been created/);
+  assert.match(unclearStatus.reason, /Codex's answer was unclear.*may or may not have been created/);
 
-  Object.assign(hapi.behaviour, { spawn: { type: "success", sessionId: "session-2" }, messageStatus: 409 });
-  const half = await draft();
-  await action(half.draftId, "start", { text: "x" });
-  const halfStatus = await status(half.draftId);
-  assert.equal(halfStatus.status, "failed");
-  assert.match(halfStatus.reason, /session was created, but the request was not sent/);
-  assert.ok(!("sessionId" in halfStatus));
-  assert.equal((await screen(half.draftId)).sessionId, "session-2");
-
-  // Nothing from hapi's settings file, apart from the machine id hapi itself reports, is shown or stored.
+  // Nothing from hapi's settings file is shown or stored.
   for (const text of [...seen, readFileSync(dataFile, "utf8")])
     for (const secret of secrets) assert.ok(!text.includes(secret), `leaked ${secret}`);
 });
@@ -120,54 +110,49 @@ test("a draft left starting by a stop is reported as failed when the store reope
 });
 
 test("a new session from + starts in an existing worktree, with the same outcomes as a draft's Start", async (t) => {
-  const { hapi, post, request, dataFile } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex"], permissionMode: "read-only" }]);
+  const { codex, post, request, dataFile } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex"], permissionMode: "read-only" }]);
   const workspace = await (await request("/api/workspaces/repo", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.equal(workspace.permissionMode, "read-only");
   const [main, fix] = workspace.worktrees;
   assert.deepEqual([main.branch, fix.branch], ["main", "fix-x"]);
 
+  const sent = (method: string) => codex.calls.filter((call) => call.method === method).map((call) => call.params);
   const create = (fields: object = {}) => post("/api/sessions", { targetId: "repo", agent: "codex", worktree: fix.folder, text: "Fix x.", ...fields });
   const started = await create();
-  assert.deepEqual([started.status, await started.json()], [200, { sessionId: "session-1" }]);
-  assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn") || c.path.endsWith("/messages")).map((c) => c.body),
-    [{ directory: fix.folder, agent: "codex", permissionMode: "read-only" }, { text: "Fix x." }]);
+  assert.deepEqual([started.status, await started.json()], [200, { agent: "codex", id: "019f0000-0000-7000-8000-00000000c0de" }]);
+  assert.deepEqual(sent("thread/start"), [{ cwd: fix.folder, approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" }]);
+  assert.deepEqual(sent("turn/start").map((params) => params.input[0].text), ["Fix x."]);
 
   // The form can override the workspace mode for this session.
   await create({ model: "gpt-5-codex", effort: "high", permissionMode: "yolo" });
-  assert.deepEqual(hapi.calls.filter((c) => c.path.endsWith("/spawn")).at(-1)!.body,
-    { directory: fix.folder, agent: "codex", permissionMode: "yolo", model: "gpt-5-codex", modelReasoningEffort: "high" });
-  // The form's lists: Claude's presets and permission modes, and the machine's Codex models with each one's efforts, or only Default.
+  assert.deepEqual(sent("thread/start").at(-1), { cwd: fix.folder, model: "gpt-5-codex", approvalPolicy: "never", sandbox: "danger-full-access", approvalsReviewer: "user" });
+  assert.equal(sent("turn/start").at(-1)!.effort, "high");
+  // The form's lists: Claude's presets and permission modes, and Codex's models with each one's efforts.
   const choices = async (agent: string) => (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const claudeChoices = await choices("claude");
   assert.ok(claudeChoices.models.some((model: { id: string }) => model.id === "opus") && claudeChoices.efforts.includes("max"));
   assert.ok(claudeChoices.permissionMode === "auto" && claudeChoices.permissionModes.some((mode: { id: string }) => mode.id === "plan"));
   const { permissionModes, ...codexModels } = await choices("codex");
-  assert.ok(permissionModes.some((mode: { id: string }) => mode.id === "read-only"));
-  assert.ok(permissionModes.some((mode: { id: string }) => mode.id === "yolo"));
+  assert.deepEqual(permissionModes, [{ id: "default", label: "Default" }, { id: "read-only", label: "Read Only" }, { id: "autoReview", label: "Auto" },
+    { id: "yolo", label: "Yolo (full access)" }]);
   assert.deepEqual(codexModels, { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
     { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"] });
-  hapi.behaviour.machineModelsStatus = 503;
-  assert.deepEqual(await choices("codex"), { models: [], efforts: [], permissionModes });
 
-  // Created but not sent: the session opens with the reason. Refused: nothing opens, and the reason shows.
-  hapi.behaviour.messageStatus = 409;
-  const unsent = await (await create()).json();
-  assert.equal(unsent.sessionId, "session-1");
-  assert.match(unsent.error, /created, but the request was not sent/);
-  Object.assign(hapi.behaviour, { spawnStatus: 503, spawn: { error: "Not connected" } });
+  // Refused: nothing opens, and the reason shows.
+  codex.answers["thread/start"] = () => { throw new StandInError("Not connected"); };
   const refused = await create();
   assert.equal(refused.status, 502);
   assert.deepEqual(Object.keys(await refused.json()), ["error"]);
   assert.throws(() => readFileSync(dataFile, "utf8"), "+ keeps no draft record");
 
-  const spawns = () => hapi.calls.filter((c) => c.path.endsWith("/spawn")).length;
-  const before = spawns();
+  const starts = () => sent("thread/start").length;
+  const before = starts();
   claudeAgents.ran();
   for (const bad of [{ worktree: "/srv/example/elsewhere" }, { agent: "gemini" }, { targetId: "missing" }, { text: " " }, { model: " " }, { effort: 1 },
     { permissionMode: "auto" }, { agent: "claude", permissionMode: "default" }, { agent: "claude", worktree: "/srv/example/elsewhere" },
     { name: "orchestrator-a" }])
     assert.equal((await create(bad)).status, 400);
-  assert.equal(spawns(), before);
+  assert.equal(starts(), before);
   assert.deepEqual(claudeAgents.ran(), []);
 });
 

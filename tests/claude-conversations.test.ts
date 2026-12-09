@@ -252,8 +252,8 @@ test("Claude settings wake the same conversation without a prompt and change it 
   assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] },
     { ...attached, applied: { model: "opus" } }, { ...attached, applied: { effort: "high" } }, { ...attached, applied: { model: "default" } }]);
   const configured = await snapshot();
-  assert.deepEqual([configured.model, configured.effort, configured.permissionMode, configured.settingsUnavailable, configured.hapiSessionId],
-    [null, null, null, "", undefined]);
+  assert.deepEqual([configured.model, configured.effort, configured.permissionMode, configured.settingsUnavailable],
+    [null, null, null, ""]);
 
   // A draft in Claude Code's input stops the change before anything is typed.
   writeFileSync(claudeAgents.list + ".attach-draft", "");

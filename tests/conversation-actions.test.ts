@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { toBlocks } from "../src/conversation.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
 import { at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, recentConversation, said, secrets, setup, transcript } from "./fixture.ts";
+import { StandInError } from "./codex-stand-in.ts";
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
 const user = (id: string, text: string) => ({ id, localId: null, seq: 1, createdAt: 1_000, content: { role: "user", content: { type: "text", text } } });
@@ -88,15 +89,28 @@ test("unread positions follow readable replies for hapi, Claude Code and Codex",
   }
 });
 
-test("sending to a Codex conversation outside hapi attaches through hapi's open first", async (t) => {
-  const { hapi, post, dir } = await setup(t);
-  const codexId = "88888888-8888-4888-8888-888888888888", text = "  Also check the logout path.\n";
+test("a send to a Codex conversation loads it in Default, its workspace's mode here, when no Codex program has it, and delivers the text once", async (t) => {
+  const { hapi, codex, post, dir } = await setup(t);
+  const codexId = "88888888-8888-4888-8888-888888888888", text = "  Also check the logout path.\n", requestId = randomUUID();
   transcript(dir, "codex", codexId, codexLines(codexId));
-  assert.deepEqual(await (await post(`/api/conversations/codex/${codexId}/messages`, { text })).json(), {});
-  assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== "/api/auth").map((call) => [call.path, call.body]), [
-    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "codex", sessionId: codexId }],
-    [`/api/sessions/opened-${codexId}/messages`, { text }],
+  assert.deepEqual(await (await post(`/api/conversations/codex/${codexId}/messages`, { text, requestId })).json(), {});
+  const sent = codex.calls.filter((call) => call.method.startsWith("thread/") || call.method.startsWith("turn/"));
+  assert.deepEqual(sent.map((call) => [call.method, call.params]), [
+    ["thread/loaded/list", { cursor: null, limit: 200 }],
+    ["thread/resume", { threadId: codexId, excludeTurns: true, approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" }],
+    ["turn/start", { threadId: codexId, clientUserMessageId: requestId, input: [{ type: "text", text, text_elements: [] }] }],
   ]);
+  assert.equal(hapi.calls.length, 0);
+  // A refusal keeps the draft with Codex's reason; a send without its request id is refused before Codex.
+  codex.answers["turn/start"] = () => { throw new StandInError("thread is archived"); };
+  const refused = await post(`/api/conversations/codex/${codexId}/messages`, { text, requestId: randomUUID() });
+  assert.deepEqual([refused.status, (await refused.json()).error], [502, "The message was not sent: thread is archived."]);
+  assert.equal((await post(`/api/conversations/codex/${codexId}/messages`, { text })).status, 400);
+  // A send Codex may have taken without confirming it is never reported as not sent: Codex would keep a second copy.
+  codex.answers["turn/start"] = () => { throw "close"; };
+  const unclear = await post(`/api/conversations/codex/${codexId}/messages`, { text, requestId: randomUUID() });
+  assert.deepEqual([unclear.status, (await unclear.json()).error],
+    [502, "Codex did not confirm the message (the connection to Codex closed). Check the conversation before sending it again."]);
 });
 
 test("hapi's Claude Code and Codex messages become the screen's blocks", () => {
@@ -319,29 +333,16 @@ test("blank captions send the attachment alone, and blank text alone sends nothi
   }
 });
 
-test("a Codex file-only message attaches before upload, and an upload failure sends nothing", async (t) => {
-  const { hapi, post } = await setup(t);
-  const id = randomUUID(), file = { filename: "example.txt", mimeType: "text/plain", content: "YQ==" };
-  const path = `/api/conversations/codex/${id}/messages`, opened = `/api/sessions/opened-${id}`;
-  assert.equal((await post(path, { files: [file] })).status, 200);
-  assert.deepEqual(hapi.calls.filter((c) => c.body && c.path !== "/api/auth").map((c) => c.path),
-    ["/api/existing-sessions/open", opened + "/upload", opened + "/messages"]);
-  assert.equal(hapi.calls.at(-1)!.body.text, "");
-  assert.equal(hapi.calls.at(-1)!.body.attachments[0].size, 1);
-  hapi.behaviour.upload = { success: false, error: "upload refused" };
-  const failed = await post(opened + "/messages", { text: "keep this", files: [file] });
-  assert.equal(failed.status, 502);
-  assert.match((await failed.json()).error, /upload/);
-  assert.equal(hapi.calls.at(-1)!.path, opened + "/upload");
-  hapi.behaviour.upload = { success: true, path: "/uploads/unused" };
-  hapi.behaviour.messageStatus = 409;
-  assert.equal((await post(opened + "/messages", { files: [file] })).status, 502);
-  assert.deepEqual(hapi.calls.slice(-2).map((c) => c.path), [opened + "/messages", opened + "/upload/delete"]);
-  assert.deepEqual(hapi.calls.at(-1)!.body, { path: "/uploads/unused" });
-  hapi.behaviour.messageStatus = 500;
-  const uncertain = await post(opened + "/messages", { files: [file] });
-  assert.match((await uncertain.json()).error, /check the conversation before sending again/i);
-  assert.equal(hapi.calls.at(-1)!.path, opened + "/messages");
+test("a Codex message's files are saved privately and named by path, an image also sent as one", async (t) => {
+  const { codex, post, dir } = await setup(t);
+  const id = randomUUID(), files = [{ filename: "notes.txt", mimeType: "text/plain", content: "YQ==" }, { filename: "shot.png", mimeType: "image/png", content: "YQ==" }];
+  assert.equal((await post(`/api/conversations/codex/${id}/messages`, { files, requestId: randomUUID() })).status, 200);
+  const [text, image] = codex.calls.find((call) => call.method === "turn/start")!.params.input;
+  const paths = [...text.text.matchAll(/ at (".*")/g)].map((match) => JSON.parse(match[1]));
+  assert.equal(paths.length, 2);
+  assert.ok(paths.every((path: string) => path.startsWith(join(dir, "data", "codex-attachments") + "/")));
+  assert.match(text.text, /^Attached file "notes.txt" at .*\nAttached file "shot.png" at .*$/);
+  assert.deepEqual(image, { type: "localImage", path: paths[1] });
 });
 
 test("invalid files are refused before any session action", async (t) => {
@@ -380,16 +381,22 @@ test("settings go to hapi's own calls for Claude Code and Codex", async (t) => {
   assert.equal((await post("/api/sessions/s-1/settings", { model: "" })).status, 400);
 });
 
-test("a running Codex session's models are asked for once", async (t) => {
-  const { hapi, request } = await setup(t);
-  hapi.behaviour.session["c-1"] = { ...runningSession("c-1", { model: "gpt-5-codex", modelReasoningEffort: "low", agentState: null }),
-    metadata: { name: "Codex", path: "/repo", flavor: "codex" } };
-  const snapshot = async () => (await request("/api/sessions/c-1", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+test("a Codex conversation's settings come from its rollout, and a change goes to Codex for the conversation", async (t) => {
+  const { codex, request, post, dir } = await setup(t);
+  const id = randomUUID();
+  transcript(dir, "codex", id, [...codexLines(id), { timestamp: at(5), type: "turn_context", payload: { model: "gpt-5-codex", effort: "low",
+    approval_policy: "never", approvals_reviewer: "user", sandbox_policy: { type: "read-only" } } }]);
+  const snapshot = async () => (await (await request(`/api/conversations/codex/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()).session;
   await snapshot();
-  const { session } = await snapshot();
-  assert.deepEqual([session.effort, session.choices.models, session.choices.efforts],
-    ["low", [{ id: "gpt-5-codex", label: "GPT-5 Codex" }], ["low", "high"]]);
-  assert.equal(hapi.calls.filter((c) => c.path.endsWith("/codex-models")).length, 1);
+  const session = await snapshot();
+  assert.deepEqual([session.model, session.effort, session.permissionMode, session.choices.efforts], ["gpt-5-codex", "low", "read-only", ["low", "high"]]);
+  assert.equal(codex.commands().filter((command) => command === "app-server").length, 1, "the model list is kept");
+  codex.answers["thread/settings/update"] = () => ({});
+  assert.equal((await post(`/api/conversations/codex/${id}/settings`, { effort: "high" })).status, 200);
+  assert.deepEqual(codex.calls.filter((call) => call.method !== "thread/loaded/list").slice(-2).map((call) => [call.method, call.params]), [
+    ["thread/resume", { threadId: id, excludeTurns: true, approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" }],
+    ["thread/settings/update", { threadId: id, effort: "high" }]]);
+  assert.equal((await post(`/api/conversations/codex/${id}/settings`, { permissionMode: "plan" })).status, 400);
 });
 
 test("a pending optional Codex question accepts a choice, a typed reply or dismissal on the screen", async (t) => {
@@ -419,15 +426,6 @@ test("a pending optional Codex question accepts a choice, a typed reply or dismi
   assert.equal((await post(path, { dismiss: true })).status, 200);
   assert.equal(hapi.calls.at(-1)!.path, wire + "/deny");
   for (const invalid of [{ text: " " }, { text: "yes", dismiss: true }, {}]) assert.equal((await post(path, invalid)).status, 400);
-  const conversationId = randomUUID(), external = `/api/conversations/codex/${conversationId}/questions/${encodeURIComponent(requestId)}`;
-  hapi.behaviour.sessions = [{ id: "attachment", active: true, metadata: { flavor: "codex", agentSessionId: conversationId } }];
-  hapi.behaviour.session.attachment = { ...session, id: "attachment", metadata: { flavor: "codex", codexLiveAttachment: true, codexSessionId: conversationId } };
-  assert.equal((await post(external, { text: "Keep working" })).status, 200);
-  assert.equal(hapi.calls.at(-1)!.path, wire.replace("/s-1/", "/attachment/") + "/approve");
-  hapi.behaviour.sessions = [];
-  const before = hapi.calls.length;
-  assert.equal((await post(external, { dismiss: true })).status, 409);
-  assert.ok(!hapi.calls.slice(before).some(call => call.path.includes("/open") || call.path.includes("/permissions/")));
   const sent = () => hapi.calls.filter(call => call.path.startsWith(wire)).length;
   session.agentState.requests[requestId].tool = "Bash";
   assert.equal((await post(path, { text: "yes" })).status, 409);
@@ -435,6 +433,32 @@ test("a pending optional Codex question accepts a choice, a typed reply or dismi
   assert.equal((await post(path, { dismiss: true })).status, 409);
   assert.equal(sent(), 3);
   assert.ok(!(await snapshot()).some((b: any) => b.approval?.followUp));
+});
+
+test("a Codex conversation's open follow-up question takes a reply in Codex's own form, or is set aside on dismissal", async (t) => {
+  const { codex, request, post, dir } = await setup(t);
+  const id = randomUUID(), file = transcript(dir, "codex", id, [...codexLines(id), { timestamp: at(5), type: "event_msg", payload: { type: "item_completed",
+    item: { type: "AgentMessage", id: "m1", delivery: "async", questions: [{ title: "Which action?", options: ["Keep working"] }, { title: "Rename it?" }] } } },
+    { timestamp: at(5), type: "event_msg", payload: { type: "task_complete" } }]);
+  const questions = async () => (await (await request(`/api/conversations/codex/${id}`)).json());
+  const first = JSON.stringify(["request_user_input_async", "m1", 0]), second = JSON.stringify(["request_user_input_async", "m1", 1]);
+  const { session, blocks } = await questions();
+  assert.deepEqual([session.status, session.asking], ["waiting", true]);
+  assert.deepEqual(blocks.filter((block: any) => block.approval?.followUp).map((block: any) => block.approval),
+    [{ requestId: first, state: "pending", question: true, followUp: { id: first, text: "Which action?", options: [{ label: "Keep working" }] } },
+      { requestId: second, state: "pending", question: true, followUp: { id: second, text: "Rename it?", options: [] } }]);
+  const path = (question: string) => `/api/conversations/codex/${id}/questions/${encodeURIComponent(question)}`;
+  assert.equal((await post(path(first), { text: "Keep working" })).status, 200);
+  const reply = codex.calls.find((call) => call.method === "turn/start")!.params.input[0].text;
+  assert.equal(reply, `<send_user_message_question_reply>\n${JSON.stringify([{ answer: "Keep working", question: "Which action?", questionItemId: first }])}\n</send_user_message_question_reply>`);
+  appendFileSync(file, JSON.stringify(codexItem(6, "UserMessage", reply)) + "\n");
+  assert.equal((await post(path(second), { dismiss: true })).status, 200);
+  const after = await questions();
+  assert.ok(!after.blocks.some((block: any) => block.approval?.followUp));
+  assert.notEqual(after.session.asking, true);
+  assert.equal(after.blocks.findLast((block: any) => block.kind === "user").text, "Keep working");
+  for (const gone of [first, second, "other"]) assert.equal((await post(path(gone), { text: "yes" })).status, 409);
+  assert.equal(codex.calls.filter((call) => call.method === "turn/start").length, 1);
 });
 
 test("approve, deny, an approval already answered, and stop", async (t) => {
@@ -451,4 +475,34 @@ test("approve, deny, an approval already answered, and stop", async (t) => {
   assert.equal((await post("/api/sessions/s-1/approvals/toolu_bash", { decision: "yes" })).status, 400);
   assert.equal((await post("/api/sessions/s-1/stop", {})).status, 200);
   assert.equal(hapi.calls.at(-1)!.path, "/api/sessions/s-1/abort");
+});
+
+test("an approval Codex asks a followed conversation shows on its step, and only the user's answer reaches Codex; stop interrupts", async (t) => {
+  const { codex, request, post, dir } = await setup(t);
+  const id = randomUUID();
+  transcript(dir, "codex", id, [...codexLines(id), { timestamp: at(5), type: "response_item",
+    payload: { type: "function_call", call_id: "call-run", name: "shell_command", arguments: JSON.stringify({ command: "rm -r build" }) } }]);
+  const snapshot = async () => (await (await request(`/api/conversations/codex/${id}`)).json());
+  assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Clean up.", requestId: randomUUID() })).status, 200);
+  const native = codex.ask("item/commandExecution/requestApproval", { threadId: id, turnId: "turn-2", itemId: "call-run", startedAtMs: 7, command: "rm -r build" });
+  codex.notify("thread/status/changed", { threadId: id, status: { type: "active", activeFlags: ["waitingOnApproval"] } });
+  let step: any;
+  for (let tries = 0; !step?.approval && tries < 200; tries++) {
+    await new Promise((done) => setTimeout(done, 10));
+    step = (await snapshot()).blocks.find((block: any) => block.id === "call-run");
+  }
+  assert.equal(step.approval.state, "pending");
+  assert.equal((await snapshot()).session.status, "waiting");
+  const answer = (decision: string) => post(`/api/conversations/codex/${id}/approvals/${step.approval.requestId}`, { decision });
+  assert.equal((await answer("always")).status, 400);
+  assert.equal((await answer("approve")).status, 200);
+  for (let tries = 0; !codex.responses.length && tries < 200; tries++) await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(codex.responses, [{ id: native, result: { decision: "accept" } }]);
+  assert.equal((await answer("deny")).status, 409);
+
+  codex.answers["thread/loaded/list"] = () => ({ data: [id], nextCursor: null });
+  codex.answers["thread/turns/list"] = () => ({ data: [{ id: "turn-2", status: "inProgress" }] });
+  codex.answers["turn/interrupt"] = () => ({});
+  assert.equal((await post(`/api/conversations/codex/${id}/stop`, {})).status, 200);
+  assert.deepEqual(codex.calls.at(-1), { method: "turn/interrupt", params: { threadId: id, turnId: "turn-2" } });
 });

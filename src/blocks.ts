@@ -42,8 +42,9 @@ export interface Entry { time: number; model?: string; context?: { used: number;
 export interface PageBlocks { blocks: Block[]; contextUsed?: number; lastUsedModel?: string }
 
 /**
- * A tool call's approval that the agent's host holds (hapi, for a Codex conversation it attached to), by call id: the
- * request's id and state, the tool and input it names, when it was made, and a follow-up question it carries.
+ * A tool call's approval or question that is held for the user (by this app's Codex connection, or a Codex rollout's
+ * open follow-up question), by call id: the request's id and state, the tool and input it names, when it was made, and
+ * a follow-up question it carries.
  */
 export interface Request { requestId: string; state: string; tool: string; input: unknown; at: number; followUp?: FollowUp }
 

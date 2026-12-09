@@ -89,6 +89,99 @@ export async function turn(path: string, size: number): Promise<Turn> {
   return sawUserMessage ? "working" : "idle";
 }
 
+/** A permission mode this app names, for Codex's own policy, sandbox and reviewer; null for any other combination. */
+export function permissionModeOf(approval: unknown, sandbox: unknown, reviewer: unknown): string | null {
+  if (approval === "never" && sandbox === "danger-full-access") return "yolo";
+  if (approval === "never" && sandbox === "read-only") return "read-only";
+  if (approval === "on-request" && sandbox === "workspace-write") return reviewer === "auto_review" ? "autoReview" : "default";
+  return null;
+}
+
+/** A follow-up question Codex asked without waiting, still unanswered. `id` is Codex's own question item id. */
+export interface FollowUpQuestion { id: string; text: string; options: string[]; at: number }
+
+/** What the newest part of a rollout says of the conversation now. */
+export interface Latest {
+  model?: string;
+  effort?: string;
+  permissionMode: string | null;
+  turnStartedAt?: number; // the latest turn's start, which the status line counts from while it works
+  followUps: FollowUpQuestion[]; // oldest first
+}
+
+const REPLY_OPEN = "<send_user_message_question_reply>", REPLY_CLOSE = "</send_user_message_question_reply>";
+
+/** The answers a user message gives to follow-up questions, by question item id; none for other text. */
+export function followUpReplies(text: string): { id: string; answer: string }[] {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith(REPLY_OPEN) || !trimmed.endsWith(REPLY_CLOSE)) return [];
+  let replies: unknown;
+  try { replies = JSON.parse(trimmed.slice(REPLY_OPEN.length, -REPLY_CLOSE.length)); } catch { return []; }
+  return (Array.isArray(replies) ? replies : [replies]).flatMap((reply) =>
+    isObject(reply) && typeof reply.questionItemId === "string" && typeof reply.answer === "string" ? [{ id: reply.questionItemId, answer: reply.answer }] : []);
+}
+
+/** The message that answers a follow-up question, in the form Codex's own reply takes. */
+export const followUpReply = (question: FollowUpQuestion, answer: string) =>
+  `${REPLY_OPEN}\n${JSON.stringify([{ answer, question: question.text, questionItemId: question.id }])}\n${REPLY_CLOSE}`;
+
+/**
+ * The latest settings and turn start, walking back from the end of the rollout to the newest full turn context and
+ * turn start, and the open follow-up questions from the newest WINDOW bytes: a follow-up asked before that is no
+ * longer offered. Settings records name the sandbox only as a permission profile: a disabled profile is full access,
+ * and a managed one is read-only under `never` and workspace-write otherwise.
+ */
+export async function latest(path: string, size: number): Promise<Latest> {
+  const changes: Record<string, any>[] = []; // settings records, newest first, back to the newest full turn context
+  let full = false, started = false, turnStartedAt: number | undefined, newest: { text: string }[] | undefined;
+  let end = size, window = WINDOW;
+  while (end > 0 && !(full && started)) {
+    const start = Math.max(0, end - window);
+    const tail = await lines(path, start, end);
+    if (!newest && tail.length) newest = tail;
+    for (let i = tail.length - 1; i >= 0 && !(full && started); i--) {
+      const record = parse(tail[i].text), payload = record?.payload;
+      if (!isObject(payload)) continue;
+      const settings = record.type === "turn_context" ? payload : payload.type === "thread_settings_applied" && isObject(payload.thread_settings) ? payload.thread_settings : undefined;
+      if (settings && !full) { changes.push(settings); full = record.type === "turn_context"; }
+      if (!started && record.type === "event_msg" && payload.type === "task_started") { started = true; turnStartedAt = Date.parse(record.timestamp) || undefined; }
+    }
+    if (!start) break;
+    if (tail.length) { end = tail[0].at; window = WINDOW; }
+    else window *= 2; // One line spans the entire window.
+  }
+  let model: string | undefined, effort: string | undefined, approval: unknown, sandbox: unknown, reviewer: unknown;
+  for (const settings of changes.reverse()) {
+    model = nonEmpty(settings.model) ?? model;
+    effort = nonEmpty(settings.effort ?? settings.reasoning_effort) ?? effort;
+    approval = settings.approval_policy ?? approval;
+    reviewer = settings.approvals_reviewer ?? reviewer;
+    const profile = isObject(settings.permission_profile) ? settings.permission_profile.type : undefined;
+    sandbox = isObject(settings.sandbox_policy) ? settings.sandbox_policy.type
+      : profile === "disabled" ? "danger-full-access" : profile === "managed" ? (approval === "never" ? "read-only" : "workspace-write") : sandbox;
+  }
+  const asked = new Map<string, FollowUpQuestion>();
+  for (const { text } of newest ?? []) {
+    const record = parse(text), payload = record?.payload;
+    if (record?.type !== "event_msg" || !isObject(payload) || payload.type !== "item_completed" || !isObject(payload.item)) continue;
+    const item = payload.item;
+    if (item.type === "AgentMessage" && item.delivery === "async" && Array.isArray(item.questions) && typeof item.id === "string") {
+      item.questions.forEach((question: unknown, index: number) => {
+        const title = isObject(question) ? nonEmpty(question.title)?.trim() : undefined;
+        if (!title) return;
+        // Codex's own identity for a question: its message item and its place in the batch.
+        const id = JSON.stringify(["request_user_input_async", item.id, index]);
+        if (id.length > QUESTION_LENGTH) return;
+        const options = isObject(question) && Array.isArray(question.options) ? question.options.filter((option: unknown) => typeof option === "string" && option.trim()) : [];
+        asked.set(id, { id, text: title, options, at: Date.parse(record.timestamp) || 0 });
+      });
+    }
+    if (item.type === "UserMessage") for (const reply of followUpReplies(textOf(item.content))) asked.delete(reply.id);
+  }
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), permissionMode: permissionModeOf(approval, sandbox, reviewer),
+    ...(turnStartedAt ? { turnStartedAt } : {}), followUps: [...asked.values()] };
+}
+
 const isObject = (value: unknown): value is Record<string, any> => typeof value === "object" && value !== null && !Array.isArray(value);
 const nonEmpty = (value: unknown) => typeof value === "string" && value.length > 0 ? value : undefined;
 const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -141,7 +234,11 @@ export function decoder() {
     if (record.type === "event_msg" && payload.type === "item_completed" && isObject(payload.item)) {
       const item = payload.item, type = typeof item.type === "string" ? item.type.toLowerCase().replace(/[\s_-]/g, "") : "";
       const said = textOf(item.content ?? item.message ?? item.text);
-      if (type === "usermessage") return said ? entry([{ type: "user", id: `${at}`, text: said }]) : undefined;
+      if (type === "usermessage") {
+        // An answer to a follow-up question is shown as the answer the user gave.
+        const answers = followUpReplies(said).map((reply) => reply.answer).join("\n").trim();
+        return said ? entry([{ type: "user", id: `${at}`, text: answers || said }]) : undefined;
+      }
       if (type === "agentmessage") {
         // A proposed plan inside a reply is shown as its plan item.
         const reply = said.replace(/(?:^|\n)<proposed_plan>[\s\S]*?<\/proposed_plan>(?=\n|$)/gi, "\n").trim();

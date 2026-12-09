@@ -37,10 +37,22 @@ surface.
   state, checked as for the pin and only on a Claude Code version whose format
   was read (or, for a build whose code cannot be read, observed by hand); nothing
   else of that file leaves `src/claude-retention.ts`. Only the
-  user's send, resume, stop, answer or setting on the screen acts on one. hapi's
-  open call attaches only to a Codex conversation. A model or effort change on an
-  idle Claude Code background conversation goes through Claude Code's own picker
-  (above).
+  user's send, resume, stop, answer or setting on the screen acts on one. A model
+  or effort change on an idle Claude Code background conversation goes through
+  Claude Code's own picker (above).
+- A Codex conversation is reached only through Codex's shared app-server, in
+  `src/codex.ts` over `src/codex-rpc.ts`, on a socket checked as this user's
+  alone. Only the user's start, send, stop, answer or setting on the screen
+  connects to it, and only that starts the daemon (`codex app-server daemon
+  start`, in a systemd scope of its own); this app never stops, restarts, updates
+  or configures it. A send loads a conversation no Codex program has loaded in an
+  explicit mode (below) and joins a loaded one with its own settings. Codex keeps
+  every copy of a message, so a send is never repeated. Hold only the approvals
+  Codex asks this connection, answer one only with the user's accept or decline on
+  the screen, and drop it when Codex says another client answered it or the
+  connection closes; leave every other request of Codex's unanswered. A follow-up
+  question's reply is a message in Codex's own reply form; dismissing one only
+  sets it aside here.
   **Resume**, **Resume and send**, or a model or effort choice, resumes a stopped
   Claude Code conversation under its own id without a prompt, only when Claude Code's fresh
   list does not show it running (a job listed without a process gets a second
@@ -101,15 +113,16 @@ surface.
 - A draft's Start and a new session from **+** share one start path, with its
   outcomes. Only a draft's Start updates the draft store. No await between its
   status check and the `starting` save, so a draft starts at most once. Return
-  a draft to `draft` only when hapi or Claude Code clearly started nothing.
-- From hapi's settings file use only `cliApiToken` and `machineId`. The token
+  a draft to `draft` only when Claude Code or Codex clearly started nothing.
+- From hapi's settings file use only `cliApiToken`. The token
   goes only to hapi's sign-in call; keep it and every other key of that file out
   of logs, responses, pages, errors and the data folder.
 - Always send a permission mode explicitly. A Claude Code session always gets
   one, `auto` by default: the **+** form's choice, or for a draft its target's
-  mode when Claude Code has that mode. hapi's own fallback may skip approvals,
-  so a new Codex session gets the **+** form's choice or its target's mode,
-  and a hapi resume the
+  mode when Claude Code has that mode. Codex's own configuration may skip
+  approvals, so a new Codex conversation gets the **+** form's choice or its
+  target's mode, a Codex conversation loaded for a send or setting its rollout's
+  latest mode, else its workspace's, else `default`, and a hapi resume the
   session's current mode (the user may have chosen it in the composer), else
   its target's, else hapi's `default`.
 - Operations and their results carry no session data: no hapi address,
@@ -122,7 +135,7 @@ surface.
   terminal output goes only to xterm. Send exactly the text the user saw.
 - hapi's message formats stay in `src/conversation.ts`, the transcript formats in
   `src/claude-transcript.ts` and `src/codex-transcript.ts`, hapi's API in `src/hapi.ts`, Claude Code's command and daemon channel in
-  `src/claude.ts`, its picker in `src/claude-picker.ts` and its permission hook's format in `src/claude-permissions.ts`; the page draws only the server's snapshots. Run commands with
+  `src/claude.ts`, its picker in `src/claude-picker.ts` and its permission hook's format in `src/claude-permissions.ts`, Codex's app-server protocol in `src/codex.ts` and `src/codex-rpc.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
   argument. The two exceptions are the PTY hosts, each spawned with an argument
   list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
@@ -147,9 +160,10 @@ surface.
   change together, a file whose parts change for different reasons, repeated
   fixes in one area. The check's note about a large file is a reason to look.
 - Build the smallest thing a current requirement needs.
-- Test with a stand-in hapi server and a stand-in `claude` command. Never point
-  tests at a real hapi, Claude Code or session, and say which behaviour is
-  verified only against the stand-ins.
+- Test with a stand-in hapi server, a stand-in `claude` command and a stand-in
+  Codex daemon (`tests/codex-stand-in.ts`). Never point tests at a real hapi,
+  Claude Code, Codex or session, and say which behaviour is verified only against
+  the stand-ins.
 - Keep the README short: what the app does and a quick start, for people on
   GitHub. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,
   settings in `docs/setup.md` and test and verification notes in

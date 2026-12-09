@@ -113,7 +113,6 @@ test("a saved job's model and effort show in the header and refresh the open con
   claudeAgents.ran();
   const snapshot = async () => (await (await request(path)).json()).session;
   const initial = await snapshot();
-  assert.equal(initial.hapiSessionId, undefined);
   assert.deepEqual(initial.claudeSettings, { model: "opus", effort: "max" });
   assert.deepEqual([initial.model, initial.effort], [null, null]); // the composer asks for a choice
   assert.ok(!JSON.stringify(initial).includes("private-flag-value"));

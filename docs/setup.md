@@ -16,11 +16,11 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `CODING_BROWSER_URL` | This app's origin as reached from the user's device: the `browserUrl` in Relay's apps file. Requests must name `127.0.0.1:PORT`, `localhost:PORT` or this origin's host. Not needed when the client uses loopback. |
 | `RELAY_ALLOWED_ORIGINS` | Comma-separated Relay client origins that may show the screen. Defaults to localhost and 127.0.0.1 over HTTP on ports 3210 and 3250. |
 | `HAPI_URL` | hapi origin as reached from this server. Defaults to `http://127.0.0.1:3006`. |
-| `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` and `machineId` from it, at startup and at each sign-in. |
+| `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` from it, at startup and at each sign-in. |
 | `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
-| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins, set-aside questions and Claude Code attachments, and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
-| `CODEX_PATH` | Codex CLI for account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. |
+| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins, set-aside questions, dismissed Codex follow-up questions, Claude Code attachments and Codex attachments, and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
+| `CODEX_PATH` | Codex CLI for Codex conversations, its model list and account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. Conversations go through Codex's shared app-server (`codex app-server daemon`), the one the Codex app and CLI use. When it is not running, the user's first Codex action on the screen starts it with `systemd-run --user --scope` so that it outlives this app's service; the app never stops, restarts or updates it. Its socket must belong to the service's user, in a folder no one else can write. |
 | `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
 | `SHELL` | The Terminal dock's login shell. Defaults to the user's shell from the system, else `/bin/sh`. The shell inherits this server's environment without the settings above and without the launcher markers `src/terminal.ts` lists: agent, systemd, terminal multiplexer, Node (`NODE_OPTIONS`) and npm variables, and npm's `PATH` entries. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. A stale Claude Code process record in `sessions/` is removed there only when the user confirms it on **Resume** (see [using](using.md)). |
@@ -62,9 +62,12 @@ request waits on the screen, in seconds.
 
 A target is `{id, name, description, directory, agents, permissionMode?}`.
 `directory` is the repository's main worktree. `agents` lists `claude` and/or
-`codex`. `permissionMode` is a hapi permission mode for those agents and
-defaults to `default`; a Claude Code draft uses it only when Claude Code has
-that mode, else `auto`. The folder is never shown to the agent.
+`codex`. `permissionMode` defaults to `default`. A Claude Code draft uses it
+only when Claude Code has that mode, else `auto`. Codex uses it when it is one
+of this app's Codex modes, else `default`: `default` (asks before leaving the
+workspace sandbox), `read-only`, `autoReview` (Codex's own reviewer answers its
+approvals) or `yolo` (full access, no approvals). The folder is never shown to
+the agent.
 
 ## Add the app to Relay
 

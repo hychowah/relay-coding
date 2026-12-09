@@ -4,7 +4,7 @@ How the coding sessions screen behaves. For setup see [setup.md](setup.md); for 
 HTTP surface see [api.md](api.md).
 
 A small Relay app that runs Claude Code sessions as Claude Code's own background
-sessions, and Codex sessions through hapi, the session tool, on its own screen
+sessions, and Codex sessions through Codex's own shared app-server, on its own screen
 in Relay. The Relay agent lists the configured repositories and saves a draft
 request. The user reads the draft on the screen, edits it if needed and presses
 **Start**. Only then does the app start a session in the target's folder with
@@ -190,7 +190,7 @@ the page draws the server's snapshots.
   rows refresh every 15 seconds. Working sessions show animated bars in the
   sidebar, session header and conversation. The bars stay still when reduced
   motion is enabled. Collapse **Worktrees** to give the session list more room.
-- **Optional Codex questions** in hapi have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked. Choose an option or type an answer and click **Send reply**. **Dismiss** closes the question and lets the current turn continue.
+- **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn. A hapi session's optional questions work the same way through hapi.
 - **Last use** is the user's last message in a hapi session, or its creation
   before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
   not used. For a conversation outside hapi it is its transcript's last write.
@@ -221,8 +221,8 @@ the page draws the server's snapshots.
   session's name in Claude Code, which other sessions use to reach it. It is one
   line of up to 200 characters and is not remembered for the next session.
 - **Model and effort.** A new session from **+** may choose them from the
-  composer's lists: Claude Code's presets, and the Codex models hapi lists for
-  the machine (only Default when it cannot). Default leaves the agent's own.
+  composer's lists: Claude Code's presets, and the Codex models Codex lists
+  (none when it cannot). Default leaves the agent's own.
   Open the **Claude Code** menu in the composer to change either setting for
   that conversation. Choosing a setting resumes a stopped conversation without
   sending a message. Apply changes while Claude Code is idle. The app makes the
@@ -236,8 +236,11 @@ the page draws the server's snapshots.
   to the files already chosen. Selected images show a small preview, and each
   file has its own **Remove**. A message takes up to 10 nonempty files, 8 MiB each
   and 32 MiB in all, and an optional caption; a pick that would pass a limit is
-  refused whole. Hapi uploads the files for its sessions and Codex conversations
-  and sends them as one message. For a Claude Code background conversation, the
+  refused whole. Hapi uploads the files for its sessions and sends them as one
+  message. For a Codex conversation, the app saves private copies in one folder
+  per message in `codex-attachments/` under its data directory and sends Codex
+  their paths, each image also as an image, and keeps them as long as Claude
+  Code's. For a Claude Code background conversation, the
   app saves private copies in one folder per message in `claude-attachments/`
   under its data directory and sends a reference to each to the selected worker. Files from accepted or unconfirmed sends stay on disk
   for 7 days so queued turns can read them later; the app deletes older ones
@@ -295,19 +298,31 @@ the page draws the server's snapshots.
 - **Permission mode.** A Claude Code session always gets one: the **+** form's
   choice, `auto` by default, or for a draft its target's mode when Claude Code
   has it, else `auto`. For Codex, choose a mode under **+** or keep the workspace's
-  setting. **Yolo (full access)** runs without approval prompts. Click the Codex
-  menu in the composer to change modes during a session. Sending to a stopped hapi session resumes it first with the session's current mode, else
+  setting: **Default** asks before leaving the workspace sandbox, **Read Only**
+  never writes, **Auto** lets Codex's own reviewer answer its approvals, and
+  **Yolo (full access)** runs without approval prompts. Click the Codex
+  menu in the composer to change modes during a session. A Codex conversation no
+  Codex program has loaded loads with its rollout's latest mode, else its
+  workspace's, else Default, when you send or change a setting; one the Codex app
+  has loaded keeps its own settings. Sending to a stopped hapi session resumes it first with the session's current mode, else
   its target's, else hapi's `default`; hapi may give the resumed session a new
   id. The screen opens the resulting session and shows both IDs, including when delivery fails after resume. hapi always gets the mode, because its own default may skip approvals.
-- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, hapi, hapi-resume, or none), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
+- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, hapi, hapi-resume, or none), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
 - **Conversations started outside hapi** (Claude Code or Codex in a terminal or
   app) are listed with hapi's sessions and read
   from their own transcript files, with this app's own readers; reading starts and
   attaches nothing. A Codex reply shows once Codex has completed it; a rollout
-  from before Codex recorded completed items shows only its tool steps. hapi attaches to a Codex conversation when the user
-  sends, stops, answers or changes a setting. An attached conversation is
-  listed once. A Codex conversation needs the Codex app to have it loaded,
-  or shows hapi's reason. Claude Code's
+  from before Codex recorded completed items shows only its tool steps. A Codex
+  conversation goes through Codex's shared app-server, the one the Codex app and
+  CLI use, only when the user starts, sends, stops, answers or changes a setting;
+  the app starts that server for the action when it is not running, and leaves
+  it running. After that the app follows the conversation: Codex's own status
+  shows in the header, the sidebar and the workspace menu, and an approval Codex
+  asks shows **Approve** and **Deny** on its step until the user, or another
+  Codex program, answers it. A conversation open in a Codex program that does not
+  use the shared server (such as `codex` started on its own) cannot take
+  messages here; the screen says so. A conversation hapi attached to earlier is
+  listed once, as itself. Claude Code's
   list (`claude agents`) says which of its sessions run, work, or wait for a
   prompt's answer (status `waiting`, shown as blocked); an
   idle one in state `blocked` has asked the user something and still takes a

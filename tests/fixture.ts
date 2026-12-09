@@ -15,10 +15,12 @@ import { Hapi } from "../src/hapi.ts";
 import { createCodingApp } from "../src/server.ts";
 import { listenForClaudePermissions } from "../src/claude-permissions.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
+import { createCodex } from "../src/codex.ts";
+import { standInCodex } from "./codex-stand-in.ts";
 
 export const base = "http://127.0.0.1:3263";
 export const parent = "https://relay.test";
-// A synthetic hapi settings file. Only cliApiToken and machineId may be used; nothing from it may be shown.
+// A synthetic hapi settings file. Only cliApiToken may be used; nothing from it may be shown.
 export const hapiSettings = { cliApiToken: "synthetic-access-token", machineId: "machine-from-settings",
   serverUrl: "https://private-address.test", otherSecret: "synthetic-other-secret" };
 export const secrets = [hapiSettings.cliApiToken, hapiSettings.serverUrl, hapiSettings.otherSecret];
@@ -30,10 +32,10 @@ const targets = parseTargets([
 /** A stand-in for hapi's HTTP interface, recording every call it receives. */
 async function standInHapi() {
   const calls: { path: string; auth?: string; body?: any }[] = [];
-  const behaviour = { upload: { success: true, path: "/uploads/assigned-by-hapi" } as object | ((index: number) => object), uploads: 0, spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
+  const behaviour = { upload: { success: true, path: "/uploads/assigned-by-hapi" } as object | ((index: number) => object), uploads: 0, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
     messagePage: undefined as ((query: Record<string, string>) => object) | undefined,
-    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200,
+    readThroughRevision: 0, events: [] as object[],
     // hapi keeps its event stream open, as the real one does, until the request ends. Set, each stream ends once it
     // has sent `events`, as when hapi restarts; `eventsStatus` other than 200 refuses it, as while hapi starts.
     eventsEnd: false, eventsStatus: 200 };
@@ -45,16 +47,9 @@ async function standInHapi() {
   });
   hapi.post("/api/auth", (c) => calls.at(-1)!.body.accessToken === hapiSettings.cliApiToken
     ? c.json({ token: `jwt-${calls.length}`, user: { id: 1 } }) : c.json({ error: "Invalid access token" }, 401));
-  hapi.post("/api/machines/:id/spawn", (c) => c.json(behaviour.spawn, behaviour.spawnStatus as 200));
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
-  // A live attachment points to the existing Codex conversation.
-  hapi.post("/api/existing-sessions/open", (c) => {
-    const { sessionId } = calls.at(-1)!.body, id = `opened-${sessionId}`;
-    behaviour.session[id] = { id, active: true, agentState: {}, metadata: { path: "/srv/example/notes", flavor: "codex", codexLiveAttachment: true, codexSessionId: sessionId } };
-    return c.json({ sessionId: id });
-  });
   // `upload` may answer each upload by its count, starting at 1.
   hapi.post("/api/sessions/:id/upload", (c) => c.json(typeof behaviour.upload === "function" ? behaviour.upload(++behaviour.uploads) : behaviour.upload));
   hapi.post("/api/sessions/:id/upload/delete", (c) => c.json({ success: true }));
@@ -85,9 +80,6 @@ async function standInHapi() {
   hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => c.json({ ok: true }));
   const codexModels = [{ id: "gpt-5-codex", displayName: "GPT-5 Codex", isDefault: true, supportedReasoningEfforts: ["low", "high"] }];
   hapi.get("/api/sessions/:id/codex-models", (c) => c.json({ success: true, models: codexModels }));
-  hapi.get("/api/machines/:id/codex-models", (c) => behaviour.machineModelsStatus === 200
-    ? c.json({ success: true, models: [{ id: "gpt-5-mini", displayName: "GPT-5 Mini", isDefault: false, supportedReasoningEfforts: ["low"] }, ...codexModels] })
-    : c.json({ success: false, error: "Not connected" }, behaviour.machineModelsStatus as 503));
   hapi.get("/api/events", (c) => behaviour.eventsStatus !== 200 ? c.json({ error: "Starting" }, behaviour.eventsStatus as 503) : stream(c, async (events) => {
     await events.write(behaviour.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
     if (!behaviour.eventsEnd) await new Promise<void>((done) => events.onAbort(done));
@@ -278,12 +270,23 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   process.env.CLAUDE_CONFIG_DIR = join(dir, "claude");
   process.env.CODEX_HOME = join(dir, "codex");
   const client = new Hapi(hapi.url, settingsFile);
+  // Codex's shared app-server, running, with no conversation loaded; tests answer more of its methods as they need.
+  const codex = await standInCodex(t, dir);
+  codex.setModels([{ model: "gpt-5-mini", displayName: "GPT-5 Mini", isDefault: false, supportedReasoningEfforts: [{ reasoningEffort: "low" }] },
+    { model: "gpt-5-codex", displayName: "GPT-5 Codex", isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }] }]);
+  codex.answers["thread/loaded/list"] = () => ({ data: [], nextCursor: null });
+  codex.answers["thread/resume"] = (params) => ({ thread: { id: params.threadId, status: { type: "idle" } } });
+  codex.answers["thread/start"] = () => ({ thread: { id: "019f0000-0000-7000-8000-00000000c0de" } });
+  codex.answers["turn/start"] = () => ({ turn: { id: "turn-1" } });
+  // The app's Codex client uses the stand-in; `codexPath` stays the usage tests' own `codex-cli`.
+  const codexClient = createCodex(codex.command, join(dir, "data", "codex-attachments"));
+  t.after(() => codexClient.close());
   const permissionSocket = join(dir, "data", "claude-permissions", "hook.sock");
   const claudePermissions = await listenForClaudePermissions(permissionSocket, claudeAgents.command);
   t.after(() => claudePermissions.close());
   const app = createCodingApp({ claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
     parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
-    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"),
+    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"), codex: codexClient,
     terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
@@ -301,7 +304,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
     assert.equal(events.filter((event) => event.type === "result" || event.type === "error").length, 1);
     return events.at(-1);
   };
-  // A Codex draft, which hapi starts.
+  // A Codex draft, which Codex's shared app-server starts.
   const draft = async (args: Record<string, unknown> = {}) =>
     (await call("sessions.draft", { targetId: "notes", agent: "codex", request: "Add the paper at https://example.org/paper.", ...args })).result.data;
   const status = async (draftId: string) => (await call("sessions.status", { draftId })).result.data;
@@ -311,7 +314,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { app, hapi, client, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
+  return { app, hapi, client, codex, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
 }
 
 /**

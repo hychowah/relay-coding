@@ -4,7 +4,7 @@ A Relay app for running coding agents — **Claude Code** and **Codex** — from
 one screen, with a read-only code browser beside the conversation.
 
 Claude Code sessions run as Claude Code's own background sessions. Codex
-sessions run through hapi, a session tool.
+conversations go through Codex's own shared app-server.
 
 ## What it does
 

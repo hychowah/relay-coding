@@ -14,8 +14,8 @@ export interface Draft {
   status: Status;
   createdAt: string;
   startedAt?: string;
-  sessionId?: string; // hapi's session
-  conversationId?: string; // a Claude Code background session's conversation
+  sessionId?: string; // hapi's session, for a draft that an earlier build started in hapi
+  conversationId?: string; // the started conversation: Claude Code's session id or Codex's thread id
   reason?: string;
 }
 
@@ -113,6 +113,27 @@ export class ConversationNames extends ConversationValues {
 /** For a conversation outside hapi, what it asked when the user chose Not waiting (`Conversation.question`). */
 export class DismissedQuestions extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "dismissed-questions.json"); }
+}
+
+/** The optional Codex follow-up questions the user dismissed, by conversation and Codex's own question id. */
+export class DismissedFollowUps {
+  private readonly file: string;
+  private keys: Set<string>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "dismissed-follow-ups.json");
+    this.keys = new Set(existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : []);
+  }
+
+  has(id: string, question: string) { return this.keys.has(JSON.stringify([id, question])); }
+
+  add(id: string, question: string) {
+    const key = JSON.stringify([id, question]);
+    if (this.keys.has(key)) return;
+    save(this.file, [...this.keys, key]);
+    this.keys = new Set([...this.keys, key]);
+  }
 }
 
 /**

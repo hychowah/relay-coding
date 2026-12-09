@@ -12,7 +12,6 @@ export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 export type StartOutcome =
   | { kind: "refused"; reason: string; trustDirectory?: string } // nothing was created; the draft can be started again
   | { kind: "unknown"; reason: string } // a session may or may not exist
-  | { kind: "unsent"; sessionId: string; reason: string } // created, but the request was not delivered
   | { kind: "started"; sessionId: string };
 
 /** A session's model, reasoning effort and permission mode, as the screen chose them. */

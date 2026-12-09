@@ -235,13 +235,13 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
     setOffer(null);
-    if (claude && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
+    if (session.conversation && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
       attempt.current = { text, answerTo, requestId: uuid() };
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text;
     const payload = { text };
     if (answerTo) payload.answerTo = answerTo;
-    if (claude) payload.requestId = attempt.current.requestId;
+    if (session.conversation) payload.requestId = attempt.current.requestId;
     if (claude && stopped) payload.resume = true;
     if (claude && stopped && clearStale) payload.clearStaleClaim = true;
     if (files.length) {

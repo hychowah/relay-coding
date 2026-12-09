@@ -112,9 +112,8 @@ Claude Code background sessions (live tests by hand ran the same commands and
 sent the same daemon line), text that starts with `-` (sent after `--`),
 steering during a real prompt, while the user is attached in a terminal, or
 across a Claude Code version skew, and a page that opens a real Claude Code
-conversation before its transcript exists; send, sending to a Codex conversation outside
-hapi, resume, approve, stop, rename, settings, a new Codex session with a chosen
-model, effort and permission mode and hapi's machine Codex model list against the real hapi;
+conversation before its transcript exists; send, resume, approve, stop, rename and settings against
+the real hapi;
 the terminal's streamed output and typing latency inside the Mac client and Relay's
 frame; that no other process holds a terminal's PTY on macOS (the test reads `/proc`,
 so it runs only on Linux); the user's own login shell and profile, and whether a closed terminal's
@@ -122,6 +121,21 @@ background jobs end, which depends on that shell (bash ends them, dash does not)
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's
 sessions against real Claude Code, Codex and hapi.
+
+Codex conversations go through Codex's shared app-server (0.172.0's protocol). Scratch runs against a real
+0.172.0 daemon, in a throwaway `CODEX_HOME` and without model calls, showed: the socket speaks WebSocket JSON-RPC;
+`daemon start` survives the caller's service only when started through `systemd-run --user --scope`; a conversation
+open in another Codex process refuses a second loader with "already has an active writer"; joining a loaded
+conversation writes nothing to its rollout; a settings change writes `thread_settings_applied` at once; Codex keeps
+both copies of a message sent twice with one client message id; a new conversation has no rollout until its first
+turn; and a conversation stays loaded after its client disconnects. Everything this app does with it (start, send,
+loading or joining, stop, settings, holding and answering approvals, status, the model list, follow-up replies and
+dismissals) is verified only against the stand-in daemon in `tests/codex-stand-in.ts`. Not yet verified against a
+real Codex: approvals and status reaching a connection that joined a conversation the Codex app runs; that an
+approval's item id is its step's call id in the rollout (if not, it shows as a separate pending step at the end);
+whether pending approvals are offered again after the Codex app restarts; whether a joined conversation keeps
+policy values passed on load; `turn/interrupt` and `thread/turns/list` on a live turn; and how a message's
+`localImage` shows in the rollout.
 
 Transcripts are decoded 256 KiB at a time. That this gives the same pages, cursors and reply positions as one
 whole-buffer read, and the lower peak memory, were checked only on synthetic transcripts.

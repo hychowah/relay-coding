@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { pageBlocks, type Request } from "../src/blocks.ts";
-import { decoder } from "../src/codex-transcript.ts";
-import { hapiRequests } from "../src/conversation.ts";
+import { decoder, followUpReply, latest } from "../src/codex-transcript.ts";
 import { at, codexItem } from "./fixture.ts";
 
 /** Decode records as one read would, in order, each at a byte offset of its own. */
@@ -47,14 +49,14 @@ test("the latest token count gives the context used, of the window it names or C
   assert.equal(used([]), undefined);
 });
 
-test("hapi's requests mark their steps, name a result whose call is on an earlier page, and add a pending one last", () => {
-  const requests = hapiRequests({
-    completedRequests: { r1: { tool: "shell_command", arguments: { command: "rm x" }, status: "denied", toolCallId: "c1", createdAt: 1 },
-      r2: { tool: "apply_patch", arguments: {}, status: "approved", toolCallId: "c0", createdAt: 1 } },
-    requests: { r3: { tool: "shell_command", arguments: { command: "git push" }, toolCallId: "c9", createdAt: 9 },
-      "codex-async-question:q": { tool: "request_user_input", createdAt: 10,
-        arguments: { isBlocking: false, questions: [{ id: "q1", question: "Ship it?", options: [{ label: "Yes" }] }] } } },
-  });
+test("requests mark their steps, name a result whose call is on an earlier page, and add a pending one last", () => {
+  const requests = new Map<string, Request>([
+    ["c1", { requestId: "r1", state: "denied", tool: "shell_command", input: { command: "rm x" }, at: 1 }],
+    ["c0", { requestId: "r2", state: "approved", tool: "apply_patch", input: {}, at: 1 }],
+    ["c9", { requestId: "r3", state: "pending", tool: "shell_command", input: { command: "git push" }, at: 9 }],
+    ["codex-async-question:q", { requestId: "codex-async-question:q", state: "pending", tool: "request_user_input", input: {}, at: 10,
+      followUp: { id: "q1", text: "Ship it?", options: [{ label: "Yes" }] } }],
+  ]);
   const entries = decode([output(1, "c0", "patched"), call(2, "c1", "shell_command", '{"command":"rm x"}')]);
   const blocks = pageBlocks(entries, "", requests).blocks.map((block) => block.kind === "step"
     ? [block.id, block.title, block.state, block.approval?.requestId, block.approval?.state, block.approval?.followUp?.text] : block.id);
@@ -65,4 +67,37 @@ test("hapi's requests mark their steps, name a result whose call is on an earlie
     ["codex-async-question:q", "Question", "pending", "codex-async-question:q", "pending", "Ship it?"],
   ]);
   assert.deepEqual(pageBlocks(entries, "", new Map<string, Request>()).blocks.map((block) => block.kind === "step" && block.title), ["Tool", "Run"]);
+});
+
+test("the newest records give the settings as a permission mode, the turn's start, and the follow-up questions still open", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-latest-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, "rollout.jsonl");
+  const asked = (second: number, id: string, questions: object[]) =>
+    item(second, "event_msg", { type: "item_completed", item: { type: "AgentMessage", id, delivery: "async", phase: "commentary", questions, content: [] } });
+  const records = [
+    item(1, "turn_context", { model: "gpt-a", effort: "low", approval_policy: "never", approvals_reviewer: "user", sandbox_policy: { type: "danger-full-access" } }),
+    item(2, "event_msg", { type: "task_started", turn_id: "turn-1" }),
+    asked(3, "m1", [{ title: "Keep the old API?", options: ["Yes", "No"] }, { title: "  " }]),
+    asked(4, "m2", [{ title: "Which name?", options: null }]),
+    item(5, "event_msg", { type: "thread_settings_applied", thread_settings: { model: "gpt-b", reasoning_effort: "high", approval_policy: "on-request",
+      approvals_reviewer: "auto_review", permission_profile: { type: "managed" } } }),
+  ];
+  const write = (extra: object[] = []) => { writeFileSync(file, [...records, ...extra].map((record) => JSON.stringify(record)).join("\n") + "\n"); return statSync(file).size; };
+  const now = await latest(file, write());
+  const first = JSON.stringify(["request_user_input_async", "m1", 0]), second = JSON.stringify(["request_user_input_async", "m2", 0]);
+  assert.deepEqual(now, { model: "gpt-b", effort: "high", permissionMode: "autoReview", turnStartedAt: Date.parse(at(2)), followUps: [
+    { id: first, text: "Keep the old API?", options: ["Yes", "No"], at: Date.parse(at(3)) },
+    { id: second, text: "Which name?", options: [], at: Date.parse(at(4)) },
+  ] });
+  // A reply in Codex's own form answers its question, and reads as the answer.
+  const reply = followUpReply(now.followUps[0], "No");
+  const after = await latest(file, write([codexItem(6, "UserMessage", reply)]));
+  assert.deepEqual(after.followUps.map((question) => question.id), [second]);
+  assert.deepEqual(decode([codexItem(6, "UserMessage", reply)]).map((entry) => entry.parts), [[{ type: "user", id: "100", text: "No" }]]);
+
+  // One long turn: its settings and start lie further back than the newest window, and are still found there.
+  const long = Array.from({ length: 400 }, (_, index) => codexItem(7, "AgentMessage", `${index} ${"x".repeat(1024)}`));
+  const later = await latest(file, write([codexItem(6, "UserMessage", reply), ...long]));
+  assert.deepEqual([later.model, later.effort, later.permissionMode, later.turnStartedAt, later.followUps], ["gpt-b", "high", "autoReview", Date.parse(at(2)), []]);
 });

@@ -252,7 +252,7 @@ test("an unattached Codex question waits for its own output or turn end, even af
   await check("idle");
 });
 
-test("the list shows each conversation once: attached ones as themselves, ones hapi started as its sessions", async (t) => {
+test("the list shows each conversation once: attached ones as themselves, with their own status, ones hapi started as its sessions", async (t) => {
   const { hapi, request, dir } = await setup(t);
   const attached = "33333333-3333-4333-8333-333333333337", started = "44444444-4444-4444-8444-444444444444";
   const archived = "55555555-5555-4555-8555-555555555555";
@@ -268,7 +268,7 @@ test("the list shows each conversation once: attached ones as themselves, ones h
   hapi.behaviour.session["hapi-archived"] = { metadata: { claudeSessionId: archived } };
   const { groups } = await (await request("/api/sessions", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.deepEqual(groups, [{ project: "notes", sessions: [
-    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 9_000_000, status: "stopped",
+    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: false, lastUsedAt: 9_000_000, status: "stopped",
       replyRevision: (await (await request(`/api/conversations/claude/${attached}`)).json()).session.replyRevision },
     { sessionId: "hapi-started", title: "hapi-started", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 8_000_000, status: "idle" },
   ] }]);
@@ -277,16 +277,18 @@ test("the list shows each conversation once: attached ones as themselves, ones h
     { conversation: { agent: "claude", id: attached } });
 });
 
-test("a live Codex attachment supplies the question status to both the conversation row and header", async (t) => {
-  const { hapi, request, dir } = await setup(t);
-  const id = "44444444-4444-4444-8444-444444444445", sessionId = "attached-codex";
+test("a Codex conversation this app's connection follows takes Codex's own status in both its row and header", async (t) => {
+  const { codex, request, post, dir } = await setup(t);
+  const id = "44444444-4444-4444-8444-444444444445";
   transcript(dir, "codex", id, codexLines(id));
-  hapi.behaviour.sessions = [{ id: sessionId, active: true, thinking: true, pendingRequestsCount: 1, pendingRequestKinds: ["input"],
-    metadata: { flavor: "codex", agentSessionId: id } }];
-  hapi.behaviour.session[sessionId] = { id: sessionId, active: true, thinking: true,
-    agentState: { requests: { question: { tool: "request_user_input" } } },
-    metadata: { flavor: "codex", codexLiveAttachment: true, codexSessionId: id } };
-  const row = await recentConversation(request, id);
-  const { session } = await (await request(`/api/conversations/codex/${id}`)).json();
-  for (const entry of [row, session]) assert.deepEqual([entry.status, entry.asking], ["waiting", true]);
+  assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: "44444444-4444-4444-8444-444444444446" })).status, 200);
+  codex.notify("thread/status/changed", { threadId: id, status: { type: "active", activeFlags: ["waitingOnUserInput"] } });
+  const statuses = async () => {
+    const row = await recentConversation(request, id);
+    const { session } = await (await request(`/api/conversations/codex/${id}`)).json();
+    return [row, session].map((entry) => [entry.status, entry.asking]);
+  };
+  for (let tries = 0; JSON.stringify(await statuses()) !== JSON.stringify([["waiting", true], ["waiting", true]]) && tries < 200; tries++)
+    await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(await statuses(), [["waiting", true], ["waiting", true]]);
 });

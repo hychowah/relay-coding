@@ -85,8 +85,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
     const { body } = await api('/api/sessions', { targetId, ...selection, ...named, text, trustDirectory });
     setBusy(false);
-    // A session opens when it exists, with the reason if the request did not reach it. Otherwise the text stays here.
-    if (!body.agent && !body.sessionId) {
+    // A conversation opens when it started. Otherwise the text stays here with the reason.
+    if (!body.agent) {
       if (body.trustDirectory) {
         setError('');
         return setTrust({ folder, directory: body.trustDirectory });
@@ -97,8 +97,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     try { localStorage.setItem(storageKey, JSON.stringify(selection)); }
     catch { /* The session still opens when the browser cannot save preferences. */ }
     app.reloadBar();
-    if (body.agent) return app.openConversation(body);
-    return app.openSession(body.sessionId, body.error ? { notice: body.error, text } : {});
+    return app.openConversation(body);
   };
   return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
     <h1>New session in ${workspace.name}</h1>

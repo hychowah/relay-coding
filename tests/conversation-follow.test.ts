@@ -14,15 +14,15 @@ function standIns() {
     watching.add(name);
     return () => { watching.delete(name); };
   };
-  const permissions = (id: string, onChange: () => void) => {
-    const name = `permissions ${id}`;
+  const live = (agent: string, id: string, onChange: () => void) => {
+    const name = `live ${agent} ${id}`;
     started.push(name);
     changes.push(onChange);
     watching.add(name);
     return () => { watching.delete(name); };
   };
   const watches: ConversationWatches = { saved: (id, onChange) => start(`saved ${id}`, onChange),
-    transcript: (agent, id, onChange) => start(`${agent} ${id}`, onChange), permissions };
+    transcript: (agent, id, onChange) => start(`${agent} ${id}`, onChange), live };
   return {
     started, watching, changes, watches,
     hold() { let release!: () => void; held = new Promise((done) => { release = done; }); return () => { held = undefined; release(); }; },
@@ -37,14 +37,14 @@ test("a followed conversation's watches start in order, report its changes and s
   const following = createConversationFollow(stand.watches, () => { changed++; });
   await following.follow({ agent: "claude", id: "a" });
   // A Claude Code conversation's saved settings and held permission request are watched before its transcript.
-  assert.deepEqual(stand.started, ["saved a", "permissions a", "claude a"]);
-  assert.deepEqual([...stand.watching], ["saved a", "permissions a", "claude a"]);
+  assert.deepEqual(stand.started, ["saved a", "live claude a", "claude a"]);
+  assert.deepEqual([...stand.watching], ["saved a", "live claude a", "claude a"]);
   for (const change of stand.changes) change();
   assert.equal(changed, 3);
-  // A Codex conversation has only its transcript watched.
+  // A Codex conversation has its connection's status and approvals watched, then its transcript.
   await following.follow({ agent: "codex", id: "b" });
-  assert.deepEqual(stand.started.slice(3), ["codex b"]);
-  assert.deepEqual([...stand.watching], ["codex b"]);
+  assert.deepEqual(stand.started.slice(3), ["live codex b", "codex b"]);
+  assert.deepEqual([...stand.watching], ["live codex b", "codex b"]);
   await following.follow();
   assert.deepEqual([...stand.watching], []);
 });
@@ -58,8 +58,8 @@ test("follows run one at a time, so the last one chosen during a slow start is t
   assert.deepEqual(stand.started, ["saved a"]);
   release();
   await last;
-  assert.deepEqual(stand.started, ["saved a", "permissions a", "claude a", "codex b"]);
-  assert.deepEqual([...stand.watching], ["codex b"]);
+  assert.deepEqual(stand.started, ["saved a", "live claude a", "claude a", "live codex b", "codex b"]);
+  assert.deepEqual([...stand.watching], ["live codex b", "codex b"]);
 });
 
 test("closing during a slow start leaves no watch, and a follow after closing starts none", async () => {
@@ -70,10 +70,10 @@ test("closing during a slow start leaves no watch, and a follow after closing st
   const closed = following.close();
   release();
   await closed;
-  assert.deepEqual(stand.started, ["saved a", "permissions a", "claude a"]);
+  assert.deepEqual(stand.started, ["saved a", "live claude a", "claude a"]);
   assert.deepEqual([...stand.watching], []);
   await following.follow({ agent: "codex", id: "b" });
-  assert.deepEqual(stand.started, ["saved a", "permissions a", "claude a"]);
+  assert.deepEqual(stand.started, ["saved a", "live claude a", "claude a"]);
   assert.deepEqual([...stand.watching], []);
 });
 
@@ -82,7 +82,7 @@ test("a transcript watch that fails to start leaves the other watches for the ne
   stand.fail("claude a");
   const following = createConversationFollow(stand.watches, () => {});
   await following.follow({ agent: "claude", id: "a" });
-  assert.deepEqual([...stand.watching], ["saved a", "permissions a"]);
+  assert.deepEqual([...stand.watching], ["saved a", "live claude a"]);
   await following.close();
   assert.deepEqual([...stand.watching], []);
 });

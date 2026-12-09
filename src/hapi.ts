@@ -5,10 +5,10 @@ import timers from "node:timers/promises";
 import { computePendingRequestKinds } from "../build/hapi-chat.js";
 import { followUpQuestion } from "./conversation.ts";
 import type { SessionActivity } from "./transcripts.ts";
-import type { Agent, CodexModel, MessageFile, SessionSettings, StartOutcome } from "./config.ts";
+import type { Agent, CodexModel, MessageFile, SessionSettings } from "./config.ts";
 
 /**
- * Reads only cliApiToken and machineId from hapi's settings file. Its other keys
+ * Reads only cliApiToken from hapi's settings file. Its other keys
  * and its text never appear in a message.
  */
 export function readHapiSettings(file: string) {
@@ -20,7 +20,7 @@ export function readHapiSettings(file: string) {
     if (typeof value !== "string" || !value.trim()) throw new Error(`hapi's settings file has no ${key}.`);
     return value.trim();
   };
-  return { accessToken: pick("cliApiToken"), machineId: pick("machineId") };
+  return { accessToken: pick("cliApiToken") };
 }
 
 /** The list has request counts and kinds. A full session has the requests themselves. */
@@ -68,7 +68,6 @@ export type SessionEvent = { type: string; sessionId: string; active?: boolean }
 const EVENTS_RETRY = 3_000; // ms before hapi's event stream is opened again
 
 const MESSAGES_SHOWN = 200; // hapi's largest page
-const ATTACH_WAIT = 5_000; // ms to wait for hapi to mark a new attachment active
 
 // hapi text shown to the user: short, and without the token in case it is echoed.
 const shown = (accessToken: string, text: string) => text.replaceAll(accessToken, "[hidden]").slice(0, 300);
@@ -100,7 +99,7 @@ export function outsideOf(metadata: any): { agent: Agent; id: string } | undefin
 export class Hapi {
   private readonly url: string;
   private readonly settingsFile: string;
-  private signedIn?: Promise<{ accessToken: string; machineId: string; jwt: string }>;
+  private signedIn?: Promise<{ accessToken: string; jwt: string }>;
   private readonly codexModels = new Map<string, SessionData["models"]>();
 
   constructor(url: string, settingsFile: string) {
@@ -160,41 +159,6 @@ export class Hapi {
     const result = await this.json(method, path, body);
     if (!result.response.ok) throw new Error(explain(result.auth.accessToken, result.body, result.response.status));
     return result.body;
-  }
-
-  /**
-   * Creates an empty session, then sends the request: hapi refuses a prompt on the create call. A model or
-   * effort left out gets hapi's own default for the agent; Codex's effort is its reasoning effort.
-   */
-  async start(directory: string, agent: Agent, permissionMode: string, text: string,
-    { model, effort }: { model?: string; effort?: string } = {}): Promise<StartOutcome> {
-    let machineId: string;
-    try { ({ machineId } = await this.auth()); }
-    catch (error) { return { kind: "refused", reason: (error as Error).message }; }
-
-    let spawn;
-    // hapi's own default when permissionMode is omitted can skip approvals, so always send it.
-    try { spawn = await this.json("POST", `/api/machines/${id(machineId)}/spawn`, { directory, agent, permissionMode,
-      ...(model !== undefined ? { model } : {}),
-      ...(effort !== undefined ? agent === "codex" ? { modelReasoningEffort: effort } : { effort } : {}) }); }
-    catch (error) { return { kind: "unknown", reason: (error as Error).message }; }
-    const result = spawn.body, accessToken = spawn.auth.accessToken;
-    if (!spawn.response.ok) return { kind: "refused", reason: explain(accessToken, result, spawn.response.status) };
-    if (typeof result?.sessionId === "string" && result.sessionId) {
-      const sessionId: string = result.sessionId;
-      try {
-        await this.send(sessionId, text, []);
-        return { kind: "started", sessionId };
-      } catch (error) {
-        return { kind: "unsent", sessionId, reason: (error as Error).message };
-      }
-    }
-    // hapi reports spawn failures as 200 {type:"error"}. childStarted:false means no process started
-    // and hapi removed its placeholder; runner_upgrade_required is refused before any spawn. Any other
-    // error may leave a session behind (hapi syncEngine.spawnSession keeps its placeholder).
-    if (result?.type === "error" && (result.childStarted === false || result.code === "runner_upgrade_required"))
-      return { kind: "refused", reason: explain(accessToken, result) };
-    return { kind: "unknown", reason: result ? explain(accessToken, result) : "hapi's answer could not be read" };
   }
 
   /**
@@ -262,15 +226,6 @@ export class Hapi {
       if (models) this.codexModels.set(sessionId, models);
     }
     return models;
-  }
-
-  /** The Codex models a new session on this machine may use; none when hapi cannot list them. */
-  async machineCodexModels(): Promise<CodexModel[]> {
-    try {
-      const { machineId } = await this.auth();
-      const listed = await this.json("GET", `/api/machines/${id(machineId)}/codex-models`);
-      return (listed.response.ok && codexModelsOf(listed.body)) || [];
-    } catch { return []; }
   }
 
   async pin(sessionId: string, pinned: boolean) {
@@ -389,23 +344,6 @@ export class Hapi {
       } catch { /* hapi is down or restarting: open again below. */ }
       await timers.setTimeout(EVENTS_RETRY, undefined, { signal }).catch(() => {});
     }
-  }
-
-  /**
-   * Opens hapi's attachment to an outside conversation and polls for an active summary.
-   * Always returns the attachment ID after a successful open. This starts no agent or conversation.
-   */
-  async attach(agent: Agent, conversationId: string): Promise<{ sessionId: string; session?: any }> {
-    const { machineId } = await this.auth();
-    const opened = await this.expect("POST", "/api/existing-sessions/open", { machineId, flavor: agent, sessionId: conversationId });
-    if (typeof opened?.sessionId !== "string" || !opened.sessionId) throw new Error("hapi's answer could not be read");
-    const { sessionId } = opened;
-    for (const end = Date.now() + ATTACH_WAIT; Date.now() < end;) {
-      const session = await this.summary(sessionId).catch(() => null);
-      if (session?.active) return { sessionId, session };
-      await new Promise((done) => setTimeout(done, 250));
-    }
-    return { sessionId };
   }
 }
 

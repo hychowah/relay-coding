@@ -150,10 +150,10 @@ setInterval(refreshRows, 15_000);
 // Whether each hapi session last ran, as the bar or an event said. hapi repeats session-updated for every running
 // session every few seconds; only a change in this, an added or removed session, or the user's own action reloads
 // the bar, which costs more than a snapshot. A change during a load may be missing from its answer, so it loads
-// once more. The hapi session attached to a shown conversation refreshes it too.
+// once more.
 const running = new Map();
 function onEvent({ type, sessionId, active }) {
-  if (pathOf({ sessionId }) === opened() || sessionId === state.snapshot?.session.hapiSessionId) loadSnapshot();
+  if (pathOf({ sessionId }) === opened()) loadSnapshot();
   const before = running.get(sessionId);
   if (active !== undefined) running.set(sessionId, active);
   const changed = active !== undefined && before !== active && (before !== undefined || barLoading);
@@ -265,7 +265,7 @@ function App() {
   const browser = useCodeBrowser(root);
   let main;
   if (path)
-    // A session whose request was not sent shows the reason and retains the request in its composer.
+    // A draft that an earlier build started in hapi without sending its request shows the reason and keeps the request.
     main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
       notice=${notice} busy=${busy} stop=${stop} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`

@@ -32,6 +32,7 @@ export interface Conversation {
   asking: boolean; // Claude Code asks for a reply, or Codex has an unanswered synchronous question
   question?: string; // what it asks: Codex's question call id, bounded, or the position of Claude Code's asking reply
   terminal: boolean; // Claude Code: running interactively in a terminal, which alone takes its input
+  followUps?: string[]; // Codex: the ids of the follow-up questions still open in the newest part of its rollout
 }
 
 /** A conversation and its newest page: entries for `pageBlocks`, oldest first, and the cursor of the page before it. */
@@ -81,13 +82,15 @@ async function describe(file: File, titles: Map<string, string>) {
 const codexRuns = (file: File, turn?: codexTranscript.Turn) =>
   file.agent === "codex" && Date.now() - file.mtime < (turn === "working" ? CODEX_TURN : CODEX_RECENT);
 
-function conversation(file: File, about: { folder: string; title: string }, running: Roster, replyRevision: number, turn?: codexTranscript.Turn): Conversation {
+function conversation(file: File, about: { folder: string; title: string }, running: Roster, replyRevision: number, turn?: codexTranscript.Turn,
+  followUps?: string[]): Conversation {
   const live = file.agent === "claude" ? running.get(file.id) : undefined;
   const runs = codexRuns(file, turn);
   return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
     running: !!live || runs, busy: !!live?.busy || (runs && turn === "working"),
     blocked: !!live?.blocked, asking: !!live?.asking || typeof turn === "object", terminal: !!live?.terminal,
-    ...(typeof turn === "object" ? { question: turn.question } : live?.asking && replyRevision ? { question: claudeAsk(replyRevision) } : {}) };
+    ...(typeof turn === "object" ? { question: turn.question } : live?.asking && replyRevision ? { question: claudeAsk(replyRevision) } : {}),
+    ...(followUps?.length ? { followUps } : {}) };
 }
 
 // The position of Claude Code's latest reply names the reply that asks. Only its next reply changes it: Claude Code
@@ -109,7 +112,8 @@ export function conversationActivity(conversation: Conversation, dismissed: stri
 // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their
 // display metadata between listings. The Claude Code roster is applied anew on every request.
 type Description = Awaited<ReturnType<typeof describe>>;
-let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description; turn?: codexTranscript.Turn; replyRevision?: number }>();
+let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description; turn?: codexTranscript.Turn;
+  followUps?: string[]; replyRevision?: number }>();
 
 /**
  * The `limit` most recently written conversations whose folder `accept`s, plus older pins, newest first. `live` holds the
@@ -140,16 +144,19 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     scanned.set(file.path, entryMetadata);
     const accepted = listable && accept(about.folder);
     if (!accepted && !mayRun) continue;
-    if (file.agent === "codex") entryMetadata.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
+    if (file.agent === "codex") {
+      entryMetadata.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
+      entryMetadata.followUps ??= (await codexTranscript.followUps(file.path, file.size).catch(() => [])).map((question) => question.id);
+    }
     const readReply = async () => entryMetadata.replyRevision ??= await page(file, decoderOf(file), { bodies: false }).then((page) => page.replyRevision, () => undefined);
     if (!accepted) {
       // Only an asking Claude Code conversation needs its reply here, to tell whether the user set that reply aside.
-      if (file.agent === "claude" || followed || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object")
-        live.push(conversation(file, about, running.map, running.map.get(file.id)?.asking ? await readReply() ?? 0 : 0, entryMetadata.turn));
+      if (file.agent === "claude" || followed || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object" || entryMetadata.followUps?.length)
+        live.push(conversation(file, about, running.map, running.map.get(file.id)?.asking ? await readReply() ?? 0 : 0, entryMetadata.turn, entryMetadata.followUps));
       continue;
     }
     await readReply();
-    conversations.push(conversation(file, about, running.map, entryMetadata.replyRevision ?? 0, entryMetadata.turn));
+    conversations.push(conversation(file, about, running.map, entryMetadata.replyRevision ?? 0, entryMetadata.turn, entryMetadata.followUps));
   }
   descriptions = scanned;
   return { conversations, live, older, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
@@ -165,9 +172,10 @@ export async function read(claudePath: string, agent: Agent, id: string, attachm
   const claudePage = agent === "claude" ? await page(file, () => claudeTranscript.decoder(attachmentRoot)) : undefined;
   const newest = claudePage ?? await page(file, decoderOf(file));
   const running = await asked;
-  const listed = conversation(file, about, running, newest.replyRevision, agent === "codex" ? await codexTranscript.turn(file.path, file.size) : undefined);
-  const prompt = listed.blocked && claudePage ? await pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(claudePage.entries)) : undefined;
   const codex = agent === "codex" ? await codexTranscript.latest(file.path, file.size) : undefined;
+  const listed = conversation(file, about, running, newest.replyRevision, agent === "codex" ? await codexTranscript.turn(file.path, file.size) : undefined,
+    codex?.followUps.map((question) => question.id));
+  const prompt = listed.blocked && claudePage ? await pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(claudePage.entries)) : undefined;
   return { ...listed, prompt, listedName: listedName(running, id), startedAt: about.startedAt, entries: newest.entries, before: newest.before,
     ...(codex ? { codex } : {}) };
 }

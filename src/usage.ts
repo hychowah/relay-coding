@@ -1,8 +1,6 @@
 // Short-lived CLI control channels for account usage, and the one reading all screens share. Only the percentage and
 // reset time leave the server.
-import { homedir } from "node:os";
-import { cliControl } from "./cli-control.ts";
-import { codexEnvironment } from "./codex-rpc.ts";
+import { spawnCodex } from "./codex-rpc.ts";
 
 export interface WeeklyUsage {
   usedPercent: number;
@@ -39,20 +37,16 @@ export function weeklyWindow(percent: unknown, reset: number): WeeklyUsage | nul
   return { usedPercent: percent, resetsAt: reset > 0 && Number.isFinite(new Date(reset).getTime()) ? reset : null };
 }
 
-export function codexWeeklyUsage(command: string) {
-  return cliControl(command, ["app-server"], homedir(), {
-    id: 1, method: "initialize", params: { clientInfo: { name: "relay_coding_sessions", version: "1" } },
-  }, (message, send) => {
-    if (message?.id === 1) {
-      if (!message.result) return null;
-      send({ method: "initialized" });
-      send({ id: 2, method: "account/rateLimits/read", params: {} });
-    }
-    if (message?.id !== 2) return;
-    const result = message.result;
+/** Codex's weekly window, from a short-lived app-server of its own; null when Codex cannot say. */
+export async function codexWeeklyUsage(command: string) {
+  const channel = await spawnCodex(command).catch(() => undefined);
+  if (!channel) return null;
+  try {
+    const result: any = await channel.request("account/rateLimits/read", {});
     const limits = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits;
     if (limits?.limitId && limits.limitId !== "codex") return null;
     const week = [limits?.primary, limits?.secondary].find((window) => window?.windowDurationMins === 10080);
     return weeklyWindow(week?.usedPercent, typeof week?.resetsAt === "number" ? week.resetsAt * 1000 : NaN);
-  }, codexEnvironment());
+  } catch { return null; }
+  finally { channel.close(); }
 }

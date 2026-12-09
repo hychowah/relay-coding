@@ -45,12 +45,17 @@ surface.
   alone. Only the user's start, send, stop, answer or setting on the screen
   connects to it, and only that starts the daemon (`codex app-server daemon
   start`, in a systemd scope of its own); this app never stops, restarts, updates
-  or configures it. A send loads a conversation no Codex program has loaded in an
-  explicit mode (below) and joins a loaded one with its own settings. Codex keeps
-  every copy of a message, so a send is never repeated. Hold only the approvals
-  Codex asks this connection, answer one only with the user's accept or decline on
-  the screen, and drop it when Codex says another client answered it or the
-  connection closes; leave every other request of Codex's unanswered. A follow-up
+  or configures it. Its model list and account usage come from a short-lived
+  `codex app-server` of this app's own, over standard input and output, which is
+  never asked anything else. A send loads a conversation no Codex program has
+  loaded in an explicit policy (below) and joins a loaded one with its own
+  settings. Codex keeps every copy of a message, so a send is never repeated.
+  Hold only the approvals Codex asks this connection, answer one only with the
+  user's accept or decline on the screen, and drop it when Codex says another
+  client answered it or the connection closes; leave every other request of
+  Codex's unanswered. An approval shows everything it asks, whole, or offers only
+  Deny: what a plain accept grants (network access, extra permissions, a moved
+  file, a writable root) shows with it. A follow-up
   question's reply is a message in Codex's own reply form; dismissing one only
   sets it aside here.
   **Resume**, **Resume and send**, or a model or effort choice, resumes a stopped
@@ -121,8 +126,11 @@ surface.
   one, `auto` by default: the **+** form's choice, or for a draft its target's
   mode when Claude Code has that mode. Codex's own configuration may skip
   approvals, so a new Codex conversation gets the **+** form's choice or its
-  target's mode, a Codex conversation loaded for a send or setting its rollout's
-  latest mode, else its workspace's, else `default`, and a hapi resume the
+  target's mode, a Codex conversation loaded for a send or setting the policy
+  its rollout last recorded, as recorded (one this app cannot pass on as it is,
+  or that names only a permission profile, goes back no looser: a profile loads
+  in the strictest sandbox it allows, else the user chooses a mode first), else
+  its workspace's mode, else `default`, and a hapi resume the
   session's current mode (the user may have chosen it in the composer), else
   its target's, else hapi's `default`.
 - Operations and their results carry no session data: no hapi address,

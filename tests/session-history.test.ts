@@ -19,7 +19,7 @@ test("history uses the hub's two-part cursor and only serves the app origin", as
   };
   const { before, historyEpoch, session, blocks } = await (await request(path)).json();
   assert.deepEqual([before, historyEpoch, session.replyRevision], ["1000:3", 2, 12]);
-  assert.deepEqual(blocks.at(-1).approval, { requestId: "old-approval", state: "pending" });
+  assert.deepEqual(blocks.at(-1).approval, { requestId: "old-approval", state: "pending", asks: JSON.stringify({ file_path: "older.txt" }, null, 2) });
   assert.deepEqual(await (await request(`${path}/history?before=${before}`)).json(),
     { blocks: [], before: null, historyEpoch: 2 });
   const calls = hapi.calls.length;

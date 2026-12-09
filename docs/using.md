@@ -239,8 +239,7 @@ the page draws the server's snapshots.
   refused whole. Hapi uploads the files for its sessions and sends them as one
   message. For a Codex conversation, the app saves private copies in one folder
   per message in `codex-attachments/` under its data directory and sends Codex
-  their paths, each image also as an image, and keeps them as long as Claude
-  Code's. For a Claude Code background conversation, the
+  their paths, each image also as an image. For a Claude Code background conversation, the
   app saves private copies in one folder per message in `claude-attachments/`
   under its data directory and sends a reference to each to the selected worker. Files from accepted or unconfirmed sends stay on disk
   for 7 days so queued turns can read them later; the app deletes older ones
@@ -302,9 +301,17 @@ the page draws the server's snapshots.
   never writes, **Auto** lets Codex's own reviewer answer its approvals, and
   **Yolo (full access)** runs without approval prompts. Click the Codex
   menu in the composer to change modes during a session. A Codex conversation no
-  Codex program has loaded loads with its rollout's latest mode, else its
-  workspace's, else Default, when you send or change a setting; one the Codex app
-  has loaded keeps its own settings. Sending to a stopped hapi session resumes it first with the session's current mode, else
+  Codex program has loaded loads, when you send or change a setting, with the
+  approval rules, sandbox and reviewer its rollout last recorded, unchanged, so
+  it never gets more than it last had; a rollout with no settings loads with its
+  workspace's mode, else Default. Codex 0.172 records only a permission profile
+  when a setting changes; a profile that reads the whole file system loads
+  read-only, and Full access loads as it is. A workspace-write sandbox
+  takes its network access and extra writable folders from Codex's own
+  configuration when it loads, not from the rollout. When the app cannot tell what
+  the rollout allowed, it says so and sends nothing: choose a mode in the
+  composer first. The header names the mode only when it is one of the four.
+  One the Codex app has loaded keeps its own settings. Sending to a stopped hapi session resumes it first with the session's current mode, else
   its target's, else hapi's `default`; hapi may give the resumed session a new
   id. The screen opens the resulting session and shows both IDs, including when delivery fails after resume. hapi always gets the mode, because its own default may skip approvals.
 - **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, hapi, hapi-resume, or none), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
@@ -319,7 +326,12 @@ the page draws the server's snapshots.
   it running. After that the app follows the conversation: Codex's own status
   shows in the header, the sidebar and the workspace menu, and an approval Codex
   asks shows **Approve** and **Deny** on its step until the user, or another
-  Codex program, answers it. A conversation open in a Codex program that does not
+  Codex program, answers it. The card shows everything the approval asks: a
+  command with its folder, file changes as their lines (the step opens to show
+  them), and, for a request that asks for more, such as network access or extra
+  permissions, all of it. One that cannot be shown in full (longer than 4,000
+  characters, or changes not shown whole) says why and offers only **Deny**;
+  this holds for a hapi session's approvals too. A conversation open in a Codex program that does not
   use the shared server (such as `codex` started on its own) cannot take
   messages here; the screen says so. A conversation hapi attached to earlier is
   listed once, as itself. Claude Code's

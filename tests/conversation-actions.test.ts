@@ -121,7 +121,7 @@ test("hapi's Claude Code and Codex messages become the screen's blocks", () => {
   assert.deepEqual([edit.title, edit.detail, edit.state], ["Update", "src/login.ts", "completed"]);
   assert.deepEqual(edit.diffs, [{ file: "src/login.ts", added: 1, removed: 1, hunks: [{ lines: [
     { kind: "remove", text: "if (user)" }, { kind: "add", text: "if (user && user.active)" }, { kind: "context", text: "  allow()" }] }] }]);
-  assert.deepEqual([run.title, run.detail, run.approval], ["Run", "npm test", { requestId: "toolu_bash", state: "pending" }]);
+  assert.deepEqual([run.title, run.detail, run.approval], ["Run", "npm test", { requestId: "toolu_bash", state: "pending", asks: "npm test" }]);
   assert.ok(fromClaude.contextUsed! > 0 && fromClaude.contextUsed! < 1);
 
   const fromCodex = toBlocks([
@@ -442,8 +442,12 @@ test("a Codex conversation's open follow-up question takes a reply in Codex's ow
     { timestamp: at(5), type: "event_msg", payload: { type: "task_complete" } }]);
   const questions = async () => (await (await request(`/api/conversations/codex/${id}`)).json());
   const first = JSON.stringify(["request_user_input_async", "m1", 0]), second = JSON.stringify(["request_user_input_async", "m1", 1]);
+  // The sidebar reads the same rule as the page.
+  const row = async () => (await (await request("/api/sessions")).json()).groups.flatMap((group: any) => group.sessions)
+    .find((listed: any) => listed.conversation?.id === id);
   const { session, blocks } = await questions();
   assert.deepEqual([session.status, session.asking], ["waiting", true]);
+  assert.deepEqual([(await row()).status, (await row()).asking], ["waiting", true]);
   assert.deepEqual(blocks.filter((block: any) => block.approval?.followUp).map((block: any) => block.approval),
     [{ requestId: first, state: "pending", question: true, followUp: { id: first, text: "Which action?", options: [{ label: "Keep working" }] } },
       { requestId: second, state: "pending", question: true, followUp: { id: second, text: "Rename it?", options: [] } }]);
@@ -456,6 +460,7 @@ test("a Codex conversation's open follow-up question takes a reply in Codex's ow
   const after = await questions();
   assert.ok(!after.blocks.some((block: any) => block.approval?.followUp));
   assert.notEqual(after.session.asking, true);
+  assert.deepEqual([(await row()).status, (await row()).asking], [after.session.status, after.session.asking]);
   assert.equal(after.blocks.findLast((block: any) => block.kind === "user").text, "Keep working");
   for (const gone of [first, second, "other"]) assert.equal((await post(path(gone), { text: "yes" })).status, 409);
   assert.equal(codex.calls.filter((call) => call.method === "turn/start").length, 1);
@@ -505,4 +510,53 @@ test("an approval Codex asks a followed conversation shows on its step, and only
   codex.answers["turn/interrupt"] = () => ({});
   assert.equal((await post(`/api/conversations/codex/${id}/stop`, {})).status, 200);
   assert.deepEqual(codex.calls.at(-1), { method: "turn/interrupt", params: { threadId: id, turnId: "turn-2" } });
+});
+
+test("a Codex conversation no Codex program has loads in the policy its rollout recorded, else its workspace's mode, and never a looser one", async (t) => {
+  const { codex, post, dir } = await setup(t, (base) => [{ ...gitTarget(base), agents: ["codex"], permissionMode: "read-only" }]);
+  const resumed = () => codex.calls.filter((call) => call.method === "thread/resume").at(-1)!.params;
+  const send = (id: string) => post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() });
+  const conversation = (folder: string, settings: object[] = []) => {
+    const id = randomUUID(), lines = codexLines(id);
+    lines[0] = { ...lines[0], payload: { ...lines[0].payload, cwd: folder } };
+    transcript(dir, "codex", id, [...lines, ...settings]);
+    return id;
+  };
+  const applied = (settings: object) => ({ timestamp: at(5), type: "event_msg", payload: { type: "thread_settings_applied", thread_settings: settings } });
+
+  // No settings recorded: the workspace's own mode.
+  assert.equal((await send(conversation(join(dir, "repo")))).status, 200);
+  assert.deepEqual(resumed(), { threadId: resumed().threadId, excludeTurns: true, approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" });
+  // Recorded settings go back as recorded, in a mode this app has no name for too.
+  assert.equal((await send(conversation(join(dir, "repo"), [{ timestamp: at(5), type: "turn_context", payload: { approval_policy: "untrusted",
+    approvals_reviewer: "user", sandbox_policy: { type: "workspace-write" } } }]))).status, 200);
+  assert.deepEqual([resumed().approvalPolicy, resumed().sandbox, resumed().approvalsReviewer], ["untrusted", "workspace-write", "user"]);
+  // A managed profile that reads the whole file system loads read-only, the strictest sandbox it allows.
+  const managed = { type: "managed", file_system: { type: "restricted", entries: [{ path: { type: "special", value: { kind: "root" } }, access: "read" }] } };
+  assert.equal((await send(conversation("/srv/example/notes", [applied({ approval_policy: "on-request", approvals_reviewer: "auto_review", permission_profile: managed })]))).status, 200);
+  assert.deepEqual([resumed().approvalPolicy, resumed().sandbox, resumed().approvalsReviewer], ["on-request", "read-only", "auto_review"]);
+
+  // One this app cannot place is refused before Codex loads it, and a chosen mode loads it in that mode instead.
+  const unplaced = conversation("/srv/example/notes", [applied({ approval_policy: "on-request", permission_profile: { type: "managed", file_system: { type: "restricted", entries: [] } } })]);
+  const count = codex.calls.filter((call) => call.method === "thread/resume").length;
+  const refused = await send(unplaced);
+  assert.equal(refused.status, 502);
+  assert.match((await refused.json()).error, /cannot tell which sandbox Codex last gave this conversation\. Choose a permission mode for it first/);
+  assert.equal(codex.calls.filter((call) => call.method === "thread/resume").length, count);
+  codex.answers["thread/settings/update"] = () => ({});
+  assert.equal((await post(`/api/conversations/codex/${unplaced}/settings`, { permissionMode: "default" })).status, 200);
+  assert.deepEqual([resumed().threadId, resumed().approvalPolicy, resumed().sandbox], [unplaced, "on-request", "workspace-write"]);
+});
+
+test("a Codex send that ends before Codex was asked to take the message says it was not sent", async (t) => {
+  const { codex, post, dir } = await setup(t);
+  const id = randomUUID();
+  transcript(dir, "codex", id, codexLines(id));
+  codex.answers["thread/resume"] = () => { throw "close"; };
+  const failed = await post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() });
+  const body = await failed.json();
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(body.error, /did not confirm/);
+  assert.match(body.error, /^The message was not sent/);
+  assert.equal(codex.calls.filter((call) => call.method === "turn/start").length, 0);
 });

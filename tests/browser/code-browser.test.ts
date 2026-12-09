@@ -144,6 +144,32 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
   });
+  await t.test('an approval card shows what it asks whole, its changes open, or only Deny when it cannot show it', async () => {
+    const endpoint = `**/api/conversations/codex/${conversationId}`;
+    const hunk = { lines: Array.from({ length: 40 }, (_, i) => ({ kind: 'add', text: `line ${i}` })) };
+    await page.route(endpoint, async (route) => {
+      const body = await (await route.fetch()).json();
+      body.blocks = [
+        { kind: 'step', id: 'run', at: 1, title: 'Run', detail: 'npm test', state: 'pending', approval: { requestId: 'a', state: 'pending', asks: 'npm test\n\nin /work' } },
+        { kind: 'step', id: 'edit', at: 2, title: 'Update', detail: 'a.ts', state: 'pending', diffs: [{ file: 'a.ts', added: 40, removed: 0, hunks: [hunk] }],
+          approval: { requestId: 'b', state: 'pending' } },
+        { kind: 'step', id: 'patch', at: 3, title: 'apply_patch', detail: '', state: 'pending',
+          approval: { requestId: 'c', state: 'pending', unreadable: 'The changes it asks to make cannot be shown here in full.' } },
+      ];
+      await route.fulfill({ json: body });
+    });
+    await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
+    await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
+    const conversation = page.locator('.conversation'), cards = conversation.locator('.approval');
+    await cards.first().waitFor();
+    assert.equal(await cards.nth(0).locator('pre.request').textContent(), 'npm test\n\nin /work');
+    assert.equal(await cards.nth(0).getByRole('button', { name: 'Approve', exact: true }).count(), 1);
+    assert.ok(await conversation.getByText('line 39', { exact: true }).isVisible(), 'a pending change of 40 lines shows open');
+    assert.equal(await cards.nth(1).getByRole('button', { name: 'Approve', exact: true }).count(), 1);
+    assert.match(await cards.nth(2).textContent() ?? '', /cannot be shown here in full/);
+    assert.deepEqual(await cards.nth(2).getByRole('button').allTextContents(), ['Deny']);
+    await page.unroute(endpoint);
+  });
   await t.test('long conversations follow the tail, reveal history in place and restore the reading position', async () => {
     const endpoint = `**/api/conversations/codex/${conversationId}`;
     let length = 55, pending = false, readState = 'running', replaceGroup = false;

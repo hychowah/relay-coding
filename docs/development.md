@@ -24,6 +24,7 @@ transcript appears after the session starts, naming one from **+**, stopping ano
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
+an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
 and the Weekly usage panel keeping its reading, also when the server does not answer, and asking again soon after
 an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
@@ -129,12 +130,16 @@ open in another Codex process refuses a second loader with "already has an activ
 conversation writes nothing to its rollout; a settings change writes `thread_settings_applied` at once; Codex keeps
 both copies of a message sent twice with one client message id; a new conversation has no rollout until its first
 turn; and a conversation stays loaded after its client disconnects. Everything this app does with it (start, send,
-loading or joining, stop, settings, holding and answering approvals, status, the model list, follow-up replies and
-dismissals) is verified only against the stand-in daemon in `tests/codex-stand-in.ts`. Not yet verified against a
+loading or joining in the recorded policy, stop, settings, holding and answering approvals and what each shows, status,
+the model list, follow-up replies and dismissals) is verified only against the stand-in daemon in
+`tests/codex-stand-in.ts`. A cold model listing through a private 0.172.0 app-server, read-only, took 1.2 s once
+(about 0.2 s for initialize) and 0.2 s on the next two runs, when Codex had its list on disk; only the first snapshot
+waits for it. Not yet verified against a
 real Codex: approvals and status reaching a connection that joined a conversation the Codex app runs; that an
 approval's item id is its step's call id in the rollout (if not, it shows as a separate pending step at the end);
 whether pending approvals are offered again after the Codex app restarts; whether a joined conversation keeps
-policy values passed on load; `turn/interrupt` and `thread/turns/list` on a live turn; and how a message's
+policy values passed on load; that a file change's `item/started` reaches this connection before its approval (if not,
+the card offers only Deny); which rollout record a policy chosen through the screen writes; `turn/interrupt` and `thread/turns/list` on a live turn; and how a message's
 `localImage` shows in the rollout.
 
 Transcripts are decoded 256 KiB at a time. That this gives the same pages, cursors and reply positions as one

@@ -4,10 +4,13 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createCodex } from "../src/codex.ts";
+import { CodexUnavailable, CodexUnconfirmed, createCodex, modeNamed, PERMISSION_MODES, recordedPolicy, type PermissionMode } from "../src/codex.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
 
 const ID = "019f0000-0000-7000-8000-000000000001";
+const policy = (mode: PermissionMode) => async () => PERMISSION_MODES[mode].policy;
+// The policy of a conversation Codex already has loaded is never asked for.
+const unasked = async (): Promise<never> => { throw new Error("the load policy was asked for"); };
 
 async function setUp(t: { after: (fn: () => unknown) => void }, loaded: string[] = []) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "codex-")));
@@ -53,8 +56,8 @@ test("a start creates the conversation in the chosen mode and sends the first me
 
 test("a send loads a conversation no Codex program has in the given mode, joins it once, and delivers the files by path", async (t) => {
   const { daemon, codex, sent } = await setUp(t);
-  await codex.send(ID, { text: "One", files: [], requestId: "r1" }, "read-only");
-  await codex.send(ID, { text: "Two", files: [{ filename: "a.png", mimeType: "image/png", content: "aGk=", size: 2 }], requestId: "r2" }, "read-only");
+  await codex.send(ID, { text: "One", files: [], requestId: "r1" }, policy("read-only"));
+  await codex.send(ID, { text: "Two", files: [{ filename: "a.png", mimeType: "image/png", content: "aGk=", size: 2 }], requestId: "r2" }, policy("read-only"));
   assert.deepEqual(sent("thread/resume"), [{ threadId: ID, excludeTurns: true, approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" }]);
   const [first, second] = sent("turn/start");
   assert.deepEqual(first, { threadId: ID, clientUserMessageId: "r1", input: [{ type: "text", text: "One", text_elements: [] }] });
@@ -66,17 +69,17 @@ test("a send loads a conversation no Codex program has in the given mode, joins 
 
 test("a send to a loaded conversation joins it with its own settings, and one held by a Codex outside the daemon is named", async (t) => {
   const { daemon, codex, sent } = await setUp(t, [ID]);
-  await codex.send(ID, { text: "One", files: [], requestId: "r1" }, "yolo");
+  await codex.send(ID, { text: "One", files: [], requestId: "r1" }, unasked);
   assert.deepEqual(sent("thread/resume"), [{ threadId: ID, excludeTurns: true }]);
   const other = "019f0000-0000-7000-8000-000000000002";
   daemon.answers["thread/resume"] = () => { throw new StandInError(`thread ${other} already has an active writer`); };
-  await assert.rejects(codex.send(other, { text: "One", files: [], requestId: "r2" }, "default"), /open in another Codex program/);
+  await assert.rejects(codex.send(other, { text: "One", files: [], requestId: "r2" }, policy("default")), /open in another Codex program/);
   assert.equal(sent("turn/start").length, 1);
 });
 
 test("an approval Codex asks is held by its call until the user answers it, another client does, or the connection closes", async (t) => {
   const { daemon, codex } = await setUp(t);
-  await codex.send(ID, { text: "Go", files: [], requestId: "r1" }, "default");
+  await codex.send(ID, { text: "Go", files: [], requestId: "r1" }, policy("default"));
   const changes: number[] = [];
   const stop = codex.watch(ID, () => changes.push(1));
   daemon.notify("thread/status/changed", { threadId: ID, status: { type: "active", activeFlags: ["waitingOnApproval"] } });
@@ -86,7 +89,8 @@ test("an approval Codex asks is held by its call until the user answers it, anot
   const live = codex.live(ID)!;
   assert.equal(live.status, "waiting");
   const request = live.requests.get("call-1")!;
-  assert.deepEqual(request, { requestId: request.requestId, state: "pending", tool: "exec_command", input: { cmd: "rm -r build", justification: "clean" }, at: 5 });
+  // Held as the command it runs, which the approval card shows whole.
+  assert.deepEqual(request, { requestId: request.requestId, state: "pending", tool: "shell_command", input: { command: "rm -r build" }, at: 5 });
   assert.equal(codex.answer("019f0000-0000-7000-8000-000000000002", request.requestId, "approve"), "gone");
   assert.equal(codex.answer(ID, request.requestId, "deny"), "done");
   await waitFor(() => daemon.responses.length === 1);
@@ -109,7 +113,7 @@ test("an approval Codex asks is held by its call until the user answers it, anot
 test("the conversation's status follows Codex's, and its turn's start while it works", async (t) => {
   const { daemon, codex } = await setUp(t);
   assert.equal(codex.live(ID), undefined);
-  await codex.send(ID, { text: "Go", files: [], requestId: "r1" }, "default");
+  await codex.send(ID, { text: "Go", files: [], requestId: "r1" }, policy("default"));
   assert.deepEqual(codex.live(ID), { status: "idle", requests: new Map() });
   daemon.notify("turn/started", { threadId: ID, turn: { id: "turn-1", startedAt: 1_700_000_000 } });
   daemon.notify("thread/status/changed", { threadId: ID, status: { type: "active", activeFlags: [] } });
@@ -136,10 +140,80 @@ test("a stop interrupts the turn in progress of a loaded conversation, and says 
 test("a settings change sends Codex the chosen model, effort or mode", async (t) => {
   const { daemon, codex, sent } = await setUp(t, [ID]);
   daemon.answers["thread/settings/update"] = () => ({});
-  await codex.setSettings(ID, { effort: "low" }, "default");
-  await codex.setSettings(ID, { permissionMode: "read-only" }, "default");
+  await codex.setSettings(ID, { effort: "low" }, unasked);
+  await codex.setSettings(ID, { permissionMode: "read-only" }, unasked);
   assert.deepEqual(sent("thread/settings/update"), [{ threadId: ID, effort: "low" },
     { threadId: ID, approvalPolicy: "never", sandboxPolicy: { type: "readOnly" }, approvalsReviewer: "user" }]);
+});
+
+test("a send is unconfirmed only when Codex took no answer to the message itself; any earlier failure sent nothing", async (t) => {
+  const { daemon, codex, sent } = await setUp(t);
+  daemon.answers["thread/resume"] = () => { throw "close"; };
+  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r1" }, policy("default")), (error) => error instanceof CodexUnavailable);
+  daemon.answers["thread/resume"] = (params) => ({ thread: { id: params.threadId, status: { type: "idle" } } });
+  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r2" }, async () => { throw new CodexUnavailable("cannot load"); }), { message: "cannot load" });
+  assert.equal(sent("turn/start").length, 0);
+  daemon.answers["turn/start"] = () => { throw "close"; };
+  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r3" }, policy("default")), (error) => error instanceof CodexUnconfirmed);
+  assert.equal(sent("turn/start").length, 1);
+});
+
+test("a recorded policy goes back to Codex as recorded, one this app cannot pass on is refused, and only the four modes have names", () => {
+  for (const [approval, sandbox] of [["on-request", "read-only"], ["untrusted", "read-only"], ["untrusted", "workspace-write"], ["never", "workspace-write"]] as const) {
+    const passed = recordedPolicy({ approval, sandbox, reviewer: "user" });
+    assert.deepEqual(passed, { approvalPolicy: approval, sandbox, approvalsReviewer: "user" });
+    assert.equal(modeNamed(passed), null);
+  }
+  for (const recorded of [{ approval: "on-failure", sandbox: "workspace-write", reviewer: "user" }, { approval: { granular: {} }, sandbox: "read-only", reviewer: "user" },
+    { approval: "on-request", sandbox: null, reviewer: "user" }, { approval: "never", sandbox: "external", reviewer: "user" }, { approval: "never", sandbox: "read-only", reviewer: "someone" }])
+    assert.throws(() => recordedPolicy(recorded), (error) => error instanceof CodexUnavailable && /Choose a permission mode/.test(error.message));
+  for (const mode of Object.keys(PERMISSION_MODES) as PermissionMode[]) assert.equal(modeNamed(PERMISSION_MODES[mode].policy), mode);
+});
+
+test("a request is held as everything it asks: a file change with its item's changes, a command that asks for more as all of it", async (t) => {
+  const { daemon, codex } = await setUp(t);
+  await codex.send(ID, { text: "Go", files: [], requestId: "r1" }, policy("default"));
+  const change = (diff: string) => ({ path: "/work/a.ts", kind: { type: "update", move_path: null }, diff });
+  daemon.notify("item/started", { threadId: ID, turnId: "turn-1", item: { type: "fileChange", id: "call-1", changes: [change("@@ -1 +1 @@\n-a\n+b\n")], status: "inProgress" } });
+  daemon.ask("item/fileChange/requestApproval", { threadId: ID, turnId: "turn-1", itemId: "call-1", startedAtMs: 5, reason: null });
+  await waitFor(() => codex.live(ID)?.requests.size === 1);
+  const first = codex.live(ID)!.requests.get("call-1")!;
+  assert.deepEqual([first.tool, first.input], ["CodexPatch", { changes: { "/work/a.ts": { type: "update", unified_diff: "@@ -1 +1 @@\n-a\n+b\n" } } }]);
+  // Changes Codex names later replace what was shown, under a new id: an answer to the old card is refused.
+  daemon.notify("item/fileChange/patchUpdated", { threadId: ID, turnId: "turn-1", itemId: "call-1", changes: [change("@@ -1 +1 @@\n-a\n+c\n")] });
+  await waitFor(() => codex.live(ID)?.requests.get("call-1")?.requestId !== first.requestId);
+  assert.equal(codex.answer(ID, first.requestId, "approve"), "gone");
+  assert.deepEqual(codex.live(ID)!.requests.get("call-1")!.input, { changes: { "/work/a.ts": { type: "update", unified_diff: "@@ -1 +1 @@\n-a\n+c\n" } } });
+
+  // A moved file, or a writable root, is more than the patch shows.
+  daemon.notify("item/started", { threadId: ID, turnId: "turn-1", item: { type: "fileChange", id: "call-2", status: "inProgress",
+    changes: [{ path: "/work/b.ts", kind: { type: "update", move_path: "/work/c.ts" }, diff: "" }] } });
+  daemon.ask("item/fileChange/requestApproval", { threadId: ID, turnId: "turn-1", itemId: "call-2", startedAtMs: 6 });
+  daemon.ask("item/commandExecution/requestApproval", { threadId: ID, turnId: "turn-1", itemId: "call-3", startedAtMs: 7, kind: "command", command: "curl example.org",
+    cwd: "/work", networkApprovalContext: { host: "example.org", protocol: "https" }, proposedExecpolicyAmendment: ["curl"], availableDecisions: ["accept"] });
+  // A file change this connection heard nothing of is held without changes, which the screen cannot approve.
+  daemon.ask("item/fileChange/requestApproval", { threadId: ID, turnId: "turn-1", itemId: "call-5", startedAtMs: 8, grantRoot: "/" });
+  await waitFor(() => codex.live(ID)?.requests.size === 4);
+  assert.deepEqual([codex.live(ID)!.requests.get("call-5")!.tool, codex.live(ID)!.requests.get("call-5")!.input], ["CodexPatch", { grantRoot: "/" }]);
+  const moved = codex.live(ID)!.requests.get("call-2")!, network = codex.live(ID)!.requests.get("call-3")!;
+  assert.deepEqual([moved.tool, moved.input], ["fileChange", { changes: [{ path: "/work/b.ts", kind: { type: "update", move_path: "/work/c.ts" }, diff: "" }] }]);
+  assert.deepEqual([network.tool, network.input], ["commandExecution", { kind: "command", command: "curl example.org", cwd: "/work",
+    networkApprovalContext: { host: "example.org", protocol: "https" } }]);
+});
+
+test("only the first model listing is waited for; a list ten minutes old is answered while a new one is read", async (t) => {
+  const { daemon, codex } = await setUp(t);
+  const model = (name: string) => ({ model: name, displayName: name, supportedReasoningEfforts: [], isDefault: false });
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  daemon.setModels([model("gpt-a")]);
+  assert.deepEqual((await codex.models()).map((listed) => listed.id), ["gpt-a"]);
+  daemon.setModels([model("gpt-b")]);
+  assert.deepEqual((await codex.models()).map((listed) => listed.id), ["gpt-a"], "kept for ten minutes");
+  t.mock.timers.tick(10 * 60_000 + 1);
+  assert.deepEqual((await codex.models()).map((listed) => listed.id), ["gpt-a"], "the old list answers while a new one is read");
+  await waitFor(() => daemon.commands().filter((command) => command === "app-server").length === 2);
+  for (let tries = 0; tries < 300 && (await codex.models())[0].id !== "gpt-b"; tries++) await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual((await codex.models()).map((listed) => listed.id), ["gpt-b"]);
 });
 
 async function waitFor(check: () => boolean) {

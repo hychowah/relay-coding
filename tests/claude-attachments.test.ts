@@ -4,7 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CLAUDE_ATTACHMENT_RETENTION, claudeAttachmentRoot, displayedClaudeAttachments, pruneClaudeAttachments, stageClaudeAttachments } from "../src/claude-attachments.ts";
+import { ATTACHMENT_RETENTION, attachmentRoot, pruneAttachments } from "../src/attachments.ts";
+import { displayedClaudeAttachments, stageClaudeAttachments } from "../src/claude-attachments.ts";
 import { createClaudeConversations } from "../src/claude-conversations.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
@@ -104,7 +105,7 @@ test("Claude Code stores the attachment privately and sends its reference only t
 test("a screenshot without a filename extension can use a Read reference when the path contains a quote", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'coding-attachments-'));
   t.after(() => rmSync(dir, { recursive: true }));
-  const root = claudeAttachmentRoot(join(dir, 'data "with quotes"'));
+  const root = attachmentRoot(join(dir, 'data "with quotes"'), "claude");
   const caption = "Review this.";
   const file = { filename: "image", mimeType: "image/png", content: "YQ==", size: 1 };
   const staged = await stageClaudeAttachments(root, [file], caption);
@@ -117,7 +118,7 @@ test("a screenshot without a filename extension can use a Read reference when th
 test("one message's files share a folder and read back in order; a one-file message keeps the released format", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "coding-attachments-"));
   t.after(() => rmSync(dir, { recursive: true }));
-  const root = claudeAttachmentRoot(dir);
+  const root = attachmentRoot(dir, "claude");
   // Written by the release before several files, and still in users' transcripts.
   const released = `Attached file "shot.png"\nRead the attached file at @"${root}/file-AbC123/attachment.png"\n\nWhat is this?`;
   assert.deepEqual(displayedClaudeAttachments(root, released), { text: "What is this?", attachment: { id: "file-AbC123", filenames: ["shot.png"] } });
@@ -142,7 +143,7 @@ test("one message's files share a folder and read back in order; a one-file mess
 test("pending attachment sends stay deduplicated while other requests fill the send history", async (t) => {
   const { dir } = await setup(t);
   t.mock.method(console, "info", () => {});
-  const { send } = createClaudeConversations(claudeAgents.command, claudeAttachmentRoot(join(dir, "data")));
+  const { send } = createClaudeConversations(claudeAgents.command, attachmentRoot(join(dir, "data"), "claude"));
   const id = randomUUID(), requestId = randomUUID();
   const file = { filename: "image.png", mimeType: "image/png", content: "YQ==", size: 1 };
   const pending = send(id, requestId, { text: "", files: [file] });
@@ -155,8 +156,8 @@ test("pending attachment sends stay deduplicated while other requests fill the s
 test("pruning removes only this app's staged folders older than the retention period", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "coding-prune-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const root = claudeAttachmentRoot(dir), now = Date.now();
-  await pruneClaudeAttachments(root, now); // a missing folder is not an error
+  const root = attachmentRoot(dir, "claude"), now = Date.now();
+  await pruneAttachments(root, now); // a missing folder is not an error
   const file = { filename: "notes.txt", mimeType: "text/plain", content: Buffer.from("notes").toString("base64"), size: 5 };
   const old = await stageClaudeAttachments(root, [file], "");
   const recent = await stageClaudeAttachments(root, [file], "");
@@ -165,15 +166,15 @@ test("pruning removes only this app's staged folders older than the retention pe
   const outside = join(dir, "outside");
   mkdirSync(outside);
   writeFileSync(join(outside, "keep"), "keep");
-  age(outside, CLAUDE_ATTACHMENT_RETENTION * 2);
+  age(outside, ATTACHMENT_RETENTION * 2);
   mkdirSync(join(root, "other-folder"));
   symlinkSync(outside, join(root, "file-linked"));
   writeFileSync(join(root, "file-plain1"), "not a folder");
-  age(old.directory, CLAUDE_ATTACHMENT_RETENTION + 1000);
-  age(recent.directory, CLAUDE_ATTACHMENT_RETENTION - 60_000);
-  for (const name of ["other-folder", "file-plain1"]) age(join(root, name), CLAUDE_ATTACHMENT_RETENTION * 2);
+  age(old.directory, ATTACHMENT_RETENTION + 1000);
+  age(recent.directory, ATTACHMENT_RETENTION - 60_000);
+  for (const name of ["other-folder", "file-plain1"]) age(join(root, name), ATTACHMENT_RETENTION * 2);
 
-  await pruneClaudeAttachments(root, now);
+  await pruneAttachments(root, now);
   assert.equal(existsSync(old.directory), false);
   assert.deepEqual(readdirSync(root).sort(), [recent.id, "file-linked", "file-plain1", "other-folder"].sort());
   assert.equal(readFileSync(join(outside, "keep"), "utf8"), "keep", "a link is never followed");

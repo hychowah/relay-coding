@@ -89,13 +89,13 @@ export async function turn(path: string, size: number): Promise<Turn> {
   return sawUserMessage ? "working" : "idle";
 }
 
-/** A permission mode this app names, for Codex's own policy, sandbox and reviewer; null for any other combination. */
-export function permissionModeOf(approval: unknown, sandbox: unknown, reviewer: unknown): string | null {
-  if (approval === "never" && sandbox === "danger-full-access") return "yolo";
-  if (approval === "never" && sandbox === "read-only") return "read-only";
-  if (approval === "on-request" && sandbox === "workspace-write") return reviewer === "auto_review" ? "autoReview" : "default";
-  return null;
-}
+/**
+ * Codex's approval policy, sandbox and approvals reviewer as the rollout last recorded them, in Codex's own values,
+ * unchecked. A record that names only a permission profile gives the sandbox as the strictest one that profile allows:
+ * a disabled profile is full access, and a managed one that can read the whole file system is read-only, whatever it
+ * lets Codex write. `sandbox` is null for any other profile.
+ */
+export interface RecordedPolicy { approval: unknown; sandbox: string | null; reviewer: unknown }
 
 /** A follow-up question Codex asked without waiting, still unanswered. `id` is Codex's own question item id. */
 export interface FollowUpQuestion { id: string; text: string; options: string[]; at: number }
@@ -104,7 +104,7 @@ export interface FollowUpQuestion { id: string; text: string; options: string[];
 export interface Latest {
   model?: string;
   effort?: string;
-  permissionMode: string | null;
+  policy?: RecordedPolicy; // nothing when the rollout records no settings
   turnStartedAt?: number; // the latest turn's start, which the status line counts from while it works
   followUps: FollowUpQuestion[]; // oldest first
 }
@@ -128,8 +128,7 @@ export const followUpReply = (question: FollowUpQuestion, answer: string) =>
 /**
  * The latest settings and turn start, walking back from the end of the rollout to the newest full turn context and
  * turn start, and the open follow-up questions from the newest WINDOW bytes: a follow-up asked before that is no
- * longer offered. Settings records name the sandbox only as a permission profile: a disabled profile is full access,
- * and a managed one is read-only under `never` and workspace-write otherwise.
+ * longer offered.
  */
 export async function latest(path: string, size: number): Promise<Latest> {
   const changes: Record<string, any>[] = []; // settings records, newest first, back to the newest full turn context
@@ -150,18 +149,35 @@ export async function latest(path: string, size: number): Promise<Latest> {
     if (tail.length) { end = tail[0].at; window = WINDOW; }
     else window *= 2; // One line spans the entire window.
   }
-  let model: string | undefined, effort: string | undefined, approval: unknown, sandbox: unknown, reviewer: unknown;
+  let model: string | undefined, effort: string | undefined, policy: RecordedPolicy | undefined;
   for (const settings of changes.reverse()) {
     model = nonEmpty(settings.model) ?? model;
     effort = nonEmpty(settings.effort ?? settings.reasoning_effort) ?? effort;
-    approval = settings.approval_policy ?? approval;
-    reviewer = settings.approvals_reviewer ?? reviewer;
-    const profile = isObject(settings.permission_profile) ? settings.permission_profile.type : undefined;
-    sandbox = isObject(settings.sandbox_policy) ? settings.sandbox_policy.type
-      : profile === "disabled" ? "danger-full-access" : profile === "managed" ? (approval === "never" ? "read-only" : "workspace-write") : sandbox;
+    policy = { approval: settings.approval_policy ?? policy?.approval, reviewer: settings.approvals_reviewer ?? policy?.reviewer,
+      sandbox: isObject(settings.sandbox_policy) ? nonEmpty(settings.sandbox_policy.type) ?? null
+        : isObject(settings.permission_profile) ? profileSandbox(settings.permission_profile) : policy?.sandbox ?? null };
   }
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(policy ? { policy } : {}),
+    ...(turnStartedAt ? { turnStartedAt } : {}), followUps: followUpsIn(newest ?? []) };
+}
+
+// The strictest sandbox a permission profile allows, when this reader can place it (see RecordedPolicy).
+function profileSandbox(profile: Record<string, any>): string | null {
+  if (profile.type === "disabled") return "danger-full-access";
+  const files = isObject(profile.file_system) ? profile.file_system : undefined;
+  const readsAll = files?.type === "unrestricted" || files?.type === "restricted" && Array.isArray(files.entries) && files.entries.some((entry: any) =>
+    entry?.path?.type === "special" && entry.path.value?.kind === "root" && (entry.access === "read" || entry.access === "write"));
+  return profile.type === "managed" && readsAll ? "read-only" : null;
+}
+
+/** The follow-up questions still open in the newest WINDOW bytes of a rollout, oldest first. */
+export async function followUps(path: string, size: number): Promise<FollowUpQuestion[]> {
+  return followUpsIn(await lines(path, Math.max(0, size - WINDOW), size));
+}
+
+function followUpsIn(records: { text: string }[]): FollowUpQuestion[] {
   const asked = new Map<string, FollowUpQuestion>();
-  for (const { text } of newest ?? []) {
+  for (const { text } of records) {
     const record = parse(text), payload = record?.payload;
     if (record?.type !== "event_msg" || !isObject(payload) || payload.type !== "item_completed" || !isObject(payload.item)) continue;
     const item = payload.item;
@@ -178,8 +194,7 @@ export async function latest(path: string, size: number): Promise<Latest> {
     }
     if (item.type === "UserMessage") for (const reply of followUpReplies(textOf(item.content))) asked.delete(reply.id);
   }
-  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), permissionMode: permissionModeOf(approval, sandbox, reviewer),
-    ...(turnStartedAt ? { turnStartedAt } : {}), followUps: [...asked.values()] };
+  return [...asked.values()];
 }
 
 const isObject = (value: unknown): value is Record<string, any> => typeof value === "object" && value !== null && !Array.isArray(value);

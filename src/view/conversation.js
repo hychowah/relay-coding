@@ -252,11 +252,13 @@ const ICON = { completed: '✓', running: '•', pending: '◦', error: '✕' };
 
 function Step({ step, session, app }) {
   const lines = (step.diffs ?? []).reduce((sum, diff) => sum + diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0);
-  const [open, setOpen] = useState(lines > 0 && lines <= 30);
+  const [chosen, setOpen] = useState(lines > 0 && lines <= 30);
+  // A pending approval of a file change shows its changes, which are what it asks, however it was left.
+  const open = chosen || (lines > 0 && step.approval?.state === 'pending');
   const body = step.diffs || step.output || step.steps;
   const added = (step.diffs ?? []).reduce((sum, diff) => sum + diff.added, 0), removed = (step.diffs ?? []).reduce((sum, diff) => sum + diff.removed, 0);
   return html`<div class="step ${step.state} ${step.diffs ? 'card' : ''} ${open ? 'open' : ''}">
-    <button type="button" class="step-line" onClick=${() => body && setOpen(!open)} aria-expanded=${body ? open : undefined}>
+    <button type="button" class="step-line" onClick=${() => body && setOpen(!chosen)} aria-expanded=${body ? open : undefined}>
       <span class="state">${ICON[step.state]}</span>
       <span class="step-title">${step.title}</span> ${!step.approval?.followUp && html`<code class="detail">${step.detail}</code>`}
       <span class="step-end">${step.diffs ? html`<${Counts} added=${added} removed=${removed} />` : ''}
@@ -282,7 +284,13 @@ function Approval({ step, session, app }) {
     setError(ok ? '' : body.error);
     app.refresh();
   };
-  return html`<div class="approval"><span>${session.agentName} asks to ${step.title.toLowerCase()} ${step.detail}.</span>
+  // The request shows in full, or it cannot be approved here.
+  if (step.approval.unreadable) return html`<div class="approval"><span>${session.agentName} asks to ${step.title.toLowerCase()}. ${step.approval.unreadable}
+    Deny it here, or answer it in ${session.agentName}.</span>
+    <button type="button" disabled=${busy} onClick=${() => answer('deny')}>Deny</button>
+    ${error ? html`<p class="error">${error}</p>` : ''}</div>`;
+  return html`<div class="approval"><span>${session.agentName} asks to ${step.title.toLowerCase()}${step.approval.asks ? ':' : ' with the changes above.'}</span>
+    ${step.approval.asks ? html`<pre class="request">${step.approval.asks}</pre>` : ''}
     <button type="button" class="primary" disabled=${busy} onClick=${() => answer('approve')}>Approve</button>
     <button type="button" disabled=${busy} onClick=${() => answer('deny')}>Deny</button>
     ${error ? html`<p class="error">${error}</p>` : ''}</div>`;

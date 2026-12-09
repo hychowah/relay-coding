@@ -12,7 +12,8 @@ import { promisify } from "node:util";
 import { cliControl } from "./cli-control.ts";
 import type { SendReceipt } from "./send-log.ts";
 import { weeklyWindow } from "./usage.ts";
-import { discardClaudeAttachment, stageClaudeAttachments } from "./claude-attachments.ts";
+import { discardAttachments } from "./attachments.ts";
+import { stageClaudeAttachments } from "./claude-attachments.ts";
 import { settleStaleRecords } from "./claude-claims.ts";
 import type { MessageFile, StartOutcome } from "./config.ts";
 
@@ -351,7 +352,7 @@ export async function send(claudePath: string, conversationId: string, receipt: 
   // The job may have changed while the file was being saved.
   const reply = staged && !await stillCurrent() ? "unavailable"
     : await steer(running.id, staged?.text ?? text, !!answerTo, stillCurrent);
-  if (staged && (reply === "unavailable" || reply === "skewed")) await discardClaudeAttachment(staged.directory);
+  if (staged && (reply === "unavailable" || reply === "skewed")) await discardAttachments(staged.directory);
   if (answerTo && (reply === "ok" || reply === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
   if (reply === "ok") {
     const status = !answerTo && (running.busy || running.blocked) ? "queued" : "sent";

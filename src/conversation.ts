@@ -121,7 +121,8 @@ function toStep(block: any, base: { id: string; at: number }, about: About): Blo
   return stepBlock({ ...base, name: tool.name, input: tool.input, state: tool.state, result: outputText(tool.result),
     durationMs: tool.executionDurationMs ?? (tool.startedAt && tool.completedAt ? tool.completedAt - tool.startedAt : undefined),
     steps: block.children.map((child: any) => toBlock(child, about)).filter(Boolean),
-    ...(permission ? { approval: { requestId: String(permission.id), state: String(permission.status),
+    // A hapi permission asks for the call itself.
+    ...(permission ? { approval: { requestId: String(permission.id), state: String(permission.status), tool: tool.name, input: tool.input ?? {}, at: base.at,
       followUp: permission.status === "pending" ? followUpQuestion(String(permission.id), tool.name, tool.input ?? {}) : undefined } } : {}) },
     about.folder);
 }

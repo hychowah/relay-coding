@@ -1,20 +1,27 @@
-// The one kind of connection to Codex: its shared app-server, the daemon the Codex app and CLI share
-// (`codex app-server daemon`). Its socket comes from `codex app-server daemon version`, and must be a socket of this
-// user's in a folder no one else can write. Codex speaks JSON-RPC in WebSocket text frames there: our requests, its
-// requests to us, and its notifications. This module may start the daemon, in a scope of its own so it outlives this
-// app's service; it never stops, restarts, updates or configures it.
-import { execFile } from "node:child_process";
+// Every connection to Codex's app-server, in one JSON-RPC protocol: our requests, its requests to us, and its
+// notifications. Two ways to open one:
+// - `connectCodex`: the shared app-server, the daemon the Codex app and CLI share (`codex app-server daemon`). Its
+//   socket comes from `codex app-server daemon version`, and must be a socket of this user's in a folder no one else
+//   can write; Codex speaks in WebSocket text frames there. This module may start the daemon, in a scope of its own so
+//   it outlives this app's service; it never stops, restarts, updates or configures it.
+// - `spawnCodex`: a short-lived private `codex app-server` on stdio, one message a line, for questions that need no
+//   conversation (the model list, account usage). It starts no daemon and loads no conversation.
+import { execFile, spawn } from "node:child_process";
 import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import WebSocket from "ws";
 
 const run = promisify(execFile);
 
-/** Every method this app calls on Codex. Any other (archive, delete, fork, rollback, compact, rename, config) is never sent. */
+/**
+ * Every method this app calls on Codex, over either connection. Any other (archive, delete, fork, rollback, compact,
+ * rename, config) is never sent.
+ */
 export type Method = "initialize" | "thread/loaded/list" | "thread/turns/list" | "thread/start"
-  | "thread/resume" | "thread/settings/update" | "turn/start" | "turn/interrupt" | "model/list";
+  | "thread/resume" | "thread/settings/update" | "turn/start" | "turn/interrupt" | "model/list" | "account/rateLimits/read";
 export type RequestId = string | number;
 
 /** Nothing was sent: no daemon, a socket that fails the check, or a connection that did not open. */
@@ -47,6 +54,7 @@ export const codexEnvironment = () =>
 
 const REPLY_WAIT = 60_000; // ms; loading a long conversation takes Codex a few seconds
 const COMMAND_WAIT = 30_000;
+const PRIVATE_WAIT = 15_000; // ms a short-lived app-server has for its whole exchange
 
 /** The running daemon's socket, or nothing when Codex reports none running. */
 async function daemonSocket(codexPath: string) {
@@ -97,19 +105,68 @@ export async function connectCodex(codexPath: string, handlers: CodexHandlers, {
     ws.once("open", () => opened());
     ws.once("error", () => failed(new CodexUnavailable("Codex's shared app-server did not accept a connection")));
   });
+  ws.on("error", () => ws.terminate());
+  const link: Link = {
+    open: () => ws.readyState === WebSocket.OPEN,
+    send: (text) => ws.send(text),
+    onText: (listener) => { ws.on("message", (data) => listener(String(data))); },
+    closed: new Promise<void>((done) => ws.once("close", () => done())),
+    close: () => ws.close(),
+    terminate: () => ws.terminate(),
+  };
+  return initialized(link, handlers, REPLY_WAIT, "Codex's shared app-server did not initialize");
+}
 
+/**
+ * Starts a private `codex app-server` on stdio and initializes it. Codex's own requests there go unanswered, and the
+ * process is killed after PRIVATE_WAIT whatever it is doing; close the channel once the answer has come.
+ */
+export async function spawnCodex(codexPath: string): Promise<CodexChannel> {
+  const child = spawn(codexPath, ["app-server"], { cwd: homedir(), env: codexEnvironment(), stdio: ["pipe", "pipe", "ignore"] });
+  const killer = setTimeout(() => child.kill("SIGKILL"), PRIVATE_WAIT);
+  const lines = createInterface({ input: child.stdout! });
+  child.stdin!.on("error", () => {}); // It may exit before it reads a request.
+  let ended = false;
+  const closed = new Promise<void>((done) => {
+    const end = () => { if (ended) return; ended = true; clearTimeout(killer); lines.close(); done(); };
+    child.once("close", end);
+    child.once("error", end); // A command that cannot start emits no close.
+  });
+  const link: Link = {
+    open: () => !ended && child.stdin!.writable,
+    send: (text) => { child.stdin!.write(text + "\n"); },
+    onText: (listener) => { lines.on("line", listener); },
+    closed,
+    close: () => { child.stdin!.end(); }, // Codex exits once its input ends; PRIVATE_WAIT bounds one that does not.
+    terminate: () => { child.kill("SIGKILL"); },
+  };
+  return initialized(link, { onNotification() {}, onRequest() {} }, PRIVATE_WAIT, "Codex's app-server did not start");
+}
+
+/** A text connection carrying one JSON-RPC message per frame or line. */
+interface Link {
+  open(): boolean;
+  send(text: string): void;
+  onText(listener: (text: string) => void): void;
+  closed: Promise<void>;
+  close(): void;
+  terminate(): void;
+}
+
+// The protocol over either connection: requests with ids of their own and the replies matched to them, Codex's own
+// requests and notifications to `handlers`, and the initialize exchange. A request still unanswered when the connection
+// closes or after `wait` is unconfirmed: Codex may have acted on it.
+async function initialized(link: Link, handlers: CodexHandlers, wait: number, failure: string): Promise<CodexChannel> {
   const pending = new Map<number, { answered: (value: any) => void; failed: (error: Error) => void; timer: NodeJS.Timeout }>();
   let next = 1;
-  const send = (message: object) => ws.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
-  const closed = new Promise<void>((done) => ws.once("close", () => {
+  const send = (message: object) => link.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
+  const closed = link.closed.then(() => {
     for (const [, waiting] of pending) { clearTimeout(waiting.timer); waiting.failed(new CodexUnconfirmed("the connection to Codex closed")); }
     pending.clear();
-    done();
-  }));
-  ws.on("error", () => ws.terminate());
-  ws.on("message", (data) => {
+  });
+  link.onText((text) => {
     let message: any;
-    try { message = JSON.parse(String(data)); } catch { return; }
+    try { message = JSON.parse(text); } catch { return; }
     if (typeof message?.method === "string") {
       if (message.id !== undefined && message.id !== null) handlers.onRequest(message.id, message.method, message.params ?? {});
       else handlers.onNotification(message.method, message.params ?? {});
@@ -125,22 +182,22 @@ export async function connectCodex(codexPath: string, handlers: CodexHandlers, {
 
   const channel: CodexChannel = {
     request: (method, params) => new Promise((answered, failed) => {
-      if (ws.readyState !== WebSocket.OPEN) return failed(new CodexUnavailable("the connection to Codex is closed"));
+      if (!link.open()) return failed(new CodexUnavailable("the connection to Codex is closed"));
       const id = next++;
-      const timer = setTimeout(() => { pending.delete(id); failed(new CodexUnconfirmed("Codex did not answer in time")); }, REPLY_WAIT);
+      const timer = setTimeout(() => { pending.delete(id); failed(new CodexUnconfirmed("Codex did not answer in time")); }, wait);
       pending.set(id, { answered, failed, timer });
       send({ id, method, params });
     }),
-    respond: (id, result) => { if (ws.readyState === WebSocket.OPEN) send({ id, result }); },
-    close: () => ws.close(),
+    respond: (id, result) => { if (link.open()) send({ id, result }); },
+    close: () => link.close(),
     closed,
   };
   try {
     await channel.request("initialize", { clientInfo: { name: "relay_coding_sessions", title: "Coding sessions", version: "1" },
       capabilities: { experimentalApi: true } });
   } catch (error) {
-    ws.terminate();
-    throw error instanceof CodexRefused ? error : new CodexUnavailable("Codex's shared app-server did not initialize");
+    link.terminate();
+    throw error instanceof CodexRefused ? error : new CodexUnavailable(failure);
   }
   send({ method: "initialized" });
   return channel;

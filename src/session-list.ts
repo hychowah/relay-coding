@@ -1,5 +1,5 @@
 import { agentNames, type Agent } from "./config.ts";
-import type { SessionActivity } from "./transcripts.ts";
+import type { Conversation, SessionActivity } from "./transcripts.ts";
 import { outsideOf, type Hapi, type ListedSession } from "./hapi.ts";
 import type { ConversationNames, ConversationPins, DismissedQuestions } from "./store.ts";
 import { CODEX_ASKING, conversationActivity, list } from "./transcripts.ts";
@@ -38,14 +38,16 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
 
 /**
  * Reconcile hapi sessions and native transcripts once, retaining pins. `rows` is what the sidebar lists; `counted` also
- * has every other hapi session and possibly running conversation, in any folder, for activity counts. `codexLive` is
- * what this app's Codex connection knows of a conversation's activity, when it follows it.
+ * has every other hapi session and possibly running conversation, in any folder, for activity counts. A Codex
+ * conversation's activity is `codexActivity`'s, the rule its page uses too; `codexFollowed` says whether this app's
+ * Codex connection follows one, which lists it however long it has been quiet.
  */
 export function createSessionList(hapi: Hapi, claudePath: string, pins: ConversationPins, names: ConversationNames,
-  dismissed: DismissedQuestions, codexLive: (id: string) => SessionActivity | undefined) {
+  dismissed: DismissedQuestions, codexActivity: (conversation: Conversation) => SessionActivity & { followed: boolean },
+  codexFollowed: (id: string) => boolean) {
   return async function sessions(accept: (folder: string) => boolean = () => true) {
     const [own, { conversations, live, older, warning }] = await Promise.all([hapi.sessions(),
-      list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id), (id) => codexLive(id) !== undefined)]);
+      list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id), codexFollowed)]);
     const isAttachment = async (sessionId: string) => outsideOf((await hapi.summary(sessionId).catch(() => null))?.metadata);
     const keyOf = (conversation: { agent: string; id: string }) => `${conversation.agent}:${conversation.id}`;
     const listable = new Set(conversations.map(keyOf));
@@ -62,11 +64,9 @@ export function createSessionList(hapi: Hapi, claudePath: string, pins: Conversa
     }));
     for (const conversation of outside.values()) {
       const { agent, id, title, folder, running, lastWriteAt } = conversation;
-      // A Codex conversation this app's connection follows takes its status from Codex. Claude Code takes it from its daemon.
-      const followed = agent === "codex" ? codexLive(id) : undefined;
-      const activity = followed ?? conversationActivity(conversation, dismissed.get(agent, id));
+      const { followed, ...activity } = agent === "codex" ? codexActivity(conversation) : { ...conversationActivity(conversation, dismissed.get(agent, id)), followed: false };
       rows.push({ replyRevision: conversation.replyRevision, status: activity.status, asking: activity.asking, conversation: { agent, id },
-        pinned: pins.has(agent, id), title: names.get(agent, id) ?? title, path: folder, agent, active: running || !!followed, lastUsedAt: lastWriteAt,
+        pinned: pins.has(agent, id), title: names.get(agent, id) ?? title, path: folder, agent, active: running || followed, lastUsedAt: lastWriteAt,
         ...(listable.has(keyOf(conversation)) ? {} : { unlisted: true }) });
     }
     const visible: Row[] = [];

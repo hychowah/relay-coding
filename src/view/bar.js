@@ -1,7 +1,7 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
 import { useReloadState } from './refresh.js';
-import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useState } from './ui.js';
+import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
 import { workspaceActivity } from './workspace-activity.js';
 
 const icons = {
@@ -16,6 +16,16 @@ const BarIcon = ({ name }) => html`<svg class="bar-icon" aria-hidden="true" widt
 export function Bar({ app, state, current, browser, section, onSectionChange }) {
   const [menu, setMenu] = useState(false);
   useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
+  // A press anywhere outside the picker and its menu closes the menu; that press still does its own job.
+  const picker = useRef(null), list = useRef(null);
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (event) => {
+      if (!picker.current?.contains(event.target) && !list.current?.contains(event.target)) setMenu(false);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [menu]);
   const { workspaces, space, bar, barError } = state;
   const workspace = workspaces.find((entry) => entry.id === space);
   const { byId: activity, elsewhere } = workspaceActivity(space, workspaces.map((entry) => entry.id));
@@ -40,7 +50,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   }
   const activeTrees = new Set((bar?.sessions ?? []).filter((session) => session.active).map((session) => session.worktree));
   return html`<aside class="bar" id="session-sidebar" aria-label="Session sidebar" inert=${!state.barOpen}>
-    <div class="workspace">
+    <div class="workspace" ref=${picker}>
       <button type="button" class="workspace-picker" aria-expanded=${menu} onClick=${() => setMenu(!menu)}>
         <span class="workspace-name"><span class="picker-label"><${BarIcon} name="folder" /><span class="picker-text">Open workspace…</span>
           <${Activity} compact tally=${elsewhere} label=${space === 'all' ? 'In all workspaces' : 'In other workspaces'} /></span>
@@ -49,7 +59,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
         <span class="chevron" aria-hidden="true"></span></button>
       <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
     </div>
-    <${Fold} open=${menu}><ul class="menu">
+    <${Fold} open=${menu}><ul class="menu" ref=${list}>
       ${workspaces.map((entry) => html`<li class=${entry.id === space ? 'chosen' : ''}><button type="button" class="space" aria-label=${entry.name}
         aria-current=${entry.id === space ? 'true' : undefined}
         aria-describedby=${activity.has(entry.id) ? `activity-${entry.id}` : undefined} onClick=${() => choose(entry.id)}>

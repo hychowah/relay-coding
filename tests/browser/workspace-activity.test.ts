@@ -186,3 +186,29 @@ test('Not waiting clears a Claude Code reply that asks from the header', { timeo
   assert.equal(await frame.locator('.activity', { hasText: 'Waiting for your reply' }).count(), 0);
   assert.deepEqual(failures, []);
 });
+
+test('a press outside the open workspace menu closes it, and the press still acts', { timeout: 30_000 }, async (t) => {
+  const { frame, failures, picker } = await openScreen(t, []);
+  const menu = frame.locator('.menu');
+  await picker.click();
+  await menu.waitFor();
+  assert.equal(await picker.getAttribute('aria-expanded'), 'true');
+
+  // A press inside the menu, off its buttons, keeps it open.
+  await menu.click({ position: { x: 2, y: 2 } });
+  assert.equal(await picker.getAttribute('aria-expanded'), 'true');
+
+  // A press on the Sessions tab closes the menu and still selects the tab.
+  const sessions = frame.getByRole('button', { name: /^Sessions/ });
+  await sessions.click();
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await picker.getAttribute('aria-expanded'), 'false');
+  assert.equal(await sessions.getAttribute('aria-pressed'), 'true');
+
+  // The picker still opens and closes the menu itself.
+  await picker.click();
+  await menu.waitFor();
+  await picker.click();
+  await menu.waitFor({ state: 'detached' });
+  assert.deepEqual(failures, []);
+});

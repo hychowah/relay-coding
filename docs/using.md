@@ -118,8 +118,9 @@ the menu counts its sessions that are working and those waiting for you, and mar
 without asking for you, until you show that workspace; the closed picker sums the
 other workspaces. A listing whose `warning` says it could not tell which sessions run
 raises no mark, and the marks stay in this browser across reloads. **✕** then **Confirm**
-in the workspace menu forgets it. The server owns the session model: hapi web's chat
-normalizer and reducer, bundled from hapi's source, turn messages into blocks, and
+in the workspace menu forgets it. A click anywhere else on this screen closes the open
+workspace menu, and that click still does what it would have done. The server owns the
+session model: hapi web's chat normalizer and reducer, bundled from hapi's source, turn messages into blocks, and
 the page draws the server's snapshots.
 
 ## Sessions in detail

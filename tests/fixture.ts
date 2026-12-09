@@ -6,6 +6,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
+import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
@@ -32,7 +33,7 @@ async function standInHapi() {
   const behaviour = { upload: { success: true, path: "/uploads/assigned-by-hapi" } as object | ((index: number) => object), uploads: 0, spawnStatus: 200, spawn: { type: "success", sessionId: "session-1" } as object, messageStatus: 200,
     listStatus: 200, sessions: [] as object[], session: {} as Record<string, any>, messages: [] as unknown[], answerStatus: 200,
     messagePage: undefined as ((query: Record<string, string>) => object) | undefined,
-    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200, settingError: "", pickerNotReady: false,
+    readThroughRevision: 0, events: [] as object[], machineModelsStatus: 200,
     // hapi keeps its event stream open, as the real one does, until the request ends. Set, each stream ends once it
     // has sent `events`, as when hapi restarts; `eventsStatus` other than 200 refuses it, as while hapi starts.
     eventsEnd: false, eventsStatus: 200 };
@@ -48,16 +49,10 @@ async function standInHapi() {
   // Errors echo the token so the tests can check that it is removed.
   hapi.get("/api/sessions", (c) => behaviour.listStatus === 200 ? c.json({ sessions: behaviour.sessions })
     : c.json({ error: `Not connected; token ${hapiSettings.cliApiToken}` }, behaviour.listStatus as 503));
-  // A live attachment points to the existing conversation and is reused on later open calls.
+  // A live attachment points to the existing Codex conversation.
   hapi.post("/api/existing-sessions/open", (c) => {
-    const { sessionId, flavor } = calls.at(-1)!.body, id = `opened-${sessionId}`;
-    if (flavor === "claude") {
-      const session = behaviour.session[id] ??= { id, active: true, agentState: {}, metadata: {
-        path: "/srv/example/notes", flavor, claudeLiveAttachment: true, claudeSessionId: sessionId, agentSessionId: sessionId } };
-      if (!behaviour.sessions.includes(session)) behaviour.sessions.push(session);
-    } else {
-      behaviour.session[id] = { id, active: true, agentState: {}, metadata: { path: "/srv/example/notes", flavor: "codex", codexLiveAttachment: true, codexSessionId: sessionId } };
-    }
+    const { sessionId } = calls.at(-1)!.body, id = `opened-${sessionId}`;
+    behaviour.session[id] = { id, active: true, agentState: {}, metadata: { path: "/srv/example/notes", flavor: "codex", codexLiveAttachment: true, codexSessionId: sessionId } };
     return c.json({ sessionId: id });
   });
   // `upload` may answer each upload by its count, starting at 1.
@@ -87,19 +82,7 @@ async function standInHapi() {
   hapi.post("/api/sessions/:id/resume", (c) => c.json({ type: "success", sessionId: `resumed-${c.req.param("id")}` }));
   hapi.post("/api/sessions/:id/permissions/:requestId/:decision", (c) => c.json({ error: "Request not found" }, behaviour.answerStatus as 200));
   hapi.post("/api/sessions/:id/abort", (c) => c.json({ ok: true }));
-  hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => {
-    if (behaviour.pickerNotReady) {
-      behaviour.pickerNotReady = false;
-      return c.json({ error: "Finish the terminal prompt or draft before changing settings." }, 409);
-    }
-    if (behaviour.settingError) return c.json({ error: behaviour.settingError }, 409);
-    const session = behaviour.session[c.req.param("id")], setting = c.req.param("setting");
-    if (session?.metadata?.claudeLiveAttachment) {
-      session[setting] = calls.at(-1)!.body[setting];
-      if (setting === "model") session.effort = null;
-    }
-    return c.json({ ok: true });
-  });
+  hapi.post("/api/sessions/:id/:setting{model|effort|model-reasoning-effort|permission-mode}", (c) => c.json({ ok: true }));
   const codexModels = [{ id: "gpt-5-codex", displayName: "GPT-5 Codex", isDefault: true, supportedReasoningEfforts: ["low", "high"] }];
   hapi.get("/api/sessions/:id/codex-models", (c) => c.json({ success: true, models: codexModels }));
   hapi.get("/api/machines/:id/codex-models", (c) => behaviour.machineModelsStatus === 200
@@ -117,8 +100,10 @@ async function standInHapi() {
 // One stand-in for the `claude` command. `agents --json` prints its list file; `--bg` starts or wakes a session in
 // that list, under its `--name` or, for a copy, the copied session's name, and `stop` removes one, printing what the
 // real one prints. A `.stop-fails` file beside the list makes `stop` fail. A folder with an `untrusted` file is not
-// trusted. It records each other call's folder and arguments. The app keeps the list's answer for 5 s, so a test
-// that changes the file moves the clock on.
+// trusted. It records each other call's folder and arguments. `attach` draws Claude Code's screen as
+// claude-attach-stand-in.cjs describes. The app keeps the list's answer for 5 s, so a test that changes the file moves
+// the clock on.
+const attachStandIn = fileURLToPath(new URL("./claude-attach-stand-in.cjs", import.meta.url));
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2), agents = JSON.parse(fs.readFileSync(${JSON.stringify(list)}, "utf8"));
@@ -150,6 +135,10 @@ if (args[0] === "--print") {
     if (!response) process.exit(1);
     console.log(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id, response } }));
   });
+  return;
+}
+if (args[0] === "attach") {
+  require(${JSON.stringify(attachStandIn)})(${JSON.stringify(list)}, ${JSON.stringify(calls)}, args[1]);
   return;
 }
 if (args[0] === "agents") {

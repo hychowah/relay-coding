@@ -1,5 +1,6 @@
 import * as claudeCode from "./claude.ts";
-import { isLiveClaudeAttachment, type Hapi, type MessageFile, type Settings } from "./hapi.ts";
+import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
+import type { MessageFile } from "./hapi.ts";
 import { withSendLog } from "./send-log.ts";
 import { claudeSendContext } from "./transcripts.ts";
 
@@ -13,9 +14,8 @@ export function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
     : busy ? "Wait for Claude Code to finish its turn." : "";
 }
 
-/** Coordinates checked screen actions and known Claude Code attachments for one app instance. */
-export function createClaudeConversations(claudePath: string, hapi: Hapi, attachmentRoot: string) {
-  const attachments = new Map<string, string>();
+/** Coordinates checked screen actions on Claude Code conversations for one app instance. */
+export function createClaudeConversations(claudePath: string, attachmentRoot: string) {
   const sends = new Map<string, Promise<SendOutcome>>();
   const settledSends = new Set<string>();
   const turns = new Map<string, Promise<void>>();
@@ -27,17 +27,6 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     turns.set(id, settled);
     settled.then(() => { if (turns.get(id) === settled) turns.delete(id); });
     return done;
-  }
-
-  function rememberAttachment(id: string, sessionId: string) {
-    attachments.set(id, sessionId);
-  }
-
-  // Reading a snapshot can query a known attachment without opening one or waking Claude Code.
-  async function readAttachment(id: string) {
-    const sessionId = attachments.get(id);
-    const session = sessionId ? await hapi.summary(sessionId).catch(() => null) : undefined;
-    return isLiveClaudeAttachment(session, id) ? session : undefined;
   }
 
   // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
@@ -56,7 +45,7 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
       const deliver = (confirmed?: claudeCode.Running) => claudeCode.send(claudePath, id, receipt, { text, answerTo,
         questionTurn: context.questionTurn, attachments: files.length ? { root: attachmentRoot, files } : undefined, confirmed });
       try {
-        return await deliver(resume ? (await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim })).worker : undefined);
+        return await deliver(resume ? await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim }) : undefined);
       } catch (error) {
         // Claude Code was updated under an idle worker: restart it once on the current build, then deliver to it.
         if (!(error instanceof claudeCode.SkewedWorker) || !error.restartable) throw error;
@@ -102,22 +91,25 @@ export function createClaudeConversations(claudePath: string, hapi: Hapi, attach
     return inTurn(id, () => claudeCode.stop(claudePath, id));
   }
 
-  function setSetting(id: string, settings: Pick<Settings, "model" | "effort">): Promise<SettingOutcome> {
+  /**
+   * The user's model or effort choice, in turn with sends, stops and resumes: a stopped conversation is resumed without
+   * a prompt first, and an idle background worker then changes it in Claude Code's own picker, for this session only.
+   */
+  function setSetting(id: string, setting: ClaudeSetting): Promise<SettingOutcome> {
     return inTurn(id, async () => {
       const context = await claudeSendContext(id, false);
       if (!context) return { kind: "missing" };
-      const { worker: running, resumed } = await claudeCode.resume(claudePath, id, context.folder);
-      if (running.terminal) return { kind: "unavailable", reason: "Change settings in the Claude Code terminal." };
-      const reason = claudeSettingsUnavailable(running.busy, running.blocked);
+      const worker = await claudeCode.resume(claudePath, id, context.folder);
+      if (worker.terminal) return { kind: "unavailable", reason: "Change settings in the Claude Code terminal." };
+      // `claude attach` takes the short id, so it must name this conversation's own worker alone, as for a send.
+      if (worker.ambiguous || worker.id !== id.slice(0, 8))
+        return { kind: "unavailable", reason: "Claude Code could not uniquely identify this background session." };
+      const reason = claudeSettingsUnavailable(worker.busy, worker.blocked);
       if (reason) return { kind: "unavailable", reason };
-      const { sessionId, session } = await hapi.attach("claude", id);
-      if (!isLiveClaudeAttachment(session, id))
-        return { kind: "unavailable", reason: "hapi could not attach to this running Claude Code conversation." };
-      rememberAttachment(id, sessionId);
-      await hapi.setNativeClaudeSetting(sessionId, settings, resumed);
+      await changeSessionSetting(claudePath, worker, context.folder, setting);
       return { kind: "applied" };
     });
   }
 
-  return { send, resume, stop, setSetting, rememberAttachment, readAttachment };
+  return { send, resume, stop, setSetting };
 }

@@ -18,14 +18,29 @@ surface.
   this app's own settings nor the launcher markers `src/terminal.ts` lists (agent,
   systemd, terminal multiplexer, Node and npm variables). No Relay operation,
   result or view context reaches a terminal or its output.
+- Claude Code's model and effort picker holds the only other PTY.
+  `src/claude-picker-host.ts` runs `claude attach <short id>` for one checked,
+  idle background worker and one model or effort change the user chose on the
+  screen, and starts nothing else. It types only `/model` or `/effort`, the keys
+  that reach the chosen row, the key the picker's footer names for this session
+  only once the chosen row is selected (only when it offers one, and never a key
+  that saves) and the confirmation of Claude Code's own switch notice; it never
+  changes the user's defaults. It closes a picker it opened and the attach
+  client once the change is confirmed or refused, which leaves the worker
+  running. Nothing of that screen leaves the host but a fixed phrase or, when
+  `claude attach` itself fails, its first line (at most 300 characters), shown
+  as text. No Relay
+  operation or view context reaches it.
 - Reading a conversation started outside hapi reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. For a Claude
   Code background job it also reads the model and effort saved in that job's
   state, checked as for the pin and only on a Claude Code version whose format
-  was read; nothing else of that file leaves `src/claude-retention.ts`. Only the
+  was read (or, for a build whose code cannot be read, observed by hand); nothing
+  else of that file leaves `src/claude-retention.ts`. Only the
   user's send, resume, stop, answer or setting on the screen acts on one. hapi's
-  open call attaches to a Codex conversation, or to an idle Claude Code background
-  conversation for a model or effort change through its session-only picker.
+  open call attaches only to a Codex conversation. A model or effort change on an
+  idle Claude Code background conversation goes through Claude Code's own picker
+  (above).
   **Resume**, **Resume and send**, or a model or effort choice, resumes a stopped
   Claude Code conversation under its own id without a prompt, only when Claude Code's fresh
   list does not show it running (a job listed without a process gets a second
@@ -107,11 +122,13 @@ surface.
   terminal output goes only to xterm. Send exactly the text the user saw.
 - hapi's message formats stay in `src/conversation.ts`, the transcript formats in
   `src/transcripts.ts`, hapi's API in `src/hapi.ts`, Claude Code's command and daemon channel in
-  `src/claude.ts` and its permission hook's format in `src/claude-permissions.ts`; the page draws only the server's snapshots. Run commands with
+  `src/claude.ts`, its picker in `src/claude-picker.ts` and its permission hook's format in `src/claude-permissions.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
-  argument. The one exception is the Terminal dock: `src/terminal.ts` spawns its
-  PTY host (`src/terminal-host.ts`) with an argument list, and the host starts
-  the user's own interactive login shell with an argument list.
+  argument. The two exceptions are the PTY hosts, each spawned with an argument
+  list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
+  own interactive login shell, and `src/claude-picker.ts` spawns
+  `src/claude-picker-host.ts`, which starts `claude attach`, each with an
+  argument list.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.

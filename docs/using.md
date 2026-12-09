@@ -159,14 +159,14 @@ the page draws the server's snapshots.
   If the native ID is unavailable, it shows the **hapi session ID** instead.
 - **Model and thinking effort.** For a Claude Code session the header shows
   **Model** and **Thinking effort**: a background job's saved model or effort,
-  else what hapi reports, else **Default** when the job saved the agent's own
-  default. With no model from either, it shows the model of the latest reply
-  as **Last used model**.
+  else, for a session hapi started, what hapi reports, else **Default** when the
+  job saved the agent's own default. With no model from these, it shows the
+  model of the latest reply as **Last used model**.
   A value nothing reports shows as **Unavailable**. The saved choice is read
   only on Linux and on Claude Code versions whose job format was checked; the
-  header updates when Claude Code saves a new choice for the open conversation.
-  The composer's **Claude Code** menu still shows what hapi reports, so the two
-  can differ while hapi has not seen a change made elsewhere.
+  header updates when Claude Code saves a new choice for the open conversation,
+  also one made in its terminal. The composer's **Claude Code** menu asks you to
+  choose; the header shows what is in use.
 - **Claude Code tool permissions.** With the hook set up (see
   [setup](setup.md#claude-code-permission-hook)), a Claude Code background
   session that asks to use a tool shows a card at the end of its conversation:
@@ -225,9 +225,12 @@ the page draws the server's snapshots.
   the machine (only Default when it cannot). Default leaves the agent's own.
   Open the **Claude Code** menu in the composer to change either setting for
   that conversation. Choosing a setting resumes a stopped conversation without
-  sending a message. Apply changes while Claude Code is idle. This requires
-  hapi's live Claude attachment with native picker support. A model change
-  clears the displayed effort until you choose a level for that model.
+  sending a message. Apply changes while Claude Code is idle. The app makes the
+  change in Claude Code's own /model or /effort picker, for this session only
+  (never your default for new sessions), through a short `claude attach` that it
+  closes afterwards; the session keeps running. A draft in the session's
+  terminal input, or a question or menu open there, stops the change before
+  anything is typed. Claude Code can change the effort with the model.
 - **Attachments.** In an existing session, choose **Attach** to select one or
   more files, or paste a screenshot into the message box; each pick or paste adds
   to the files already chosen. Selected images show a small preview, and each
@@ -300,8 +303,7 @@ the page draws the server's snapshots.
 - **Conversations started outside hapi** (Claude Code or Codex in a terminal or
   app) are listed with hapi's sessions and read
   from their own transcript files, with hapi's own readers; reading starts and
-  attaches nothing. hapi attaches to an idle Claude Code conversation on a
-  model or effort change. It attaches to a Codex conversation when the user
+  attaches nothing. hapi attaches to a Codex conversation when the user
   sends, stops, answers or changes a setting. An attached conversation is
   listed once. A Codex conversation needs the Codex app to have it loaded,
   or shows hapi's reason. Claude Code's

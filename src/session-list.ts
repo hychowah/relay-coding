@@ -43,7 +43,7 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
  * lists; `counted` also has every other hapi session and possibly running conversation, in any folder, for activity counts.
  */
 export function createSessionList(hapi: Hapi, claudePath: string, pins: ConversationPins, names: ConversationNames,
-  dismissed: DismissedQuestions, rememberAttachment: (id: string, sessionId: string) => void) {
+  dismissed: DismissedQuestions) {
   return async function sessions(accept: (folder: string) => boolean = () => true) {
     const [own, { conversations, live, older, warning }] = await Promise.all([hapi.sessions(),
       list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id))]);
@@ -56,10 +56,7 @@ export function createSessionList(hapi: Hapi, claudePath: string, pins: Conversa
     await Promise.all(own.map(async (session: ListedSession) => {
       const key = `${session.agent}:${session.agentSessionId}`, conversation = outside.get(key);
       if (conversation && await isAttachment(session.sessionId)) {
-        if (session.active) {
-          attachments.set(key, session);
-          if (conversation.agent === "claude") rememberAttachment(conversation.id, session.sessionId);
-        }
+        if (session.active) attachments.set(key, session);
         return;
       }
       outside.delete(key);

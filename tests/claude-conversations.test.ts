@@ -207,13 +207,16 @@ test("a running Claude Code background session is steered through its daemon's c
   assert.ok(seen.every((body) => !body.includes(key)));
 });
 
-test("Claude settings wake the same conversation without a prompt and use its live hapi attachment", async (t) => {
+test("Claude settings wake the same conversation without a prompt and change it in Claude Code's own picker", { timeout: 30_000 }, async (t) => {
   const { dir, hapi, post, request } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`, settingsPath = path + "/settings";
   const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir }))), original = readFileSync(file);
   const listed = (status: string, kind = "background") => writeFileSync(claudeAgents.list,
     JSON.stringify([{ id: short, kind, sessionId: id, pid: process.pid, status }]));
-  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  t.after(() => {
+    writeFileSync(claudeAgents.list, "[]");
+    rmSync(claudeAgents.list + ".attach-draft", { force: true });
+  });
   claudeAgents.ran();
 
   listed("busy");
@@ -222,10 +225,16 @@ test("Claude settings wake the same conversation without a prompt and use its li
   assert.equal((await post(settingsPath, { effort: "high" })).status, 409);
   listed("idle", "interactive");
   assert.equal((await post(settingsPath, { model: "opus" })).status, 409);
+  // `claude attach` would pick one of two workers under the same short id.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, kind: "background", sessionId: id, pid: process.pid, status: "idle" },
+    { id: short, kind: "background", sessionId: short + randomUUID().slice(8), pid: process.pid, status: "idle" }]));
+  const twin = await post(settingsPath, { model: "opus" });
+  assert.equal(twin.status, 409);
+  assert.match((await twin.json()).error, /uniquely identify/);
   writeFileSync(claudeAgents.list, "[]");
 
   assert.equal((await post(`/api/conversations/claude/${randomUUID()}/settings`, { model: "opus" })).status, 404);
-  for (const input of [{ model: "opus\n/stop" }, { effort: "auto" }, { permissionMode: "plan" }, {}])
+  for (const input of [{ model: "opus\n/stop" }, { effort: "auto" }, { permissionMode: "plan" }, {}, { model: "opus", effort: "high" }])
     assert.equal((await post(settingsPath, input)).status, 400);
   assert.equal((await post(settingsPath, { model: "opus" }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   const snapshot = async () => (await (await request(path)).json()).session;
@@ -233,44 +242,28 @@ test("Claude settings wake the same conversation without a prompt and use its li
   assert.ok(initial.choices.models.some((model: { id: string }) => model.id === "default"));
   assert.ok(initial.choices.efforts.includes("high"));
   assert.deepEqual(initial.choices.permissionModes, []);
-  assert.equal(initial.hapiSessionId, undefined);
   assert.deepEqual(claudeAgents.ran(), []);
-  assert.equal(hapi.calls.length, 0);
-  writeFileSync(join(dir, "listed-late"), "");
-  hapi.behaviour.pickerNotReady = true;
-  assert.equal((await post(settingsPath, { model: "opus" })).status, 200);
-  const configured = await snapshot();
-  assert.equal(configured.hapiSessionId, `opened-${id}`);
-  assert.deepEqual([configured.id, configured.model, configured.effort, configured.permissionMode, configured.settingsUnavailable],
-    [id, "opus", null, null, ""]);
-  assert.equal((await post(settingsPath, { effort: "high" })).status, 200);
-  const withEffort = await snapshot();
-  assert.deepEqual([withEffort.effort, withEffort.status], ["high", "idle"]);
-  assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== "/api/auth").map((call) => [call.path, call.body]), [
-    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: id }],
-    [`/api/sessions/opened-${id}/model`, { model: "opus" }],
-    [`/api/sessions/opened-${id}/model`, { model: "opus" }],
-    ["/api/existing-sessions/open", { machineId: "machine-from-settings", flavor: "claude", sessionId: id }],
-    [`/api/sessions/opened-${id}/effort`, { effort: "high" }],
-  ]);
-  assert.equal((await post(settingsPath, { model: "default" })).status, 200);
-  const reset = await snapshot();
-  assert.deepEqual([reset.model, reset.effort], ["default", null]);
 
-  hapi.behaviour.settingError = "Choose this effort level in the terminal";
+  // The first choice resumes the stopped conversation without a prompt, once; each choice is made in its picker.
+  writeFileSync(join(dir, "listed-late"), "");
+  for (const setting of [{ model: "opus" }, { effort: "high" }, { model: "default" }])
+    assert.equal((await post(settingsPath, setting)).status, 200);
+  const attached = { cwd: dir, args: ["attach", short] };
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] },
+    { ...attached, applied: { model: "opus" } }, { ...attached, applied: { effort: "high" } }, { ...attached, applied: { model: "default" } }]);
+  const configured = await snapshot();
+  assert.deepEqual([configured.model, configured.effort, configured.permissionMode, configured.settingsUnavailable, configured.hapiSessionId],
+    [null, null, null, "", undefined]);
+
+  // A draft in Claude Code's input stops the change before anything is typed.
+  writeFileSync(claudeAgents.list + ".attach-draft", "");
   const refused = await post(settingsPath, { effort: "max" });
   assert.equal(refused.status, 502);
-  assert.match((await refused.json()).error, /Choose this effort level in the terminal/);
-  assert.equal((await snapshot()).effort, null);
+  assert.match((await refused.json()).error, /Finish the draft in Claude Code's terminal/);
+  assert.deepEqual(claudeAgents.ran(), [{ ...attached, input: "a draft" }]);
   assert.deepEqual(readFileSync(file), original);
-  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
-  const rows = (await (await request("/api/sessions")).json()).groups.flatMap((group: { sessions: unknown[] }) => group.sessions);
-  assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0].conversation, { agent: "claude", id });
-
-  hapi.behaviour.session[`opened-${id}`].metadata.claudeSessionId = randomUUID();
-  assert.equal((await post(settingsPath, { model: "haiku" })).status, 409);
-  assert.equal(hapi.calls.at(-1)!.path, `/api/sessions/opened-${id}`);
+  // Nothing went to hapi.
+  assert.deepEqual(hapi.calls.filter((call) => call.body !== undefined), []);
 });
 
 test("Resume and send resumes a stopped Claude Code conversation without the message, then delivers only to its worker", async (t) => {

@@ -46,7 +46,7 @@ watches in `tests/conversation-follow.test.ts`.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified
-with a stand-in Claude Code command, daemon and hapi server. The copy case follows what the real Claude Code 2.1.334 did
+with a stand-in Claude Code command and daemon (and, for the rest of the app, a stand-in hapi server). The copy case follows what the real Claude Code 2.1.334 did
 after a WSL restart: every resume of a background conversation that was running at the restart started a copy, hours
 later too, while a conversation stopped cleanly resumed under its own id. The stand-in models such a conversation as
 listed with a process that has ended, and also as named by a record in `sessions/` from another pid namespace.
@@ -79,8 +79,28 @@ this conversation's background worker, so its requests close with no answer. Onc
 `src/claude-permissions.ts` on a scratch socket held a real session's Bash request and its approve ran the tool; the
 screen and route in front of them were not part of that run.
 The model and effort read from a Claude Code background job's saved `respawnFlags`, and the watch that refreshes
-the header when they change, have been verified only against stand-in job files, never a real background job. Their
-format, for Claude Code 2.1.332 to 2.1.334, comes from reading the CLI's own code. Known limit: when no matching job
+the header when they change, have been verified only against stand-in job files by the tests. Their format, for
+Claude Code 2.1.332 to 2.1.334, comes from reading the CLI's own code. For 2.1.340, whose build could not be read, it
+was observed by hand on 2026-12-09: each session-only change in the picker run below rewrote the job's
+`respawnFlags` with `--model` or `--effort` as `savedSelections` reads them, the last change of each kind winning.
+
+A model or effort change goes through Claude Code's own picker in `src/claude-picker-host.ts`. The tests drive it
+against a stand-in `claude attach` screen (`tests/claude-attach-stand-in.cjs`) drawn after the real one: its picker
+rows, effort slider, session-only key, switch notice, confirmation lines, a draft or prompt in the input, a picker
+without the session-only key, one that never confirms, one that opens after the host stopped waiting, a command that
+Enter did not take, and conversation text that reads like a picker's title. The stand-in reports a picker, notice or
+input left behind when the host hangs up. A model list long enough to scroll is not modelled; the
+host's screen is a fixed 80 by 24. By hand, on 2026-12-09 with Claude Code 2.1.340: the daemon has no operation and
+the CLI no command that changes a running session's model or effort; in `/model` Enter saves the default for new
+sessions and `s` changes only the session; `/effort` is a slider whose Tab toggles another option, and its footer
+follows the selected level: at max it reads "Enter to use this session only" and offers no saving, at the others
+"s to use this session only · Enter to save"; Esc prints "Kept model as …"; a picker left open after its attach
+client closes keeps the worker `waiting`. A picker redraws continually at max, so its output never goes quiet. The
+host itself, run by hand against throwaway background sessions, changed models (sonnet, Default, haiku, opus) and
+effort levels (low, high, xhigh, max, also under Haiku), each confirmed in about a second, left the worker idle and
+`~/.claude/settings.json` unchanged (checked by its hash), and refused a half-typed draft without touching it.
+Neither the screen nor the route in front of the host was part of those runs, and the last host change (waiting for
+a picker's footer before reading it) was tested only against the stand-in. Known limit: when no matching job
 exists at the moment the page's update stream starts following the conversation, a later saved change shows only at the next transcript
 write or when the conversation is reopened.
 

@@ -110,10 +110,6 @@ export function outsideOf(metadata: any): { agent: Agent; id: string } | undefin
   return typeof id === "string" && id ? { agent: metadata.codexLiveAttachment ? "codex" : "claude", id } : undefined;
 }
 
-/** A running hapi attachment backed by the given native Claude Code conversation. */
-export const isLiveClaudeAttachment = (session: any, id: string) =>
-  session?.active === true && session.metadata?.claudeLiveAttachment === true && session.metadata.claudeSessionId === id;
-
 export class Hapi {
   private readonly url: string;
   private readonly settingsFile: string;
@@ -372,21 +368,6 @@ export class Hapi {
       ? this.expect("POST", `${path}/model-reasoning-effort`, { modelReasoningEffort: settings.effort })
       : this.expect("POST", `${path}/effort`, { effort: settings.effort }));
     if (settings.permissionMode !== undefined) await this.expect("POST", `${path}/permission-mode`, { mode: settings.permissionMode });
-  }
-
-  /** A just-woken worker may be listed before the native picker can read its prompt. */
-  async setNativeClaudeSetting(sessionId: string, settings: Settings, justWoke: boolean) {
-    const setting = settings.model !== undefined ? "model" : "effort";
-    const path = `/api/sessions/${id(sessionId)}/${setting}`, deadline = Date.now() + 4_000;
-    for (;;) {
-      const { response, body, auth } = await this.json("POST", path, { [setting]: settings[setting] });
-      if (response.ok) return;
-      // The live picker gives this refusal before typing anything. Never repeat an unconfirmed operation.
-      if (!justWoke || Date.now() >= deadline || response.status !== 409
-        || body?.error !== "Finish the terminal prompt or draft before changing settings.")
-        throw new Error(explain(auth.accessToken, body, response.status));
-      await new Promise((done) => setTimeout(done, 250));
-    }
   }
 
   /**

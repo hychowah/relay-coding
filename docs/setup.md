@@ -1,8 +1,9 @@
 # Setup
 
-With Node 24 (24.9 or later), install dependencies with `npm install`. The
-terminal's PTY comes prebuilt for Linux and macOS (`@lydell/node-pty`), so no
-compiler is needed. Copy
+With Node 24 (24.9 or later), install dependencies with `npm install`. The PTY
+of the terminal and of Claude Code's model and effort picker comes prebuilt for
+Linux and macOS (`@lydell/node-pty`), and the picker reads Claude Code's screen
+with `@xterm/headless`, plain JavaScript, so no compiler is needed. Copy
 `targets.example.json` to `targets.json` and list your repositories. Then:
 
 ```sh

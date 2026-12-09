@@ -40,6 +40,9 @@ export function weeklyUsage(command: string) {
 /** Claude Code's permission modes, as `claude --help` lists them. A session this app starts always gets one. */
 export const PERMISSION_MODES = ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"];
 export const DEFAULT_MODE = "auto";
+/** Claude Code's model aliases and effort levels, as its `--model` and `--effort` flags and its /model and /effort pickers take them. */
+export const MODEL_ALIASES = ["opus", "fable", "sonnet", "haiku"];
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
 /**
  * A model name read from Claude Code's files, such as an alias (`opus`, `sonnet[1m]`), a full model id or a provider's
@@ -220,17 +223,17 @@ async function waitForBackground(claudePath: string, short: string, conversation
  * Before it, on a Claude Code version whose records were read, a record left by a process from before the computer's
  * restart, which makes Claude Code start that copy, stops the resume with StaleClaim; `clearStaleClaim`, the user's
  * confirmation, removes it instead and resumes.
- * `resumed` says whether this call started the worker. A failed list throws, and nothing is resumed.
+ * Answers the conversation's worker. A failed list throws, and nothing is resumed.
  */
 export async function resume(claudePath: string, conversationId: string, folder: string,
-  { clearStaleClaim = false }: { clearStaleClaim?: boolean } = {}): Promise<{ worker: Running; resumed: boolean }> {
+  { clearStaleClaim = false }: { clearStaleClaim?: boolean } = {}): Promise<Running> {
   let { running, withoutProcess } = await listing(claudePath, true);
   if (!running.has(conversationId) && withoutProcess.has(conversationId)) {
     await new Promise((done) => setTimeout(done, RECHECK));
     ({ running } = await listing(claudePath, true));
   }
   const listed = running.get(conversationId);
-  if (listed) return { worker: listed, resumed: false };
+  if (listed) return listed;
   await settleStaleRecords(claudePath, conversationId, clearStaleClaim);
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
   // A copy that printed its id is stopped even after a failed or slow exit.
@@ -248,7 +251,7 @@ export async function resume(claudePath: string, conversationId: string, folder:
     ? `Claude Code exited with an error while resuming ${ran.id}. Check the conversation before trying again` : phrase(ran.said));
   const started = await waitForBackground(claudePath, ran.id, conversationId);
   if (!started) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
-  return { worker: started[1], resumed: true };
+  return started[1];
 }
 
 interface Question { id: string; text: string; options: { label: string; description?: string }[] }
@@ -437,7 +440,7 @@ export async function restartOnCurrentBuild(claudePath: string, conversationId: 
       await new Promise((done) => setTimeout(done, 250));
     }
   }
-  return (await resume(claudePath, conversationId, folder)).worker;
+  return resume(claudePath, conversationId, folder);
 }
 
 /** Stops a conversation's background session; its transcript remains readable. */

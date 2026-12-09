@@ -15,8 +15,10 @@ import lockfile from "proper-lockfile";
 // below. The format is Claude Code's and undocumented, so add a version only after reading its pin code.
 const PIN_VERSIONS = new Set(["2.1.332", "2.1.333"]);
 // Claude Code versions whose own respawnFlags writer (on a model or effort change in a background job) and restart
-// reader were read and match savedSelections below. Add a version only after reading that code.
-const SAVED_SETTINGS_VERSIONS = new Set(["2.1.332", "2.1.333", "2.1.334"]);
+// reader match savedSelections below. Add a version only after reading that code or, for a build whose code cannot be
+// read, observing by hand that each change writes the flags as savedSelections reads them (docs/development.md says
+// which versions were observed).
+const SAVED_SETTINGS_VERSIONS = new Set(["2.1.332", "2.1.333", "2.1.334", "2.1.340"]);
 // The effort levels those versions accept for a saved `--effort` (their own list, read with their code).
 const SAVED_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const MAX_JOB_BYTES = 8 * 1024 * 1024;

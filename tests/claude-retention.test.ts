@@ -96,7 +96,7 @@ function savedJob(dir: string, id: string) {
   };
 }
 
-test("a saved job's model and effort show in the header over hapi's, never hide hapi's, and refresh the open conversation", {
+test("a saved job's model and effort show in the header and refresh the open conversation", {
   skip: process.platform !== "linux" && "saved job settings use the format read on Linux",
   timeout: 10_000,
 }, async (t) => {
@@ -108,22 +108,19 @@ test("a saved job's model and effort show in the header over hapi's, never hide 
   transcript(dir, "claude", id, claudeLines);
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: short, kind: "background", sessionId: id, pid: process.pid, status: "idle" }]));
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
-  const attachment = { id: "attachment", active: true, model: "sonnet", effort: "low",
-    metadata: { flavor: "claude", path: "/srv/example/notes", claudeLiveAttachment: true, claudeSessionId: id, agentSessionId: id } };
-  hapi.behaviour.sessions = [attachment]; hapi.behaviour.session[attachment.id] = attachment;
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 120_000 }); // past the roster and version caches
   await request("/api/sessions");
   claudeAgents.ran();
   const snapshot = async () => (await (await request(path)).json()).session;
   const initial = await snapshot();
-  assert.equal(initial.hapiSessionId, "attachment");
+  assert.equal(initial.hapiSessionId, undefined);
   assert.deepEqual(initial.claudeSettings, { model: "opus", effort: "max" });
-  assert.deepEqual([initial.model, initial.effort], ["sonnet", "low"]); // the composer's values stay hapi's
+  assert.deepEqual([initial.model, initial.effort], [null, null]); // the composer asks for a choice
   assert.ok(!JSON.stringify(initial).includes("private-flag-value"));
 
-  // A Default effort leaves no flag; hapi's effort stays shown.
+  // A Default effort leaves no flag.
   save({ respawnFlags: ["--model=opus"] });
-  assert.deepEqual((await snapshot()).claudeSettings, { model: "opus", effort: "low" });
+  assert.deepEqual((await snapshot()).claudeSettings, { model: "opus", effort: "default" });
 
   const updates = await updateStream(app, t);
   assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
@@ -185,6 +182,10 @@ test("saved settings are read only for a matching job's plain file on a listed v
   t.mock.timers.tick(61_000);
   assert.deepEqual(await settings(), unknown);
   writeFileSync(version, "2.1.334 (Claude Code)");
+  t.mock.timers.tick(61_000);
+  assert.deepEqual(await settings(), { model: "opus", effort: "high" });
+  // 2.1.340's format was observed by hand, not read (docs/development.md).
+  writeFileSync(version, "2.1.340 (Claude Code)");
   t.mock.timers.tick(61_000);
   assert.deepEqual(await settings(), { model: "opus", effort: "high" });
 });

@@ -20,7 +20,7 @@ import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-c
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
-import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
+import { getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
@@ -80,7 +80,7 @@ export interface CodingAppOptions {
 export function createCodingApp({ hosts, targets, parentOrigins, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, claudePermissions, codexPath, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = claudeAttachmentRoot(dataDir);
-  const claudeConversations = createClaudeConversations(claudePath, hapi, attachmentRoot);
+  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot);
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
   const workspaces = () => [...targets, ...folders.list()];
@@ -261,7 +261,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
 
   const dismissed = new DismissedQuestions(dataDir);
-  const sessions = createSessionList(hapi, claudePath, pins, names, dismissed, claudeConversations.rememberAttachment);
+  const sessions = createSessionList(hapi, claudePath, pins, names, dismissed);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
   async function treesOf(target: Target): Promise<Worktree[]> {
@@ -422,13 +422,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
   // A Codex model lists its own efforts. The top-level efforts are for the machine's default model.
-  const claudeModels = (current?: string | null) => [...new Set([...CLAUDE_MODEL_PRESETS, ...(current ? [current] : [])])]
+  const claudeModels = (current?: string | null) => [...new Set([...claudeCode.MODEL_ALIASES, ...(current ? [current] : [])])]
     .map((id) => ({ id, label: id }));
   const modes = (agent: string, ids: string[] = getPermissionModesForFlavor(agent)) => ids.map((id) => ({
     id, label: agent === "codex" && id === "yolo" ? "Yolo (full access)" : PERMISSION_MODE_LABELS[id] ?? id,
   }));
   app.get("/api/choices/:agent{claude|codex}", async (c) => {
-    if (c.req.param("agent") === "claude") return c.json({ models: claudeModels(), efforts: CLAUDE_EFFORT_LEVELS,
+    if (c.req.param("agent") === "claude") return c.json({ models: claudeModels(), efforts: claudeCode.EFFORT_LEVELS,
       permissionModes: modes("claude", claudeCode.PERMISSION_MODES), permissionMode: claudeCode.DEFAULT_MODE });
     const models = await hapi.machineCodexModels();
     return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
@@ -449,15 +449,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       ...(agent === "claude" ? { claudeSettings: claudeSettings(model, effort, known) } : {}),
       permissionMode: directClaude ? null : session?.permissionMode ?? null,
       folder, branch: session?.metadata?.worktree?.branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
-      choices: directClaude ? { models: nativeClaudeModels, efforts: CLAUDE_EFFORT_LEVELS, permissionModes: [] } : {
+      choices: directClaude ? { models: nativeClaudeModels, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] } : {
         models: agent === "codex" ? (models ?? []).map(({ id, label }) => ({ id, label })) : claudeModels(model),
-        efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : CLAUDE_EFFORT_LEVELS,
+        efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : claudeCode.EFFORT_LEVELS,
         permissionModes: modes(agent),
       } };
   }
   /**
    * The model and thinking effort the header shows for a Claude Code session. A job's explicit saved choice follows
-   * every change Claude Code makes, also outside hapi, so it wins; then hapi's value; then a saved Default. With no
+   * every change Claude Code makes, also in its terminal, so it wins; then hapi's value, which only a session hapi
+   * started has; then a saved Default. With no
    * model from any of these, `lastUsed` marks the model of the latest reply instead. Null: nothing reports it.
    */
   function claudeSettings(model: string | null, effort: string | null, { saved, lastUsedModel }: ClaudeKnown) {
@@ -508,7 +509,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }, blocks, sidechains, before: hapiCursor(data.before), historyEpoch: data.epoch, historyRange: data.range });
   });
 
-  // Read the native transcript. An existing hapi attachment can supply settings, plus approvals and status for Codex.
+  // Read the native transcript. For Codex, an existing hapi attachment supplies settings, approvals and status.
   const CONVERSATION = "/api/conversations/:agent/:id";
   const isConversation = (agent: unknown, id: unknown) => (agent === "claude" || agent === "codex") && typeof id === "string" && CONVERSATION_ID.test(id);
   for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
@@ -527,23 +528,20 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const [transcript, codex] = await Promise.all([read(claudePath, agent, id, attachmentRoot), agent === "codex" ? attached(id) : undefined]);
     if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
     const directClaude = agent === "claude";
-    const [session, saved] = await Promise.all([
-      directClaude && transcript.running && !transcript.terminal ? claudeConversations.readAttachment(id) : codex,
-      directClaude && !transcript.terminal ? savedSelections(claudePath, id) : undefined,
-    ]);
+    const saved = directClaude && !transcript.terminal ? await savedSelections(claudePath, id) : undefined;
     const models = codex ? await hapi.models(codex.id, codex) : undefined;
-    const { blocks, contextUsed, lastUsedModel } = toBlocks(transcript.messages, codex?.agentState ?? {}, { agent, folder: transcript.folder, model: session?.model });
+    const { blocks, contextUsed, lastUsedModel } = toBlocks(transcript.messages, codex?.agentState ?? {}, { agent, folder: transcript.folder, model: codex?.model });
     const activity = codex ? sessionActivity(codex) : conversationActivity(transcript, dismissed.get(agent, id));
     return c.json({ session: {
       replyRevision: transcript.replyRevision, id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
       // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
       ...(transcript.listedName ? { claudeName: transcript.listedName.name,
         ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
-      ...await header(agent, transcript.folder, session, models, directClaude, { saved, lastUsedModel }), ...activity,
+      ...await header(agent, transcript.folder, codex, models, directClaude, { saved, lastUsedModel }), ...activity,
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(!codex && activity.asking && transcript.question ? { asked: transcript.question } : {}),
       startedAt: transcript.startedAt, ...turnOf(codex), ...(contextUsed !== undefined ? { contextUsed } : {}),
-      ...(session ? { hapiSessionId: session.id } : {}),
+      ...(codex ? { hapiSessionId: codex.id } : {}),
       ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
         ...await keepRunningState(claudePath, id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
@@ -816,10 +814,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const { model, effort, permissionMode } = settings, id = c.req.param("id")!;
         if (permissionMode !== undefined || (model === undefined) === (effort === undefined)
           || model !== undefined && !nativeClaudeModels.some((option) => option.id === model)
-          || effort !== undefined && !CLAUDE_EFFORT_LEVELS.includes(effort))
+          || effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort))
           return c.json({ error: "Choose a Claude Code model or effort level." }, 400);
         try {
-          const result = await claudeConversations.setSetting(id, settings);
+          const result = await claudeConversations.setSetting(id, model !== undefined ? { model } : { effort: effort! });
           if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
           if (result.kind === "unavailable") return c.json({ error: result.reason }, 409);
           return c.json({ ok: true });

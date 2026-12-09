@@ -51,6 +51,17 @@
       "why": "Claude Code runs the hook inside every session on this machine, also while this app is not running; it only passes bytes to this app's socket.",
       "fix": "Decide in src/claude-permissions.ts and keep the hook to Node's own modules.",
       "allow": []
+    },
+    {
+      "name": "PTY hosts start only their one program",
+      "files": [
+        "src/terminal-host.ts",
+        "src/claude-picker-host.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?!node:|@lydell/node-pty[\"']|@xterm/headless[\"'])",
+      "why": "node-pty leaves the PTY open to every process its owner starts, so a PTY host must not reach app code that starts processes.",
+      "fix": "Decide in the server-side module (terminal.ts or claude-picker.ts) and pass the host its argument list.",
+      "allow": []
     }
   ]
 }

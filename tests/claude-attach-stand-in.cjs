@@ -11,13 +11,14 @@
 // the input), `.attach-slow-picker` (a picker opens 5.6 s after its Enter, after the host stopped waiting) and
 // `.attach-enter-session-only` (effort starts at max, and while max is selected the effort picker's Enter uses it for
 // the session only and its `s` does nothing, as 2.1.340's footer said under Haiku; at other levels `s` and Enter to
-// save, as usual).
+// save, as usual), `.attach-ends` (the client ends 100 ms after drawing the conversation) and `.attach-partial` (the
+// client draws the conversation without its input box, then ends).
 module.exports = function attach(list, calls, short) {
   const fs = require("node:fs");
   const flag = (name) => fs.existsSync(list + name);
   const agents = JSON.parse(fs.readFileSync(list, "utf8"));
   if (!agents.some((agent) => agent.id === short && agent.kind === "background")) {
-    process.stdout.write(`No background session ${short}\r\n`);
+    process.stdout.write(`No session matching '${short}'. Run 'claude agents' to list running sessions.\r\n`);
     process.exit(1);
   }
   let applied, savedDefault = false, recorded = false;
@@ -135,5 +136,14 @@ module.exports = function attach(list, calls, short) {
     }
     if (started) draw();
   });
-  setTimeout(() => { started = true; draw(); }, flag(".attach-late") ? 1500 : 0);
+  setTimeout(() => {
+    started = true;
+    if (flag(".attach-partial")) {
+      process.stdout.write(`\x1b[2J\x1b[H${["A private line of the conversation", ...said].join("\r\n")}`);
+      setTimeout(end, 100);
+      return;
+    }
+    draw();
+    if (flag(".attach-ends")) setTimeout(end, 100);
+  }, flag(".attach-late") ? 1500 : 0);
 };

@@ -100,10 +100,10 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const context = await claudeSendContext(id, false);
       if (!context) return { kind: "missing" };
       const worker = await claudeCode.resume(claudePath, id, context.folder);
-      if (worker.terminal) return { kind: "unavailable", reason: "Change settings in the Claude Code terminal." };
-      // `claude attach` takes the short id, so it must name this conversation's own worker alone, as for a send.
-      if (worker.ambiguous || worker.id !== id.slice(0, 8))
-        return { kind: "unavailable", reason: "Claude Code could not uniquely identify this background session." };
+      // `claude attach` takes the short id, so it must reach this conversation's own worker, as a send does.
+      const how = claudeCode.standing(worker, id);
+      if (how === "unclear") return { kind: "unavailable", reason: "Claude Code could not uniquely identify this background session." };
+      if (how === "terminal") return { kind: "unavailable", reason: "Change settings in the Claude Code terminal." };
       const reason = claudeSettingsUnavailable(worker.busy, worker.blocked);
       if (reason) return { kind: "unavailable", reason };
       await changeSessionSetting(claudePath, worker, context.folder, setting);

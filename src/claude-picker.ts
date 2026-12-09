@@ -15,8 +15,8 @@ const UNCONFIRMED = "Claude Code did not confirm the change. Check the conversat
  * its own (claude-picker-host.ts), so this server never holds the PTY. It types only what the change needs, uses the
  * picker's session-only action and never the user's defaults, and resolves once Claude Code's screen confirms the
  * change and the host has ended. Closing the attach client leaves the worker running. It starts, stops and messages
- * nothing else. Throws a phrase safe to show as text: fixed, except that a failed attach quotes the first line
- * `claude attach` printed (at most 300 characters). The caller has checked the worker
+ * nothing else. Throws a phrase safe to show as text: fixed, except that an attach client that ended before
+ * Claude Code drew its own screen, showing only one line (its refusal), is quoted by that line (at most 300 characters). The caller has checked the worker
  * (idle, background, not at a prompt) and the value; one change per worker at a time.
  */
 export function changeSessionSetting(claudePath: string, worker: { id: string }, folder: string, setting: ClaudeSetting): Promise<void> {

@@ -88,7 +88,10 @@ A model or effort change goes through Claude Code's own picker in `src/claude-pi
 against a stand-in `claude attach` screen (`tests/claude-attach-stand-in.cjs`) drawn after the real one: its picker
 rows, effort slider, session-only key, switch notice, confirmation lines, a draft or prompt in the input, a picker
 without the session-only key, one that never confirms, one that opens after the host stopped waiting, a command that
-Enter did not take, and conversation text that reads like a picker's title. The stand-in reports a picker, notice or
+Enter did not take, conversation text that reads like a picker's title, and an attach client that ends after drawing
+the conversation, or part of it without its input box (its error quotes none of it). A real 2.1.340 `claude attach`
+for an unknown short id printed one line on an otherwise blank screen ("No session matching '…'. Run 'claude agents'
+to list running sessions."), the only screen the host quotes. The stand-in reports a picker, notice or
 input left behind when the host hangs up. A model list long enough to scroll is not modelled; the
 host's screen is a fixed 80 by 24. By hand, on 2026-12-09 with Claude Code 2.1.340: the daemon has no operation and
 the CLI no command that changes a running session's model or effort; in `/model` Enter saves the default for new

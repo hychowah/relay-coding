@@ -114,10 +114,21 @@ async function ask(claudePath: string): Promise<Listing> {
   return { running, withoutProcess };
 }
 
-/** The conversation's own background worker: listed once, under the conversation's short id, and not a terminal. */
+/**
+ * Whether a listed worker is the conversation's own background worker, which the daemon socket and `claude attach`
+ * both reach by the conversation's short id: `own` when it is listed once, under that short id, and not a terminal;
+ * `unclear` when the listing does not name it alone (checked first); `terminal` when it runs in a terminal.
+ */
+export function standing(worker: Running, conversationId: string): "own" | "terminal" | "unclear" {
+  if (worker.ambiguous) return "unclear";
+  if (worker.terminal) return "terminal";
+  return worker.id === conversationId.slice(0, 8) ? "own" : "unclear";
+}
+
+/** The conversation's own background worker (see `standing`), if it is listed. */
 export function backgroundWorker(running: Roster, conversationId: string): Running | undefined {
   const worker = running.get(conversationId);
-  return worker && !worker.terminal && !worker.ambiguous && worker.id === conversationId.slice(0, 8) ? worker : undefined;
+  return worker && standing(worker, conversationId) === "own" ? worker : undefined;
 }
 
 /** Another running Claude Code session listed under the same name as a conversation; `id` is its conversation id. */
@@ -307,10 +318,9 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
   const workers = await roster(claudePath, true);
   const running = workers.get(conversationId);
   if (!running) throw new Error("No running worker was found. Use Resume and send to start it again. Your draft is still here");
-  if (running.ambiguous) throw new Error("Claude Code could not uniquely identify this background session");
-  if (running.terminal) throw new Error("it runs in a terminal; to type here, run /bg in it");
-  if (running.id !== conversationId.slice(0, 8))
-    throw new Error("Claude Code could not uniquely identify this background session");
+  const how = standing(running, conversationId);
+  if (how === "unclear") throw new Error("Claude Code could not uniquely identify this background session");
+  if (how === "terminal") throw new Error("it runs in a terminal; to type here, run /bg in it");
   if (answerTo) {
     const prompt = await pendingPrompt(conversationId, running, questionTurn);
     if ((prompt?.question?.id ?? prompt?.group?.id) !== answerTo)

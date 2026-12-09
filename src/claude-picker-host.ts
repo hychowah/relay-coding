@@ -6,8 +6,9 @@
 // picker's Enter saves the choice as the user's default for new sessions and is never pressed there, or Enter in a
 // picker whose footer says Enter uses the choice for this session only and offers no saving. Then it hangs the attach
 // client up, which leaves the worker running.
-// stdout: one line, {"ok":true} or {"error":"<phrase>"}. Phrases are fixed text, except the first line `claude attach`
-// prints when it cannot attach; nothing else of the screen leaves this process.
+// stdout: one line, {"ok":true} or {"error":"<phrase>"}. Phrases are fixed text, except the one line an attach client
+// printed when it ended before Claude Code drew its own screen and showed nothing else (a refusal such as "No session
+// matching …"); nothing else of the screen leaves this process.
 // The end of stdin, or SIGTERM, abandons the change. Any way the change ends, a picker or switch notice that this
 // host's Enter opened is closed with Esc first, also one that draws late: Claude Code keeps a picker open after its
 // attach client is gone, and its list then shows it waiting.
@@ -29,22 +30,33 @@ const PROMPT = "Finish the Claude Code prompt before changing model or effort.";
 const DRAFT = "Finish the draft in Claude Code's terminal before changing model or effort.";
 const CHOOSE = kind === "model" ? "Choose this model in Claude Code's terminal." : "Choose this effort level in Claude Code's terminal.";
 const UNCONFIRMED = "Claude Code did not confirm the change. Check the conversation in Claude Code before trying again";
+const CLOSED = "Claude Code closed the attach before confirming the change. Check the conversation in Claude Code before trying again";
 
 const screen = new headless.Terminal({ cols: COLS, rows: ROWS, scrollback: 0, allowProposedApi: true });
 // `entered`: Enter went to the typed command and the change is not yet confirmed, so a picker may be open.
+// `drawn`: Claude Code's own screen (its input box or a picker's bar) has been shown, so the screen holds conversation.
 let attach: IPty, revision = 0, lastOutput = Date.now(), exited = false, abandoned = false, entered = false, typed = "";
+let drawn = false;
 try {
   attach = spawn(claude, ["attach", short], { name: "xterm-256color", cwd: process.cwd(), env: process.env, cols: COLS, rows: ROWS });
 } catch (error) {
   answer({ error: `the picker could not start: ${(error as Error).message}` });
   process.exit(1);
 }
-attach.onData((data) => { screen.write(data, () => { revision++; lastOutput = Date.now(); }); });
+attach.onData((data) => {
+  screen.write(data, () => {
+    revision++;
+    lastOutput = Date.now();
+    drawn ||= claudeScreen();
+  });
+});
 const attachEnded = new Promise<void>((done) => attach.onExit(() => { exited = true; done(); }));
 
 function answer(result: object) { process.stdout.write(`${JSON.stringify(result)}\n`); }
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const parsed = () => new Promise<void>((done) => screen.write("", done));
+// Claude Code's own screen: its input box, or the bar above a picker or notice.
+const claudeScreen = () => inputText() !== null || lines().some((line) => line.startsWith("▔"));
 const row = (y: number) => screen.buffer.active.getLine(screen.buffer.active.baseY + y);
 const lines = () => Array.from({ length: ROWS }, (_, y) => row(y)?.translateToString(true) ?? "");
 const isRule = (y: number) => /^─{10}/.test(row(y)?.translateToString(true) ?? "");
@@ -240,9 +252,15 @@ try {
   await change();
   result = { ok: true };
 } catch (error) {
-  // An attach client that ended before Claude Code drew its input says why on its first line.
-  const said = exited && !entered ? lines().find((line) => line.trim())?.trim().slice(0, 300) : undefined;
-  result = { error: said ? `Claude Code could not attach to this session: ${said}` : (error as Error).message };
+  // An attach client that refused says why in one line on an otherwise blank screen. Any other ending answers only a
+  // fixed phrase: once Claude Code has drawn its screen, or anything more than one line (as conversation drawn before
+  // its input box), the screen may hold conversation text, which never leaves the host. Output still being parsed is
+  // finished first, and the screen to quote is itself checked.
+  await parsed();
+  drawn ||= claudeScreen();
+  const shown = lines().filter((line) => line.trim());
+  const said = exited && !drawn && shown.length === 1 ? shown[0].trim().slice(0, 300) : undefined;
+  result = { error: said ? `Claude Code could not attach to this session: ${said}` : exited ? CLOSED : (error as Error).message };
 }
 if (!finishing) {
   finishing = true;

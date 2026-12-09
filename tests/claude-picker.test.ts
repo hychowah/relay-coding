@@ -81,7 +81,16 @@ test("a command Enter did not take is cleared, and a picker that opens after the
 test("an attach that Claude Code refuses says why", { timeout: 20_000 }, async () => {
   writeFileSync(claudeAgents.list, "[]");
   await assert.rejects(changeSessionSetting(claudeAgents.command, { id: "0badc0de" }, tmpdir(), { model: "opus" }),
-    { message: "Claude Code could not attach to this session: No background session 0badc0de" });
+    { message: "Claude Code could not attach to this session: No session matching '0badc0de'. Run 'claude agents' to list running sessions." });
+});
+
+test("an attach that ends after drawing any of the conversation answers a fixed phrase, with none of its text", { timeout: 20_000 }, async (t) => {
+  for (const flag of [".attach-ends", ".attach-partial"]) {
+    const { change } = worker(t, [flag]);
+    await assert.rejects(change({ effort: "high" }),
+      { message: "Claude Code closed the attach before confirming the change. Check the conversation in Claude Code before trying again" });
+    rmSync(claudeAgents.list + flag);
+  }
 });
 
 test("the server holds no PTY while a change runs", { timeout: 20_000, skip: !existsSync("/proc/self/fd") && "needs /proc" }, async (t) => {

@@ -28,9 +28,9 @@ surface.
   changes the user's defaults. It closes a picker it opened and the attach
   client once the change is confirmed or refused, which leaves the worker
   running. Nothing of that screen leaves the host but a fixed phrase or, when
-  `claude attach` itself fails, its first line (at most 300 characters), shown
-  as text. No Relay
-  operation or view context reaches it.
+  the attach client ends before Claude Code drew its own screen (input box or
+  picker) and showed only one line (its refusal), that line (at most 300
+  characters), shown as text. No Relay operation or view context reaches it.
 - Reading a conversation started outside hapi reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. For a Claude
   Code background job it also reads the model and effort saved in that job's

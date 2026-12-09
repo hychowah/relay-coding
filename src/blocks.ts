@@ -20,12 +20,39 @@ const OUTPUT_SHOWN = 4000;
 export const REQUEST_SHOWN = 4000;
 
 /**
- * An approval on a step. While it is pending, the card shows what is asked in full: `asks` (a command, or a tool's
- * whole input), or the step's complete diffs when it has neither. One the screen cannot show in full has `unreadable`,
- * the reason, and may only be denied here.
+ * An approval on a step. While it is pending, the card shows what is asked in full: `asks`, as text, or else the
+ * step's diffs, which are then the request's own. One that cannot be shown in full has `unreadable`, the reason, and
+ * may only be denied.
  */
 export interface Approval { requestId: string; state: string; question?: true; followUp?: FollowUp; asks?: string; unreadable?: string }
-const QUESTION_TOOLS = new Set(["AskUserQuestion", "ask_user_question", "request_user_input"]);
+
+/**
+ * What a pending approval asks, as the host that holds it states it: a command (and the folder it runs in, when it
+ * names one), file changes, or the whole of a request that has neither form. `unknown` says why what it asks is not
+ * known here.
+ */
+export type Asks = { command: string; folder?: string } | { diffs: Diff[] } | { input: unknown } | { unknown: string };
+
+/** What an approval card shows of what is asked: text or diffs, whole, or why it cannot. */
+export type Card = { asks: string } | { diffs: Diff[] } | { unreadable: string };
+
+export const CHANGES_UNSHOWN = "The changes it asks to make cannot be shown here in full.";
+
+/**
+ * The one check of whether what a request asks can be shown, and so approved: its text not empty and at most
+ * REQUEST_SHOWN characters, its diffs all complete (one too large to compare has its counts but no lines). The host
+ * that holds a request decides with this when it holds it, and refuses to approve an unreadable one.
+ */
+export function cardOf(asks: Asks): Card {
+  if ("unknown" in asks) return { unreadable: asks.unknown };
+  if ("diffs" in asks) return asks.diffs.length && asks.diffs.every(complete) ? { diffs: asks.diffs } : { unreadable: CHANGES_UNSHOWN };
+  const text = "command" in asks ? asks.command + (asks.command && asks.folder ? `\n\nin ${asks.folder}` : "") : JSON.stringify(asks.input ?? {}, null, 2) ?? "";
+  if (!text.trim() || text === "{}") return { unreadable: "It does not say here what it asks to do." };
+  return text.length > REQUEST_SHOWN ? { unreadable: `What it asks is longer than the ${REQUEST_SHOWN.toLocaleString("en")} characters shown here.` } : { asks: text };
+}
+
+// A diff that holds every changed line: one too large to compare has its counts but no hunks.
+const complete = (diff: Diff) => diff.added + diff.removed > 0 && diff.hunks.length > 0;
 
 /**
  * One piece of a transcript entry, in the order the screen shows it. Ids name the block, or for a call and its result
@@ -51,14 +78,26 @@ export interface Entry { time: number; model?: string; context?: { used: number;
 export interface PageBlocks { blocks: Block[]; contextUsed?: number; lastUsedModel?: string }
 
 /**
- * A tool call's approval or question that is held for the user (by this app's Codex connection, or a Codex rollout's
- * open follow-up question), by call id: the request's id and state, the tool and input it names, when it was made, and
- * a follow-up question it carries.
+ * A request held for the user, by call id (by this app's Codex connection, a Codex rollout's open follow-up question,
+ * or hapi): its id and state, when it was made, and what it is. A pending approval has what it `asks` and its `card`,
+ * which the host that holds it decided; a follow-up question has `followUp`; `question` marks a question the screen
+ * does not answer.
  */
-export interface Request { requestId: string; state: string; tool: string; input: unknown; at: number; followUp?: FollowUp }
+export interface Request { requestId: string; state: string; at: number; asks?: Asks; card?: Card; followUp?: FollowUp; question?: true }
 
 interface Step { id: string; at: number; name: string; input: unknown; state: StepState; startedAt: number; completedAt?: number; durationMs?: number;
-  result: string; approval?: Request }
+  result: string; approval?: Request; named?: Named }
+type Named = { title: string; detail: string };
+
+// The title of a request's step when its call is not on the page.
+function namedBy(request: Request | undefined, relative: (path: string) => string): Named | undefined {
+  const asks = request?.asks;
+  if (request?.followUp) return { title: "Question", detail: request.followUp.text };
+  if (!asks) return;
+  if ("command" in asks) return { title: "Run", detail: asks.command };
+  if ("diffs" in asks) return { title: "Update", detail: asks.diffs.map((diff) => relative(diff.file)).join(", ") };
+  return { title: "Request", detail: "" };
+}
 
 /**
  * A page of entries as blocks. A call and its result on the page make one step, placed where the call is; a result whose
@@ -100,7 +139,7 @@ export function pageBlocks(entries: Entry[], folder: string, requests = new Map<
         let step = steps.get(part.id);
         if (!step) {
           const request = requests.get(part.id);
-          step = { id: part.id, at: time, name: request?.tool ?? "Tool", input: request?.input ?? null, state: "running", startedAt: time, result: "", ...approval(part.id) };
+          step = { id: part.id, at: time, name: "Tool", input: null, named: namedBy(request, relativeTo(folder)), state: "running", startedAt: time, result: "", ...approval(part.id) };
           steps.set(part.id, step);
           show(step);
         }
@@ -110,7 +149,7 @@ export function pageBlocks(entries: Entry[], folder: string, requests = new Map<
     }
   }
   for (const [id, request] of requests) if (request.state === "pending" && !steps.has(id))
-    shown.push({ id, at: request.at, name: request.tool, input: request.input, state: "pending", startedAt: 0, result: "", ...approval(id) });
+    shown.push({ id, at: request.at, name: "Request", input: null, named: namedBy(request, relativeTo(folder)), state: "pending", startedAt: 0, result: "", ...approval(id) });
   const blocks = shown.map((block): Block => "kind" in block ? block : stepBlock({ ...block,
     durationMs: block.durationMs ?? (block.startedAt && block.completedAt ? block.completedAt - block.startedAt : undefined) }, folder));
   const context = entries.findLast((entry) => entry.context)?.context;
@@ -121,83 +160,31 @@ export function pageBlocks(entries: Entry[], folder: string, requests = new Map<
 
 /**
  * What a step shows of one tool call. `result` is the call's output as text (see `outputText`); it shows only when
- * the step has no diff and no child steps, or when the call failed. An approval of a question tool is marked as one.
+ * the step has no diff and no child steps, or when the call failed. `named` titles a step whose call is not known.
  */
 export interface StepFacts {
   id: string; at: number; name: string; input: unknown; state: StepState; durationMs?: number; result: string;
-  steps?: Block[]; approval?: Request; // the tool and input it names are what it asks, which may differ from the call's
+  steps?: Block[]; approval?: Request; named?: Named;
 }
 
 /** A tool call as a step: titles and details for the common Claude Code and Codex tools, diffs, bounded output. */
 export function stepBlock(call: StepFacts, folder: string): Block {
   const input: any = call.input ?? {};
-  const relative = (path: string) => folder && path.startsWith(folder + "/") ? path.slice(folder.length + 1) : path;
-  const { title, detail, diffs, patch } = describe(call.name, input, relative);
+  const relative = relativeTo(folder), described = describe(call.name, input, relative), { diffs, patch } = described, { title, detail } = call.named ?? described;
   const output = patch !== undefined ? bounded(patch) : (!diffs && !call.steps?.length) || call.state === "error" ? call.result : "";
   const approval = call.approval;
-  // A pending approval that carries its own changes shows them on its step: they are what it asks.
-  const { shown, ...asks } = approval?.state === "pending" && !QUESTION_TOOLS.has(call.name) ? asked(approval, relative, diffs, patch) : { shown: undefined };
-  const stepDiffs = shown ?? diffs;
+  // A pending approval shows the card its host decided; one with changes shows them on its step, as what it asks.
+  const card = approval?.state === "pending" && !approval.followUp && !approval.question
+    ? approval.card ?? { unreadable: "It does not say here what it asks to do." } : undefined;
+  const stepDiffs = card && "diffs" in card ? card.diffs.map((diff) => ({ ...diff, file: relative(diff.file) })) : diffs;
   return { kind: "step", id: call.id, at: call.at, title, detail: oneLine(detail), state: call.state,
     ...(call.durationMs !== undefined && call.state !== "running" ? { durationMs: call.durationMs } : {}),
     ...(stepDiffs?.length ? { diffs: stepDiffs } : {}),
     ...(output ? { output } : {}),
     ...(approval ? { approval: { requestId: approval.requestId, state: approval.state,
-      ...(QUESTION_TOOLS.has(call.name) ? { question: true as const, followUp: approval.followUp } : asks) } } : {}),
+      ...(approval.followUp ? { question: true as const, followUp: approval.followUp } : approval.question ? { question: true as const } : {}),
+      ...(card && !("diffs" in card) ? card : {}) } } : {}),
     ...(call.steps?.length ? { steps: call.steps } : {}) };
-}
-
-/**
- * What a pending approval asks, in full, or why the screen cannot show it. A request that carries nothing beyond what
- * its usual form shows is a command with its folder, or file changes as complete diffs (its own, which its step then
- * shows as `shown`, else its step's). Any other request is its whole input, except a file change that does not carry
- * its changes, which cannot be shown.
- */
-function asked(request: Request, relative: (path: string) => string, stepDiffs: Diff[] | undefined, stepPatch: string | undefined):
-  Pick<Approval, "asks" | "unreadable"> & { shown?: Diff[] } {
-  const input = request.input ?? {}, own = describe(request.tool, input, relative);
-  const carries = !!own.diffs?.length || own.patch !== undefined;
-  const changes = "The changes it asks to make cannot be shown here in full.";
-  if (!plain(request.tool, input)) return CHANGE_TOOLS.has(request.tool) && !carries ? { unreadable: changes } : bounded(JSON.stringify(input, null, 2));
-  if (carries || CHANGE_TOOLS.has(request.tool)) {
-    const diffs = carries ? own.diffs : stepDiffs, patch = carries ? own.patch : stepPatch;
-    const shown = carries && diffs?.length ? { shown: diffs } : {};
-    return patch === undefined && diffs?.length && diffs.every(complete) ? shown : { unreadable: changes, ...shown };
-  }
-  // A command shows with the folder it runs in, when the request names one.
-  const folder = text(input, "cwd", "workdir");
-  return own.title === "Run" ? bounded(own.detail + (own.detail && folder ? `\n\nin ${folder}` : "")) : bounded(JSON.stringify(input, null, 2));
-
-  function bounded(asks: string): Pick<Approval, "asks" | "unreadable"> {
-    if (!asks.trim() || asks === "{}") return { unreadable: "It does not say here what it asks to do." };
-    return asks.length > REQUEST_SHOWN ? { unreadable: `What it asks is longer than the ${REQUEST_SHOWN.toLocaleString("en")} characters shown here.` } : { asks };
-  }
-}
-
-// A diff that holds every changed line: one too large to compare has its counts but no hunks.
-const complete = (diff: Diff) => diff.added + diff.removed > 0 && diff.hunks.length > 0;
-// Tools whose request is a file change; its step may hold the changes the request itself does not carry.
-const CHANGE_TOOLS = new Set(["Edit", "edit", "MultiEdit", "Write", "write", "NotebookEdit", "CodexPatch", "apply_patch"]);
-
-// The fields each tool's usual form shows. A request with any other field set shows as its whole input. A description
-// or timeout changes nothing it is allowed to do, and a reason only explains it.
-const RUN = ["command", "cwd", "workdir", "description", "timeout"];
-const SHOWN_FIELDS: Record<string, string[]> = {
-  Bash: RUN, bash: RUN, CodexBash: RUN, shell_command: RUN, run_shell_command: RUN,
-  Edit: ["file_path", "filePath", "old_string", "new_string"], edit: ["file_path", "filePath", "old_string", "new_string"],
-  MultiEdit: ["file_path", "edits"], Write: ["file_path", "filePath", "content"], write: ["file_path", "filePath", "content"],
-  CodexPatch: ["changes", "message"],
-};
-const EDIT_FIELDS = ["old_string", "new_string"];
-
-/** Whether a request carries only what its tool's usual form shows, exactly (a command as one string). */
-function plain(tool: string, input: any): boolean {
-  const fields = SHOWN_FIELDS[tool], set = (value: any) => Object.keys(value).filter((key) => value[key] !== undefined && value[key] !== null && value[key] !== false);
-  if (!fields || !set(input).every((key) => fields.includes(key))) return false;
-  if (fields === RUN) return typeof input.command === "string"
-    || Array.isArray(input.command) && input.command.length === 3 && input.command[0] === "bash" && input.command[1] === "-lc" && typeof input.command[2] === "string";
-  if (tool === "MultiEdit") return Array.isArray(input.edits) && input.edits.every((edit: any) => edit && typeof edit === "object" && set(edit).every((key) => EDIT_FIELDS.includes(key)));
-  return true;
 }
 
 /** A tool result as text, bounded for the screen: Claude Code and Codex pass results on as strings, parts or streams. */
@@ -223,6 +210,14 @@ const text = (input: any, ...keys: string[]) => {
   return "";
 };
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 200);
+
+/** How a tool call shows: its title and detail, and its changes as diffs (or a patch that cannot be read as diffs). */
+export function describeCall(name: string, input: unknown, folder: string) {
+  return describe(name, input ?? {}, relativeTo(folder));
+}
+
+// Paths inside the session's folder are shown relative to it.
+const relativeTo = (folder: string) => (path: string) => folder && path.startsWith(folder + "/") ? path.slice(folder.length + 1) : path;
 
 /** Titles for the common Claude Code and Codex tools; any other shows its name and a short input summary. */
 function describe(name: string, input: any, relative: (path: string) => string): { title: string; detail: string; diffs?: Diff[]; patch?: string } {

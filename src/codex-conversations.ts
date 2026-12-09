@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import type { Request } from "./blocks.ts";
 import type { CodexModel, MessageFile } from "./config.ts";
-import { modeNamed, PERMISSION_MODES, recordedPolicy, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
+import { CodexUnavailable, fromRecord, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import { followUpReply } from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "./store.ts";
 import { codexLatest, conversationActivity, type Conversation, type SessionActivity, type Transcript } from "./transcripts.ts";
@@ -47,7 +47,9 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   workspaceMode: (folder: string) => Promise<PermissionMode | undefined>): CodexConversations {
   const loadPolicy = (id: string): LoadPolicy => async () => {
     const latest = await codexLatest(id);
-    if (latest?.policy) return recordedPolicy(latest.policy);
+    const recorded = latest?.policy && fromRecord(latest.policy);
+    if (recorded && "refused" in recorded) throw new CodexUnavailable(recorded.refused);
+    if (recorded) return recorded.load;
     return PERMISSION_MODES[(latest && await workspaceMode(latest.folder)) ?? "default"].policy;
   };
 
@@ -65,13 +67,11 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       const { id } = transcript, latest = transcript.codex, live = codex.live(id);
       const questions = (latest?.followUps ?? []).filter((question) => !dismissedFollowUps.has(id, question.id));
       const requests = new Map<string, Request>([...live?.requests ?? [], ...questions.map((question): [string, Request] => [question.id, { requestId: question.id,
-        state: "pending", tool: "request_user_input", input: {}, at: question.at, followUp: { id: question.id, text: question.text, options: question.options.map((label) => ({ label })) } }])]);
+        state: "pending", at: question.at, followUp: { id: question.id, text: question.text, options: question.options.map((label) => ({ label })) } }])]);
       const { followed, ...now } = activity(transcript);
       const turnStartedAt = live?.turnStartedAt ?? (now.status === "running" ? latest?.turnStartedAt : undefined);
-      let named: PermissionMode | null = null;
-      try { named = latest?.policy ? modeNamed(recordedPolicy(latest.policy)) : null; } catch { /* A policy it cannot name. */ }
       return { activity: now, followed, requests, ...(turnStartedAt ? { turnStartedAt } : {}),
-        settings: { model: latest?.model ?? null, effort: latest?.effort ?? null, permissionMode: named },
+        settings: { model: latest?.model ?? null, effort: latest?.effort ?? null, permissionMode: latest?.policy ? fromRecord(latest.policy).named : null },
         models: await codex.models().catch(() => []),
         ...(!followed && !questions.length && now.asking && transcript.question ? { setAside: transcript.question } : {}) };
     },

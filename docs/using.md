@@ -308,9 +308,12 @@ the page draws the server's snapshots.
   when a setting changes; a profile that reads the whole file system loads
   read-only, and Full access loads as it is. A workspace-write sandbox
   takes its network access and extra writable folders from Codex's own
-  configuration when it loads, not from the rollout. When the app cannot tell what
+  configuration when it loads, not from the rollout, and a rollout that records
+  either names no mode. When the app cannot tell what
   the rollout allowed, it says so and sends nothing: choose a mode in the
-  composer first. The header names the mode only when it is one of the four.
+  composer first. The header names a mode only when the rollout records exactly
+  that mode: a managed permission profile names none, since Codex may let it
+  write, and a disabled one is full access.
   One the Codex app has loaded keeps its own settings. Sending to a stopped hapi session resumes it first with the session's current mode, else
   its target's, else hapi's `default`; hapi may give the resumed session a new
   id. The screen opens the resulting session and shows both IDs, including when delivery fails after resume. hapi always gets the mode, because its own default may skip approvals.

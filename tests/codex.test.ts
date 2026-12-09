@@ -4,7 +4,9 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CodexUnavailable, CodexUnconfirmed, createCodex, modeNamed, PERMISSION_MODES, recordedPolicy, type PermissionMode } from "../src/codex.ts";
+import { CodexUnavailable, CodexUnconfirmed, createCodex, fromRecord, PERMISSION_MODES, type PermissionMode } from "../src/codex.ts";
+import type { RecordedPolicy } from "../src/codex-transcript.ts";
+import { fromPatch } from "../src/diff.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
 
 const ID = "019f0000-0000-7000-8000-000000000001";
@@ -90,7 +92,7 @@ test("an approval Codex asks is held by its call until the user answers it, anot
   assert.equal(live.status, "waiting");
   const request = live.requests.get("call-1")!;
   // Held as the command it runs, which the approval card shows whole.
-  assert.deepEqual(request, { requestId: request.requestId, state: "pending", tool: "shell_command", input: { command: "rm -r build" }, at: 5 });
+  assert.deepEqual(request, { requestId: request.requestId, state: "pending", at: 5, asks: { command: "rm -r build" }, card: { asks: "rm -r build" } });
   assert.equal(codex.answer("019f0000-0000-7000-8000-000000000002", request.requestId, "approve"), "gone");
   assert.equal(codex.answer(ID, request.requestId, "deny"), "done");
   await waitFor(() => daemon.responses.length === 1);
@@ -158,16 +160,30 @@ test("a send is unconfirmed only when Codex took no answer to the message itself
   assert.equal(sent("turn/start").length, 1);
 });
 
-test("a recorded policy goes back to Codex as recorded, one this app cannot pass on is refused, and only the four modes have names", () => {
-  for (const [approval, sandbox] of [["on-request", "read-only"], ["untrusted", "read-only"], ["untrusted", "workspace-write"], ["never", "workspace-write"]] as const) {
-    const passed = recordedPolicy({ approval, sandbox, reviewer: "user" });
-    assert.deepEqual(passed, { approvalPolicy: approval, sandbox, approvalsReviewer: "user" });
-    assert.equal(modeNamed(passed), null);
+test("a recorded policy loads as recorded, or no looser, or is refused, and is named a mode only when it states exactly that mode", () => {
+  for (const [approval, sandbox] of [["on-request", "read-only"], ["untrusted", "read-only"], ["untrusted", "workspace-write"], ["never", "workspace-write"]] as const)
+    assert.deepEqual(fromRecord({ approval, sandbox: { policy: sandbox, options: {} }, reviewer: "user" }), { load: { approvalPolicy: approval, sandbox, approvalsReviewer: "user" }, named: null });
+  for (const mode of Object.keys(PERMISSION_MODES) as PermissionMode[]) {
+    const { approvalPolicy, sandbox, approvalsReviewer } = PERMISSION_MODES[mode].policy;
+    assert.equal(fromRecord({ approval: approvalPolicy, sandbox: { policy: sandbox, options: { network_access: false, writable_roots: [] } }, reviewer: approvalsReviewer }).named, mode);
   }
-  for (const recorded of [{ approval: "on-failure", sandbox: "workspace-write", reviewer: "user" }, { approval: { granular: {} }, sandbox: "read-only", reviewer: "user" },
-    { approval: "on-request", sandbox: null, reviewer: "user" }, { approval: "never", sandbox: "external", reviewer: "user" }, { approval: "never", sandbox: "read-only", reviewer: "someone" }])
-    assert.throws(() => recordedPolicy(recorded), (error) => error instanceof CodexUnavailable && /Choose a permission mode/.test(error.message));
-  for (const mode of Object.keys(PERMISSION_MODES) as PermissionMode[]) assert.equal(modeNamed(PERMISSION_MODES[mode].policy), mode);
+  assert.deepEqual(fromRecord({ approval: "never", sandbox: { profile: "disabled", readsAll: true }, reviewer: undefined }),
+    { load: PERMISSION_MODES.yolo.policy, named: "yolo" });
+  // A managed profile that reads everything and may write the project loads read-only, and is not called Read Only.
+  assert.deepEqual(fromRecord({ approval: "never", sandbox: { profile: "managed", readsAll: true }, reviewer: "user" }),
+    { load: PERMISSION_MODES["read-only"].policy, named: null });
+  // Network access or writable roots come from Codex's configuration on load, so such a policy is named no mode.
+  assert.deepEqual(fromRecord({ approval: "on-request", sandbox: { policy: "workspace-write", options: { network_access: true, writable_roots: ["/x"] } }, reviewer: "user" }),
+    { load: PERMISSION_MODES.default.policy, named: null });
+  const records: RecordedPolicy[] = [{ approval: "on-failure", sandbox: { policy: "workspace-write", options: {} }, reviewer: "user" },
+    { approval: { granular: {} }, sandbox: { policy: "read-only", options: {} }, reviewer: "user" },
+    { approval: "on-request", sandbox: null, reviewer: "user" }, { approval: "never", sandbox: { policy: "external-sandbox", options: {} }, reviewer: "user" },
+    { approval: "never", sandbox: { policy: "read-only", options: { readable_roots: ["/x"] } }, reviewer: "user" },
+    { approval: "never", sandbox: { profile: "managed", readsAll: false }, reviewer: "user" }, { approval: "never", sandbox: { policy: "read-only", options: {} }, reviewer: "someone" }];
+  for (const recorded of records) {
+    const answer = fromRecord(recorded);
+    assert.ok("refused" in answer && /Choose a permission mode for it first$/.test(answer.refused) && answer.named === null);
+  }
 });
 
 test("a request is held as everything it asks: a file change with its item's changes, a command that asks for more as all of it", async (t) => {
@@ -178,12 +194,13 @@ test("a request is held as everything it asks: a file change with its item's cha
   daemon.ask("item/fileChange/requestApproval", { threadId: ID, turnId: "turn-1", itemId: "call-1", startedAtMs: 5, reason: null });
   await waitFor(() => codex.live(ID)?.requests.size === 1);
   const first = codex.live(ID)!.requests.get("call-1")!;
-  assert.deepEqual([first.tool, first.input], ["CodexPatch", { changes: { "/work/a.ts": { type: "update", unified_diff: "@@ -1 +1 @@\n-a\n+b\n" } } }]);
+  const update = (line: string) => ({ diffs: fromPatch(`@@ -1 +1 @@\n-a\n+${line}\n`).map((diff) => ({ ...diff, file: "/work/a.ts" })) });
+  assert.deepEqual([first.asks, first.card], [update("b"), update("b")]);
   // Changes Codex names later replace what was shown, under a new id: an answer to the old card is refused.
   daemon.notify("item/fileChange/patchUpdated", { threadId: ID, turnId: "turn-1", itemId: "call-1", changes: [change("@@ -1 +1 @@\n-a\n+c\n")] });
   await waitFor(() => codex.live(ID)?.requests.get("call-1")?.requestId !== first.requestId);
   assert.equal(codex.answer(ID, first.requestId, "approve"), "gone");
-  assert.deepEqual(codex.live(ID)!.requests.get("call-1")!.input, { changes: { "/work/a.ts": { type: "update", unified_diff: "@@ -1 +1 @@\n-a\n+c\n" } } });
+  assert.deepEqual(codex.live(ID)!.requests.get("call-1")!.asks, update("c"));
 
   // A moved file, or a writable root, is more than the patch shows.
   daemon.notify("item/started", { threadId: ID, turnId: "turn-1", item: { type: "fileChange", id: "call-2", status: "inProgress",
@@ -194,11 +211,14 @@ test("a request is held as everything it asks: a file change with its item's cha
   // A file change this connection heard nothing of is held without changes, which the screen cannot approve.
   daemon.ask("item/fileChange/requestApproval", { threadId: ID, turnId: "turn-1", itemId: "call-5", startedAtMs: 8, grantRoot: "/" });
   await waitFor(() => codex.live(ID)?.requests.size === 4);
-  assert.deepEqual([codex.live(ID)!.requests.get("call-5")!.tool, codex.live(ID)!.requests.get("call-5")!.input], ["CodexPatch", { grantRoot: "/" }]);
+  const unheard = codex.live(ID)!.requests.get("call-5")!;
+  assert.deepEqual([unheard.asks, unheard.card], [{ unknown: "The changes it asks to make cannot be shown here in full." }, { unreadable: "The changes it asks to make cannot be shown here in full." }]);
+  // Approving it is refused here and it stays held; denying it answers Codex.
+  assert.deepEqual(codex.answer(ID, unheard.requestId, "approve"), { unreadable: "The changes it asks to make cannot be shown here in full." });
+  assert.equal(codex.live(ID)!.requests.get("call-5")!.requestId, unheard.requestId);
   const moved = codex.live(ID)!.requests.get("call-2")!, network = codex.live(ID)!.requests.get("call-3")!;
-  assert.deepEqual([moved.tool, moved.input], ["fileChange", { changes: [{ path: "/work/b.ts", kind: { type: "update", move_path: "/work/c.ts" }, diff: "" }] }]);
-  assert.deepEqual([network.tool, network.input], ["commandExecution", { kind: "command", command: "curl example.org", cwd: "/work",
-    networkApprovalContext: { host: "example.org", protocol: "https" } }]);
+  assert.deepEqual(moved.asks, { input: { changes: [{ path: "/work/b.ts", kind: { type: "update", move_path: "/work/c.ts" }, diff: "" }] } });
+  assert.deepEqual(network.asks, { input: { kind: "command", command: "curl example.org", cwd: "/work", networkApprovalContext: { host: "example.org", protocol: "https" } } });
 });
 
 test("only the first model listing is waited for; a list ten minutes old is answered while a new one is read", async (t) => {

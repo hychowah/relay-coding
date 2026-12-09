@@ -6,7 +6,7 @@
 //   it outlives this app's service; it never stops, restarts, updates or configures it.
 // - `spawnCodex`: a short-lived private `codex app-server` on stdio, one message a line, for questions that need no
 //   conversation (the model list, account usage). It starts no daemon and loads no conversation.
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -55,6 +55,7 @@ export const codexEnvironment = () =>
 const REPLY_WAIT = 60_000; // ms; loading a long conversation takes Codex a few seconds
 const COMMAND_WAIT = 30_000;
 const PRIVATE_WAIT = 15_000; // ms a short-lived app-server has for its whole exchange
+const PRIVATE_OUTPUT = 16 * 1024 * 1024; // bytes it may write on each of stdout and stderr before it is killed
 
 /** The running daemon's socket, or nothing when Codex reports none running. */
 async function daemonSocket(codexPath: string) {
@@ -122,13 +123,14 @@ export async function connectCodex(codexPath: string, handlers: CodexHandlers, {
  * process is killed after PRIVATE_WAIT whatever it is doing; close the channel once the answer has come.
  */
 export async function spawnCodex(codexPath: string): Promise<CodexChannel> {
-  const child = spawn(codexPath, ["app-server"], { cwd: homedir(), env: codexEnvironment(), stdio: ["pipe", "pipe", "ignore"] });
-  const killer = setTimeout(() => child.kill("SIGKILL"), PRIVATE_WAIT);
+  // execFile with an argument list, as every command this app runs; its timeout is the kill after PRIVATE_WAIT.
+  const child = execFile(codexPath, ["app-server"], { cwd: homedir(), env: codexEnvironment(), timeout: PRIVATE_WAIT, killSignal: "SIGKILL",
+    maxBuffer: PRIVATE_OUTPUT });
   const lines = createInterface({ input: child.stdout! });
   child.stdin!.on("error", () => {}); // It may exit before it reads a request.
   let ended = false;
   const closed = new Promise<void>((done) => {
-    const end = () => { if (ended) return; ended = true; clearTimeout(killer); lines.close(); done(); };
+    const end = () => { if (ended) return; ended = true; lines.close(); done(); };
     child.once("close", end);
     child.once("error", end); // A command that cannot start emits no close.
   });

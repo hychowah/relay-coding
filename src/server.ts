@@ -791,8 +791,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       }
       if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
       if (c.req.param("agent") === "codex") {
-        if (!CONVERSATION_ID.test(requestId) || codex.answer(c.req.param("id")!, requestId, decision) === "gone")
-          return c.json({ error: "This approval is no longer waiting." }, 409);
+        const outcome = CONVERSATION_ID.test(requestId) ? codex.answer(c.req.param("id")!, requestId, decision) : "gone";
+        if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
+        if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
         return c.json({ ok: true });
       }
       try { await hapi.answer(c.req.param("id")!, requestId, decision); return c.json({ ok: true }); }

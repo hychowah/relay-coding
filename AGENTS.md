@@ -55,7 +55,9 @@ surface.
   client answered it or the connection closes; leave every other request of
   Codex's unanswered. An approval shows everything it asks, whole, or offers only
   Deny: what a plain accept grants (network access, extra permissions, a moved
-  file, a writable root) shows with it. A follow-up
+  file, a writable root) shows with it. `src/codex.ts` decides that once, when it
+  holds the request (`cardOf` in `src/blocks.ts`), and refuses to approve one it
+  could not show. A follow-up
   question's reply is a message in Codex's own reply form; dismissing one only
   sets it aside here.
   **Resume**, **Resume and send**, or a model or effort choice, resumes a stopped

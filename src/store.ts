@@ -138,7 +138,7 @@ export class DismissedFollowUps {
 
 /**
  * The folders the user added as workspaces on the screen, in one small JSON file. Each is a workspace like a target
- * that allows both agents, in hapi's `default` mode for Codex; Claude Code gets the + form's mode.
+ * that allows both agents, in Codex's `default` mode (codex.ts); Claude Code gets the + form's mode.
  */
 export class FolderStore {
   private readonly file: string;

@@ -8,10 +8,11 @@
 // question, a permission grant, an MCP elicitation), for the Codex app or CLI to answer, or for Codex's own timeout.
 import { randomUUID } from "node:crypto";
 import { discardAttachments, stageAttachments } from "./attachments.ts";
-import type { Request } from "./blocks.ts";
+import { cardOf, CHANGES_UNSHOWN, type Asks, type Request } from "./blocks.ts";
 import type { CodexModel, MessageFile, StartOutcome } from "./config.ts";
 import { CodexRefused, CodexUnavailable, CodexUnconfirmed, connectCodex, spawnCodex, type CodexChannel, type RequestId } from "./codex-rpc.ts";
 import type { RecordedPolicy } from "./codex-transcript.ts";
+import { fromPatch, fromStrings, type Diff } from "./diff.ts";
 import type { SessionActivity } from "./transcripts.ts";
 
 /** Codex's own approval policy, sandbox and approvals reviewer for a conversation, in the values Codex takes. */
@@ -31,8 +32,8 @@ export const PERMISSION_MODES = {
 export type PermissionMode = keyof typeof PERMISSION_MODES;
 export const isPermissionMode = (mode: unknown): mode is PermissionMode => typeof mode === "string" && Object.hasOwn(PERMISSION_MODES, mode);
 
-/** The mode this app names `policy` by, or null for a policy it has no name for. */
-export function modeNamed(policy: Policy): PermissionMode | null {
+// The mode this app names `policy` by, or null for a policy it has no name for.
+function modeNamed(policy: Policy): PermissionMode | null {
   const found = Object.entries(PERMISSION_MODES).find(([, mode]) => mode.policy.approvalPolicy === policy.approvalPolicy
     && mode.policy.sandbox === policy.sandbox && mode.policy.approvalsReviewer === policy.approvalsReviewer);
   return found ? found[0] as PermissionMode : null;
@@ -42,18 +43,33 @@ const APPROVAL_POLICIES = new Set(["untrusted", "on-request", "never"]), SANDBOX
 const REVIEWERS = new Set(["user", "auto_review", "guardian_subagent"]);
 
 /**
- * A rollout's recorded policy as Codex takes it back, unchanged. Throws CodexUnavailable, with the reason, for one this
- * app cannot pass on as recorded: loading it any other way could give Codex more than it last had.
+ * What a rollout's recorded policy means here: the policy to load the conversation in, never looser than recorded, or
+ * why this app cannot pass it on (`refused`); and the mode to name it by, only when the record states exactly that
+ * mode. A sandbox policy goes back as its type, and a disabled permission profile is full access. Codex takes only the
+ * type on load, so a policy's network access, writable roots and /tmp exclusions come from Codex's own configuration
+ * then (docs/using.md), and a policy that sets one is named no mode; one with any other field set is refused. A
+ * managed profile that reads the whole file system loads read-only, the strictest sandbox it allows, and is named no
+ * mode, because Codex may let it write. Any other sandbox is refused.
  */
-export function recordedPolicy({ approval, sandbox, reviewer = "user" }: RecordedPolicy): Policy {
+export function fromRecord({ approval, reviewer = "user", sandbox }: RecordedPolicy): { load: Policy; named: PermissionMode | null } | { refused: string; named: null } {
+  const refused = (reason: string) => ({ refused: `${reason} Choose a permission mode for it first`, named: null });
   if (typeof approval !== "string" || !APPROVAL_POLICIES.has(approval))
-    throw new CodexUnavailable("This app cannot load this conversation with the approval rules Codex last recorded for it. Choose a permission mode for it first");
-  if (sandbox === null || !SANDBOXES.has(sandbox))
-    throw new CodexUnavailable("This app cannot tell which sandbox Codex last gave this conversation. Choose a permission mode for it first");
+    return refused("This app cannot load this conversation with the approval rules Codex last recorded for it.");
   if (typeof reviewer !== "string" || !REVIEWERS.has(reviewer))
-    throw new CodexUnavailable("This app cannot load this conversation with the approvals reviewer Codex last recorded for it. Choose a permission mode for it first");
-  return { approvalPolicy: approval, sandbox, approvalsReviewer: reviewer } as Policy;
+    return refused("This app cannot load this conversation with the approvals reviewer Codex last recorded for it.");
+  const set = sandbox && "policy" in sandbox ? Object.keys(sandbox.options).filter((key) => !unset(sandbox.options[key])) : [];
+  if (set.some((key) => !SANDBOX_OPTIONS.has(key))) return refused("This app cannot load this conversation with the sandbox Codex last recorded for it.");
+  const exact = !sandbox ? undefined : "policy" in sandbox ? (SANDBOXES.has(sandbox.policy ?? "") ? sandbox.policy : undefined)
+    : sandbox.profile === "disabled" ? "danger-full-access" : undefined;
+  const strictest = !exact && sandbox && "profile" in sandbox && sandbox.profile === "managed" && sandbox.readsAll ? "read-only" : undefined;
+  if (!exact && !strictest) return refused("This app cannot tell which sandbox Codex last gave this conversation.");
+  const load = { approvalPolicy: approval, sandbox: exact ?? strictest, approvalsReviewer: reviewer } as Policy;
+  return { load, named: exact && !set.length ? modeNamed(load) : null };
 }
+
+// A sandbox policy's options that Codex's configuration gives on load; any other set field is refused.
+const SANDBOX_OPTIONS = new Set(["network_access", "writable_roots", "exclude_tmpdir_env_var", "exclude_slash_tmp"]);
+const unset = (value: unknown) => value === undefined || value === null || value === false || Array.isArray(value) && !value.length;
 
 /** What this connection knows of a conversation now: its activity, its turn's start, and the approvals it holds by call id. */
 export interface CodexLive extends SessionActivity { turnStartedAt?: number; requests: Map<string, Request> }
@@ -86,8 +102,11 @@ export interface Codex {
    * loads first: in the chosen mode, else in `policy()`.
    */
   setSettings(id: string, settings: { model?: string; effort?: string; permissionMode?: PermissionMode }, policy: LoadPolicy): Promise<void>;
-  /** Answers an approval this connection holds for the conversation; "gone" when it holds none by that id. */
-  answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone";
+  /**
+   * Answers an approval this connection holds for the conversation; "gone" when it holds none by that id. An approval
+   * whose card could not show what it asks is not approved here: the answer is its reason, and the request stays held.
+   */
+  answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone" | { unreadable: string };
   /** What this connection knows of a conversation, or nothing when it has not heard of it since it opened. */
   live(id: string): CodexLive | undefined;
   /** Calls `onChange` when what `live(id)` answers may have changed. Returns the function that stops it. */
@@ -145,10 +164,11 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
     hold(params.threadId, nativeId, method, params);
   }
 
+  // Holds a request with what it asks and, decided once here, whether the screen can show it whole and so approve it.
   function hold(id: string, nativeId: RequestId, method: string, params: any) {
-    const requestId = randomUUID(), known = thread(id);
+    const requestId = randomUUID(), known = thread(id), asked = asks(method, params, known.changes.get(params.itemId));
     known.held.set(requestId, { nativeId, callId: params.itemId, method, params,
-      request: { requestId, state: "pending", ...asks(method, params, known.changes.get(params.itemId)), at: Number(params.startedAtMs) || Date.now() } });
+      request: { requestId, state: "pending", at: Number(params.startedAtMs) || Date.now(), asks: asked, card: cardOf(asked) } });
     changed(id);
   }
 
@@ -289,6 +309,8 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       const held = threads.get(id)?.held, entry = held?.get(requestId);
       const open = connection;
       if (!held || !entry || !open) return "gone";
+      const card = entry.request.card;
+      if (decision === "approve" && card && "unreadable" in card) return { unreadable: card.unreadable };
       held.delete(requestId);
       void open.then((rpc) => rpc.respond(entry.nativeId, { decision: decision === "approve" ? "accept" : "decline" }), () => {});
       changed(id);
@@ -325,32 +347,38 @@ function activityOf(status: any): SessionActivity | undefined {
 }
 
 /**
- * What an approval request asks, as the step the screen shows it as (blocks.ts shows it whole or offers no Approve): a
- * plain command as the command it runs; plain file changes as Codex's patch, from the changes its item named. A request
- * that asks for more (network access, extra permissions, input to a running terminal, a moved file, a writable root)
- * is shown as everything it asks, with the changes its item named.
+ * What an approval request asks: a plain command as itself, with its folder; plain file changes as their diffs, from
+ * the changes its item named. A request that asks for more (network access, extra permissions, input to a running
+ * terminal, a moved file, a writable root) is everything it asks, with the changes its item named. A file change
+ * whose changes this connection never heard of is not known here.
  */
-function asks(method: string, params: any, changes: unknown[] | undefined): Pick<Request, "tool" | "input"> {
+function asks(method: string, params: any, changes: unknown[] | undefined): Asks {
   const { threadId, turnId, itemId, startedAtMs, approvalId, availableDecisions, environmentId, commandActions,
     proposedExecpolicyAmendment, proposedNetworkPolicyAmendments, ...rest } = params;
   // A plain answer never adopts a proposed rule, so the proposals are not what it approves.
   const asked = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== null && value !== undefined));
   if (method === "item/commandExecution/requestApproval") {
     const { command, cwd, reason, kind = "command", ...more } = asked;
-    return kind === "command" && typeof command === "string" && !Object.keys(more).length ? { tool: "shell_command", input: { command, ...(cwd ? { cwd } : {}) } }
-      : { tool: "commandExecution", input: asked };
+    return kind === "command" && typeof command === "string" && !Object.keys(more).length ? { command, ...(typeof cwd === "string" && cwd ? { folder: cwd } : {}) }
+      : { input: asked };
   }
   const { reason, ...more } = asked;
-  // Changes this connection never heard of are not shown, so the request cannot be approved here (blocks.ts).
-  if (!changes) return { tool: "CodexPatch", input: more };
-  const patch = changes.every(plain) ? Object.fromEntries(changes.map(({ path, kind, diff }: any) =>
-    [path, kind.type === "update" ? { type: "update", unified_diff: diff } : { type: kind.type, content: diff }])) : undefined;
-  return patch && !Object.keys(more).length ? { tool: "CodexPatch", input: { changes: patch } } : { tool: "fileChange", input: { ...asked, changes } };
+  if (!changes) return { unknown: CHANGES_UNSHOWN };
+  const diffs = changes.every(plain) && !Object.keys(more).length ? diffsOf(changes) : undefined;
+  return diffs ? { diffs } : { input: { ...asked, changes } };
 }
 
-// A change Codex's patch shows whole: a file added, deleted, or changed where it is.
+// A change shown whole as a diff: a file added, deleted, or changed where it is.
 const plain = (change: any) => typeof change?.path === "string" && typeof change.diff === "string"
   && (["add", "delete"].includes(change.kind?.type) || change.kind?.type === "update" && !change.kind.move_path);
+
+// Codex's changes as diffs: an added or deleted file's diff is its content. Nothing when one cannot be read.
+function diffsOf(changes: any[]): Diff[] | undefined {
+  try {
+    return changes.flatMap(({ path, kind, diff }) => kind.type === "add" ? [fromStrings(path, "", diff)] : kind.type === "delete" ? [fromStrings(path, diff, "")]
+      : fromPatch(diff).map((parsed) => ({ ...parsed, file: path })));
+  } catch { return undefined; }
+}
 
 // Codex reports a turn's start in seconds.
 const startOf = (turn: any) => typeof turn?.startedAt === "number" ? turn.startedAt * 1000 : Date.now();

@@ -466,6 +466,45 @@ test("a Codex conversation's open follow-up question takes a reply in Codex's ow
   assert.equal(codex.calls.filter((call) => call.method === "turn/start").length, 1);
 });
 
+test("a hapi permission shows in its tool's usual form only when it carries nothing more, else as its whole input", () => {
+  const approvalOf = (tool: string, input: object) => {
+    const step = toBlocks([], { requests: { p: { tool, arguments: input, createdAt: 1 } } }, { agent: "claude", folder: "/repo" }).blocks.at(-1);
+    assert.ok(step?.kind === "step");
+    return step.approval;
+  };
+  assert.equal(approvalOf("Bash", { command: "ls", description: "List", run_in_background: false })?.asks, "ls");
+  for (const input of [{ command: "ls", dangerouslyDisableSandbox: true }, { command: ["sh", "-c", "rm -rf a b"] },
+    { file_path: "/repo/a.ts", old_string: "a", new_string: "b", replace_all: true }])
+    assert.equal(approvalOf(input.command ? "Bash" : "Edit", input)?.asks, JSON.stringify(input, null, 2));
+  assert.deepEqual(approvalOf("Edit", { file_path: "/repo/a.ts", old_string: "a", new_string: "b" }), { requestId: "p", state: "pending" });
+  assert.equal(approvalOf("CodexPatch", { message: "Apply it", grantRoot: "/" })?.unreadable, "The changes it asks to make cannot be shown here in full.");
+  // Each change must be one the diff shows whole: a moved file is shown as the whole input.
+  const moved = { changes: { "/repo/a.ts": { type: "update", unified_diff: "@@ -1 +1 @@\n-a\n+b\n", move_path: "/repo/z.ts" } } };
+  assert.equal(approvalOf("CodexPatch", moved)?.asks, JSON.stringify(moved, null, 2));
+});
+
+test("a Codex approval the screen cannot show in full is refused at the route, and can still be denied", async (t) => {
+  const { codex, post, request, dir } = await setup(t);
+  const id = randomUUID();
+  transcript(dir, "codex", id, codexLines(id));
+  assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Go", requestId: randomUUID() })).status, 200);
+  const native = codex.ask("item/fileChange/requestApproval", { threadId: id, turnId: "turn-1", itemId: "call-1", startedAtMs: 5 });
+  const snapshot = async () => (await (await request(`/api/conversations/codex/${id}`)).json());
+  let approval: any;
+  for (let tries = 0; tries < 300 && !approval; tries++) {
+    approval = (await snapshot()).blocks.find((block: any) => block.approval)?.approval;
+    if (!approval) await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.equal(approval.unreadable, "The changes it asks to make cannot be shown here in full.");
+  const path = `/api/conversations/codex/${id}/approvals/${approval.requestId}`;
+  const refused = await post(path, { decision: "approve" });
+  assert.deepEqual([refused.status, (await refused.json()).error], [409, "This approval can only be denied here: The changes it asks to make cannot be shown here in full."]);
+  assert.equal(codex.responses.length, 0);
+  assert.equal((await post(path, { decision: "deny" })).status, 200);
+  for (let tries = 0; tries < 300 && !codex.responses.length; tries++) await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(codex.responses, [{ id: native, result: { decision: "decline" } }]);
+});
+
 test("approve, deny, an approval already answered, and stop", async (t) => {
   const { hapi, post } = await setup(t);
   assert.equal((await post("/api/sessions/s-1/approvals/toolu_bash", { decision: "approve" })).status, 200);
@@ -513,7 +552,7 @@ test("an approval Codex asks a followed conversation shows on its step, and only
 });
 
 test("a Codex conversation no Codex program has loads in the policy its rollout recorded, else its workspace's mode, and never a looser one", async (t) => {
-  const { codex, post, dir } = await setup(t, (base) => [{ ...gitTarget(base), agents: ["codex"], permissionMode: "read-only" }]);
+  const { codex, post, request, dir } = await setup(t, (base) => [{ ...gitTarget(base), agents: ["codex"], permissionMode: "read-only" }]);
   const resumed = () => codex.calls.filter((call) => call.method === "thread/resume").at(-1)!.params;
   const send = (id: string) => post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() });
   const conversation = (folder: string, settings: object[] = []) => {
@@ -535,6 +574,12 @@ test("a Codex conversation no Codex program has loads in the policy its rollout 
   const managed = { type: "managed", file_system: { type: "restricted", entries: [{ path: { type: "special", value: { kind: "root" } }, access: "read" }] } };
   assert.equal((await send(conversation("/srv/example/notes", [applied({ approval_policy: "on-request", approvals_reviewer: "auto_review", permission_profile: managed })]))).status, 200);
   assert.deepEqual([resumed().approvalPolicy, resumed().sandbox, resumed().approvalsReviewer], ["on-request", "read-only", "auto_review"]);
+  // One that may also write the project loads read-only too, and the header names no mode for it.
+  const writable = conversation("/srv/example/notes", [applied({ approval_policy: "never", approvals_reviewer: "user", permission_profile: { type: "managed",
+    file_system: { type: "restricted", entries: [...managed.file_system.entries, { path: { type: "special", value: { kind: "project_roots" } }, access: "write" }] } } })]);
+  assert.equal((await (await request(`/api/conversations/codex/${writable}`)).json()).session.permissionMode, null);
+  assert.equal((await send(writable)).status, 200);
+  assert.deepEqual([resumed().approvalPolicy, resumed().sandbox], ["never", "read-only"]);
 
   // One this app cannot place is refused before Codex loads it, and a chosen mode loads it in that mode instead.
   const unplaced = conversation("/srv/example/notes", [applied({ approval_policy: "on-request", permission_profile: { type: "managed", file_system: { type: "restricted", entries: [] } } })]);

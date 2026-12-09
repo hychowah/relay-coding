@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { pageBlocks, type Request } from "../src/blocks.ts";
+import { cardOf, CHANGES_UNSHOWN, pageBlocks, type Asks, type Request } from "../src/blocks.ts";
+import { fromPatch, fromStrings } from "../src/diff.ts";
 import { decoder, followUpReply, latest } from "../src/codex-transcript.ts";
 import { at, codexItem } from "./fixture.ts";
 
@@ -51,17 +52,17 @@ test("the latest token count gives the context used, of the window it names or C
 
 test("requests mark their steps, name a result whose call is on an earlier page, and add a pending one last", () => {
   const requests = new Map<string, Request>([
-    ["c1", { requestId: "r1", state: "denied", tool: "shell_command", input: { command: "rm x" }, at: 1 }],
-    ["c0", { requestId: "r2", state: "approved", tool: "apply_patch", input: {}, at: 1 }],
-    ["c9", { requestId: "r3", state: "pending", tool: "shell_command", input: { command: "git push" }, at: 9 }],
-    ["codex-async-question:q", { requestId: "codex-async-question:q", state: "pending", tool: "request_user_input", input: {}, at: 10,
+    ["c1", { requestId: "r1", state: "denied", at: 1, asks: { command: "rm x" } }],
+    ["c0", { requestId: "r2", state: "approved", at: 1 }],
+    ["c9", { requestId: "r3", state: "pending", at: 9, asks: { command: "git push" }, card: { asks: "git push" } }],
+    ["codex-async-question:q", { requestId: "codex-async-question:q", state: "pending", at: 10,
       followUp: { id: "q1", text: "Ship it?", options: [{ label: "Yes" }] } }],
   ]);
   const entries = decode([output(1, "c0", "patched"), call(2, "c1", "shell_command", '{"command":"rm x"}')]);
   const blocks = pageBlocks(entries, "", requests).blocks.map((block) => block.kind === "step"
     ? [block.id, block.title, block.state, block.approval?.requestId, block.approval?.state, block.approval?.followUp?.text] : block.id);
   assert.deepEqual(blocks, [
-    ["c0", "apply_patch", "completed", "r2", "approved", undefined],
+    ["c0", "Tool", "completed", "r2", "approved", undefined],
     ["c1", "Run", "error", "r1", "denied", undefined],
     ["c9", "Run", "pending", "r3", "pending", undefined],
     ["codex-async-question:q", "Question", "pending", "codex-async-question:q", "pending", "Ship it?"],
@@ -87,8 +88,8 @@ test("the newest records give the settings as the policy Codex recorded, the tur
   const write = (extra: object[] = []) => { writeFileSync(file, [...records, ...extra].map((record) => JSON.stringify(record)).join("\n") + "\n"); return statSync(file).size; };
   const now = await latest(file, write());
   const first = JSON.stringify(["request_user_input_async", "m1", 0]), second = JSON.stringify(["request_user_input_async", "m2", 0]);
-  // A managed profile that reads the whole file system gives read-only: the strictest sandbox it allows.
-  const policy = { approval: "on-request", sandbox: "read-only", reviewer: "auto_review" };
+  // A settings record gives its permission profile, described.
+  const policy = { approval: "on-request", sandbox: { profile: "managed", readsAll: true }, reviewer: "auto_review" };
   assert.deepEqual(now, { model: "gpt-b", effort: "high", policy, turnStartedAt: Date.parse(at(2)), followUps: [
     { id: first, text: "Keep the old API?", options: ["Yes", "No"], at: Date.parse(at(3)) },
     { id: second, text: "Which name?", options: [], at: Date.parse(at(4)) },
@@ -105,7 +106,7 @@ test("the newest records give the settings as the policy Codex recorded, the tur
   assert.deepEqual([later.model, later.effort, later.policy, later.turnStartedAt, later.followUps], ["gpt-b", "high", policy, Date.parse(at(2)), []]);
 });
 
-test("a profile gives the strictest sandbox it allows, one this reader cannot place gives none, and no settings give no policy", async (t) => {
+test("a sandbox policy reads as its type, a profile as its type and whether it reads everything, and no settings give no policy", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "codex-policy-"));
   t.after(() => rmSync(dir, { recursive: true }));
   const file = join(dir, "rollout.jsonl");
@@ -115,47 +116,41 @@ test("a profile gives the strictest sandbox it allows, one this reader cannot pl
   };
   const applied = (profile: object) => item(2, "event_msg", { type: "thread_settings_applied", thread_settings: { approval_policy: "never", permission_profile: profile } });
   const context = item(1, "turn_context", { approval_policy: "on-request", approvals_reviewer: "user", sandbox_policy: { type: "workspace-write", network_access: true } });
-  assert.deepEqual(await policyOf([context]), { approval: "on-request", sandbox: "workspace-write", reviewer: "user" });
-  assert.deepEqual(await policyOf([context, applied({ type: "disabled" })]), { approval: "never", sandbox: "danger-full-access", reviewer: "user" });
+  assert.deepEqual(await policyOf([context]), { approval: "on-request", sandbox: { policy: "workspace-write", options: { network_access: true } }, reviewer: "user" });
+  assert.deepEqual(await policyOf([context, applied({ type: "disabled" })]), { approval: "never", sandbox: { profile: "disabled", readsAll: false }, reviewer: "user" });
   assert.deepEqual(await policyOf([context, applied({ type: "managed", file_system: { type: "restricted", entries: [
-    { path: { type: "special", value: { kind: "project_roots" } }, access: "write" }] } })]), { approval: "never", sandbox: null, reviewer: "user" });
+    { path: { type: "special", value: { kind: "project_roots" } }, access: "write" }] } })]), { approval: "never", sandbox: { profile: "managed", readsAll: false }, reviewer: "user" });
+  // A root it may read, with a path it may not, does not read everything.
+  assert.deepEqual((await policyOf([context, applied({ type: "managed", file_system: { type: "restricted", entries: [
+    { path: { type: "special", value: { kind: "root" } }, access: "read" }, { path: { type: "path", value: "/home/u/.ssh" }, access: "deny" }] } })]))?.sandbox,
+    { profile: "managed", readsAll: false });
   assert.equal(await policyOf([item(1, "event_msg", { type: "task_started", turn_id: "turn-1" })]), undefined);
 });
 
-test("an approval shows everything it asks, whole, or says why it cannot and offers no approve", () => {
-  const pending = (requestId: string, tool: string, input: object): [string, Request] => [requestId, { requestId, state: "pending", tool, input, at: 1 }];
+test("an approval card shows what its host decided it asks, whole, or why it cannot, and never an undecided one", () => {
+  const held = (requestId: string, asks: Asks): [string, Request] => [requestId, { requestId, state: "pending", at: 1, asks, card: cardOf(asks) }];
   const approvalOf = (entries: ReturnType<typeof decode>, requests: [string, Request][]) =>
     pageBlocks(entries, "/repo", new Map(requests)).blocks.flatMap((block) => block.kind === "step" && block.approval ? [block.approval] : []);
   const long = `echo ${"x".repeat(3900)}`;
   // A request whose step the page does not have yet shows on its own: a long command whole, with its folder.
-  assert.deepEqual(approvalOf([], [pending("c1", "shell_command", { command: long, cwd: "/repo" })]),
-    [{ requestId: "c1", state: "pending", asks: `${long}\n\nin /repo` }]);
-  assert.deepEqual(approvalOf([], [pending("c2", "shell_command", { command: `echo ${"x".repeat(4000)}` })]).map((approval) => approval.unreadable),
-    ["What it asks is longer than the 4,000 characters shown here."]);
-  assert.deepEqual(approvalOf([], [pending("c3", "commandExecution", { command: "curl example.org", networkApprovalContext: { host: "example.org", protocol: "https" } })])
-    .map((approval) => approval.asks), [JSON.stringify({ command: "curl example.org", networkApprovalContext: { host: "example.org", protocol: "https" } }, null, 2)]);
-  // A file change shows its changes in its step; without them it cannot be approved here.
-  const patch = { changes: { "/repo/a.ts": { type: "update", unified_diff: "@@ -1 +1 @@\n-old\n+new\n" } } };
-  const [withChanges] = approvalOf([], [pending("c4", "CodexPatch", patch)]);
-  assert.deepEqual(withChanges, { requestId: "c4", state: "pending" });
-  assert.deepEqual(approvalOf([], [pending("c5", "CodexPatch", {})]).map((approval) => approval.unreadable), ["The changes it asks to make cannot be shown here in full."]);
+  assert.deepEqual(approvalOf([], [held("c1", { command: long, folder: "/repo" })]), [{ requestId: "c1", state: "pending", asks: `${long}\n\nin /repo` }]);
+  const unreadable = (asks: Asks) => approvalOf([], [held("c", asks)])[0].unreadable;
+  assert.equal(unreadable({ command: `echo ${"x".repeat(4000)}` }), "What it asks is longer than the 4,000 characters shown here.");
+  assert.equal(unreadable({ command: "" }), "It does not say here what it asks to do.");
+  assert.equal(unreadable({ input: {} }), "It does not say here what it asks to do.");
+  assert.equal(unreadable({ unknown: CHANGES_UNSHOWN }), CHANGES_UNSHOWN);
+  const network = { command: "curl example.org", networkApprovalContext: { host: "example.org", protocol: "https" } };
+  assert.deepEqual(approvalOf([], [held("c3", { input: network })]).map((approval) => approval.asks), [JSON.stringify(network, null, 2)]);
+  // File changes show on the step, whether or not its call is on the page; a change too large to compare has no lines.
+  const diffs = fromPatch("@@ -1 +1 @@\n-old\n+new\n").map((diff) => ({ ...diff, file: "/repo/a.ts" }));
   const step = decode([item(1, "response_item", { type: "custom_tool_call", call_id: "c6", name: "apply_patch", input: "*** Begin Patch\n*** End Patch" })]);
-  assert.deepEqual(approvalOf(step, [pending("c6", "CodexPatch", {})]).map((approval) => approval.unreadable), ["The changes it asks to make cannot be shown here in full."]);
-  // A file change whose call is already on the page shows the request's own changes there.
-  const [onPage] = pageBlocks(step, "/repo", new Map([pending("c6", "CodexPatch", patch)])).blocks;
-  assert.ok(onPage.kind === "step");
-  assert.deepEqual([onPage.diffs?.map((diff) => diff.file), onPage.approval], [["a.ts"], { requestId: "c6", state: "pending" }]);
-  // A file change that does not carry its changes, and asks for more, cannot be approved; nor can one whose step shows them.
-  assert.equal(approvalOf([], [pending("c8", "CodexPatch", { grantRoot: "/" })])[0].unreadable, "The changes it asks to make cannot be shown here in full.");
-  // A request with anything its usual form does not show is shown as its whole input.
-  const replaceAll = { file_path: "/repo/a.ts", old_string: "a", new_string: "b", replace_all: true };
-  assert.deepEqual(approvalOf([], [pending("c9", "Edit", replaceAll)]).map((approval) => approval.asks), [JSON.stringify(replaceAll, null, 2)]);
-  const unsandboxed = { command: "ls", dangerouslyDisableSandbox: true };
-  assert.deepEqual(approvalOf([], [pending("c10", "Bash", unsandboxed)]).map((approval) => approval.asks), [JSON.stringify(unsandboxed, null, 2)]);
-  const argv = { command: ["sh", "-c", "rm -rf a b"] };
-  assert.deepEqual(approvalOf([], [pending("c11", "CodexBash", argv)]).map((approval) => approval.asks), [JSON.stringify(argv, null, 2)]);
-  assert.deepEqual(approvalOf([], [pending("c12", "Bash", { command: "ls", description: "List", run_in_background: false })]).map((approval) => approval.asks), ["ls"]);
-  // A change too large to compare has counts but no lines.
-  const added = { changes: { "/repo/b.ts": { type: "add", content: "" } } };
-  assert.equal(approvalOf([], [pending("c7", "CodexPatch", added)])[0].unreadable, "The changes it asks to make cannot be shown here in full.");
+  for (const entries of [[], step]) {
+    const [shown] = pageBlocks(entries, "/repo", new Map([held("c6", { diffs })])).blocks;
+    assert.ok(shown.kind === "step");
+    assert.deepEqual([shown.diffs?.map((diff) => diff.file), shown.detail, shown.approval], [["a.ts"], entries.length ? "" : "a.ts", { requestId: "c6", state: "pending" }]);
+  }
+  assert.equal(unreadable({ diffs: [fromStrings("/repo/b.ts", "", "")] }), CHANGES_UNSHOWN);
+  assert.equal(unreadable({ diffs: [] }), CHANGES_UNSHOWN);
+  // A pending request no host decided on cannot be approved.
+  assert.equal(approvalOf([], [["c7", { requestId: "c7", state: "pending", at: 1 }]])[0].unreadable, "It does not say here what it asks to do.");
 });

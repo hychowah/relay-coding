@@ -90,12 +90,15 @@ export async function turn(path: string, size: number): Promise<Turn> {
 }
 
 /**
- * Codex's approval policy, sandbox and approvals reviewer as the rollout last recorded them, in Codex's own values,
- * unchecked. A record that names only a permission profile gives the sandbox as the strictest one that profile allows:
- * a disabled profile is full access, and a managed one that can read the whole file system is read-only, whatever it
- * lets Codex write. `sandbox` is null for any other profile.
+ * Codex's approval policy, approvals reviewer and sandbox as the rollout last recorded them, in its own terms and
+ * unchecked. A turn context records a sandbox policy; a settings record, only a permission profile.
  */
-export interface RecordedPolicy { approval: unknown; sandbox: string | null; reviewer: unknown }
+export interface RecordedPolicy { approval: unknown; reviewer: unknown; sandbox: RecordedSandbox | null }
+/**
+ * A sandbox policy's type and its other fields as recorded (such as network access and writable roots), or a
+ * permission profile's type and whether it lets Codex read the whole file system with nothing denied.
+ */
+export type RecordedSandbox = { policy: string | null; options: Record<string, unknown> } | { profile: string | null; readsAll: boolean };
 
 /** A follow-up question Codex asked without waiting, still unanswered. `id` is Codex's own question item id. */
 export interface FollowUpQuestion { id: string; text: string; options: string[]; at: number }
@@ -154,20 +157,25 @@ export async function latest(path: string, size: number): Promise<Latest> {
     model = nonEmpty(settings.model) ?? model;
     effort = nonEmpty(settings.effort ?? settings.reasoning_effort) ?? effort;
     policy = { approval: settings.approval_policy ?? policy?.approval, reviewer: settings.approvals_reviewer ?? policy?.reviewer,
-      sandbox: isObject(settings.sandbox_policy) ? nonEmpty(settings.sandbox_policy.type) ?? null
-        : isObject(settings.permission_profile) ? profileSandbox(settings.permission_profile) : policy?.sandbox ?? null };
+      sandbox: isObject(settings.sandbox_policy) ? sandboxOf(settings.sandbox_policy)
+        : isObject(settings.permission_profile) ? profileOf(settings.permission_profile) : policy?.sandbox ?? null };
   }
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(policy ? { policy } : {}),
     ...(turnStartedAt ? { turnStartedAt } : {}), followUps: followUpsIn(newest ?? []) };
 }
 
-// The strictest sandbox a permission profile allows, when this reader can place it (see RecordedPolicy).
-function profileSandbox(profile: Record<string, any>): string | null {
-  if (profile.type === "disabled") return "danger-full-access";
+function sandboxOf({ type, ...options }: Record<string, unknown>): RecordedSandbox {
+  return { policy: nonEmpty(type) ?? null, options };
+}
+
+// A permission profile, described: its type, and whether its file system entries let Codex read the whole file
+// system: a root it may read or write, and no entry that takes access away.
+function profileOf(profile: Record<string, any>): RecordedSandbox {
   const files = isObject(profile.file_system) ? profile.file_system : undefined;
-  const readsAll = files?.type === "unrestricted" || files?.type === "restricted" && Array.isArray(files.entries) && files.entries.some((entry: any) =>
-    entry?.path?.type === "special" && entry.path.value?.kind === "root" && (entry.access === "read" || entry.access === "write"));
-  return profile.type === "managed" && readsAll ? "read-only" : null;
+  const entries: any[] = files?.type === "restricted" && Array.isArray(files.entries) ? files.entries : [];
+  const readsAll = files?.type === "unrestricted" || entries.some((entry) => entry?.path?.type === "special" && entry.path.value?.kind === "root"
+    && (entry.access === "read" || entry.access === "write")) && entries.every((entry) => entry?.access === "read" || entry?.access === "write");
+  return { profile: nonEmpty(profile.type) ?? null, readsAll };
 }
 
 /** The follow-up questions still open in the newest WINDOW bytes of a rollout, oldest first. */

@@ -1,7 +1,7 @@
 // hapi's messages as the screen's blocks. hapi web's own normalizer and reducer (bundled by build.ts)
 // read the Claude Code and Codex formats; this module only maps hapi's block shapes onto blocks.ts.
 import { getContextBudgetTokens, normalizeDecryptedMessage, reduceChatBlocks, renderEventLabel } from "../build/hapi-chat.js";
-import { outputText, stepBlock, type Block, type FollowUp } from "./blocks.ts";
+import { cardOf, CHANGES_UNSHOWN, describeCall, outputText, stepBlock, type Asks, type Block, type FollowUp, type Request } from "./blocks.ts";
 import { claudeModelId } from "./claude.ts";
 
 /** What the mapping needs to know about the session: its agent, folder (paths are shown relative to it) and model. */
@@ -121,8 +121,64 @@ function toStep(block: any, base: { id: string; at: number }, about: About): Blo
   return stepBlock({ ...base, name: tool.name, input: tool.input, state: tool.state, result: outputText(tool.result),
     durationMs: tool.executionDurationMs ?? (tool.startedAt && tool.completedAt ? tool.completedAt - tool.startedAt : undefined),
     steps: block.children.map((child: any) => toBlock(child, about)).filter(Boolean),
-    // A hapi permission asks for the call itself.
-    ...(permission ? { approval: { requestId: String(permission.id), state: String(permission.status), tool: tool.name, input: tool.input ?? {}, at: base.at,
-      followUp: permission.status === "pending" ? followUpQuestion(String(permission.id), tool.name, tool.input ?? {}) : undefined } } : {}) },
+    ...(permission ? { approval: permissionRequest(String(permission.id), String(permission.status), tool.name, tool.input ?? {}, base.at, about.folder) } : {}) },
     about.folder);
+}
+
+// The question tools whose permission the screen does not answer as an approval.
+const QUESTION_TOOLS = new Set(["AskUserQuestion", "ask_user_question", "request_user_input"]);
+
+// A hapi permission, which asks for the call itself.
+function permissionRequest(requestId: string, state: string, tool: string, input: any, at: number, folder: string): Request {
+  if (QUESTION_TOOLS.has(tool)) {
+    const followUp = state === "pending" ? followUpQuestion(requestId, tool, input) : undefined;
+    return { requestId, state, at, question: true, ...(followUp ? { followUp } : {}) };
+  }
+  const asks = permissionAsks(tool, input, folder);
+  return { requestId, state, at, asks, card: cardOf(asks) };
+}
+
+/**
+ * What a hapi permission asks: its tool's usual form (a command, or file changes) only when the call carries nothing
+ * beyond what that form shows; else its whole input, or, for a file change that does not carry its changes, nothing
+ * this app can show.
+ */
+function permissionAsks(tool: string, input: any, folder: string): Asks {
+  const { title, detail, diffs, patch } = describeCall(tool, input, folder);
+  const carries = !!diffs?.length || patch !== undefined;
+  if (!plain(tool, input)) return CHANGE_TOOLS.has(tool) && !carries ? { unknown: CHANGES_UNSHOWN } : { input };
+  if (title === "Run") {
+    const cwd = [input.cwd, input.workdir].find((value) => typeof value === "string" && value);
+    return { command: detail, ...(cwd ? { folder: cwd } : {}) };
+  }
+  if (carries) return patch === undefined ? { diffs: diffs! } : { unknown: CHANGES_UNSHOWN };
+  return CHANGE_TOOLS.has(tool) ? { unknown: CHANGES_UNSHOWN } : { input };
+}
+
+// Tools whose permission is a file change.
+const CHANGE_TOOLS = new Set(["Edit", "edit", "MultiEdit", "Write", "write", "NotebookEdit", "CodexPatch", "apply_patch"]);
+
+// The fields each tool's usual form shows. A permission with any other field set shows as its whole input. A
+// description or timeout changes nothing it is allowed to do, and a message only explains it.
+const RUN = ["command", "cwd", "workdir", "description", "timeout"];
+const SHOWN_FIELDS: Record<string, string[]> = {
+  Bash: RUN, bash: RUN, CodexBash: RUN, shell_command: RUN, run_shell_command: RUN,
+  Edit: ["file_path", "filePath", "old_string", "new_string"], edit: ["file_path", "filePath", "old_string", "new_string"],
+  MultiEdit: ["file_path", "edits"], Write: ["file_path", "filePath", "content"], write: ["file_path", "filePath", "content"],
+  CodexPatch: ["changes", "message"],
+};
+const EDIT_FIELDS = ["old_string", "new_string"];
+
+// Whether a permission carries only what its tool's usual form shows, exactly (a command as one string, or bash -lc).
+function plain(tool: string, input: any): boolean {
+  const fields = SHOWN_FIELDS[tool], set = (value: any) => Object.keys(value).filter((key) => value[key] !== undefined && value[key] !== null && value[key] !== false);
+  if (!fields || !set(input).every((key) => fields.includes(key))) return false;
+  if (fields === RUN) return typeof input.command === "string"
+    || Array.isArray(input.command) && input.command.length === 3 && input.command[0] === "bash" && input.command[1] === "-lc" && typeof input.command[2] === "string";
+  if (tool === "MultiEdit") return Array.isArray(input.edits) && input.edits.every((edit: any) => edit && typeof edit === "object" && set(edit).every((key) => EDIT_FIELDS.includes(key)));
+  // Each change a file added or deleted with its content, or changed where it is with its diff.
+  if (tool === "CodexPatch") return input.changes === undefined || input.changes !== null && typeof input.changes === "object" && Object.values(input.changes).every((change: any) =>
+    change && typeof change === "object" && (["add", "delete"].includes(change.type) ? typeof change.content === "string" && set(change).every((key) => ["type", "content"].includes(key))
+      : change.type === "update" && typeof change.unified_diff === "string" && set(change).every((key) => ["type", "unified_diff"].includes(key))));
+  return true;
 }

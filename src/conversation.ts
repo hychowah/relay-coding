@@ -1,7 +1,7 @@
 // hapi's messages as the screen's blocks. hapi web's own normalizer and reducer (bundled by build.ts)
 // read the Claude Code and Codex formats; this module only maps hapi's block shapes onto blocks.ts.
 import { getContextBudgetTokens, normalizeDecryptedMessage, reduceChatBlocks, renderEventLabel } from "../build/hapi-chat.js";
-import { outputText, stepBlock, type Block, type FollowUp } from "./blocks.ts";
+import { outputText, stepBlock, type Block, type FollowUp, type Request } from "./blocks.ts";
 import { claudeModelId } from "./claude.ts";
 
 /** What the mapping needs to know about the session: its agent, folder (paths are shown relative to it) and model. */
@@ -19,6 +19,21 @@ export function followUpQuestion(requestId: string, tool: string, input: any): F
     options.push({ label: option.label, ...(typeof option.description === "string" && option.description ? { description: option.description } : {}) });
   }
   return { id: q.id, text: q.question, options };
+}
+
+/**
+ * hapi's approval requests for a session (its agent state), by tool call id: the answered ones, and the ones it still
+ * waits on, as hapi web's reducer reads them.
+ */
+export function hapiRequests(agentState: any): Map<string, Request> {
+  const requests = new Map<string, Request>();
+  const completed = agentState?.completedRequests ?? {}, pending = agentState?.requests ?? {};
+  for (const [id, entry] of Object.entries<any>(completed))
+    requests.set(entry?.toolCallId ?? id, { requestId: id, state: String(entry?.status), tool: entry?.tool, input: entry?.arguments, at: entry?.createdAt ?? Date.now() });
+  for (const [id, request] of Object.entries<any>(pending)) if (!completed[id])
+    requests.set(request?.toolCallId ?? id, { requestId: id, state: "pending", tool: request?.tool, input: request?.arguments, at: request?.createdAt ?? Date.now(),
+      followUp: followUpQuestion(id, request?.tool, request?.arguments ?? {}) });
+  return requests;
 }
 
 interface ConversationBlocks {

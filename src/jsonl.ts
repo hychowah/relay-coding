@@ -6,6 +6,8 @@ import { open, type FileHandle } from "node:fs/promises";
 export interface Line { at: number; text: string }
 
 const BATCH = 256 * 1024; // bytes decoded at a time, so a long read holds one batch and the page it keeps, not all its lines
+/** Bytes read from an end of a file for its folder, title or turn, and for the first read of its newest page. */
+export const WINDOW = 256 * 1024;
 
 /**
  * The nonblank lines in bytes [start, end), each with its byte offset, read BATCH bytes at a time. A nonzero `start`

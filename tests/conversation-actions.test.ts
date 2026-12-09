@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { toBlocks } from "../src/conversation.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
-import { at, claudeAgents, claudeLines, codexLines, gitTarget, recentConversation, said, secrets, setup, transcript } from "./fixture.ts";
+import { at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, recentConversation, said, secrets, setup, transcript } from "./fixture.ts";
 
 // Synthetic hapi messages in the shapes hapi stores: Claude Code's transcript lines and Codex's events.
 const user = (id: string, text: string) => ({ id, localId: null, seq: 1, createdAt: 1_000, content: { role: "user", content: { type: "text", text } } });
@@ -80,8 +80,7 @@ test("unread positions follow readable replies for hapi, Claude Code and Codex",
       : { timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } });
     assert.equal(await position(), first);
     append(agent === "claude" ? said("a2", 5, "assistant", [{ type: "text", text: "Done again." }])
-      : { timestamp: at(5), type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer",
-          content: [{ type: "output_text", text: "Done again." }] } });
+      : codexItem(5, "AgentMessage", "Done again."));
     const next = await position();
     assert.ok(next > first);
     append({ timestamp: at(6), type: "event_msg", payload: { type: "task_complete" } });

@@ -121,7 +121,7 @@ surface.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
 - hapi's message formats stay in `src/conversation.ts`, the transcript formats in
-  `src/transcripts.ts`, hapi's API in `src/hapi.ts`, Claude Code's command and daemon channel in
+  `src/claude-transcript.ts` and `src/codex-transcript.ts`, hapi's API in `src/hapi.ts`, Claude Code's command and daemon channel in
   `src/claude.ts`, its picker in `src/claude-picker.ts` and its permission hook's format in `src/claude-permissions.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
   argument. The two exceptions are the PTY hosts, each spawned with an argument

@@ -21,11 +21,12 @@ import { listenForClaudePermissions, type ClaudePermissions } from "./claude-per
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
 import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type Target } from "./config.ts";
 import { getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
-import { toBlocks } from "./conversation.ts";
+import { pageBlocks } from "./blocks.ts";
+import { hapiRequests, toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { conversationActivity, QUESTION_LENGTH, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
+import { conversationActivity, QUESTION_LENGTH, read, readHistory, watch } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";
@@ -38,7 +39,7 @@ const screen = readScreenFiles();
 const version = (() => {
   const hash = createHash("sha256").update(screen.version).update("\0");
   const serverFiles = readdirSync(new URL(".", import.meta.url)).filter((file) => file.endsWith(".ts")).sort();
-  for (const file of [...serverFiles, "../build/hapi-chat.js", "../build/hapi-cli.js", "../package-lock.json"]) {
+  for (const file of [...serverFiles, "../build/hapi-chat.js", "../package-lock.json"]) {
     hash.update(file).update("\0").update(readFileSync(new URL(file, import.meta.url))).update("\0");
   }
   return hash.digest("hex");
@@ -472,7 +473,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   const cursorNumber = (value = "") => /^(?:0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
   const hapiCursor = (before: MessagePosition | null) => before ? `${before.at}:${before.seq}` : null;
-  const transcriptCursor = (before: TranscriptPosition | null) => before ? `${before.at}:${before.start}` : null;
+  const transcriptCursor = (before: number | null) => before === null ? null : String(before);
   app.get("/api/sessions/:id/history", async (c) => {
     const cursor = c.req.query("before")?.split(":") ?? [];
     const [at, seq] = cursor.map(cursorNumber);
@@ -530,7 +531,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const directClaude = agent === "claude";
     const saved = directClaude && !transcript.terminal ? await savedSelections(claudePath, id) : undefined;
     const models = codex ? await hapi.models(codex.id, codex) : undefined;
-    const { blocks, contextUsed, lastUsedModel } = toBlocks(transcript.messages, codex?.agentState ?? {}, { agent, folder: transcript.folder, model: codex?.model });
+    // An attached Codex conversation's approvals and follow-up questions are hapi's.
+    const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder, codex ? hapiRequests(codex.agentState) : undefined);
     const activity = codex ? sessionActivity(codex) : conversationActivity(transcript, dismissed.get(agent, id));
     return c.json({ session: {
       replyRevision: transcript.replyRevision, id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
@@ -551,16 +553,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
 
   app.get(`${CONVERSATION}/history`, async (c) => {
-    const cursor = c.req.query("before")?.split(":") ?? [];
-    const [at, start] = cursor.map(cursorNumber);
-    if (cursor.length !== 2 || !(at > 0) || !Number.isFinite(start) || start > at)
-      return c.json({ error: "Invalid history cursor." }, 400);
+    const before = cursorNumber(c.req.query("before"));
+    if (!(before > 0)) return c.json({ error: "Invalid history cursor." }, 400);
     const agent = c.req.param("agent") as Agent;
     try {
-      const page = await readHistory(agent, c.req.param("id"), { at, start }, attachmentRoot);
+      const page = await readHistory(agent, c.req.param("id"), before, attachmentRoot);
       if (!page) return c.json({ error: "This conversation has no history at that position." }, 404);
-      const { blocks } = toBlocks(page.messages, null, { agent, folder: page.folder });
-      return c.json({ blocks, before: transcriptCursor(page.before) });
+      return c.json({ blocks: pageBlocks(page.entries, page.folder).blocks, before: transcriptCursor(page.before) });
     } catch { return c.json({ error: "Earlier messages could not be read from the transcript." }, 502); }
   });
   app.post(`${CONVERSATION}/keep-running`, async (c) => {

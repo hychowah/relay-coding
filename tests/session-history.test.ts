@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { test } from "node:test";
-import { at, codexLines, said, setup, transcript } from "./fixture.ts";
+import { at, codexItem, codexLines, said, setup, transcript } from "./fixture.ts";
 
 test("history uses the hub's two-part cursor and only serves the app origin", async (t) => {
   const { hapi, request } = await setup(t);
@@ -35,52 +35,28 @@ test("history uses the hub's two-part cursor and only serves the app origin", as
 
 test("native history uses a stable transcript boundary and makes no hapi calls", async (t) => {
   const { request, hapi, dir } = await setup(t);
-  const event = (type: string, message: string) => ({ timestamp: at(1), type: "event_msg", payload: { type, message } });
   for (const agent of ["claude", "codex"] as const) {
     const id = randomUUID(), path = `/api/conversations/${agent}/${id}`;
-    const lines: object[] = Array.from({ length: 205 }, (_, index) => agent === "claude"
-      ? said(randomUUID(), 1, "user", `Message ${index + 1}`)
-      : event("user_message", `Message ${index + 1}`));
-    // Codex buffers these two replies and emits them with the next user event.
-    const replies = agent === "codex" ? ["Buffered one", "Buffered two"].map((text) => ({
-      timestamp: at(1), type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer",
-        content: [{ type: "output_text", text }] },
-    })) : [];
-    lines.splice(5, 0, ...replies);
+    const message = (text: string) => agent === "claude" ? said(randomUUID(), 1, "user", text) : codexItem(1, "UserMessage", text);
+    const lines: object[] = Array.from({ length: 205 }, (_, index) => message(`Message ${index + 1}`));
+    // The model's own copy of a reply, which only Codex's completed item shows, is no entry of a page.
+    if (agent === "codex") lines.splice(5, 0, { timestamp: at(1), type: "response_item", payload: { type: "message", role: "assistant",
+      phase: "final_answer", content: [{ type: "output_text", text: "Not shown" }] } });
     const file = transcript(dir, agent, id, [...(agent === "codex" ? codexLines(id).slice(0, 1) : []), ...lines]);
     const { before, blocks } = await (await request(path)).json();
-    assert.match(before, /^\d+:\d+$/);
-    assert.equal(blocks[0].text, agent === "claude" ? "Message 6" : "Buffered one");
+    assert.match(before, /^\d+$/);
+    assert.equal(blocks[0].text, "Message 6");
     assert.equal(blocks.at(-1).text, "Message 205");
     hapi.calls.length = 0;
-    const appended = agent === "claude" ? said(randomUUID(), 2, "user", "New message") : event("user_message", "New message");
+    const appended = message("New message");
     appendFileSync(file, JSON.stringify(appended) + "\n");
     const older = await (await request(`${path}/history?before=${before}`)).json();
     assert.equal(older.before, null);
     assert.deepEqual(older.blocks.map((block: { text: string }) => block.text),
       ["Message 1", "Message 2", "Message 3", "Message 4", "Message 5"]);
     assert.deepEqual(hapi.calls, []);
-    assert.equal((await request(`${path}/history?before=999999999:0`)).status, 404);
+    assert.equal((await request(`${path}/history?before=999999999`)).status, 404);
+    for (const invalid of ["", "0", "12:3", "-1", "1.5", "9007199254740992"])
+      assert.equal((await request(`${path}/history?before=${invalid}`)).status, 400);
   }
-});
-
-test("Codex history recovers a reply buffered outside the latest decode window", async (t) => {
-  const { request, dir } = await setup(t);
-  const id = randomUUID(), path = `/api/conversations/codex/${id}`;
-  const user = (message: string) => ({ timestamp: at(1), type: "event_msg", payload: { type: "user_message", message } });
-  transcript(dir, "codex", id, [
-    codexLines(id)[0], user("Before the buffer"),
-    { timestamp: at(2), type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer",
-      content: [{ type: "output_text", text: "A buffered answer" }] } },
-    { type: "ignored", padding: "x".repeat(270_000) },
-    { timestamp: at(3), type: "event_msg", payload: { type: "token_count", info: {} } },
-    { timestamp: at(3), type: "event_msg", payload: { type: "token_count", info: {} } },
-    ...Array.from({ length: 199 }, (_, index) => user(`Later ${index}`)),
-  ]);
-  const latest = await (await request(path)).json();
-  assert.equal(latest.blocks[0].text, "Later 0");
-  assert.equal(latest.blocks.some((block: { text: string }) => block.text === "A buffered answer"), false);
-  const older = await (await request(`${path}/history?before=${latest.before}`)).json();
-  assert.deepEqual(older.blocks.map((block: { text: string }) => block.text), ["Before the buffer", "A buffered answer"]);
-  assert.equal(older.before, null);
 });

@@ -1,8 +1,7 @@
 // Bundles hapi's own code and the screen into the ignored build/, following the hapi checkout in HAPI_SOURCE_DIR;
 // rebuild after hapi or screen changes. build/hapi-chat.js: hapi web's chat normalizer and reducer, with hapi's mode,
-// effort and model lists, so conversation.ts reads hapi's messages exactly as hapi's web app does. build/hapi-cli.js:
-// the CLI's Claude Code line schema and Codex rollout converter, so transcripts.ts reads a transcript as hapi's
-// reader does. build/view: the screen, below, built first so that a hapi build failure cannot leave it stale.
+// effort and model lists, so conversation.ts reads hapi's messages exactly as hapi's web app does. Transcripts are read
+// without hapi's code. build/view: the screen, below, built first so that a hapi build failure cannot leave it stale.
 import { build } from "esbuild";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -77,11 +76,7 @@ const bundles = {
     "@/chat/reducer": ["reduceChatBlocks"],
     "@/chat/presentation": ["renderEventLabel"],
     "@/chat/modelConfig": ["getContextBudgetTokens"],
-    "@hapi/protocol": ["hasUnreadMessageContent", "computePendingRequestKinds", "getPermissionModesForFlavor", "PERMISSION_MODE_LABELS", "CLAUDE_MODEL_PRESETS", "CLAUDE_EFFORT_LEVELS"],
-  } },
-  "hapi-cli": { "@": "cli/src", exports: {
-    "@/claude/types": ["RawJSONLinesSchema", "unwrapClaudePastedText"],
-    "@/codex/utils/codexEventConverter": ["createCodexEventConverter"],
+    "@hapi/protocol": ["computePendingRequestKinds", "getPermissionModesForFlavor", "PERMISSION_MODE_LABELS", "CLAUDE_MODEL_PRESETS", "CLAUDE_EFFORT_LEVELS"],
   } },
 };
 
@@ -94,11 +89,6 @@ for (const [name, { "@": source, exports }] of Object.entries(bundles)) {
     },
     bundle: true, platform: "node", format: "esm", target: "node24", outfile: resolve(out, `${name}.js`), logLevel: "warning",
     alias: { "@": resolve(hapi, source), "@hapi/protocol": resolve(hapi, "shared/src") },
-    // The Codex converter's debug log would write into hapi's own home; this app keeps it silent.
-    plugins: [{ name: "quiet", setup: (build) => {
-      build.onResolve({ filter: /^@\/ui\/logger$/ }, ({ path }) => ({ path, namespace: "quiet" }));
-      build.onLoad({ filter: /.*/, namespace: "quiet" }, () => ({ contents: "export const logger = { debug() {} };", loader: "js" }));
-    } }],
   });
   // hapi's types stay in hapi; the modules that use these check the shapes they read.
   writeFileSync(resolve(out, `${name}.d.ts`), Object.values(exports).flat().map((name) => `export declare const ${name}: any;`).join("\n") + "\n");

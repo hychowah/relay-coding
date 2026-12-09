@@ -107,8 +107,7 @@ a picker's footer before reading it) was tested only against the stand-in. Known
 exists at the moment the page's update stream starts following the conversation, a later saved change shows only at the next transcript
 write or when the conversation is reopened.
 
-Not yet verified: reading real Claude Code and Codex transcripts and
-`claude agents --json`; this app starting, waking, steering and stopping real
+Not yet verified: `claude agents --json`; this app starting, waking, steering and stopping real
 Claude Code background sessions (live tests by hand ran the same commands and
 sent the same daemon line), text that starts with `-` (sent after `--`),
 steering during a real prompt, while the user is attached in a terminal, or
@@ -126,3 +125,8 @@ sessions against real Claude Code, Codex and hapi.
 
 Transcripts are decoded 256 KiB at a time. That this gives the same pages, cursors and reply positions as one
 whole-buffer read, and the lower peak memory, were checked only on synthetic transcripts.
+
+The transcript readers were compared once with hapi's former readers on a frozen copy of real transcripts, which is
+in neither the repository nor the tests: every page, context use, last model, reply position and question turn. They
+differ only where expected: a failed request's reply names no model, Codex pages count records, Codex block ids
+changed, and a Codex message that mentions Claude Code's command tags is shown as text.

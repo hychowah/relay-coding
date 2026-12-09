@@ -364,11 +364,18 @@ export const claudeLines = [
   said("s1", 3, "assistant", [{ type: "text", text: "A subagent's line." }], { isSidechain: true }),
   said("a1", 4, "assistant", [{ type: "text", text: "I will **fix** it." }]),
 ];
-export const codexLines = (id: string) => [
+/** A record of Codex's completed item: what a rollout shows of typed text and replies. */
+export const codexItem = (second: number, type: "UserMessage" | "AgentMessage" | "Plan", text: string) => ({ timestamp: at(second), type: "event_msg",
+  payload: { type: "item_completed", turn_id: "turn-1", item: { type, id: `item-${second}`,
+    ...(type === "Plan" ? { text } : { content: [{ type: "text", text }] }), ...(type === "AgentMessage" ? { phase: "final_answer" } : {}) } } });
+/** A rollout as Codex stores it: its start, a turn's start, the prompt as the model reads it, and the completed items. */
+export const codexLines = (id: string): Record<string, any>[] => [
   { timestamp: at(1), type: "session_meta", payload: { id, cwd: "/srv/example/notes", timestamp: at(1), source: "cli" } },
+  { timestamp: at(2), type: "event_msg", payload: { type: "task_started", turn_id: "turn-1" } },
   { timestamp: at(2), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Add a test." }] } },
-  { timestamp: at(2), type: "event_msg", payload: { type: "user_message", message: "Add a test." } },
-  { timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "Added it." } },
+  codexItem(2, "UserMessage", "Add a test."),
+  { timestamp: at(3), type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Added it." }] } },
+  codexItem(3, "AgentMessage", "Added it."),
 ];
 
 /**

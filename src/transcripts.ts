@@ -1,17 +1,16 @@
-// Conversations started outside hapi, read from Claude Code's and Codex's own transcript files. Their file
-// formats stay in this module; hapi's own line schema and Codex converter (bundled by build.ts) read them,
-// and the messages come out in hapi's shapes for conversation.ts.
-import { randomUUID } from "node:crypto";
+// Conversations started outside hapi, read from Claude Code's and Codex's own transcript files: the list, a page of
+// entries from the end, a conversation's status and watches. Each tool's file format stays in its own module
+// (claude-transcript.ts, codex-transcript.ts), which decodes its records into blocks.ts entries.
 import { watch as watchFile, type FSWatcher } from "node:fs";
-import { open, readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
-import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
-import { hasUnreadMessageContent } from "../build/hapi-chat.js";
-import { displayedClaudeAttachments } from "./claude-attachments.ts";
+import { open, stat } from "node:fs/promises";
+import type { Entry } from "./blocks.ts";
+import * as claudeTranscript from "./claude-transcript.ts";
 import { listedName, pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
-import { CONVERSATION_ID, type Agent } from "./config.ts";
-import { lineBatches, lines, parse, type Line } from "./jsonl.ts";
+import * as codexTranscript from "./codex-transcript.ts";
+import type { Agent } from "./config.ts";
+import { lineBatches, WINDOW } from "./jsonl.ts";
+
+export { QUESTION_LENGTH } from "./codex-transcript.ts";
 
 /** What a session is doing, as the list and the screen show it, for a hapi session and a conversation alike. */
 export interface SessionActivity {
@@ -35,125 +34,53 @@ export interface Conversation {
   terminal: boolean; // Claude Code: running interactively in a terminal, which alone takes its input
 }
 
+/** A conversation and its newest page: entries for `pageBlocks`, oldest first, and the cursor of the page before it. */
 export interface Transcript extends Conversation {
   prompt?: PendingPrompt;
   listedName?: ReturnType<typeof listedName>; // Claude Code: its name in Claude Code's list, from the same list read
   startedAt: number;
-  messages: unknown[]; // hapi-shaped, oldest first
-  before: TranscriptPosition | null;
+  entries: Entry[];
+  before: number | null; // the byte offset of the page's first record, when records come before it
 }
 
-/** The first source record kept by the newer page and where that page began decoding. */
-export interface TranscriptPosition { at: number; start: number }
-
-const MESSAGES_SHOWN = 200;
-const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
+const ENTRIES_SHOWN = 200;
 const CODEX_RECENT = 60_000;
 const CODEX_TURN = 15 * 60_000;
 const TRANSCRIPT_RETRY = 3_000; // ms between looks for a watched transcript that does not exist yet
 export const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
-const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);
-
-// The tools' own locations.
-const claudeProjects = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
-const codexHome = () => process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
 
 interface File { agent: Agent; id: string; path: string; mtime: number; size: number }
-const info = async (agent: Agent, id: string, path: string): Promise<File | undefined> =>
-  stat(path).then(({ mtimeMs, size }) => ({ agent, id, path, mtime: mtimeMs, size }), () => undefined);
 
-/** Root Claude Code transcripts; subagent logs are a level deeper. */
-async function claudeFiles(): Promise<File[]> {
-  const root = claudeProjects();
-  const projects = await readdir(root).catch(() => []);
-  return present((await Promise.all(projects.map(async (project) => (await readdir(join(root, project)).catch(() => []))
-    .filter((name) => name.endsWith(".jsonl") && CONVERSATION_ID.test(name.slice(0, -6)))
-    .map((name) => info("claude", name.slice(0, -6), join(root, project, name)))))).flat());
+/** The files that exist, newest first. */
+async function present(agent: Agent, places: { id: string; path: string }[]): Promise<File[]> {
+  const found = await Promise.all(places.map(({ id, path }) =>
+    stat(path).then(({ mtimeMs, size }) => ({ agent, id, path, mtime: mtimeMs, size }), () => undefined)));
+  return found.filter((file) => file !== undefined).sort((a, b) => b.mtime - a.mtime);
 }
 
-/** Codex rollouts. */
-async function codexFiles(): Promise<File[]> {
-  const root = join(codexHome(), "sessions");
-  return present((await readdir(root, { recursive: true }).catch(() => [] as string[]))
-    .map((name) => [name, ROLLOUT.exec(name)?.[1]]).filter(([, id]) => id).map(([name, id]) => info("codex", id!, join(root, name!))));
-}
-
-/** The files that still exist, newest first. */
-const present = async (files: Promise<File | undefined>[]) =>
-  (await Promise.all(files)).filter((file) => file !== undefined).sort((a, b) => b.mtime - a.mtime);
+const files = async (agent: Agent) => present(agent, await (agent === "claude" ? claudeTranscript.files() : codexTranscript.files()));
 
 /** The newest file of a conversation whose id the caller has checked. */
 async function find(agent: Agent, id: string) {
-  if (agent === "codex") return (await codexFiles()).find((file) => file.id === id);
-  const root = claudeProjects();
-  return (await present((await readdir(root).catch(() => [])).map((project) => info(agent, id, join(root, project, `${id}.jsonl`)))))[0];
+  if (agent === "codex") return (await files("codex")).find((file) => file.id === id);
+  return (await present(agent, (await claudeTranscript.places(id)).map((path) => ({ id, path }))))[0];
 }
 
 const oneLine = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
 
-/** A conversation's folder, start and title, as hapi's own lists read them; none for a subagent's. */
-async function describe(file: File, codexTitles: Map<string, string>) {
-  const head = await lines(file.path, 0, Math.min(file.size, WINDOW));
-  let folder = "", startedAt = 0, prompt = "", title = "";
-  if (file.agent === "codex") {
-    for (const { text } of head) {
-      const record = parse(text), payload = record?.payload;
-      if (record?.type === "session_meta") {
-        if (payload?.source?.subagent !== undefined || payload?.parent_thread_id) return;
-        folder ||= typeof payload?.cwd === "string" ? payload.cwd : "";
-        startedAt ||= Date.parse(payload?.timestamp ?? record.timestamp) || 0;
-      } else if (record?.type === "response_item" && payload?.type === "message" && payload.role === "user" && !prompt) {
-        const said = (Array.isArray(payload.content) ? payload.content : []).map((part: any) => typeof part?.text === "string" ? part.text : "").join(" ").trim();
-        if (said && !said.startsWith("# AGENTS.md instructions") && !said.startsWith("<environment_context>")) prompt = said;
-      }
-      if (folder && prompt) break;
-    }
-    title = codexTitles.get(file.id) || prompt.slice(0, 80) || basename(folder);
-  } else {
-    // A title line anywhere in the two windows, the last one winning; else the first prompt (hapi claudeSessions.ts).
-    const tail = file.size > WINDOW ? await lines(file.path, file.size - WINDOW, file.size) : [];
-    for (const { text } of [...head, ...tail]) {
-      if (!/"(ai-title|custom-title|summary|user)"/.test(text) && folder) continue;
-      const record = parse(text);
-      if (record?.isSidechain === true) return;
-      folder ||= typeof record?.cwd === "string" ? record.cwd : "";
-      startedAt ||= Date.parse(record?.timestamp) || 0;
-      if (record?.type === "ai-title" && typeof record.aiTitle === "string") title = record.aiTitle;
-      if (record?.type === "custom-title" && typeof record.customTitle === "string") title = record.customTitle;
-      if (record?.type === "summary" && typeof record.summary === "string") title ||= record.summary;
-      const content = record?.message?.content;
-      const said = record?.type !== "user" || record.isMeta || record.isCompactSummary ? "" : typeof content === "string" ? content
-        : Array.isArray(content) ? content.map((part: any) => part?.type === "text" && typeof part.text === "string" ? part.text : "").join("\n") : "";
-      if (said.trim() && !said.trim().startsWith("<")) prompt ||= said.trim();
-    }
-    title ||= prompt || "Claude conversation";
-  }
-  return folder ? { folder, startedAt, title: oneLine(title, 200) } : undefined;
+/** A conversation's folder, start and title, or none for a subagent's. `titles` holds Codex's own names. */
+async function describe(file: File, titles: Map<string, string>) {
+  const about = file.agent === "claude" ? await claudeTranscript.describe(file.path, file.size)
+    : await codexTranscript.describe(file.path, file.size, titles.get(file.id));
+  return about && { ...about, title: oneLine(about.title, 200) };
 }
 
-/** Codex's own conversation names, the latest for each id. */
-async function codexTitles() {
-  const titles = new Map<string, string>();
-  const index = await readFile(join(codexHome(), "session_index.jsonl"), "utf8").catch(() => "");
-  const latest = new Map<string, string>();
-  for (const line of index.split("\n")) {
-    const record = parse(line);
-    if (typeof record?.id !== "string" || typeof record.thread_name !== "string" || !record.thread_name.trim()) continue;
-    if ((latest.get(record.id) ?? "") <= String(record.updated_at ?? "")) {
-      latest.set(record.id, String(record.updated_at ?? ""));
-      titles.set(record.id, record.thread_name.trim());
-    }
-  }
-  return titles;
-}
-
-type CodexTurn = "working" | "idle" | { question: string };
 // A Codex conversation runs while its rollout was written in the last minute, or, while its turn is open, in the last
 // 15 minutes: a long command writes nothing until it ends.
-const codexRuns = (file: File, turn?: CodexTurn) =>
+const codexRuns = (file: File, turn?: codexTranscript.Turn) =>
   file.agent === "codex" && Date.now() - file.mtime < (turn === "working" ? CODEX_TURN : CODEX_RECENT);
 
-function conversation(file: File, about: { folder: string; title: string }, running: Roster, replyRevision: number, turn?: CodexTurn): Conversation {
+function conversation(file: File, about: { folder: string; title: string }, running: Roster, replyRevision: number, turn?: codexTranscript.Turn): Conversation {
   const live = file.agent === "claude" ? running.get(file.id) : undefined;
   const runs = codexRuns(file, turn);
   return { agent: file.agent, id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
@@ -165,8 +92,6 @@ function conversation(file: File, about: { folder: string; title: string }, runn
 // The position of Claude Code's latest reply names the reply that asks. Only its next reply changes it: Claude Code
 // also appends titles, costs, modes and summaries to an idle transcript.
 const claudeAsk = (replyRevision: number) => `reply:${replyRevision}`;
-/** The longest `Conversation.question`: a Codex call id is cut to it, and a Claude Code reply's name is shorter. */
-export const QUESTION_LENGTH = 200;
 
 /**
  * `dismissed` is the question the user said no longer needs them, or undefined; asking only that, the conversation is
@@ -183,7 +108,7 @@ export function conversationActivity(conversation: Conversation, dismissed: stri
 // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their
 // display metadata between listings. The Claude Code roster is applied anew on every request.
 type Description = Awaited<ReturnType<typeof describe>>;
-let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description; turn?: CodexTurn; replyRevision?: number }>();
+let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?: string; about: Description; turn?: codexTranscript.Turn; replyRevision?: number }>();
 
 /**
  * The `limit` most recently written conversations whose folder `accept`s, plus older pins, newest first. `live` holds the
@@ -192,7 +117,7 @@ let descriptions = new Map<string, { size: number; mtime: number; indexedTitle?:
  * Throws nothing; `warning` says when Claude Code could not say which of its conversations run.
  */
 export async function list(claudePath: string, limit: number, accept: (folder: string) => boolean, isPinned: (agent: Agent, id: string) => boolean) {
-  const [claude, codex, titles, running] = await Promise.all([claudeFiles(), codexFiles(), codexTitles(),
+  const [claude, codex, titles, running] = await Promise.all([files("claude"), files("codex"), codexTranscript.titles(),
     roster(claudePath).then((map) => ({ map }), () => ({ map: new Map(), failed: true }))]);
   const conversations: Conversation[] = [], live: Conversation[] = [];
   const scanned: typeof descriptions = new Map();
@@ -211,8 +136,8 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     scanned.set(file.path, entryMetadata);
     const accepted = listable && accept(about.folder);
     if (!accepted && !mayRun) continue;
-    if (file.agent === "codex") entryMetadata.turn ??= await codexTurn(file).catch(() => undefined);
-    const readReply = async () => entryMetadata.replyRevision ??= await messagePage(file, { bodies: false }).then((page) => page.replyRevision, () => undefined);
+    if (file.agent === "codex") entryMetadata.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
+    const readReply = async () => entryMetadata.replyRevision ??= await page(file, { bodies: false }).then((page) => page.replyRevision, () => undefined);
     if (!accepted) {
       // Only an asking Claude Code conversation needs its reply here, to tell whether the user set that reply aside.
       if (file.agent === "claude" || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object")
@@ -226,127 +151,57 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
   return { conversations, live, older, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
 }
 
-/** One conversation and its newest visible messages, or nothing when it has no transcript. */
+/** One conversation and its newest page, or nothing when it has no transcript. */
 export async function read(claudePath: string, agent: Agent, id: string, attachmentRoot: string): Promise<Transcript | undefined> {
   const asked: Promise<Roster> = agent === "claude" ? roster(claudePath).catch(() => new Map()) : Promise.resolve(new Map());
   const file = await find(agent, id);
-  const about = file && await describe(file, agent === "codex" ? await codexTitles() : new Map());
+  const about = file && await describe(file, agent === "codex" ? await codexTranscript.titles() : new Map());
   if (!file || !about) return;
-  const page = await messagePage(file, { attachmentRoot });
+  const newest = await page(file, { attachmentRoot });
   const running = await asked;
-  const listed = conversation(file, about, running, page.replyRevision, agent === "codex" ? await codexTurn(file) : undefined);
-  const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeQuestionTurn(page.messages)) : undefined;
-  return { ...listed, prompt, listedName: listedName(running, id), startedAt: about.startedAt, ...page };
+  const listed = conversation(file, about, running, newest.replyRevision, agent === "codex" ? await codexTranscript.turn(file.path, file.size) : undefined);
+  const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(newest.entries)) : undefined;
+  return { ...listed, prompt, listedName: listedName(running, id), startedAt: about.startedAt, entries: newest.entries, before: newest.before };
 }
 
-/** Read older messages from the checked conversation without consulting live agent state. */
-export async function readHistory(agent: Agent, id: string, before: TranscriptPosition, attachmentRoot: string) {
+/** The page before byte `before` of the checked conversation, read without consulting live agent state. */
+export async function readHistory(agent: Agent, id: string, before: number, attachmentRoot: string) {
   const file = await find(agent, id);
   const about = file && await describe(file, new Map());
-  if (!file || !about || before.at >= file.size) return;
-  return { folder: about.folder, ...await messagePage(file, { before, attachmentRoot }) };
+  if (!file || !about || before >= file.size) return;
+  const { entries, before: earlier } = await page(file, { before, attachmentRoot });
+  return { folder: about.folder, entries, before: earlier };
 }
 
-// Codex can buffer a final reply until a later record confirms it. An older page
-// includes the boundary record to recover replies from outside the newer decode window.
-// Each window is decoded a batch at a time into a PageTail, so memory follows the page, not the window.
-// Without `bodies` (a listing, which needs only the reply revision), the page keeps no message content.
-async function messagePage(file: File, { before, attachmentRoot, bodies = true }: { before?: TranscriptPosition; attachmentRoot?: string; bodies?: boolean } = {}) {
-  const cutoff = before?.at ?? file.size;
-  const end = before && file.agent === "codex" ? await lineEnd(file, cutoff) : cutoff;
-  const handle = await open(file.path, "r");
-  try {
-    let start = cutoff, decodedFrom = cutoff, page = new PageTail(bodies);
-    for (let window = WINDOW; start > 0 && page.count <= MESSAGES_SHOWN; window *= 2) {
-      const from = start = Math.max(0, cutoff - window);
-      let first: number | undefined;
-      const range = (to: number) => lineBatches(handle, from, to);
-      const decoded = (async function* () {
-        for await (const batch of range(end)) { first ??= batch[0].at; yield batch; }
-      })();
-      const tail = page = new PageTail(bodies);
-      if (file.agent === "claude") await claudeMessages(decoded, (message) => tail.add(message), attachmentRoot);
-      else {
-        await codexMessages(decoded, range, (message) => {
-          if (!before || message.source < cutoff) return tail.add(message);
-          // A mirror produces a semantic message at the boundary itself and was
-          // already counted. Only recover raw replies the newer decode could not see.
-          if (message.position <= before.start) return tail.add({ ...message, source: message.position - 1 });
-        }, !before);
-      }
-      decodedFrom = first ?? cutoff;
-    }
-    const { messages, replyRevision, earlier } = page.page();
-    // Usage records do not flush Codex's buffered replies. Put the cursor at
-    // the first visible action when leading usage records precede that action.
-    const at = messages.find((message) => !message.contextOnly)?.source ?? messages[0]?.source;
-    return { replyRevision, messages, before: (start > 0 || earlier) && at > 0 ? { at, start: Math.min(decodedFrom, at) } : null };
-  } finally { await handle.close(); }
-}
+interface Paged extends Entry { source: number; position: number }
 
 /**
- * The newest page of one decode, kept as its messages arrive: the last MESSAGES_SHOWN, and before them the rest of the
- * first one's source record, because one Codex record can emit several messages and they stay on one side of the cursor.
- * Older messages are dropped in steps, so it holds at most about twice a page.
+ * The last ENTRIES_SHOWN entries before byte `before` (the end by default), decoded from a window at the end that
+ * doubles until it holds more or reaches the start, a batch at a time, so memory follows the page, not the window. The
+ * reply revision is the position of the page's latest unread entry. Without `bodies` (a listing, which needs only the
+ * reply revision), the page keeps no parts.
  */
-class PageTail {
-  count = 0; // messages decoded
-  private kept: PageEntry[] = [];
-  private bodies: boolean;
-  constructor(bodies: boolean) { this.bodies = bodies; }
-
-  add(message: TranscriptMessage): PageEntry {
-    const entry = { message: this.bodies ? message : { ...message, content: null }, unread: hasUnreadMessageContent(message.content) };
-    this.count++;
-    if (this.kept.push(entry) >= 2 * MESSAGES_SHOWN) this.kept.splice(0, this.first());
-    return entry;
-  }
-
-  // A later message only moves the page's first record forward, so dropping what lies before it now loses nothing.
-  private first() {
-    let first = Math.max(0, this.kept.length - MESSAGES_SHOWN);
-    while (first > 0 && this.kept[first - 1].message.source === this.kept[first].message.source) first--;
-    return first;
-  }
-
-  page() {
-    const shown = this.kept.slice(this.first());
-    return { messages: shown.map((entry) => entry.message), replyRevision: shown.findLast((entry) => entry.unread)?.message.position ?? 0,
-      earlier: this.count > shown.length };
-  }
-}
-interface PageEntry { message: TranscriptMessage; unread: boolean }
-
-async function lineEnd(file: File, offset: number) {
+async function page(file: File, { before = file.size, attachmentRoot, bodies = true }: { before?: number; attachmentRoot?: string; bodies?: boolean } = {}) {
   const handle = await open(file.path, "r");
-  const buffer = Buffer.alloc(16 * 1024);
   try {
-    for (let at = offset; at < file.size;) {
-      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, file.size - at), at);
-      if (!bytesRead) return at;
-      const newline = buffer.subarray(0, bytesRead).indexOf(10);
-      if (newline >= 0) return at + newline + 1;
-      at += bytesRead;
+    let start = before, decoded = 0, kept: Paged[] = [];
+    for (let window = WINDOW; start > 0 && decoded <= ENTRIES_SHOWN; window *= 2) {
+      start = Math.max(0, before - window);
+      decoded = 0;
+      kept = [];
+      const decode = file.agent === "claude" ? claudeTranscript.decoder(attachmentRoot) : codexTranscript.decoder();
+      for await (const batch of lineBatches(handle, start, before)) for (const line of batch) {
+        const entry = decode(line);
+        if (!entry) continue;
+        decoded++;
+        if (kept.push({ ...entry, ...(bodies ? {} : { parts: [] }), source: line.at, position: line.at + 1 }) >= 2 * ENTRIES_SHOWN)
+          kept.splice(0, kept.length - ENTRIES_SHOWN);
+      }
     }
-    return file.size;
+    const entries = kept.slice(-ENTRIES_SHOWN), first = entries[0]?.source;
+    return { entries, replyRevision: entries.findLast((entry) => entry.unread)?.position ?? 0,
+      before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
   } finally { await handle.close(); }
-}
-
-// A repeated AskUserQuestion has a new tool-use id even when its wording is identical.
-// For questions shown only in the job file, use the latest assistant message as the turn.
-function claudeQuestionTurn(messages: TranscriptMessage[]) {
-  let latestAssistant: string | undefined;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const entry = messages[i].content as ReturnType<typeof projectClaude>;
-    if (latestAssistant && entry.role === "user") break;
-    const line = entry.content;
-    if (line.type !== "output" || line.data?.type !== "assistant") continue;
-    latestAssistant ??= messages[i].id;
-    const parts = line.data.message?.content;
-    const ask = Array.isArray(parts) && parts.findLast((part: any) => part?.type === "tool_use" && part.name === "AskUserQuestion");
-    if (ask?.id) return String(ask.id);
-  }
-  return latestAssistant;
 }
 
 /** The folder for a resume and the transcript turn needed to check a direct Claude reply. */
@@ -354,7 +209,7 @@ export async function claudeSendContext(id: string, answering: boolean) {
   const file = await find("claude", id);
   const about = file && await describe(file, new Map());
   if (!file || !about) return;
-  return { folder: about.folder, questionTurn: answering ? claudeQuestionTurn((await messagePage(file)).messages) : undefined };
+  return { folder: about.folder, questionTurn: answering ? claudeTranscript.questionTurn((await page(file)).entries) : undefined };
 }
 
 /** Calls `onChange` when the transcript watch starts, or when the transcript appears, and on later writes, until the returned stop. */
@@ -373,133 +228,4 @@ export async function watch(agent: Agent, id: string, onChange: () => void) {
   };
   await start();
   return () => { stopped = true; clearTimeout(timer); watcher?.close(); };
-}
-
-// hapi's reader of a Claude Code transcript (cli/src/claude/utils/sessionScanner.ts and followClaudeSavedSession in
-// cli/src/modules/common/claudeSessions.ts): the root chat's user and assistant lines, once each.
-const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
-interface TranscriptMessage { position: number; source: number; contextOnly?: boolean; id: string; localId: null; createdAt: number; content: unknown }
-async function claudeMessages(found: AsyncIterable<Line[]>, add: (message: TranscriptMessage) => void, attachmentRoot?: string) {
-  const seen = new Set<string>();
-  for await (const batch of found) for (const { at, text } of batch) {
-    let raw = parse(text);
-    const queued = raw?.attachment;
-    // A prompt typed during a turn is stored as a queued command.
-    if (raw?.type === "attachment" && queued?.type === "queued_command" && queued.origin?.kind === "human" && queued.commandMode === "prompt"
-      && queued.humanTurn === true && typeof queued.prompt === "string")
-      raw = { ...raw, type: "user", uuid: queued.source_uuid ?? raw.uuid, message: { role: "user", content: queued.prompt } };
-    // The schema picks its case by `type`, so no other line parses as either. Skipping the parse of the others keeps a
-    // long read's garbage, and its peak memory, down.
-    if (raw?.type !== "user" && raw?.type !== "assistant") continue;
-    const parsed = RawJSONLinesSchema.safeParse(raw);
-    const body = parsed.success ? parsed.data : undefined;
-    if (!body || (body.type !== "user" && body.type !== "assistant") || body.isSidechain || body.isMeta || body.isCompactSummary || seen.has(body.uuid)) continue;
-    seen.add(body.uuid);
-    add({ position: at + 1, source: at, id: body.uuid, localId: null, createdAt: Date.parse(body.timestamp) || 0, content: projectClaude(body, attachmentRoot) });
-  }
-}
-
-// hapi's projectClaudeSessionMessage (cli/src/api/apiSession.ts, which does not bundle on its own): text a person
-// typed is a user message, any other line is the agent's output.
-function projectClaude(body: any, attachmentRoot?: string) {
-  const content = body.message?.content;
-  const parts = Array.isArray(content) ? content.filter((part: any) => part?.type === "text" && typeof part.text === "string").map((part: any) => part.text) : [];
-  const typed = body.type !== "user" ? null : typeof content === "string" ? content : parts.length ? parts.join("\n") : null;
-  if (typed === null || INJECTED.some((prefix) => typed.trimStart().startsWith(prefix)))
-    return { role: "agent", content: { type: "output", data: body }, meta: { sentFrom: "cli" } };
-  const text = unwrapClaudePastedText(typed);
-  const displayed = attachmentRoot ? displayedClaudeAttachments(attachmentRoot, text) : undefined;
-  return { role: "user", content: { type: "text", text: displayed?.text ?? text },
-    meta: displayed ? { sentFrom: "webapp", screenAttachment: displayed.attachment } : { sentFrom: "cli" } };
-}
-
-// Walk the newest turn backwards. An output encountered after a question answers only that call.
-async function codexTurn(file: File): Promise<CodexTurn> {
-  const answered = new Set<string>();
-  let sawUserMessage = false;
-  let end = file.size, size = WINDOW;
-  while (end > 0) {
-    const start = Math.max(0, end - size);
-    const tail = await lines(file.path, start, end);
-    for (let i = tail.length - 1; i >= 0; i--) {
-      const record = parse(tail[i].text);
-      const payload = record?.payload;
-      if (record?.type === "response_item" && typeof payload?.call_id === "string") {
-        if (payload.type === "function_call_output") answered.add(payload.call_id);
-        if (payload.type === "function_call" && payload.name === "request_user_input" && !answered.has(payload.call_id)) return { question: payload.call_id.slice(0, QUESTION_LENGTH) };
-      }
-      if (record?.type !== "event_msg") continue;
-      switch (payload?.type) {
-        case "task_started": return "working";
-        case "user_message": sawUserMessage = true; break;
-        case "task_complete": case "turn_aborted": case "task_failed": return sawUserMessage ? "working" : "idle";
-      }
-    }
-    if (!start) break;
-    if (tail.length) { end = tail[0].at; size = WINDOW; }
-    else size *= 2; // One line spans the entire window.
-  }
-  return sawUserMessage ? "working" : "idle";
-}
-
-// hapi's Codex converter, as its local launcher sends it on (cli/src/codex/codexLocalLauncher.ts): a proposed plan
-// becomes a plan tool call. Ids come from the line's place in the file, so they stay the same across reads.
-// `found` is the window and `replay(to)` reads it again up to byte `to`; `emit` returns the kept entry of a message it keeps.
-async function codexMessages(found: AsyncIterable<Line[]>, replay: (to: number) => AsyncIterable<Line[]>,
-  emit: (message: TranscriptMessage) => PageEntry | undefined, latest: boolean) {
-  const convert = createCodexEventConverter();
-  const responsePositions = new Map<string, number>(), generatedIdPrefix = randomUUID();
-  let last = { at: 0, createdAt: 0 }, lastEntry: PageEntry | undefined, lastUnread: PageEntry | undefined;
-  const push = (message: TranscriptMessage) => {
-    lastEntry = emit(message);
-    if (lastEntry?.unread) lastUnread = lastEntry;
-  };
-  const add = (actions: any[], prefix: number | string) => actions.forEach((action, index) => {
-    const message = action.message, { at, createdAt } = last;
-    const origin = message?.type === "message" ? responsePositions.get(message.id) : undefined;
-    const position = origin ?? at + 1;
-    const id = origin === undefined ? `${prefix}:${index}` : `response:${origin}`;
-    if (action.type === "user-message")
-      push({ position, source: at, id, localId: null, createdAt, content: { role: "user", content: { type: "text", text: action.message }, meta: { sentFrom: "cli" } } });
-    if (action.type !== "agent-message") return;
-    const callId = `codex-proposed-plan:${id}`;
-    const data = message.type !== "proposed_plan" ? [message] : [{ type: "tool-call", name: "ExitPlanMode", callId, input: { plan: message.plan } },
-      { type: "tool-call-result", callId, output: null }];
-    data.forEach((entry, part) => push({ position, source: at, ...(entry.type === "token_count" ? { contextOnly: true } : {}), id: `${id}:${part}`, localId: null, createdAt,
-      content: { role: "agent", content: { type: "codex", data: { ...entry, id: `${id}:${part}` } }, meta: { sentFrom: "cli" } } }));
-  });
-  const recordAt = (line: Line) => {
-    const raw = parse(line.text);
-    // The converter carries a response item's id through buffering, including a flush on
-    // user input. Supply the otherwise-generated id here so its source byte stays known.
-    if (raw?.type === "response_item" && raw.payload?.type === "message" && raw.payload.role === "assistant") {
-      if (typeof raw.payload.id !== "string" || !raw.payload.id) raw.payload.id = `${generatedIdPrefix}:${line.at}`;
-      responsePositions.set(raw.payload.id, line.at + 1);
-    }
-    return raw;
-  };
-  let possibleMirror: { at: number; flushedBefore: number; reply: PageEntry | undefined } | undefined;
-  for await (const batch of found) for (const line of batch) {
-    const raw = recordAt(line);
-    last = { at: line.at, createdAt: Date.parse(raw?.timestamp) || 0 };
-    const actions = convert(raw);
-    add(actions, line.at);
-    if (responsePositions.size && raw?.type === "event_msg" && actions.at(-1)?.message?.type === "message" &&
-        (raw.payload?.type === "agent_message" || raw.payload?.type === "item_completed")) {
-      possibleMirror = { at: line.at, flushedBefore: actions.length - 1, reply: lastEntry };
-    }
-  }
-  // Only finalize at the live end. At a history boundary a later record may
-  // already have flushed these buffered replies on the next page.
-  if (!latest) return;
-  add(convert.finalize(), `${last.at}:end`);
-  if (possibleMirror?.reply && possibleMirror.reply === lastUnread) {
-    // At the preceding EOF the converter would show all buffered finals, in order. A
-    // semantic event flushes the ones before its match, then emits the semantic copy.
-    // If it instead flushed them all, this is a new reply, even if its text repeats.
-    const prefix = createCodexEventConverter();
-    for await (const batch of replay(possibleMirror.at)) for (const line of batch) prefix(recordAt(line));
-    const matched = prefix.finalize()[possibleMirror.flushedBefore];
-    possibleMirror.reply.message.position = responsePositions.get(matched?.message.id) ?? possibleMirror.at + 1;
-  }
 }

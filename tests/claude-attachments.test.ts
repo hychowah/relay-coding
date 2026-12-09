@@ -91,7 +91,7 @@ test("Claude Code stores the attachment privately and sends its reference only t
   const newer = Array.from({ length: 200 }, (_, i) => said(randomUUID(), 42 + i, "user", `Later message ${i + 1}`));
   appendFileSync(saved, newer.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
   const latest = await (await request(path)).json();
-  assert.match(latest.before, /^\d+:\d+$/);
+  assert.match(latest.before, /^\d+$/);
   assert.equal(latest.blocks[0].text, "Later message 1");
   const older = await (await request(`${path}/history?before=${latest.before}`)).json();
   assert.equal(older.before, null);

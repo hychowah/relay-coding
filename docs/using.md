@@ -302,8 +302,9 @@ the page draws the server's snapshots.
 - **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, hapi, hapi-resume, or none), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
 - **Conversations started outside hapi** (Claude Code or Codex in a terminal or
   app) are listed with hapi's sessions and read
-  from their own transcript files, with hapi's own readers; reading starts and
-  attaches nothing. hapi attaches to a Codex conversation when the user
+  from their own transcript files, with this app's own readers; reading starts and
+  attaches nothing. A Codex reply shows once Codex has completed it; a rollout
+  from before Codex recorded completed items shows only its tool steps. hapi attaches to a Codex conversation when the user
   sends, stops, answers or changes a setting. An attached conversation is
   listed once. A Codex conversation needs the Codex app to have it loaded,
   or shows hapi's reason. Claude Code's

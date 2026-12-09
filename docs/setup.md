@@ -27,7 +27,7 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 
 
 **Rebuild with hapi.** `npm run build` (run before start, test and check)
-bundles the screen, and hapi's chat code and transcript readers from `HAPI_SOURCE_DIR`, into the ignored `build/`.
+bundles the screen, and hapi's chat code from `HAPI_SOURCE_DIR`, into the ignored `build/`.
 The server does not start without the built screen.
 That checkout must be the source the running hub was built from. After either
 changes, rebuild and restart this app.

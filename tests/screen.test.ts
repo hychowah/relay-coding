@@ -78,7 +78,7 @@ test("the screen's built files are kept for good, gzipped when the browser accep
   assert.equal(events.headers.get("Cache-Control"), "no-store");
   await events.body?.cancel();
   // Only this build's files: no source module, no library by its old name.
-  for (const path of ["/view/main.js", "/view/composer.js", "/view/manifest.json", "/view/..%2Fhapi-cli.js"]) {
+  for (const path of ["/view/main.js", "/view/composer.js", "/view/manifest.json", "/view/..%2Fhapi-chat.js"]) {
     const missing = await request(path);
     assert.equal(missing.status, 404);
     assert.equal(missing.headers.get("Cache-Control"), "no-store");

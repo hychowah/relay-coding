@@ -53,6 +53,20 @@
       "allow": []
     },
     {
+      "name": "Transcript reading uses no hapi code",
+      "files": [
+        "src/blocks.ts",
+        "src/jsonl.ts",
+        "src/transcripts.ts",
+        "src/claude-transcript.ts",
+        "src/codex-transcript.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\./build/|\\./(?:hapi|conversation)\\.ts[\"'])",
+      "why": "Conversations outside hapi are read from Claude Code's and Codex's own files by this app's readers, so they keep working without hapi.",
+      "fix": "Decode the format in claude-transcript.ts or codex-transcript.ts; keep hapi's shapes in conversation.ts and hapi.ts, which may use blocks.ts.",
+      "allow": []
+    },
+    {
       "name": "PTY hosts start only their one program",
       "files": [
         "src/terminal-host.ts",

@@ -19,6 +19,97 @@ const OUTPUT_SHOWN = 4000;
 const QUESTION_TOOLS = new Set(["AskUserQuestion", "ask_user_question", "request_user_input"]);
 
 /**
+ * One piece of a transcript entry, in the order the screen shows it. Ids name the block, or for a call and its result
+ * the tool call, and stay the same across reads. A result's `output` is already text (`outputText`). A `once` note
+ * right after an identical note is left out.
+ */
+export type Part =
+  | { type: "user"; id: string; text: string; attachment?: { id: string; filenames: string[] } }
+  | { type: "text"; id: string; text: string }
+  | { type: "thinking"; id: string; text: string }
+  | { type: "note"; id: string; note: "event" | "error"; text: string; once?: true }
+  | { type: "call"; id: string; name: string; input: unknown }
+  | { type: "result"; id: string; output: string; error: boolean; durationMs?: number };
+
+/**
+ * One transcript record as the screen reads it: its time (ms), the checked model that wrote it (shown on its text and
+ * as the conversation's last used model), its context use (the latest one shown), whether it holds a reply the user may
+ * not have seen yet, and its parts.
+ */
+export interface Entry { time: number; model?: string; context?: { used: number; window: number | null }; unread: boolean; parts: Part[] }
+
+/** What a page of entries shows. */
+export interface PageBlocks { blocks: Block[]; contextUsed?: number; lastUsedModel?: string }
+
+/**
+ * A tool call's approval that the agent's host holds (hapi, for a Codex conversation it attached to), by call id: the
+ * request's id and state, the tool and input it names, when it was made, and a follow-up question it carries.
+ */
+export interface Request { requestId: string; state: string; tool: string; input: unknown; at: number; followUp?: FollowUp }
+
+interface Step { id: string; at: number; name: string; input: unknown; state: StepState; startedAt: number; completedAt?: number; durationMs?: number;
+  result: string; approval?: { requestId: string; state: string; followUp?: FollowUp } }
+
+/**
+ * A page of entries as blocks. A call and its result on the page make one step, placed where the call is; a result whose
+ * call is on an older page shows as its request's tool, or an unnamed tool; a call without a result runs. A request
+ * marks its call's step, one that was refused failed, and a pending request whose step is not on the page is added last.
+ */
+export function pageBlocks(entries: Entry[], folder: string, requests = new Map<string, Request>()): PageBlocks {
+  const approval = (id: string) => {
+    const request = requests.get(id);
+    return request && { approval: { requestId: request.requestId, state: request.state, followUp: request.followUp } };
+  };
+  const refused = (id: string) => ["denied", "canceled"].includes(requests.get(id)?.state ?? "");
+  const shown: (Block | Step)[] = [], steps = new Map<string, Step>();
+  let repeat: string | undefined; // the last shown block, when it is a `once` note
+  const show = (block: Block | Step, key?: string) => { shown.push(block); repeat = key; };
+  for (const { time, model, parts } of entries) for (const part of parts) {
+    switch (part.type) {
+      case "user": show({ kind: "user", id: part.id, at: time, text: part.text,
+        ...(part.attachment ? { filenames: part.attachment.filenames, attachmentId: part.attachment.id } : {}) }); break;
+      case "text": show({ kind: "agent", id: part.id, at: time, text: part.text, ...(model ? { model } : {}) }); break;
+      case "thinking": if (part.text.trim()) show({ kind: "note", id: part.id, at: time, type: "thinking", text: part.text }); break;
+      case "note": {
+        const key = part.once && `${part.note}:${part.text.trim()}`;
+        if (!key || key !== repeat) show({ kind: "note", id: part.id, at: time, type: part.note, text: part.text }, key || undefined);
+        break;
+      }
+      case "call": {
+        const step = steps.get(part.id);
+        if (step) Object.assign(step, { name: part.name, input: part.input, at: Math.min(step.at, time), startedAt: Math.min(step.startedAt, time) });
+        else {
+          const added: Step = { id: part.id, at: time, name: part.name, input: part.input, state: refused(part.id) ? "error" : "running",
+            startedAt: time, result: "", ...approval(part.id) };
+          steps.set(part.id, added);
+          show(added);
+        }
+        break;
+      }
+      case "result": {
+        let step = steps.get(part.id);
+        if (!step) {
+          const request = requests.get(part.id);
+          step = { id: part.id, at: time, name: request?.tool ?? "Tool", input: request?.input ?? null, state: "running", startedAt: time, result: "", ...approval(part.id) };
+          steps.set(part.id, step);
+          show(step);
+        }
+        Object.assign(step, { state: part.error ? "error" : "completed", result: part.output, completedAt: time, durationMs: part.durationMs ?? step.durationMs });
+        break;
+      }
+    }
+  }
+  for (const [id, request] of requests) if (request.state === "pending" && !steps.has(id))
+    shown.push({ id, at: request.at, name: request.tool, input: request.input, state: "pending", startedAt: 0, result: "", ...approval(id) });
+  const blocks = shown.map((block): Block => "kind" in block ? block : stepBlock({ ...block,
+    durationMs: block.durationMs ?? (block.startedAt && block.completedAt ? block.completedAt - block.startedAt : undefined) }, folder));
+  const context = entries.findLast((entry) => entry.context)?.context;
+  const lastUsedModel = entries.findLast((entry) => entry.model)?.model;
+  return { blocks, ...(lastUsedModel ? { lastUsedModel } : {}),
+    ...(context?.window ? { contextUsed: Math.min(1, Math.round(context.used / context.window * 100) / 100) } : {}) };
+}
+
+/**
  * What a step shows of one tool call. `result` is the call's output as text (see `outputText`); it shows only when
  * the step has no diff and no child steps, or when the call failed. An approval of a question tool is marked as one.
  */

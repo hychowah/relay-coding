@@ -70,7 +70,11 @@ Claude Code shows its own prompt at the same time, and its list says `waiting`, 
 with its message, and allow with the suggestions as `updatedPermissions` each act as documented (the next step in
 that folder then asked nothing); a prompt answered in the terminal leaves its hook running, and that hook's later
 answer is ignored, also while the next prompt waits; `claude stop` ends a waiting hook; AskUserQuestion runs the hook
-too, with its list saying `input needed`. A hapi-run Claude Code session was not tried; the list does not show one as
+too, with its list saying `input needed`. Two Bash calls in one assistant message ran the hook one after the other:
+the second only once the first was answered. Two subagents started side by side ran it at the same time, under the
+session's id, each with its own `agent_id` (a request of the session's own thread has none). That a subagent's later
+request carries the same `agent_id`, and so replaces its earlier one, is tested only against stand-in requests.
+A hapi-run Claude Code session was not tried; the list does not show one as
 this conversation's background worker, so its requests close with no answer. Once, by hand, this hook command and
 `src/claude-permissions.ts` on a scratch socket held a real session's Bash request and its approve ran the tool; the
 screen and route in front of them were not part of that run.

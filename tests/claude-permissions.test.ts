@@ -2,7 +2,7 @@
 // list. The hook's input and answers follow what Claude Code 2.1.340 sent and took in the probes noted in
 // docs/development.md; here they reach only the real hook command and this app.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -117,6 +117,39 @@ test("a held request is released with no answer when it ends, is superseded or i
   list(worker(background, { status: "busy", state: "working", waitingFor: undefined }));
   assert.deepEqual(await third.done, { stdout: "", code: 0 });
   assert.equal(permissions.held(background), undefined);
+});
+
+test("subagents asking side by side are held in the order they came, and each thread's newer request replaces its older", { timeout: 20_000 }, async (t) => {
+  const { socket, permissions } = await broker(t);
+  const subagent = (agent: string, command: string) =>
+    runPermissionHook(socket, permissionRequest(background, { agent_id: agent, agent_type: "general-purpose", tool_input: { command } }));
+  const first = subagent("a1", "touch s1.txt");
+  const shown = await held(permissions);
+  const second = subagent("b2", "touch s2.txt");
+  // A request answered in Claude Code's own prompt leaves its hook running; the same subagent's next request replaces it.
+  await new Promise((done) => setTimeout(done, 200));
+  assert.equal(permissions.held(background)!.requestId, shown.requestId);
+  const again = subagent("a1", "touch s3.txt");
+  assert.deepEqual(await first.done, { stdout: "", code: 0 });
+  await until(() => JSON.parse(permissions.held(background)!.input).command === "touch s2.txt", "the second subagent's request to come first");
+
+  permissions.answer(background, permissions.held(background)!.requestId, "approve");
+  assert.equal((await second.done).stdout, answer({ behavior: "allow" }));
+  assert.equal(JSON.parse(permissions.held(background)!.input).command, "touch s3.txt");
+  permissions.answer(background, permissions.held(background)!.requestId, "deny");
+  await again.done;
+  assert.equal(permissions.held(background), undefined);
+
+  // A request whose list read ends after a newer one's, of the same thread, closes and leaves the newer held.
+  const slow = claudeAgents.list + ".slow";
+  writeFileSync(slow, "800");
+  const stale = subagent("a1", "touch old.txt");
+  await until(() => !existsSync(slow), "the older request's list read to start");
+  const newer = subagent("a1", "touch new.txt");
+  assert.deepEqual(await stale.done, { stdout: "", code: 0 });
+  assert.equal(JSON.parse(permissions.held(background)!.input).command, "touch new.txt");
+  permissions.answer(background, permissions.held(background)!.requestId, "deny");
+  await newer.done;
 });
 
 test("the screen shows a held request and answers it through the approvals route", async (t) => {

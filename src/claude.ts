@@ -50,9 +50,11 @@ export const claudeModelId = (value: unknown): string | undefined =>
 
 /**
  * A running Claude Code session. `terminal`: an interactive one, which takes input only in its own terminal.
- * `blocked`: a prompt waits for an answer in its terminal. `asking`: idle, its last reply asks the user something.
+ * `blocked`: a prompt waits for an answer in its terminal; `atPermissionPrompt` when that prompt asks to use a tool.
+ * `asking`: idle, its last reply asks the user something.
  */
-export interface Running { pid: number; ambiguous?: boolean; id: string; name: string; terminal: boolean; busy: boolean; blocked: boolean; waitingFor?: string; asking: boolean }
+export interface Running { pid: number; ambiguous?: boolean; id: string; name: string; terminal: boolean; busy: boolean; blocked: boolean;
+  waitingFor?: string; atPermissionPrompt: boolean; asking: boolean }
 /** Running sessions by conversation id. */
 export type Roster = Map<string, Running>;
 
@@ -99,7 +101,9 @@ async function ask(claudePath: string): Promise<Listing> {
     const waiting = agent.status === "waiting";
     const row: Running = { pid: agent.pid, id: typeof agent.id === "string" ? agent.id : "", name: typeof agent.name === "string" ? agent.name : "",
       terminal: agent.kind === "interactive", busy: agent.status === "busy", blocked: waiting,
-      waitingFor: waiting && typeof agent.waitingFor === "string" ? agent.waitingFor.slice(0, 240) : undefined, asking: !waiting && agent.state === "blocked" };
+      waitingFor: waiting && typeof agent.waitingFor === "string" ? agent.waitingFor.slice(0, 240) : undefined,
+      // Claude Code 2.1.340 lists a tool's permission prompt this way, and a question as "input needed".
+      atPermissionPrompt: waiting && agent.waitingFor === "permission prompt", asking: !waiting && agent.state === "blocked" };
     running.set(agent.sessionId, row);
   }
   for (const [sessionId, row] of running)

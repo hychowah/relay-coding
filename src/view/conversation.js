@@ -156,9 +156,16 @@ export function Conversation({ snapshot, app }) {
 // A tool permission request that a Claude Code background session holds for this screen. Claude Code's own prompt
 // stays open in its terminal meanwhile, and whichever answers first decides. The input shows whole, as text. The
 // card lives as long as the conversation shows a request, so an answer refused because a newer request replaced the
-// one answered stays on screen above that newer one.
+// one answered stays on screen above that newer one. Each request's buttons wait a moment before they answer, so a
+// click meant for the request before it, such as a double click's second, does not approve one nobody has read.
+const PERMISSION_READ_TIME = 1_000; // ms
 function PermissionRequest({ request, session, app }) {
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [ready, setReady] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(request.requestId), PERMISSION_READ_TIME);
+    return () => clearTimeout(timer);
+  }, [request.requestId]);
+  const disabled = busy || ready !== request.requestId;
   const answer = async (decision) => {
     setBusy(true);
     const { ok, body } = await api(`${sessionPath(session)}/approvals/${encodeURIComponent(request.requestId)}`, { decision });
@@ -172,9 +179,9 @@ function PermissionRequest({ request, session, app }) {
     <pre>${request.input}</pre>
     ${request.always && html`<p class="quiet">Always allow:</p><ul>${request.always.map((rule) => html`<li>${rule}</li>`)}</ul>`}
     <div class="actions">
-      <button type="button" class="primary" disabled=${busy} onClick=${() => answer('approve')}>Approve</button>
-      ${request.always && html`<button type="button" disabled=${busy} onClick=${() => answer('always')}>Always allow</button>`}
-      <button type="button" disabled=${busy} onClick=${() => answer('deny')}>Deny</button>
+      <button type="button" class="primary" disabled=${disabled} onClick=${() => answer('approve')}>Approve</button>
+      ${request.always && html`<button type="button" disabled=${disabled} onClick=${() => answer('always')}>Always allow</button>`}
+      <button type="button" disabled=${disabled} onClick=${() => answer('deny')}>Deny</button>
     </div>
     ${error && html`<p class="error" role="status">${error}</p>`}
   </section>`;

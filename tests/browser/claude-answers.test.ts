@@ -60,6 +60,47 @@ test('a tool permission request held for the screen shows its input as text and 
   await card.waitFor({ state: 'detached' });
 });
 
+test('a second click that lands as the next permission request appears does not answer it', { timeout: 20_000 }, async (t) => {
+  const { app, dir, permissionSocket, claudePermissions } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = '33333333-3333-4333-8333-333333333333';
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: id.slice(0, 8), sessionId: id, pid: process.pid,
+    status: 'waiting', state: 'blocked', waitingFor: 'permission prompt' }]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  // Two subagents ask side by side; the screen shows the first, then the second.
+  const first = runPermissionHook(permissionSocket, permissionRequest(id, { agent_id: 'a1', tool_input: { command: 'touch first.txt' } }));
+  for (let tries = 0; !claudePermissions.held(id) && tries < 250; tries++) await new Promise((done) => setTimeout(done, 20));
+  runPermissionHook(permissionSocket, permissionRequest(id, { agent_id: 'b2', tool_input: { command: 'touch second.txt' } }));
+
+  // When set, the shown request is answered elsewhere just before the screen's answer reaches the server, as one
+  // answered in Claude Code's own prompt would be.
+  let answeredElsewhere = false;
+  const { frame } = await openLoginFix(t, { fetch: (request) => {
+    if (answeredElsewhere && request.method === 'POST' && new URL(request.url).pathname.includes('/approvals/')) {
+      answeredElsewhere = false;
+      claudePermissions.answer(id, claudePermissions.held(id)!.requestId, 'deny');
+    }
+    return app.fetch(request);
+  } });
+  const card = frame.getByRole('region', { name: 'Permission request' }), approve = card.getByRole('button', { name: 'Approve', exact: true });
+  await card.getByText('touch first.txt').waitFor();
+  await approve.click();
+  await first.done;
+  await card.getByText('touch second.txt').waitFor();
+  assert.equal(await approve.isDisabled(), true);
+  // The click lands on the new request's button before it can answer, as a double click's second would.
+  await approve.click({ force: true });
+  await new Promise((done) => setTimeout(done, 300));
+  assert.match(claudePermissions.held(id)!.input, /touch second\.txt/);
+
+  runPermissionHook(permissionSocket, permissionRequest(id, { agent_id: 'c3', tool_input: { command: 'touch third.txt' } }));
+  await frame.locator('.permission-request button.primary:not([disabled])').waitFor();
+  answeredElsewhere = true;
+  await approve.click();
+  await card.getByText('Check the request shown before answering.').waitFor();
+  await card.getByText('touch third.txt').waitFor();
+});
+
 test('Send answers delivers a Claude question group from the sandboxed Relay frame', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = '33333333-3333-4333-8333-333333333333', short = id.slice(0, 8);

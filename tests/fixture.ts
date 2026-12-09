@@ -153,6 +153,13 @@ if (args[0] === "--print") {
   return;
 }
 if (args[0] === "agents") {
+  // A \`.slow\` file beside the list makes this one read answer after that many ms, and is removed.
+  const slow = ${JSON.stringify(list)} + ".slow";
+  if (fs.existsSync(slow)) {
+    const wait = Number(fs.readFileSync(slow, "utf8"));
+    fs.rmSync(slow);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+  }
   process.stdout.write(JSON.stringify(agents));
   // A session started in a folder with a \`listed-late\` file gets its process id at the next look, as real ones can.
   // A \`nextPid\` entry shows that process id from the next look, as a worker that restarted under the same id.

@@ -173,7 +173,9 @@ the page draws the server's snapshots.
   the tool, its whole input, and **Approve**, **Always allow** and **Deny**.
   **Always allow** appears only when Claude Code suggested rules, and lists
   them; Claude Code applies and saves them itself, for example for the session
-  or in the project's local settings. Claude Code's own prompt stays open in
+  or in the project's local settings. Requests that subagents make side by side
+  show one at a time, in the order they came, and a new card's buttons answer
+  only after a second. Claude Code's own prompt stays open in
   the session meanwhile (`claude attach`, or the Terminal dock), and whichever
   answers first decides; the card then goes. Without the hook, or for an
   interactive session, the screen shows the prompt's text and it is answered in

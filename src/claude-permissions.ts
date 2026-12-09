@@ -17,7 +17,7 @@ export interface HeldPermission { requestId: string; tool: string; input: string
 export type PermissionDecision = "approve" | "deny" | "always";
 
 export interface ClaudePermissions {
-  /** The conversation's held request: its newest, since Claude Code asks one at a time. */
+  /** The conversation's oldest held request: the screen shows one at a time, in the order they came. */
   held(conversationId: string): HeldPermission | undefined;
   /** The user's answer on the screen. `gone`: that request is no longer held. `no-rule`: Always allow has nothing to apply. */
   answer(conversationId: string, requestId: string, decision: PermissionDecision): "answered" | "gone" | "no-rule";
@@ -28,31 +28,42 @@ export interface ClaudePermissions {
 
 // Claude Code's prompts for these carry more than yes or no. The screen answers its questions from the job file.
 const RELEASED_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
-const REQUEST_BYTES = 256 * 1024, INPUT_SHOWN = 16 * 1024, RULE_LINE = 2048, RULES = 10;
+const REQUEST_BYTES = 256 * 1024, INPUT_SHOWN = 16 * 1024, RULE_LINE = 2048, RULES = 10, HELD_PER_CONVERSATION = 8;
 // How often a held request is checked against Claude Code's list: one answered in Claude Code's own prompt leaves its
 // hook running, so a session no longer at a permission prompt has nothing to answer here.
 const CHECK_EVERY = 2_000; // ms
 const PLACES: Record<string, string> = { session: "for this session", localSettings: "in this project's local settings",
   projectSettings: "in this project's settings", userSettings: "in your user settings" };
 
-interface Held extends HeldPermission { socket: Socket; heldAt: number; suggestions?: unknown[] }
+// `thread`: the subagent that asked (the hook's `agent_id`), or "" for the session's own thread. `arrived`: the
+// request's place in the order requests came, taken before reading Claude Code's list, since those reads may end in
+// any order.
+interface Held extends HeldPermission { socket: Socket; thread: string; arrived: number; heldAt: number; suggestions?: unknown[] }
 
 /**
  * Listens on a Unix socket at `socketPath`, in a folder only this user can open, for the PermissionRequest hook. A
  * request is held only when it comes from a background session that Claude Code's list shows as that conversation's
  * own worker. Any other request, and any it cannot read, is closed with no answer at once, so Claude Code's own
  * prompt decides. A held request is released, also with no answer, when its hook's connection closes, a newer
- * request of the same conversation comes, or Claude Code's list no longer shows the session at a permission prompt.
+ * request of the same thread comes, or Claude Code's list no longer shows the session at a permission prompt. A
+ * conversation holds at most eight; a request beyond them, or older than its thread's held one, closes at once.
  * Only `answer`, for the user's press on the screen, decides one. It never changes the tool's input.
+ *
+ * One thread asks one request at a time: Claude Code starts the hook for a second tool call of the same turn only once
+ * the first is answered. A request answered in Claude Code's own prompt leaves its hook running, so a thread's newer
+ * request replaces its older one. Subagents that run side by side ask at the same time, under the session's id; their
+ * requests are all held, in the order they came.
  */
 export async function listenForClaudePermissions(socketPath: string, claudePath: string): Promise<ClaudePermissions> {
-  const holding = new Map<string, Held>(), watchers = new Set<{ id: string; onChange: () => void }>();
+  const holding = new Map<string, Held[]>(), watchers = new Set<{ id: string; onChange: () => void }>();
   const changed = (id: string) => { for (const watcher of watchers) if (watcher.id === id) watcher.onChange(); };
-  let checking: NodeJS.Timeout | undefined, asking = false;
+  let checking: NodeJS.Timeout | undefined, asking = false, arrivals = 0;
 
   const release = (id: string, held: Held, text = "") => {
-    if (holding.get(id) !== held) return;
-    holding.delete(id);
+    const list = holding.get(id) ?? [], index = list.indexOf(held);
+    if (index < 0) return;
+    list.splice(index, 1);
+    if (!list.length) holding.delete(id);
     held.socket.end(text);
     changed(id);
     if (!holding.size) { clearInterval(checking); checking = undefined; }
@@ -66,24 +77,29 @@ export async function listenForClaudePermissions(socketPath: string, claudePath:
     const workers = await roster(claudePath, true).catch(() => undefined);
     asking = false;
     if (!workers) return;
-    for (const [id, held] of holding) {
-      const worker = backgroundWorker(workers, id);
-      if (held.heldAt <= asked - CHECK_EVERY && (!worker?.blocked || worker.waitingFor !== "permission prompt")) release(id, held);
+    for (const [id, list] of holding) {
+      if (backgroundWorker(workers, id)?.atPermissionPrompt) continue;
+      for (const held of [...list]) if (held.heldAt <= asked - CHECK_EVERY) release(id, held);
     }
   };
 
   async function receive(socket: Socket, bytes: Buffer) {
-    const request = decode(bytes);
+    const request = decode(bytes), arrived = ++arrivals;
     const workers = request && await roster(claudePath, true).catch(() => undefined);
     if (!request || !workers || socket.destroyed || !backgroundWorker(workers, request.sessionId)) return socket.end();
-    const earlier = holding.get(request.sessionId);
-    if (earlier) release(request.sessionId, earlier);
-    if (!request.shown) return socket.end();
-    const held: Held = { requestId: randomUUID(), socket, heldAt: Date.now(), ...request.shown };
-    holding.set(request.sessionId, held);
-    socket.on("close", () => release(request.sessionId, held));
+    const { sessionId, thread } = request;
+    const earlier = holding.get(sessionId)?.find((held) => held.thread === thread);
+    if (earlier && earlier.arrived > arrived) return socket.end();
+    if (earlier) release(sessionId, earlier);
+    const list = holding.get(sessionId) ?? [];
+    if (!request.shown || list.length >= HELD_PER_CONVERSATION) return socket.end();
+    const held: Held = { requestId: randomUUID(), socket, thread, arrived, heldAt: Date.now(), ...request.shown };
+    const after = list.findIndex((other) => other.arrived > arrived);
+    list.splice(after < 0 ? list.length : after, 0, held);
+    holding.set(sessionId, list);
+    socket.on("close", () => release(sessionId, held));
     checking ??= setInterval(() => void check(), CHECK_EVERY).unref();
-    changed(request.sessionId);
+    changed(sessionId);
   }
 
   // The hook sends the request's length in bytes, a newline and the request, then waits on the open connection for
@@ -109,12 +125,12 @@ export async function listenForClaudePermissions(socketPath: string, claudePath:
 
   return {
     held(id) {
-      const held = holding.get(id);
+      const held = holding.get(id)?.[0];
       return held && { requestId: held.requestId, tool: held.tool, input: held.input, ...(held.always ? { always: held.always } : {}) };
     },
     answer(id, requestId, decision) {
-      const held = holding.get(id);
-      if (held?.requestId !== requestId || !held.socket.writable) return "gone";
+      const held = holding.get(id)?.find((candidate) => candidate.requestId === requestId);
+      if (!held?.socket.writable) return "gone";
       if (decision === "always" && !held.suggestions) return "no-rule";
       const verdict = decision === "deny" ? { behavior: "deny", message: "The user denied this request." }
         : { behavior: "allow", ...(decision === "always" ? { updatedPermissions: held.suggestions } : {}) };
@@ -128,25 +144,25 @@ export async function listenForClaudePermissions(socketPath: string, claudePath:
     },
     async close() {
       clearInterval(checking);
-      for (const [id, held] of holding) release(id, held);
+      for (const [id, list] of holding) for (const held of [...list]) release(id, held);
       await new Promise((done) => server.close(done));
     },
   };
 }
 
 /** The hook's input, or nothing for one that is not Claude Code's PermissionRequest. `shown`: absent when not held. */
-function decode(bytes: Buffer): { sessionId: string; shown?: Omit<Held, "requestId" | "socket" | "heldAt"> } | undefined {
+function decode(bytes: Buffer): { sessionId: string; thread: string; shown?: Omit<Held, "requestId" | "socket" | "thread" | "arrived" | "heldAt"> } | undefined {
   let input: any;
   try { input = JSON.parse(bytes.toString("utf8")); } catch { return; }
   if (input?.hook_event_name !== "PermissionRequest" || typeof input.session_id !== "string") return;
-  const tool = input.tool_name, sessionId = input.session_id;
-  if (typeof tool !== "string" || !tool || tool.length > 200 || RELEASED_TOOLS.has(tool)) return { sessionId };
+  const tool = input.tool_name, sessionId = input.session_id, thread = typeof input.agent_id === "string" ? input.agent_id : "";
+  if (typeof tool !== "string" || !tool || tool.length > 200 || RELEASED_TOOLS.has(tool)) return { sessionId, thread };
   const shown = JSON.stringify(input.tool_input ?? {}, null, 2);
-  if (shown.length > INPUT_SHOWN) return { sessionId };
+  if (shown.length > INPUT_SHOWN) return { sessionId, thread };
   const suggestions = input.permission_suggestions;
   const always = Array.isArray(suggestions) && suggestions.length && suggestions.length <= RULES ? suggestions.map(describe) : [];
   const described = always.length && always.every((line): line is string => !!line && line.length <= RULE_LINE);
-  return { sessionId, shown: { tool, input: shown, ...(described ? { always, suggestions } : {}) } };
+  return { sessionId, thread, shown: { tool, input: shown, ...(described ? { always, suggestions } : {}) } };
 }
 
 /** One Always allow rule, as Claude Code suggested it, in words; nothing for one this app does not know. */

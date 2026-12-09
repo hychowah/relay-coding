@@ -1,6 +1,6 @@
 import { lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import type { MessageFile } from "./hapi.ts";
+import type { MessageFile } from "./config.ts";
 
 export const claudeAttachmentRoot = (dataDir: string) => resolve(dataDir, "claude-attachments");
 const label = "Attached file ";

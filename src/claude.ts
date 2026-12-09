@@ -14,7 +14,7 @@ import type { SendReceipt } from "./send-log.ts";
 import { weeklyWindow } from "./usage.ts";
 import { discardClaudeAttachment, stageClaudeAttachments } from "./claude-attachments.ts";
 import { settleStaleRecords } from "./claude-claims.ts";
-import type { MessageFile, StartOutcome } from "./hapi.ts";
+import type { MessageFile, StartOutcome } from "./config.ts";
 
 const run = promisify(execFile);
 

@@ -1,6 +1,6 @@
 import * as claudeCode from "./claude.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
-import type { MessageFile } from "./hapi.ts";
+import type { MessageFile } from "./config.ts";
 import { withSendLog } from "./send-log.ts";
 import { claudeSendContext } from "./transcripts.ts";
 

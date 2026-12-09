@@ -5,7 +5,7 @@ import timers from "node:timers/promises";
 import { computePendingRequestKinds } from "../build/hapi-chat.js";
 import { followUpQuestion } from "./conversation.ts";
 import type { SessionActivity } from "./transcripts.ts";
-import type { Agent } from "./config.ts";
+import type { Agent, CodexModel, MessageFile, SessionSettings, StartOutcome } from "./config.ts";
 
 /**
  * Reads only cliApiToken and machineId from hapi's settings file. Its other keys
@@ -22,13 +22,6 @@ export function readHapiSettings(file: string) {
   };
   return { accessToken: pick("cliApiToken"), machineId: pick("machineId") };
 }
-
-/** Every reason is a phrase without a final full stop, safe to show the user: it never contains the access token. */
-export type StartOutcome =
-  | { kind: "refused"; reason: string; trustDirectory?: string } // nothing was created; the draft can be started again
-  | { kind: "unknown"; reason: string } // a session may or may not exist
-  | { kind: "unsent"; sessionId: string; reason: string } // created, but the request was not delivered
-  | { kind: "started"; sessionId: string };
 
 /** The list has request counts and kinds. A full session has the requests themselves. */
 function activity(active: boolean, thinking: boolean, pending: number, kinds: string[]): SessionActivity {
@@ -69,13 +62,6 @@ interface MessagePage {
   epoch?: number;
   range?: { first: MessagePosition; last: MessagePosition };
 }
-
-/** A Codex model as hapi lists it: its reasoning efforts, and whether Codex uses it by default. */
-export interface CodexModel { id: string; label: string; efforts: string[]; default: boolean }
-
-export interface Settings { model?: string; effort?: string; permissionMode?: string }
-
-export interface MessageFile { filename: string; mimeType: string; content: string; size: number }
 
 /** A session that changed, or `missed`: hapi's stream opened again, so a change may have come while it was closed. */
 export type SessionEvent = { type: string; sessionId: string; active?: boolean } | { type: "missed" };
@@ -362,7 +348,7 @@ export class Hapi {
   }
 
   /** Changes the model, effort or permission mode. Claude Code's effort and Codex's reasoning effort are separate hapi calls. */
-  async setSettings(sessionId: string, agent: string, settings: Settings) {
+  async setSettings(sessionId: string, agent: string, settings: SessionSettings) {
     const path = `/api/sessions/${id(sessionId)}`;
     if (settings.model !== undefined) await this.expect("POST", `${path}/model`, { model: settings.model });
     if (settings.effort !== undefined) await (agent === "codex"

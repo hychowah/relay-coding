@@ -176,8 +176,7 @@ function contextWindow(model: string) {
  * assistant line, from the entries this decoder made. A repeated AskUserQuestion has a new call id even when its wording
  * is the same.
  */
-export function questionTurn(decoded: Entry[]) {
-  const entries = decoded as ClaudeEntry[]; // this decoder's own entries
+export function questionTurn(entries: ClaudeEntry[]) {
   let latestAssistant: string | undefined;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];

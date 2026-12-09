@@ -8,7 +8,7 @@ import * as claudeTranscript from "./claude-transcript.ts";
 import { listedName, pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
 import * as codexTranscript from "./codex-transcript.ts";
 import type { Agent } from "./config.ts";
-import { lineBatches, WINDOW } from "./jsonl.ts";
+import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
 
 export { QUESTION_LENGTH } from "./codex-transcript.ts";
 
@@ -137,7 +137,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     const accepted = listable && accept(about.folder);
     if (!accepted && !mayRun) continue;
     if (file.agent === "codex") entryMetadata.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
-    const readReply = async () => entryMetadata.replyRevision ??= await page(file, { bodies: false }).then((page) => page.replyRevision, () => undefined);
+    const readReply = async () => entryMetadata.replyRevision ??= await page(file, decoderOf(file), { bodies: false }).then((page) => page.replyRevision, () => undefined);
     if (!accepted) {
       // Only an asking Claude Code conversation needs its reply here, to tell whether the user set that reply aside.
       if (file.agent === "claude" || codexRuns(file, entryMetadata.turn) || typeof entryMetadata.turn === "object")
@@ -157,10 +157,12 @@ export async function read(claudePath: string, agent: Agent, id: string, attachm
   const file = await find(agent, id);
   const about = file && await describe(file, agent === "codex" ? await codexTranscript.titles() : new Map());
   if (!file || !about) return;
-  const newest = await page(file, { attachmentRoot });
+  // A Claude Code page keeps its entries' own type, which answering a question prompt needs.
+  const claudePage = agent === "claude" ? await page(file, () => claudeTranscript.decoder(attachmentRoot)) : undefined;
+  const newest = claudePage ?? await page(file, decoderOf(file));
   const running = await asked;
   const listed = conversation(file, about, running, newest.replyRevision, agent === "codex" ? await codexTranscript.turn(file.path, file.size) : undefined);
-  const prompt = listed.blocked ? await pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(newest.entries)) : undefined;
+  const prompt = listed.blocked && claudePage ? await pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(claudePage.entries)) : undefined;
   return { ...listed, prompt, listedName: listedName(running, id), startedAt: about.startedAt, entries: newest.entries, before: newest.before };
 }
 
@@ -169,11 +171,13 @@ export async function readHistory(agent: Agent, id: string, before: number, atta
   const file = await find(agent, id);
   const about = file && await describe(file, new Map());
   if (!file || !about || before >= file.size) return;
-  const { entries, before: earlier } = await page(file, { before, attachmentRoot });
+  const { entries, before: earlier } = await page(file, decoderOf(file, attachmentRoot), { before });
   return { folder: about.folder, entries, before: earlier };
 }
 
-interface Paged extends Entry { source: number; position: number }
+type Paged<E extends Entry> = E & { source: number; position: number };
+const decoderOf = (file: File, attachmentRoot?: string): () => (line: Line) => Entry | undefined =>
+  file.agent === "claude" ? () => claudeTranscript.decoder(attachmentRoot) : codexTranscript.decoder;
 
 /**
  * The last ENTRIES_SHOWN entries before byte `before` (the end by default), decoded from a window at the end that
@@ -181,15 +185,16 @@ interface Paged extends Entry { source: number; position: number }
  * reply revision is the position of the page's latest unread entry. Without `bodies` (a listing, which needs only the
  * reply revision), the page keeps no parts.
  */
-async function page(file: File, { before = file.size, attachmentRoot, bodies = true }: { before?: number; attachmentRoot?: string; bodies?: boolean } = {}) {
+async function page<E extends Entry>(file: File, decoder: () => (line: Line) => E | undefined,
+  { before = file.size, bodies = true }: { before?: number; bodies?: boolean } = {}) {
   const handle = await open(file.path, "r");
   try {
-    let start = before, decoded = 0, kept: Paged[] = [];
+    let start = before, decoded = 0, kept: Paged<E>[] = [];
     for (let window = WINDOW; start > 0 && decoded <= ENTRIES_SHOWN; window *= 2) {
       start = Math.max(0, before - window);
       decoded = 0;
       kept = [];
-      const decode = file.agent === "claude" ? claudeTranscript.decoder(attachmentRoot) : codexTranscript.decoder();
+      const decode = decoder();
       for await (const batch of lineBatches(handle, start, before)) for (const line of batch) {
         const entry = decode(line);
         if (!entry) continue;
@@ -209,7 +214,7 @@ export async function claudeSendContext(id: string, answering: boolean) {
   const file = await find("claude", id);
   const about = file && await describe(file, new Map());
   if (!file || !about) return;
-  return { folder: about.folder, questionTurn: answering ? claudeTranscript.questionTurn((await page(file)).entries) : undefined };
+  return { folder: about.folder, questionTurn: answering ? claudeTranscript.questionTurn((await page(file, () => claudeTranscript.decoder())).entries) : undefined };
 }
 
 /** Calls `onChange` when the transcript watch starts, or when the transcript appears, and on later writes, until the returned stop. */

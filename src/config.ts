@@ -8,6 +8,22 @@ export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex:
 /** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** How starting a session ended. Every reason is a phrase without a final full stop, safe to show the user. */
+export type StartOutcome =
+  | { kind: "refused"; reason: string; trustDirectory?: string } // nothing was created; the draft can be started again
+  | { kind: "unknown"; reason: string } // a session may or may not exist
+  | { kind: "unsent"; sessionId: string; reason: string } // created, but the request was not delivered
+  | { kind: "started"; sessionId: string };
+
+/** A session's model, reasoning effort and permission mode, as the screen chose them. */
+export interface SessionSettings { model?: string; effort?: string; permissionMode?: string }
+
+/** A file the user attached to a message on the screen, its content in base64. */
+export interface MessageFile { filename: string; mimeType: string; content: string; size: number }
+
+/** A Codex model the screen offers: its reasoning efforts, and whether Codex uses it by default. */
+export interface CodexModel { id: string; label: string; efforts: string[]; default: boolean }
+
 export interface Target {
   id: string;
   name: string;

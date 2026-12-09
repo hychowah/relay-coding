@@ -19,11 +19,11 @@ import { claudeAttachmentRoot, keepClaudeAttachmentsPruned } from "./claude-atta
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
-import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type Target } from "./config.ts";
+import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type CodexModel, type MessageFile, type SessionSettings, type Target } from "./config.ts";
 import { getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { pageBlocks } from "./blocks.ts";
 import { hapiRequests, toBlocks } from "./conversation.ts";
-import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings } from "./hapi.ts";
+import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type MessagePosition } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { conversationActivity, QUESTION_LENGTH, read, readHistory, watch } from "./transcripts.ts";
@@ -163,7 +163,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // session with the text, always in an explicit permission mode; for Codex, hapi creates the session in the
   // chosen mode, then gets the text. The answer's sessionId is Claude Code's conversation id or hapi's session
   // id. Each reason is a sentence the screen shows.
-  async function start(target: Target, agent: Agent, directory: string, text: string, choice: Settings & { name?: string; acceptedDirectory?: string } = {}) {
+  async function start(target: Target, agent: Agent, directory: string, text: string, choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     const outcome = agent === "claude"
       ? await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode })
@@ -185,8 +185,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   };
   const nameRule = "Enter a single-line name of up to 200 characters.";
   // The settings the screen chose, or undefined when one given is not non-blank text; hapi checks the values.
-  const chosen = (input: Record<string, unknown>, keys: (keyof Settings)[]) => {
-    const settings: Settings = {};
+  const chosen = (input: Record<string, unknown>, keys: (keyof SessionSettings)[]) => {
+    const settings: SessionSettings = {};
     for (const key of keys) {
       if (input[key] === undefined) continue;
       if (!typed(input[key])) return undefined;

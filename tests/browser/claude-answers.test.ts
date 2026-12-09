@@ -4,26 +4,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
+import { base, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
 
-test('Send answers delivers a Claude question group from the sandboxed Relay frame', { timeout: 20_000 }, async (t) => {
-  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
-  const id = '33333333-3333-4333-8333-333333333333', short = id.slice(0, 8);
-  const root = join(dir, 'repo'), config = join(dir, 'claude');
-  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
-  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: short, sessionId: id, pid: process.pid, status: 'waiting' }]));
-  t.after(() => writeFileSync(claudeAgents.list, '[]'));
-  const job = join(config, 'jobs', short);
-  mkdirSync(job, { recursive: true });
-  writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, tempo: 'blocked', block: { questions: [
-    { question: 'When?', options: [{ label: 'Later' }] },
-    { question: 'Where?', options: [{ label: 'Here' }] },
-  ] } }));
-  mkdirSync(join(config, 'daemon'), { recursive: true });
-  writeFileSync(join(config, 'daemon', 'control.key'), 'synthetic-control-key');
-  const daemon = await standInDaemon(t, config);
-  daemon.answer({ ok: false, code: 'ENOREPLY' }, { ok: true, op: 'reply' });
-
+// The screen in a sandboxed Relay frame, served by `app`, with the Repo workspace's "Login fix" conversation open.
+async function openLoginFix(t: { after: (fn: () => unknown) => void }, app: { fetch: (request: Request) => Response | Promise<Response> }) {
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);
     return app.fetch(new Request(base + url.pathname + url.search, request));
@@ -50,6 +34,51 @@ test('Send answers delivers a Claude question group from the sandboxed Relay fra
   await frame.getByRole('button', { name: 'Repo', exact: true }).click();
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
+  return { page, frame, origin };
+}
+
+test('a tool permission request held for the screen shows its input as text and Approve answers it', { timeout: 20_000 }, async (t) => {
+  const { app, dir, permissionSocket, claudePermissions } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = '33333333-3333-4333-8333-333333333333';
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: id.slice(0, 8), sessionId: id, pid: process.pid,
+    status: 'waiting', state: 'blocked', waitingFor: 'permission prompt' }]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  const command = 'echo "<img src=x onerror=alert(1)>"';
+  const hook = runPermissionHook(permissionSocket, permissionRequest(id, { tool_input: { command } }));
+  for (let tries = 0; !claudePermissions.held(id) && tries < 250; tries++) await new Promise((done) => setTimeout(done, 20));
+
+  const { frame } = await openLoginFix(t, app);
+  const card = frame.getByRole('region', { name: 'Permission request' });
+  await card.getByText('Claude Code asks to use Bash.').waitFor();
+  assert.equal(await card.locator('pre').textContent(), JSON.stringify({ command }, null, 2));
+  assert.equal(await card.locator('img').count(), 0);
+  assert.deepEqual(await card.locator('li').allTextContents(),
+    ['Allow access to /srv/example/notes for this session', 'Switch to acceptEdits mode for this session']);
+  await card.getByRole('button', { name: 'Approve', exact: true }).click();
+  assert.deepEqual(JSON.parse((await hook.done).stdout), { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } });
+  await card.waitFor({ state: 'detached' });
+});
+
+test('Send answers delivers a Claude question group from the sandboxed Relay frame', { timeout: 20_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = '33333333-3333-4333-8333-333333333333', short = id.slice(0, 8);
+  const root = join(dir, 'repo'), config = join(dir, 'claude');
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: short, sessionId: id, pid: process.pid, status: 'waiting' }]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  const job = join(config, 'jobs', short);
+  mkdirSync(job, { recursive: true });
+  writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, tempo: 'blocked', block: { questions: [
+    { question: 'When?', options: [{ label: 'Later' }] },
+    { question: 'Where?', options: [{ label: 'Here' }] },
+  ] } }));
+  mkdirSync(join(config, 'daemon'), { recursive: true });
+  writeFileSync(join(config, 'daemon', 'control.key'), 'synthetic-control-key');
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: false, code: 'ENOREPLY' }, { ok: true, op: 'reply' });
+
+  const { page, frame, origin } = await openLoginFix(t, app);
   await frame.getByRole('radio', { name: 'Later', exact: true }).check();
   const answer = frame.getByRole('textbox', { name: 'Your answer to Where?' });
   await answer.fill('In the worktree.');

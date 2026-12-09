@@ -107,6 +107,12 @@ async function ask(claudePath: string): Promise<Listing> {
   return { running, withoutProcess };
 }
 
+/** The conversation's own background worker: listed once, under the conversation's short id, and not a terminal. */
+export function backgroundWorker(running: Roster, conversationId: string): Running | undefined {
+  const worker = running.get(conversationId);
+  return worker && !worker.terminal && !worker.ambiguous && worker.id === conversationId.slice(0, 8) ? worker : undefined;
+}
+
 /** Another running Claude Code session listed under the same name as a conversation; `id` is its conversation id. */
 export interface Namesake { id: string; status: "running" | "blocked" | "idle"; terminal: boolean }
 
@@ -417,9 +423,10 @@ const STOP_WAIT = 10_000; // ms, for a stopped worker to leave Claude Code's lis
  * or a prompt since the refusal keeps its run.
  */
 export async function restartOnCurrentBuild(claudePath: string, conversationId: string, folder: string): Promise<Running> {
-  const old = (await roster(claudePath, true)).get(conversationId);
-  if (old?.busy || old?.blocked) throw new Error(skewedAndBusy);
-  if (old && !old.terminal && !old.ambiguous && old.id === conversationId.slice(0, 8)) {
+  const workers = await roster(claudePath, true), listed = workers.get(conversationId);
+  if (listed?.busy || listed?.blocked) throw new Error(skewedAndBusy);
+  const old = backgroundWorker(workers, conversationId);
+  if (old) {
     await halt(claudePath, old.id);
     for (const end = Date.now() + STOP_WAIT; (await roster(claudePath, true)).get(conversationId)?.pid === old.pid;) {
       if (Date.now() >= end) throw new Error("Claude Code is still stopping the earlier build. Send again in a moment. Your draft is still here");

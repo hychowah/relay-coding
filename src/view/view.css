@@ -246,6 +246,11 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .approval { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--tint); border-radius: 0 0 8px 8px; }
 .approval span { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
 .approval .error { flex-basis: 100%; margin: 0; }
+.permission-request { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--tint); }
+.permission-request > * { margin: 0; overflow-wrap: anywhere; }
+.permission-request pre { max-height: 240px; overflow: auto; white-space: pre-wrap; background: var(--surface); padding: 8px 10px; border-radius: 6px; font-size: 13px; }
+.permission-request ul { padding-left: 20px; }
+.permission-request .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .composer-area { padding: 8px 0 12px; }
 .composer-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 22px; }
@@ -357,7 +362,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
   .new-session, .conversation, .terminal-tab:not([hidden]), .arriving, .rename-session {
     animation: appear var(--reveal) var(--ease-out);
   }
-  .approval, .composer-area [role="status"] { animation: appear var(--reveal) var(--ease-out); }
+  .approval, .permission-request, .composer-area [role="status"] { animation: appear var(--reveal) var(--ease-out); }
   @keyframes appear { from { opacity: 0; transform: translateY(4px); } }
 }
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) {

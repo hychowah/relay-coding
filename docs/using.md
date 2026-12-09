@@ -167,6 +167,19 @@ the page draws the server's snapshots.
   header updates when Claude Code saves a new choice for the open conversation.
   The composer's **Claude Code** menu still shows what hapi reports, so the two
   can differ while hapi has not seen a change made elsewhere.
+- **Claude Code tool permissions.** With the hook set up (see
+  [setup](setup.md#claude-code-permission-hook)), a Claude Code background
+  session that asks to use a tool shows a card at the end of its conversation:
+  the tool, its whole input, and **Approve**, **Always allow** and **Deny**.
+  **Always allow** appears only when Claude Code suggested rules, and lists
+  them; Claude Code applies and saves them itself, for example for the session
+  or in the project's local settings. Claude Code's own prompt stays open in
+  the session meanwhile (`claude attach`, or the Terminal dock), and whichever
+  answers first decides; the card then goes. Without the hook, or for an
+  interactive session, the screen shows the prompt's text and it is answered in
+  Claude Code. A question is answered in the composer (see below), and a plan in
+  Claude Code. A card waits as long as the hook's `timeout` (an hour in the
+  setup example).
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
   Paused at a prompt, Idle or Stopped. A pending approval takes priority over
   a question or ongoing work. An idle session shows **Unread reply** until you
@@ -291,7 +304,7 @@ the page draws the server's snapshots.
   listed once. A Codex conversation needs the Codex app to have it loaded,
   or shows hapi's reason. Claude Code's
   list (`claude agents`) says which of its sessions run, work, or wait for a
-  prompt's answer in their terminal (status `waiting`, shown as blocked); an
+  prompt's answer (status `waiting`, shown as blocked); an
   idle one in state `blocked` has asked the user something and still takes a
   message (shown as waiting for your reply). A Codex one counts as
   running while its rollout was written in the last minute, or in the last 15

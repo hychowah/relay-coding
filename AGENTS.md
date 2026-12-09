@@ -41,6 +41,14 @@ surface.
   own pin-file lock, for the checked saved background job, only on a Claude Code
   version whose pin code was read and listed. Another version shows the setting
   greyed out with its version. The sidebar pin is separate.
+- A tool permission request from Claude Code's PermissionRequest hook (which the
+  user adds to Claude Code's settings by hand; this app never edits them) is held
+  in `src/claude-permissions.ts` only for the conversation's own background
+  worker in Claude Code's fresh list. Only the user's Approve, Always allow or
+  Deny on the screen answers one: allow, allow with Claude Code's own suggested
+  rules unchanged, or deny. Never send a changed tool input. Every other request,
+  any failure, and a request Claude Code no longer waits on closes with no answer,
+  so Claude Code's own prompt decides. The hook command imports only Node's own modules.
 - A resume deletes a Claude Code process record (`sessions/<pid>.json` and that
   pid's `.key` files, never read) only on the user's second press, after the
   screen offered it, and only in `src/claude-claims.ts`. The record names the
@@ -98,8 +106,8 @@ surface.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
 - hapi's message formats stay in `src/conversation.ts`, the transcript formats in
-  `src/transcripts.ts`, hapi's API in `src/hapi.ts` and Claude Code's command and daemon channel in
-  `src/claude.ts`; the page draws only the server's snapshots. Run commands with
+  `src/transcripts.ts`, hapi's API in `src/hapi.ts`, Claude Code's command and daemon channel in
+  `src/claude.ts` and its permission hook's format in `src/claude-permissions.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
   argument. The one exception is the Terminal dock: `src/terminal.ts` spawns its
   PTY host (`src/terminal-host.ts`) with an argument list, and the host starts

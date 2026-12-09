@@ -23,6 +23,7 @@ terminal lifetime, composer attachments, resuming (with and without sending) a s
 transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
+a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 and the Weekly usage panel keeping its reading, also when the server does not answer, and asking again soon after
 an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
@@ -60,6 +61,19 @@ exercises selecting several files, screenshot paste and image previews in headle
 browsers are checked only by hand. Attachment consumption by a live Claude Code worker, including several files in one
 message, and so whether 7 days of staged files is enough, remains unverified; several files in one hapi message are
 tested only against the stand-in hapi; pruning is tested only on a temporary data folder.
+Tool permission requests from Claude Code background sessions (`tests/claude-permissions.test.ts`, and the card in
+`tests/browser/claude-answers.test.ts`) are tested with the real hook command against the stand-in `claude` list.
+By hand, on 2026-12-09 with Claude Code 2.1.340, background sessions started with the hook passed by `--settings`
+showed that: the hook runs in `claude --bg` workers, with `session_id`, `tool_name`, `tool_input` and
+`permission_suggestions` (for an outside folder: `addDirectories` and `setMode acceptEdits`, both for the session);
+Claude Code shows its own prompt at the same time, and its list says `waiting`, `permission prompt`; allow, deny
+with its message, and allow with the suggestions as `updatedPermissions` each act as documented (the next step in
+that folder then asked nothing); a prompt answered in the terminal leaves its hook running, and that hook's later
+answer is ignored, also while the next prompt waits; `claude stop` ends a waiting hook; AskUserQuestion runs the hook
+too, with its list saying `input needed`. A hapi-run Claude Code session was not tried; the list does not show one as
+this conversation's background worker, so its requests close with no answer. Once, by hand, this hook command and
+`src/claude-permissions.ts` on a scratch socket held a real session's Bash request and its approve ran the tool; the
+screen and route in front of them were not part of that run.
 The model and effort read from a Claude Code background job's saved `respawnFlags`, and the watch that refreshes
 the header when they change, have been verified only against stand-in job files, never a real background job. Their
 format, for Claude Code 2.1.332 to 2.1.334, comes from reading the CLI's own code. Known limit: when no matching job

@@ -17,6 +17,7 @@ import { StaleClaim } from "./claude-claims.ts";
 import { keepRunningState, savedSelections, setKeepRunningWhenIdle, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import { claudeAttachmentRoot, keepClaudeAttachmentsPruned } from "./claude-attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
+import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
 import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_PRESETS, getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
@@ -71,11 +72,12 @@ export interface CodingAppOptions {
   folders: FolderStore; // the folders the user added on the screen
   codexPath: string;
   claudePath: string; // the Claude Code command
+  claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
   dataDir: string;
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, codexPath, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, claudePermissions, codexPath, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = claudeAttachmentRoot(dataDir);
   const claudeConversations = createClaudeConversations(claudePath, hapi, attachmentRoot);
@@ -546,6 +548,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         ...await keepRunningState(claudePath, id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       canSend: !transcript.terminal, prompt: transcript.prompt,
+      ...(directClaude ? { permissionRequest: claudePermissions.held(id) } : {}),
     }, blocks, before: transcriptCursor(transcript.before) });
   });
 
@@ -593,12 +596,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // answered), so the first open of hapi's stream sends no `missed`.
   const updateStreams = new Map<string, ConversationFollow["follow"]>();
   const conversationWatches: ConversationWatches = {
-    saved: (id, onChange) => watchSavedSelections(claudePath, id, onChange), transcript: watch };
+    saved: (id, onChange) => watchSavedSelections(claudePath, id, onChange), transcript: watch, permissions: claudePermissions.watch };
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
     const streamId = randomUUID(), controller = new AbortController();
     const send = (event: object) => stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {});
-    // The followed conversation refreshes when its watch starts, when its transcript changes and when its Claude Code
-    // job's saved model or effort changes.
+    // The followed conversation refreshes when its watch starts, when its transcript changes, when its Claude Code
+    // job's saved model or effort changes, and when a tool permission request held for the screen comes or goes.
     const following = createConversationFollow(conversationWatches, () => { void send({ type: "conversation-changed" }); });
     // Closing stops the watch at once, not when hapi's stream ends, which can wait on a hapi that does not answer.
     const close = () => { controller.abort(); updateStreams.delete(streamId); return following.close(); };
@@ -782,9 +785,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       } catch (error) { return c.json(failed("The question could not be updated", error), 502); }
     });
     app.post(`${base}/approvals/:requestId`, async (c) => {
-      const { decision } = await body(c);
+      const { decision } = await body(c), requestId = c.req.param("requestId");
+      // A tool permission request that a Claude Code background session holds for this screen.
+      if (c.req.param("agent") === "claude") {
+        if (decision !== "approve" && decision !== "deny" && decision !== "always" || !CONVERSATION_ID.test(requestId))
+          return c.json({ error: "Expected approve, always or deny." }, 400);
+        const outcome = claudePermissions.answer(c.req.param("id")!, requestId, decision);
+        if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
+        if (outcome === "no-rule") return c.json({ error: "Claude Code offered no rule to always allow." }, 409);
+        return c.json({ ok: true });
+      }
       if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
-      try { await hapi.answer(await acting(c), c.req.param("requestId"), decision); return c.json({ ok: true }); }
+      try { await hapi.answer(await acting(c), requestId, decision); return c.json({ ok: true }); }
       catch (error) { return c.json(failed("The answer was not sent", error), 502); }
     });
     // A Claude Code conversation's background session stops and its conversation stays.
@@ -875,7 +887,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
   const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
   keepClaudeAttachmentsPruned(claudeAttachmentRoot(settings.dataDir));
-  const app = createCodingApp({ ...settings, hapi, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
+  // Claude Code's PermissionRequest hook connects here (docs/setup.md). Startup fails when it cannot listen.
+  const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
+  const app = createCodingApp({ ...settings, hapi, claudePermissions, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));

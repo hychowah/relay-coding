@@ -7,6 +7,8 @@ export interface ConversationWatches {
   saved(id: string, onChange: () => void): Promise<(() => void) | undefined>;
   /** The conversation's transcript. It calls `onChange` once it watches, since the transcript may have changed meanwhile. */
   transcript(agent: Agent, id: string, onChange: () => void): Promise<() => void>;
+  /** The tool permission request a Claude Code background session holds for the screen. */
+  permissions(id: string, onChange: () => void): () => void;
 }
 
 /**
@@ -24,9 +26,10 @@ export function createConversationFollow(watches: ConversationWatches, onChange:
     // Claude Code saves a job's choices only while it runs in the background, so a terminal session's job stays quiet.
     // The saved settings' watch starts first, so the transcript watch's first call also covers a change made meanwhile.
     const stopSaved = agent === "claude" ? await watches.saved(id, onChange) : undefined;
-    stop = stopSaved;
+    const stopPermissions = agent === "claude" ? watches.permissions(id, onChange) : undefined;
+    stop = () => { stopSaved?.(); stopPermissions?.(); };
     const stopTranscript = await watches.transcript(agent, id, onChange);
-    stop = () => { stopTranscript(); stopSaved?.(); };
+    stop = () => { stopTranscript(); stopSaved?.(); stopPermissions?.(); };
   }).catch(() => {});
   return {
     follow,

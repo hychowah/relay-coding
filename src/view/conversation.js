@@ -149,7 +149,35 @@ export function Conversation({ snapshot, app }) {
     </div>`)}</div>
     <${Activity} session=${session} blocks=${latest} />
     ${pendingFollowUps(latest).map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} />`)}
+    ${session.permissionRequest && html`<${PermissionRequest} key=${session.id} request=${session.permissionRequest} session=${session} app=${app} />`}
   </div></div>`;
+}
+
+// A tool permission request that a Claude Code background session holds for this screen. Claude Code's own prompt
+// stays open in its terminal meanwhile, and whichever answers first decides. The input shows whole, as text. The
+// card lives as long as the conversation shows a request, so an answer refused because a newer request replaced the
+// one answered stays on screen above that newer one.
+function PermissionRequest({ request, session, app }) {
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const answer = async (decision) => {
+    setBusy(true);
+    const { ok, body } = await api(`${sessionPath(session)}/approvals/${encodeURIComponent(request.requestId)}`, { decision });
+    setError(ok ? '' : `${body.error} Check the request shown before answering.`);
+    await app.refresh();
+    app.reloadBar();
+    setBusy(false);
+  };
+  return html`<section class="permission-request" aria-label="Permission request">
+    <p>${session.agentName} asks to use <code>${request.tool}</code>.</p>
+    <pre>${request.input}</pre>
+    ${request.always && html`<p class="quiet">Always allow:</p><ul>${request.always.map((rule) => html`<li>${rule}</li>`)}</ul>`}
+    <div class="actions">
+      <button type="button" class="primary" disabled=${busy} onClick=${() => answer('approve')}>Approve</button>
+      ${request.always && html`<button type="button" disabled=${busy} onClick=${() => answer('always')}>Always allow</button>`}
+      <button type="button" disabled=${busy} onClick=${() => answer('deny')}>Deny</button>
+    </div>
+    ${error && html`<p class="error" role="status">${error}</p>`}
+  </section>`;
 }
 
 // An optional Codex question can wait long after its turn. Its reply and Dismiss controls sit at the end of the
@@ -167,7 +195,7 @@ function Activity({ session, blocks }) {
     return () => clearInterval(timer);
   }, [status]);
   if (session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
-  if (status === 'waiting') return html`<p class="activity waiting">Waiting for your approval</p>`;
+  if (status === 'waiting' || session.permissionRequest) return html`<p class="activity waiting">Waiting for your approval</p>`;
   if (status === 'blocked') return (session.prompt?.question || session.prompt?.group) && session.canSend ? '' : html`<p class="activity waiting">${session.prompt?.reason || 'Claude Code is waiting for input.'}</p>`;
   if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
   if (status !== 'running') {

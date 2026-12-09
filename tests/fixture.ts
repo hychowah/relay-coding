@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,6 +12,7 @@ import { stream } from "hono/streaming";
 import { parseTargets, type Target } from "../src/config.ts";
 import { Hapi } from "../src/hapi.ts";
 import { createCodingApp } from "../src/server.ts";
+import { listenForClaudePermissions } from "../src/claude-permissions.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
 
 export const base = "http://127.0.0.1:3263";
@@ -281,7 +282,10 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   process.env.CLAUDE_CONFIG_DIR = join(dir, "claude");
   process.env.CODEX_HOME = join(dir, "codex");
   const client = new Hapi(hapi.url, settingsFile);
-  const app = createCodingApp({ hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
+  const permissionSocket = join(dir, "data", "claude-permissions", "hook.sock");
+  const claudePermissions = await listenForClaudePermissions(permissionSocket, claudeAgents.command);
+  t.after(() => claudePermissions.close());
+  const app = createCodingApp({ claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
     parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")), hapi: client, hapiSettingsFile: settingsFile,
     pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"),
     terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
@@ -311,8 +315,29 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { app, hapi, client, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post };
+  return { app, hapi, client, dir, dataFile, settingsFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
 }
+
+/**
+ * Runs the real PermissionRequest hook command, as Claude Code would, with `input` on stdin. Settles when it exits,
+ * with what it printed and its exit code; `running` is the hook process while it waits.
+ */
+export function runPermissionHook(socket: string | undefined, input: string | object) {
+  let child!: ReturnType<typeof execFile>;
+  const done = new Promise<{ stdout: string; code: number | null }>((settle) => {
+    child = execFile(process.execPath, [join(import.meta.dirname, "..", "src", "claude-permission-hook.ts"), ...(socket ? [socket] : [])],
+      (error, stdout) => settle({ stdout, code: error ? (error as { code?: number }).code ?? null : 0 }));
+    child.stdin!.end(typeof input === "string" ? input : JSON.stringify(input));
+  });
+  return { done, running: child };
+}
+
+/** A PermissionRequest hook's input from the conversation `sessionId`, as Claude Code 2.1.340 sends it. */
+export const permissionRequest = (sessionId: string, fields: object = {}) => ({
+  session_id: sessionId, transcript_path: "/srv/example/transcript.jsonl", cwd: "/srv/example/notes", permission_mode: "default",
+  hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "touch /srv/example/notes/b.txt", description: "Create b.txt" },
+  permission_suggestions: [{ type: "addDirectories", directories: ["/srv/example/notes"], destination: "session" },
+    { type: "setMode", mode: "acceptEdits", destination: "session" }], ...fields });
 
 /** A target over a temporary git repository, with a second worktree outside the repository's folder. */
 export function gitTarget(dir: string): Target {

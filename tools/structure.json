@@ -41,6 +41,16 @@
       "why": "Test fixtures and stand-ins belong to the test suite.",
       "fix": "Import app code from tests and keep the dependency in that direction.",
       "allow": []
+    },
+    {
+      "name": "The permission hook imports only Node's own modules",
+      "files": [
+        "src/claude-permission-hook.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?!node:)",
+      "why": "Claude Code runs the hook inside every session on this machine, also while this app is not running; it only passes bytes to this app's socket.",
+      "fix": "Decide in src/claude-permissions.ts and keep the hook to Node's own modules.",
+      "allow": []
     }
   ]
 }

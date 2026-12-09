@@ -19,13 +19,13 @@ import { claudeAttachmentRoot, keepClaudeAttachmentsPruned } from "./claude-atta
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
-import { agentNames, loadSettings, type Agent, type Target } from "./config.ts";
+import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type Target } from "./config.ts";
 import { getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { toBlocks } from "./conversation.ts";
 import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type CodexModel, type MessageFile, type MessagePosition, type Settings } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { conversationActivity, CONVERSATION_ID, QUESTION_LENGTH, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
+import { conversationActivity, QUESTION_LENGTH, read, readHistory, watch, type TranscriptPosition } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";

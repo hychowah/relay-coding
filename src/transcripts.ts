@@ -3,15 +3,21 @@
 // and the messages come out in hapi's shapes for conversation.ts.
 import { randomUUID } from "node:crypto";
 import { watch as watchFile, type FSWatcher } from "node:fs";
-import { open, readdir, readFile, stat, type FileHandle } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createCodexEventConverter, RawJSONLinesSchema, unwrapClaudePastedText } from "../build/hapi-cli.js";
 import { hasUnreadMessageContent } from "../build/hapi-chat.js";
 import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { listedName, pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
-import type { SessionActivity } from "./conversation.ts";
-import type { Agent } from "./config.ts";
+import { CONVERSATION_ID, type Agent } from "./config.ts";
+import { lineBatches, lines, parse, type Line } from "./jsonl.ts";
+
+/** What a session is doing, as the list and the screen show it, for a hapi session and a conversation alike. */
+export interface SessionActivity {
+  status: "running" | "idle" | "waiting" | "blocked" | "stopped";
+  asking?: boolean; // an explicit request for the user's reply
+}
 
 /** A conversation as the list shows it. Titles are untrusted text. */
 export interface Conversation {
@@ -42,13 +48,10 @@ export interface TranscriptPosition { at: number; start: number }
 
 const MESSAGES_SHOWN = 200;
 const WINDOW = 256 * 1024; // bytes read from each end for a folder and title (hapi's own), and the first tail read
-const BATCH = 256 * 1024; // bytes decoded at a time, so a long read holds one batch and the page it keeps, not all its lines
 const CODEX_RECENT = 60_000;
 const CODEX_TURN = 15 * 60_000;
 const TRANSCRIPT_RETRY = 3_000; // ms between looks for a watched transcript that does not exist yet
 export const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
-/** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
-export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);
 
 // The tools' own locations.
@@ -86,50 +89,6 @@ async function find(agent: Agent, id: string) {
   return (await present((await readdir(root).catch(() => [])).map((project) => info(agent, id, join(root, project, `${id}.jsonl`)))))[0];
 }
 
-interface Line { at: number; text: string }
-
-/**
- * The nonblank lines in bytes [start, end), each with its byte offset, read BATCH bytes at a time. A nonzero `start`
- * drops everything through the first newline, even a line that begins at `start`; a last line without a newline is
- * kept. A line that spans batches is joined as bytes before it is decoded, so a character split between them survives.
- */
-async function* lineBatches(handle: FileHandle, start: number, end: number): AsyncGenerator<Line[]> {
-  const buffer = Buffer.allocUnsafe(Math.max(0, Math.min(BATCH, end - start)));
-  const partial: Buffer[] = [];
-  let skipping = start > 0, at = start;
-  for (let pos = start; pos < end;) {
-    const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, end - pos), pos);
-    if (!bytesRead) break;
-    const bytes = buffer.subarray(0, bytesRead), batch: Line[] = [];
-    for (let from = 0; from < bytesRead;) {
-      const newline = bytes.indexOf(10, from);
-      if (newline < 0) {
-        if (!skipping) partial.push(Buffer.from(bytes.subarray(from)));
-        break;
-      }
-      if (!skipping && pos + newline > at)
-        batch.push({ at, text: partial.length ? Buffer.concat([...partial, bytes.subarray(from, newline)]).toString() : bytes.toString("utf8", from, newline) });
-      skipping = false;
-      partial.length = 0;
-      from = newline + 1;
-      at = pos + from;
-    }
-    pos += bytesRead;
-    if (batch.length) yield batch;
-  }
-  if (partial.length) yield [{ at, text: Buffer.concat(partial).toString() }];
-}
-
-/** All of `lineBatches` at once, for the bounded windows read for a title or a turn. */
-async function lines(path: string, start: number, end: number) {
-  const handle = await open(path, "r");
-  try {
-    const found: Line[] = [];
-    for await (const batch of lineBatches(handle, start, end)) for (const line of batch) found.push(line);
-    return found;
-  } finally { await handle.close(); }
-}
-const parse = (text: string): any => { try { return JSON.parse(text); } catch { return undefined; } };
 const oneLine = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
 
 /** A conversation's folder, start and title, as hapi's own lists read them; none for a subagent's. */

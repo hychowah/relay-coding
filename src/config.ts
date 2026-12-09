@@ -5,6 +5,8 @@ import type { TerminalLaunch } from "./terminal.ts";
 
 export type Agent = "claude" | "codex";
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
+/** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
+export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface Target {
   id: string;

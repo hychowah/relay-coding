@@ -1,31 +1,11 @@
 // hapi's messages as the screen's blocks. hapi web's own normalizer and reducer (bundled by build.ts)
-// read the Claude Code and Codex formats; this module only maps hapi's block shapes and tool names.
+// read the Claude Code and Codex formats; this module only maps hapi's block shapes onto blocks.ts.
 import { getContextBudgetTokens, normalizeDecryptedMessage, reduceChatBlocks, renderEventLabel } from "../build/hapi-chat.js";
+import { outputText, stepBlock, type Block, type FollowUp } from "./blocks.ts";
 import { claudeModelId } from "./claude.ts";
-import { fromPatch, fromStrings, type Diff } from "./diff.ts";
-
-export interface SessionActivity {
-  status: "running" | "idle" | "waiting" | "blocked" | "stopped";
-  asking?: boolean; // an explicit request for the user's reply
-}
-
-export type StepState = "pending" | "running" | "completed" | "error";
-
-/** All text is untrusted: the page renders `agent` text as Markdown without HTML and everything else as text. */
-export type Block =
-  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string; queued?: true }
-  | { kind: "agent"; id: string; at: number; text: string; model?: string }
-  | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
-      diffs?: Diff[]; output?: string; approval?: { requestId: string; state: string; question?: true; followUp?: FollowUp }; steps?: Block[] }
-  | { kind: "note"; id: string; at: number; type: "event" | "error" | "thinking"; text: string };
 
 /** What the mapping needs to know about the session: its agent, folder (paths are shown relative to it) and model. */
 export interface About { agent: string; folder: string; model?: string | null }
-
-const OUTPUT_SHOWN = 4000;
-const QUESTION_TOOLS = new Set(["AskUserQuestion", "ask_user_question", "request_user_input"]);
-
-interface FollowUp { id: string; text: string; options: { label: string; description?: string }[] }
 
 /** Hapi gives each optional Codex question its own request and answer key, even in a batch. */
 export function followUpQuestion(requestId: string, tool: string, input: any): FollowUp | undefined {
@@ -137,85 +117,11 @@ function toBlock(block: any, about: About): Block | null {
 }
 
 function toStep(block: any, base: { id: string; at: number }, about: About): Block {
-  const tool = block.tool, input = tool.input ?? {};
-  const relative = (path: string) => about.folder && path.startsWith(about.folder + "/") ? path.slice(about.folder.length + 1) : path;
-  const { title, detail, diffs, patch } = describe(tool.name, input, relative);
-  const duration = tool.executionDurationMs ?? (tool.startedAt && tool.completedAt ? tool.completedAt - tool.startedAt : undefined);
-  const output = patch ?? ((!diffs && !block.children.length) || tool.state === "error" ? textOf(tool.result) : "");
-  const permission = tool.permission;
-  return { kind: "step", ...base, title, detail: oneLine(detail), state: tool.state,
-    ...(duration !== undefined && tool.state !== "running" ? { durationMs: duration } : {}),
-    ...(diffs?.length ? { diffs } : {}),
-    ...(output ? { output: output.length > OUTPUT_SHOWN ? output.slice(0, OUTPUT_SHOWN) + "\n…" : output } : {}),
+  const tool = block.tool, permission = tool.permission;
+  return stepBlock({ ...base, name: tool.name, input: tool.input, state: tool.state, result: outputText(tool.result),
+    durationMs: tool.executionDurationMs ?? (tool.startedAt && tool.completedAt ? tool.completedAt - tool.startedAt : undefined),
+    steps: block.children.map((child: any) => toBlock(child, about)).filter(Boolean),
     ...(permission ? { approval: { requestId: String(permission.id), state: String(permission.status),
-      ...(QUESTION_TOOLS.has(tool.name) ? { question: true as const,
-        followUp: permission.status === "pending" ? followUpQuestion(String(permission.id), tool.name, input) : undefined } : {}) } } : {}),
-    ...(block.children.length ? { steps: block.children.map((child: any) => toBlock(child, about)).filter(Boolean) } : {}) };
-}
-
-const text = (input: any, ...keys: string[]) => {
-  for (const key of keys) if (typeof input?.[key] === "string" && input[key].trim()) return input[key] as string;
-  return "";
-};
-const oneLine = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 200);
-
-/** Titles for the common Claude Code and Codex tools; any other shows its name and a short input summary. */
-function describe(name: string, input: any, relative: (path: string) => string): { title: string; detail: string; diffs?: Diff[]; patch?: string } {
-  const path = relative(text(input, "file_path", "filePath", "path", "notebook_path", "file"));
-  switch (name) {
-    case "Bash": case "bash": case "CodexBash": case "shell_command": case "run_shell_command": {
-      const command = Array.isArray(input.command) ? (input.command[0] === "bash" && input.command[1] === "-lc" ? input.command[2] : input.command.join(" ")) : input.command;
-      return { title: "Run", detail: typeof command === "string" ? command : "" };
-    }
-    case "Read": case "read": case "NotebookRead": return { title: "Read", detail: path };
-    case "Edit": case "edit": return { title: "Update", detail: path, diffs: [fromStrings(path, text(input, "old_string"), text(input, "new_string"))] };
-    case "MultiEdit": {
-      const edits = (Array.isArray(input.edits) ? input.edits : []).map((edit: any) => fromStrings(path, text(edit, "old_string"), text(edit, "new_string")));
-      return { title: "Update", detail: path, diffs: [{ file: path, added: edits.reduce((sum: number, edit: Diff) => sum + edit.added, 0),
-        removed: edits.reduce((sum: number, edit: Diff) => sum + edit.removed, 0), hunks: edits.flatMap((edit: Diff) => edit.hunks) }] };
-    }
-    case "NotebookEdit": return { title: "Update", detail: path };
-    case "Write": case "write": return { title: "Write", detail: path, diffs: [fromStrings(path, "", text(input, "content", "text"))] };
-    case "CodexPatch": {
-      const changes = Object.entries(input.changes ?? {}) as [string, any][];
-      // Codex's unified diffs name no file; the change's key does. One that cannot be read shows as text.
-      const unread: string[] = [];
-      const diffs = changes.flatMap(([file, change]) => {
-        if (change?.type === "add") return [fromStrings(relative(file), "", text(change, "content"))];
-        if (change?.type === "delete") return [fromStrings(relative(file), text(change, "content"), "")];
-        if (typeof change?.unified_diff !== "string") return [];
-        try { return fromPatch(change.unified_diff).map((diff) => ({ ...diff, file: relative(file) })); }
-        catch { unread.push(`${relative(file)}\n${change.unified_diff}`); return []; }
-      });
-      return { title: "Update", detail: changes.map(([file]) => relative(file)).join(", "), diffs, ...(unread.length ? { patch: unread.join("\n\n") } : {}) };
-    }
-    case "Grep": case "grep": return { title: "Search", detail: text(input, "pattern") };
-    case "Glob": case "glob": return { title: "Find files", detail: text(input, "pattern") };
-    case "LS": case "list": return { title: "List", detail: path };
-    case "WebFetch": case "webfetch": return { title: "Fetch", detail: text(input, "url") };
-    case "WebSearch": case "websearch": return { title: "Search the web", detail: text(input, "query") };
-    case "Task": case "task": case "Agent": case "spawn_agent": return { title: "Agent", detail: text(input, "description", "prompt", "message") };
-    case "TodoWrite": case "update_plan": {
-      const items = Array.isArray(input.todos) ? input.todos : Array.isArray(input.plan) ? input.plan : [];
-      return { title: "Plan", detail: `${items.length} task${items.length === 1 ? "" : "s"}` };
-    }
-    case "ExitPlanMode": case "exit_plan_mode": return { title: "Plan proposal", detail: "" };
-    case "AskUserQuestion": case "ask_user_question": case "request_user_input":
-      return { title: "Question", detail: text(Array.isArray(input.questions) ? input.questions[0] : undefined, "question", "header") };
-    case "CodexReasoning": return { title: "Reasoning", detail: text(input, "title") };
-  }
-  const first = Object.values(input && typeof input === "object" ? input : {}).find((value) => typeof value === "string" && value.trim());
-  return { title: name, detail: typeof first === "string" ? first.slice(0, 120) : "" };
-}
-
-/** A tool result as text: hapi passes Claude Code's and Codex's results on as they came. */
-function textOf(result: unknown): string {
-  if (result == null) return "";
-  if (typeof result === "string") return result;
-  if (Array.isArray(result)) return result.map((part) => typeof part === "string" ? part : typeof part?.text === "string" ? part.text : "").filter(Boolean).join("\n");
-  const value = result as any;
-  const streams = [value.stdout, value.stderr, value.output, value.content].filter((part) => typeof part === "string" && part);
-  if (streams.length) return streams.join("\n");
-  if (Array.isArray(value.content)) return textOf(value.content);
-  return JSON.stringify(result);
+      followUp: permission.status === "pending" ? followUpQuestion(String(permission.id), tool.name, tool.input ?? {}) : undefined } } : {}) },
+    about.folder);
 }

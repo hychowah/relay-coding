@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 // A default import, so node:test's mock timers, which patch this module object, reach it.
 import timers from "node:timers/promises";
 import { computePendingRequestKinds } from "../build/hapi-chat.js";
-import { followUpQuestion, type SessionActivity } from "./conversation.ts";
+import { followUpQuestion } from "./conversation.ts";
+import type { SessionActivity } from "./transcripts.ts";
 import type { Agent } from "./config.ts";
 
 /**

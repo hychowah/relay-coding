@@ -1,5 +1,5 @@
 import { agentNames, type Agent } from "./config.ts";
-import type { SessionActivity } from "./conversation.ts";
+import type { SessionActivity } from "./transcripts.ts";
 import { outsideOf, type Hapi, type ListedSession } from "./hapi.ts";
 import type { ConversationNames, ConversationPins, DismissedQuestions } from "./store.ts";
 import { CODEX_ASKING, conversationActivity, list } from "./transcripts.ts";

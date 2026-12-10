@@ -49,7 +49,7 @@
       ],
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?!node:)",
       "why": "Claude Code runs the hook inside every session on this machine, also while this app is not running; it only passes bytes to this app's socket.",
-      "fix": "Decide in src/claude-permissions.ts and keep the hook to Node's own modules.",
+      "fix": "Decide in src/claude/claude-permissions.ts and keep the hook to Node's own modules.",
       "allow": []
     },
     {
@@ -61,7 +61,27 @@
       ],
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?!node:|@lydell/node-pty[\"']|@xterm/headless[\"'])",
       "why": "node-pty leaves the PTY open to every process its owner starts, so a PTY host must not reach app code that starts processes.",
-      "fix": "Decide in the server-side module (terminal.ts or claude-picker.ts) and pass the host its argument list.",
+      "fix": "Decide in the server-side module (terminal.ts or claude/claude-picker.ts) and pass the host its argument list.",
+      "allow": []
+    },
+    {
+      "name": "Claude Code's folder does not import Codex's",
+      "files": [
+        "src/claude/**/*.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?codex/",
+      "why": "Each agent's folder holds that agent's own code, and what both agents need lives at the top of src/, so neither folder reaches into the other.",
+      "fix": "Import the shared module at the top of src/ (such as ../config.ts, ../blocks.ts or ../agent-conversations.ts), or move what both agents need there.",
+      "allow": []
+    },
+    {
+      "name": "Codex's folder does not import Claude Code's",
+      "files": [
+        "src/codex/**/*.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?claude/",
+      "why": "Each agent's folder holds that agent's own code, and what both agents need lives at the top of src/, so neither folder reaches into the other.",
+      "fix": "Import the shared module at the top of src/ (such as ../config.ts, ../blocks.ts or ../agent-conversations.ts), or move what both agents need there.",
       "allow": []
     }
   ]

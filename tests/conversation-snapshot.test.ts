@@ -190,6 +190,47 @@ test("a Codex snapshot's whole session, whether this app's connection follows th
   assert.deepEqual((await snapshot(id.question)).session, codexSession(id.question, question));
 });
 
+test("a Codex snapshot offers its question to set aside only when nothing else asks, and a running turn's follow-ups do not make it wait", async (t) => {
+  const { request, post, codex, dir } = await setup(t);
+  t.mock.method(console, "info", () => {}); // the send's record
+  const added = join(dir, "added");
+  mkdirSync(added);
+  const addedId = (await (await post("/api/workspaces", { folder: added })).json()).workspace.id;
+  const id = { followed: "c2000008-0000-4000-8000-000000000008", both: "c2000009-0000-4000-8000-000000000009",
+    working: "c200000a-0000-4000-8000-00000000000a" };
+  const quiet = Date.now() - 60 * 60_000;
+  const snapshot = async (conversation: string) => (await (await request(`/api/conversations/codex/${conversation}`)).json()).session;
+  const asks = (call: string) => ({ timestamp: at(5), type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: call, arguments: "{}" } });
+  const followUps = { timestamp: at(5), type: "event_msg", payload: { type: "item_completed",
+    item: { type: "AgentMessage", id: "m1", delivery: "async", questions: [{ title: "Which action?", options: ["Keep working"] }] } } };
+
+  // Followed, and Codex says it waits on the user's input, while its rollout holds an unanswered question: Codex's own
+  // status shows, and nothing is offered to set aside.
+  const followed = [...codexLines(id.followed), asks("ask-1")];
+  transcript(dir, "codex", id.followed, followed, quiet);
+  assert.equal((await post(`/api/conversations/codex/${id.followed}/messages`, { text: "Go on.", requestId: id.followed })).status, 200);
+  codex.notify("thread/status/changed", { threadId: id.followed, status: { type: "active", activeFlags: ["waitingOnUserInput"] } });
+  const waiting = await until(() => snapshot(id.followed), (session) => session.status === "waiting");
+  assert.deepEqual(waiting, codexSession(id.followed, followed, { status: "waiting", asking: true }));
+
+  // Not followed, an unanswered question and open follow-up questions together: it waits and asks, and offers nothing
+  // to set aside.
+  const both = [...codexLines(id.both), asks("ask-2"), followUps];
+  transcript(dir, "codex", id.both, both, quiet);
+  assert.deepEqual(await snapshot(id.both), codexSession(id.both, both, { status: "waiting", asking: true }));
+
+  // Not followed, open follow-up questions in a turn that still runs (written five minutes ago): it runs, and does not
+  // ask, in its snapshot and its row.
+  const written = Math.floor(Date.now() / 1000) * 1000 - 5 * 60_000;
+  const working = [...codexLines(id.working).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: added } } : line), followUps];
+  transcript(dir, "codex", id.working, working, written);
+  assert.deepEqual(await snapshot(id.working), codexSession(id.working, working, { status: "running", turnStartedAt: Date.parse(at(2)),
+    folder: added, worktree: added, targetId: addedId, hasGit: false }));
+  const row = (await (await request(`/api/workspaces/${addedId}?sessions=only`)).json()).sessions.find((row: any) => row.conversation.id === id.working);
+  assert.deepEqual(row, { conversation: { agent: "codex", id: id.working }, title: "Add a test.", folder: "added", agentName: "Codex", active: true,
+    lastUsedAt: written, status: "running", replyRevision: replyAt(working, 5), worktree: "added" });
+});
+
 test("a Codex snapshot whose model list Codex cannot give offers no models", async (t) => {
   const { request, codex, dir } = await setup(t);
   // The stand-in's model/list answers with data that is not a list.

@@ -14,7 +14,6 @@ export interface Draft {
   status: Status;
   createdAt: string;
   startedAt?: string;
-  sessionId?: string; // hapi's session, for a draft that an earlier build started in hapi
   conversationId?: string; // the started conversation: Claude Code's session id or Codex's thread id
   reason?: string;
 }
@@ -61,7 +60,7 @@ function save(file: string, value: unknown) {
   renameSync(file + ".tmp", file);
 }
 
-/** Pins for conversations outside hapi, including ones hapi later attaches to. */
+/** The sidebar's pins, by conversation. */
 export class ConversationPins {
   private readonly file: string;
   private keys: Set<string>;
@@ -85,7 +84,7 @@ export class ConversationPins {
   }
 }
 
-/** One text value per conversation outside hapi, keyed by agent and transcript id, in one JSON file. */
+/** One text value per conversation, keyed by agent and transcript id, in one JSON file. */
 class ConversationValues {
   private readonly file: string;
   private values: Record<string, string>;
@@ -105,12 +104,12 @@ class ConversationValues {
   }
 }
 
-/** Screen names for conversations outside hapi. */
+/** Screen names for conversations. */
 export class ConversationNames extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "conversation-names.json"); }
 }
 
-/** For a conversation outside hapi, what it asked when the user chose Not waiting (`Conversation.question`). */
+/** For a conversation, what it asked when the user chose Not waiting (`Conversation.question`). */
 export class DismissedQuestions extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "dismissed-questions.json"); }
 }

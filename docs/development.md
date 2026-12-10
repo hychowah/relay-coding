@@ -10,10 +10,11 @@ checks the import boundaries of staged files; a large file gets a note and
 never fails it. Run `python3 tools/check_structure.py` to check the working
 tree.
 
-`npm test` runs the tests against a stand-in hapi server, a stand-in `claude`
-command, a stand-in Codex app server and a stand-in daemon socket; the terminal tests run a real `/bin/sh`
+`npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
+app server and a stand-in daemon socket, and the import from hapi against a stand-in hapi of its own
+(`tests/hapi-import.test.ts`); the terminal tests run a real `/bin/sh`
 in a temporary folder. `npm run check` runs the type check. Both
-build the screen and the hapi bundle first.
+build the screen first.
 
 `npm run test:browser` runs the browser regressions in headless Chromium
 against the same local stand-ins, with a stand-in shell that notes each process it starts. Install its
@@ -29,7 +30,7 @@ and the Weekly usage panel keeping its reading, also when the server does not an
 an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
-reads or when it is shown again, also while hapi refuses its event stream (`tests/browser/update-stream.test.ts`).
+reads or when it is shown again (`tests/browser/update-stream.test.ts`).
 
 ## What is verified
 
@@ -41,13 +42,12 @@ The phone layout is verified only in headless Chromium with a 390 or 412 px view
 an Android device or inside Relay's Android client.
 The update stream's connection budget is verified only in headless Chromium, with hidden screens emulated by
 overriding `document.hidden`. The Relay macOS client, and how it hides an inactive frame, are not verified.
-Reopening hapi's event stream is verified only against the stand-in hapi ending or refusing its stream, never a real
-hapi restart. That a closed update stream's follow leaves no watch, also one still starting, is tested with stand-in
+That a closed update stream's follow leaves no watch, also one still starting, is tested with stand-in
 watches in `tests/conversation-follow.test.ts`.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified
-with a stand-in Claude Code command and daemon (and, for the rest of the app, a stand-in hapi server). The copy case follows what the real Claude Code 2.1.334 did
+with a stand-in Claude Code command and daemon. The copy case follows what the real Claude Code 2.1.334 did
 after a WSL restart: every resume of a background conversation that was running at the restart started a copy, hours
 later too, while a conversation stopped cleanly resumed under its own id. The stand-in models such a conversation as
 listed with a process that has ended, and also as named by a record in `sessions/` from another pid namespace.
@@ -60,8 +60,7 @@ tested only with a mocked read of `/etc/machine-id`; the stale-record tests skip
 That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
 exercises selecting several files, screenshot paste and image previews in headless Chromium; previews on phone
 browsers are checked only by hand. Attachment consumption by a live Claude Code worker, including several files in one
-message, and so whether 7 days of staged files is enough, remains unverified; several files in one hapi message are
-tested only against the stand-in hapi; pruning is tested only on a temporary data folder.
+message, and so whether 7 days of staged files is enough, remains unverified; pruning is tested only on a temporary data folder.
 Tool permission requests from Claude Code background sessions (`tests/claude-permissions.test.ts`, and the card in
 `tests/browser/claude-answers.test.ts`) are tested with the real hook command against the stand-in `claude` list.
 By hand, on 2026-12-09 with Claude Code 2.1.340, background sessions started with the hook passed by `--settings`
@@ -75,7 +74,7 @@ too, with its list saying `input needed`. Two Bash calls in one assistant messag
 the second only once the first was answered. Two subagents started side by side ran it at the same time, under the
 session's id, each with its own `agent_id` (a request of the session's own thread has none). That a subagent's later
 request carries the same `agent_id`, and so replaces its earlier one, is tested only against stand-in requests.
-A hapi-run Claude Code session was not tried; the list does not show one as
+A Claude Code session run by another program (such as hapi) was not tried; the list does not show one as
 this conversation's background worker, so its requests close with no answer. Once, by hand, this hook command and
 `src/claude-permissions.ts` on a scratch socket held a real session's Bash request and its approve ran the tool; the
 screen and route in front of them were not part of that run.
@@ -113,15 +112,15 @@ Claude Code background sessions (live tests by hand ran the same commands and
 sent the same daemon line), text that starts with `-` (sent after `--`),
 steering during a real prompt, while the user is attached in a terminal, or
 across a Claude Code version skew, and a page that opens a real Claude Code
-conversation before its transcript exists; send, resume, approve, stop, rename and settings against
-the real hapi;
+conversation before its transcript exists;
 the terminal's streamed output and typing latency inside the Mac client and Relay's
 frame; that no other process holds a terminal's PTY on macOS (the test reads `/proc`,
 so it runs only on Linux); the user's own login shell and profile, and whether a closed terminal's
 background jobs end, which depends on that shell (bash ends them, dash does not); the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's
-sessions against real Claude Code, Codex and hapi.
+sessions against real Claude Code and Codex. The import from hapi is verified only
+against its stand-in hapi, never a real hub's sessions.
 
 Codex conversations go through Codex's shared app-server (0.172.0's protocol). Scratch runs against a real
 0.172.0 daemon, in a throwaway `CODEX_HOME` and without model calls, showed: the socket speaks WebSocket JSON-RPC;

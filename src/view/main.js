@@ -1,7 +1,7 @@
 // The screen: the bar on the left, one session or conversation (or the new-session composer, or a draft) on the
 // right. The server owns the session model; this page draws its snapshots and fetches one again when an event
-// stream says it changed. Context: home reports its workspace's target id, a session its hapi id, a conversation
-// started outside hapi its agent and id, a draft its id; never paths, titles or messages.
+// stream says it changed. Context: home reports its workspace's target id, a conversation its agent and id, a draft
+// its id; never paths, titles or messages.
 import { api, html, oneAtATime, pathOf, render } from './ui.js';
 import { useCodeBrowser } from './code-browser.js';
 import { ResizeHandle, Workbench } from './workbench.js';
@@ -22,7 +22,7 @@ const state = {
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
   newSessionNumber: 0, // Each explicit + remounts the form, clearing its error and trust prompt; its unstarted request returns.
-  route: { view: 'home' }, // or {view: 'session', sessionId}, {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
+  route: { view: 'home' }, // or {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches, browserRoot: null, alignedPath: '', folderPickerOpen: false,
 };
@@ -39,7 +39,7 @@ function readPosition(path) {
   catch { return here; }
 }
 function markRead(session) {
-  const path = pathOf({ sessionId: session.id, conversation: session.conversation });
+  const path = pathOf(session);
   if (!(session.replyRevision > readPosition(path))) return;
   readPositions.set(path, session.replyRevision);
   try { localStorage.setItem(readPrefix + path, String(session.replyRevision)); } catch { /* memory only */ }
@@ -47,27 +47,25 @@ function markRead(session) {
 }
 window.addEventListener('storage', (event) => { if (event.key?.startsWith(readPrefix)) draw(); });
 const update = (patch) => { Object.assign(state, patch); draw(); };
-// The session or conversation the right side shows. A started draft shows its hapi session or its Claude Code
-// conversation.
+// The conversation the right side shows. A started draft shows its conversation.
 function showing() {
   const { route } = state;
-  return route.view === 'conversation' ? { conversation: route } : route.view === 'session' ? route : route.draft ?? {};
+  return route.view === 'conversation' ? { conversation: route } : route.draft ?? {};
 }
 // The API path of what the right side shows, which its bar row shares.
 function opened() {
   const open = showing();
-  return (open.sessionId || open.conversation) && pathOf(open);
+  return open.conversation && pathOf(open);
 }
 
 function context() {
   const { route, space } = state;
-  if (route.view === 'session') return { viewId: 'session', state: { sessionId: route.sessionId } };
   if (route.view === 'conversation') return { viewId: 'conversation', state: { agent: route.agent, id: route.id } };
   if (route.view === 'draft') return { viewId: 'draft', state: { draftId: route.draftId } };
   return space === 'all' ? { viewId: 'home' } : { viewId: 'home', state: { targetId: space } };
 }
 
-// A snapshot is read again when its transcript or hapi says it changed, and after an agent's last write nothing
+// A snapshot is read again when its transcript says it changed, and after an agent's last write nothing
 // may say so. So while it works and the page is visible, it is read every 5 s, as often as the server asks
 // Claude Code which conversations run, until it is idle or stopped or another view opens.
 const WORKING = ['running', 'waiting', 'blocked'];
@@ -88,11 +86,6 @@ async function readSnapshot() {
   const { ok, body } = await api(path);
   if (path !== opened()) return;
   if (!ok) return update({ snapshotError: body.error || 'The session could not be read.' }); // the last snapshot stays
-  // A hapi session attached to a conversation outside hapi shows as that conversation.
-  if (body.conversation) {
-    go({ view: 'conversation', ...body.conversation }, { notice: state.notice, text: state.text, files: state.files });
-    return;
-  }
   // The open session's title and running state also show in the bar, without reloading it.
   const listed = barSessions().find((session) => pathOf(session) === path);
   if (listed) {
@@ -100,10 +93,6 @@ async function readSnapshot() {
     listed.status = body.session.status;
     listed.asking = body.session.asking;
     listed.replyRevision = Math.max(listed.replyRevision || 0, body.session.replyRevision || 0);
-    if (listed.sessionId) {
-      listed.active = body.session.status !== 'stopped';
-      running.set(listed.sessionId, listed.active);
-    }
   }
   if (state.alignedPath !== path) {
     state.alignedPath = path;
@@ -117,7 +106,7 @@ async function readSnapshot() {
   update({ snapshot: body, snapshotError: '' });
 }
 
-// While a conversation outside hapi is shown, the update stream follows it: its transcript watch starting, the file
+// While a conversation is shown, the update stream follows it: its transcript watch starting, the file
 // changing or, for a Claude Code background job, its saved model or effort changing refreshes it.
 function followed() {
   const { conversation } = showing();
@@ -136,29 +125,15 @@ const readBar = oneAtATime(async () => {
   if (space !== state.space || (rowsOnly && !state.bar)) return;
   if (!ok) return update({ barError: body.error || 'The sessions could not be listed.' });
   observe(body, space);
-  for (const session of barSessions(body)) if (session.sessionId) running.set(session.sessionId, session.active);
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
   update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, warning: body.warning } : body, barError: '' });
 });
 const loadBar = () => { fullBarRequested = true; return readBar(); };
-// Sessions outside hapi can change without an event, even while a different session is open.
+// Conversations can change without an event, even while a different one is open.
 const refreshRows = () => { if (state.barOpen && !document.hidden && !barLoading) readBar(); };
 setInterval(refreshRows, 15_000);
-
-// Whether each hapi session last ran, as the bar or an event said. hapi repeats session-updated for every running
-// session every few seconds; only a change in this, an added or removed session, or the user's own action reloads
-// the bar, which costs more than a snapshot. A change during a load may be missing from its answer, so it loads
-// once more.
-const running = new Map();
-function onEvent({ type, sessionId, active }) {
-  if (pathOf({ sessionId }) === opened()) loadSnapshot();
-  const before = running.get(sessionId);
-  if (active !== undefined) running.set(sessionId, active);
-  const changed = active !== undefined && before !== active && (before !== undefined || barLoading);
-  if (type === 'session-added' || type === 'session-removed' || changed) loadBar();
-}
 
 function go(route, patch = {}) {
   const before = opened();
@@ -182,7 +157,6 @@ const app = {
   markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
   // what its composer starts with, so the user can send that request again.
-  openSession: (sessionId, { notice = '', text = '', files = [] } = {}) => byUser({ view: 'session', sessionId }, { notice, text, files, alignedPath: '' }),
   openConversation: ({ agent, id }) => byUser({ view: 'conversation', agent, id }, { alignedPath: '' }),
   chooseSpace(space) {
     const patch = { space, bar: null, barError: '', filter: '', browserRoot: null, alignedPath: opened() || '' };
@@ -255,7 +229,6 @@ function App() {
   const { stop, stopError, stopConfirmation } = useSessionStop(path, session, app);
   // Only a sidebar selection requests Focus; redirects and restored routes retain the user's layout.
   const sidebarApp = { ...app,
-    openSession: (...args) => { setMode('focus'); app.openSession(...args); },
     openConversation: (...args) => { setMode('focus'); app.openConversation(...args); },
   };
   const root = state.browserRoot ?? (space !== 'all' && bar ? {
@@ -265,7 +238,6 @@ function App() {
   const browser = useCodeBrowser(root);
   let main;
   if (path)
-    // A draft that an earlier build started in hapi without sending its request shows the reason and keeps the request.
     main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
       notice=${notice} busy=${busy} stop=${stop} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
@@ -306,9 +278,8 @@ if (restored) {
 }
 // The page's own loads never wait for the stream, so a stream the browser holds back cannot hold up the screen.
 const updates = connectUpdates({
-  session: onEvent,
   conversation: () => loadSnapshot(),
-  // A bar still loading reads after the change anyway; a bar that failed, as while hapi was down, loads again.
+  // A bar still loading reads after the change anyway; a bar that failed loads again.
   missed: () => { loadSnapshot(); if (state.bar || state.barError) readBar(); },
 });
 updates.follow(followed());
@@ -328,12 +299,11 @@ if (window.parent !== window) {
         if (space !== state.space) Object.assign(state, { space, bar: null, filter: '', browserRoot: null });
         go({ view: 'home' });
         loadBar();
-      } else if (intent.viewId === 'session' || intent.viewId === 'conversation') {
-        const { sessionId, agent, id } = intent.state ?? {};
-        if (intent.viewId === 'session' ? typeof sessionId !== 'string' || !sessionId : !['claude', 'codex'].includes(agent) || typeof id !== 'string')
-          throw new Error('A session view needs state.sessionId; a conversation view, state.agent and state.id.');
-        // A session that cannot be read now still opens, with the reason, so a restored tab works when hapi is down.
-        await go(intent.viewId === 'session' ? { view: 'session', sessionId } : { view: 'conversation', agent, id });
+      } else if (intent.viewId === 'conversation') {
+        const { agent, id } = intent.state ?? {};
+        if (!['claude', 'codex'].includes(agent) || typeof id !== 'string') throw new Error('A conversation view needs state.agent and state.id.');
+        // A conversation that cannot be read now still opens, with the reason.
+        await go({ view: 'conversation', agent, id });
         const targetId = state.snapshot?.session.targetId;
         if (targetId && targetId !== state.space) { update({ space: targetId, bar: null, filter: '' }); loadBar(); }
       } else {

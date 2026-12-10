@@ -1,5 +1,5 @@
 export interface SendReceipt {
-  method: "none" | "socket" | "codex" | "hapi" | "hapi-resume";
+  method: "none" | "socket" | "codex";
   resultingSessionId: string | null;
   outcome: "refused" | "unconfirmed" | "sent" | "queued";
 }

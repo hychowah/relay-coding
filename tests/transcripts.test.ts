@@ -23,25 +23,10 @@ test("a watch of a transcript that does not exist yet fires when it appears", as
   assert.equal(changes, 1);
 });
 
-test("a followed conversation keeps updating while hapi refuses its event stream", async (t) => {
-  const { app, hapi, dir } = await setup(t);
-  hapi.behaviour.eventsStatus = 503;
-  const id = randomUUID(), file = transcript(dir, "claude", id, claudeLines), changed = { type: "conversation-changed" };
-  const updates = await updateStream(app, t);
-  for (let tries = 0; !hapi.calls.some((call) => call.path === "/api/events?all=true"); tries++) {
-    assert.ok(tries < 100, "hapi's event stream was never asked for");
-    await new Promise((done) => setTimeout(done, 20));
-  }
-  assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
-  assert.deepEqual(await updates.next(), changed);
-  const next = updates.next();
-  appendFileSync(file, JSON.stringify(said("a2", 5, "assistant", [{ type: "text", text: "Done." }])) + "\n");
-  assert.deepEqual(await next, changed);
-});
-
-test("a conversation outside hapi is read from its transcript, and a new line changes its snapshot and fires its watch", { timeout: 10_000 }, async (t) => {
-  const { app, hapi, request, dir } = await setup(t);
+test("a conversation is read from its transcript, and a new line changes its snapshot and fires its watch", { timeout: 10_000 }, async (t) => {
+  const { app, request, dir } = await setup(t);
   const id = "11111111-1111-4111-8111-111111111111", same = { "Sec-Fetch-Site": "same-origin" };
+  claudeAgents.ran();
   const file = transcript(dir, "claude", id, claudeLines);
   const snapshot = async () => (await request(`/api/conversations/claude/${id}`, { headers: same })).json();
   const first = await snapshot();
@@ -65,8 +50,8 @@ test("a conversation outside hapi is read from its transcript, and a new line ch
   assert.deepEqual(await changed, notification);
   const second = await snapshot();
   assert.deepEqual([second.blocks.length, second.session.title, second.session.status, second.session.canSend], [3, "Fix login", "running", true]);
-  // Reading starts and attaches nothing in hapi.
-  assert.ok(!hapi.calls.some((call) => call.body && call.path !== "/api/auth"));
+  // Reading starts and attaches nothing.
+  assert.deepEqual(claudeAgents.ran(), []);
 
   // Only conversation ids name a transcript.
   for (const path of ["/api/conversations/claude/not-an-id", `/api/conversations/cursor/${id}`, "/api/conversations/claude/..%2F..%2Fx"])
@@ -93,7 +78,7 @@ test("a Codex rollout is read from its completed items", async (t) => {
   const { session, blocks } = await snapshot();
   assert.equal(session.id, id);
   assert.deepEqual(blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]), [["user", "Add a test."], ["agent", "Added it."]]);
-  // Just written and its turn not ended, so it works now; hapi decides whether it can attach when the user sends.
+  // Just written and its turn not ended, so it works now.
   assert.deepEqual([session.title, session.status, session.canSend], ["Add a test.", "running", true]);
   // The last turn marker can be older than the current tail window.
   appendFileSync(file, JSON.stringify({ type: "ignored", text: "x".repeat(300_000) }) + "\n");
@@ -250,31 +235,6 @@ test("an unattached Codex question waits for its own output or turn end, even af
   await check("waiting", true);
   append("event_msg", { type: "turn_aborted" });
   await check("idle");
-});
-
-test("the list shows each conversation once: attached ones as themselves, with their own status, ones hapi started as its sessions", async (t) => {
-  const { hapi, request, dir } = await setup(t);
-  const attached = "33333333-3333-4333-8333-333333333337", started = "44444444-4444-4444-8444-444444444444";
-  const archived = "55555555-5555-4555-8555-555555555555";
-  transcript(dir, "claude", attached, claudeLines, 9_000_000);
-  transcript(dir, "claude", started, claudeLines, 8_000_000);
-  transcript(dir, "claude", archived, claudeLines, 7_000_000);
-  const listedSession = (sessionId: string, agentSessionId: string, fields: object = {}) => ({ id: sessionId, active: true, lastUserMessageAt: 1_000,
-    metadata: { name: sessionId, path: "/srv/example/notes", flavor: "claude", agentSessionId, ...fields } });
-  hapi.behaviour.sessions = [listedSession("hapi-attached", attached), listedSession("hapi-started", started),
-    listedSession("hapi-archived", archived, { lifecycleState: "archived" })];
-  hapi.behaviour.session["hapi-attached"] = { metadata: { claudeLiveAttachment: true, claudeSessionId: attached } };
-  hapi.behaviour.session["hapi-started"] = { metadata: { claudeSessionId: started } };
-  hapi.behaviour.session["hapi-archived"] = { metadata: { claudeSessionId: archived } };
-  const { groups } = await (await request("/api/sessions", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
-  assert.deepEqual(groups, [{ project: "notes", sessions: [
-    { conversation: { agent: "claude", id: attached }, title: "Login fix", folder: "notes", agent: "Claude Code", active: false, lastUsedAt: 9_000_000, status: "stopped",
-      replyRevision: (await (await request(`/api/conversations/claude/${attached}`)).json()).session.replyRevision },
-    { sessionId: "hapi-started", title: "hapi-started", folder: "notes", agent: "Claude Code", active: true, lastUsedAt: 8_000_000, status: "idle" },
-  ] }]);
-  // A tab restored with the attached session's hapi id opens the conversation.
-  assert.deepEqual(await (await request("/api/sessions/hapi-attached", { headers: { "Sec-Fetch-Site": "same-origin" } })).json(),
-    { conversation: { agent: "claude", id: attached } });
 });
 
 test("a Codex conversation this app's connection follows takes Codex's own status in both its row and header", async (t) => {

@@ -38,9 +38,18 @@ export function weeklyUsage(command: string) {
   });
 }
 
-/** Claude Code's permission modes, as `claude --help` lists them. A session this app starts always gets one. */
-export const PERMISSION_MODES = ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"];
-export const DEFAULT_MODE = "auto";
+/** Claude Code's permission modes, as `claude --help` lists them, with the names the screen shows. A session this app starts always gets one. */
+export const PERMISSION_MODES = {
+  acceptEdits: { label: "Accept Edits" },
+  auto: { label: "Auto" },
+  bypassPermissions: { label: "Yolo" },
+  manual: { label: "manual" },
+  dontAsk: { label: "dontAsk" },
+  plan: { label: "Plan Mode" },
+};
+export type PermissionMode = keyof typeof PERMISSION_MODES;
+export const isPermissionMode = (mode: unknown): mode is PermissionMode => typeof mode === "string" && Object.hasOwn(PERMISSION_MODES, mode);
+export const DEFAULT_MODE: PermissionMode = "auto";
 /** Claude Code's model aliases and effort levels, as its `--model` and `--effort` flags and its /model and /effort pickers take them. */
 export const MODEL_ALIASES = ["opus", "fable", "sonnet", "haiku"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MAX_REQUEST } from "../src/relay.ts";
 import { DraftStore } from "../src/store.ts";
-import { claudeAgents, gitTarget, hapiSettings, secrets, setup } from "./fixture.ts";
+import { at, claudeAgents, gitTarget, setup } from "./fixture.ts";
 import { StandInError } from "./codex-stand-in.ts";
 
-test("lists targets without folders, and a draft is stored without contacting hapi", async (t) => {
-  const { hapi, call, draft, screen } = await setup(t);
+test("lists targets without folders, and a draft is stored without starting anything", async (t) => {
+  const { codex, call, draft, screen } = await setup(t);
+  claudeAgents.ran();
   const { targets: listed } = (await call("sessions.targets", {})).result.data;
   assert.deepEqual(listed, [
     { id: "notes", name: "Notes site", description: "Synthetic notes repository.", agents: ["claude", "codex"] },
@@ -27,11 +28,11 @@ test("lists targets without folders, and a draft is stored without contacting ha
   assert.match((await call("sessions.draft", { targetId: "notes", request: "x", title: "t".repeat(121) })).message, /at most 120/);
   assert.match((await call("sessions.draft", { targetId: "notes", request: "  " })).message, /non-blank/);
   assert.match((await call("sessions.draft", { targetId: "notes", request: "x", directory: "/tmp" })).message, /Unknown arguments: directory/);
-  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual([codex.calls, claudeAgents.ran()], [[], []]);
 });
 
 test("Start creates one Codex conversation in the configured folder and mode, and sends the edited text", async (t) => {
-  const { hapi, codex, draft, status, screen, action } = await setup(t);
+  const { codex, draft, status, screen, action } = await setup(t);
   const { draftId } = await draft();
   const edited = "Add the paper at https://example.org/paper.\n\nFollow the repository rules. ";
   const [first, second] = await Promise.all([action(draftId, "start", { text: edited }), action(draftId, "start", { text: "other" })]);
@@ -40,7 +41,6 @@ test("Start creates one Codex conversation in the configured folder and mode, an
   const sent = (method: string) => codex.calls.filter((call) => call.method === method).map((call) => call.params);
   assert.deepEqual(sent("thread/start"), [{ cwd: "/srv/example/notes", approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" }]);
   assert.deepEqual(sent("turn/start"), [{ threadId: "019f0000-0000-7000-8000-00000000c0de", input: [{ type: "text", text: edited, text_elements: [] }] }]);
-  assert.equal(hapi.calls.length, 0);
 
   // The agent learns that it started, but not where; the user's screen shows the conversation.
   const reported = await status(draftId);
@@ -53,7 +53,7 @@ test("Start creates one Codex conversation in the configured folder and mode, an
 });
 
 test("Start and Discard are refused unless they come from this app's own screen", async (t) => {
-  const { hapi, draft, status, action, request } = await setup(t);
+  const { codex, draft, status, action, request } = await setup(t);
   const { draftId } = await draft();
   const refused = [
     action(draftId, "start", { text: "x" }, { "Sec-Fetch-Site": "cross-site" }),
@@ -64,16 +64,16 @@ test("Start and Discard are refused unless they come from this app's own screen"
   ];
   for (const response of await Promise.all(refused)) assert.equal(response.status, 403);
   assert.equal((await status(draftId)).status, "draft");
-  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual(codex.calls, []);
 
   assert.equal((await action(draftId, "discard")).status, 200);
   assert.equal((await status(draftId)).status, "discarded");
   assert.equal((await action(draftId, "start", { text: "x" })).status, 409);
-  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual(codex.calls, []);
 });
 
 test("Start outcomes: a clear refusal keeps the draft, an unclear answer fails plainly", async (t) => {
-  const { codex, draft, status, action, dataFile, seen } = await setup(t);
+  const { codex, draft, status, action } = await setup(t);
   const refusedBy = async (pattern: RegExp) => {
     const { draftId } = await draft();
     const response = await action(draftId, "start", { text: "x" });
@@ -94,10 +94,6 @@ test("Start outcomes: a clear refusal keeps the draft, an unclear answer fails p
   const unclearStatus = await status(unclear.draftId);
   assert.equal(unclearStatus.status, "failed");
   assert.match(unclearStatus.reason, /Codex's answer was unclear.*may or may not have been created/);
-
-  // Nothing from hapi's settings file is shown or stored.
-  for (const text of [...seen, readFileSync(dataFile, "utf8")])
-    for (const secret of secrets) assert.ok(!text.includes(secret), `leaked ${secret}`);
 });
 
 test("a draft left starting by a stop is reported as failed when the store reopens", async (t) => {
@@ -107,6 +103,20 @@ test("a draft left starting by a stop is reported as failed when the store reope
   const reopened = new DraftStore(join(dir, "data")).get(draftId)!;
   assert.equal(reopened.status, "failed");
   assert.match(reopened.reason!, /may or may not have been created/);
+});
+
+test("a draft an earlier build started in hapi shows as started, with no session to open", async (t) => {
+  const draftId = "0b9c3f9e-7d55-4a43-9c51-2f3e0c6a1d10";
+  // setup() asks for its extra targets before it opens the draft store, so the drafts file is in place by then.
+  const { screen } = await setup(t, (dir) => {
+    mkdirSync(join(dir, "data"), { recursive: true });
+    writeFileSync(join(dir, "data", "drafts.json"), JSON.stringify([{ id: draftId, targetId: "notes", agent: "claude", title: "Fix it",
+      request: "Fix it.", status: "started", createdAt: at(0), startedAt: at(1), sessionId: "hapi-session-1" }]));
+    return [];
+  });
+  const shown = await screen(draftId);
+  assert.equal(shown.status, "started");
+  assert.ok(!("sessionId" in shown) && !("conversation" in shown));
 });
 
 test("a new session from + starts in an existing worktree, with the same outcomes as a draft's Start", async (t) => {
@@ -157,7 +167,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
 });
 
 test("Claude Code starts its own background session in the folder, always with an explicit permission mode", async (t) => {
-  const { hapi, post, dir, draft, action, screen } = await setup(t, (dir) => [{ ...gitTarget(dir), directory: join(dir, "repo") + "/" },
+  const { post, dir, draft, action, screen } = await setup(t, (dir) => [{ ...gitTarget(dir), directory: join(dir, "repo") + "/" },
     { id: "plain", name: "Plain", description: "A target in a mode Claude Code does not have.", directory: dir, agents: ["claude"], permissionMode: "default" }]);
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   claudeAgents.ran();
@@ -236,5 +246,4 @@ test("Claude Code starts its own background session in the folder, always with a
     const shown = await screen(draftId);
     assert.deepEqual([shown.status, shown.permissionMode, shown.conversation.agent, shown.sessionId], ["started", mode, "claude", undefined]);
   }
-  assert.equal(hapi.calls.length, 0);
 });

@@ -104,14 +104,10 @@ export function oneAtATime(load) {
   };
 }
 
-/** The API path of a hapi session ({sessionId}) or of a conversation started outside hapi ({conversation: {agent, id}}). */
-export const pathOf = ({ sessionId, conversation }) => conversation
-  ? `/api/conversations/${conversation.agent}/${encodeURIComponent(conversation.id)}` : `/api/sessions/${encodeURIComponent(sessionId)}`;
+/** The API path of a conversation ({conversation: {agent, id}}), as a bar row, a snapshot's session and a started draft carry it. */
+export const pathOf = ({ conversation }) => `/api/conversations/${conversation.agent}/${encodeURIComponent(conversation.id)}`;
 
-/** The action path for the session in a screen snapshot. */
-export const sessionPath = (session) => pathOf({ sessionId: session.id, conversation: session.conversation });
-
-/** A call to this app's own API. Answers {ok, body}; a failed call carries the app's or hapi's reason in body.error. */
+/** A call to this app's own API. Answers {ok, body}; a failed call carries the app's reason in body.error. */
 export async function api(path, body) {
   const release = body === undefined ? null : holdReload();
   try {

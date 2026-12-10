@@ -5,12 +5,15 @@ import { test } from 'node:test';
 import type { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeAgents, claudeLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { base, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
 
-// Synthetic hapi messages in the shapes hapi stores, as in tests/conversation-actions.test.ts.
-const user = (id: string, text: string) => ({ id, localId: null, seq: 1, createdAt: 1_000, content: { role: 'user', content: { type: 'text', text } } });
-const reply = (id: string, text: string) => ({ id, localId: null, seq: 2, createdAt: 2_000, content: { role: 'agent', content: { type: 'output',
-  data: { type: 'assistant', uuid: id, parentUuid: null, message: { role: 'assistant', content: [{ type: 'text', text }] } } } } });
+// The server keeps Claude Code's agent list for 5 seconds per process (src/claude.ts), so one list, written before any
+// screen in this file reads it, names every test's worker. Each test's sidebar shows only its own transcripts.
+const asking = '44444444-4444-4444-8444-444444444444', idle = '55555555-5555-4555-8555-555555555555';
+writeFileSync(claudeAgents.list, JSON.stringify([
+  { kind: 'background', id: asking.slice(0, 8), sessionId: asking, pid: process.pid, status: 'waiting' },
+  { kind: 'background', id: idle.slice(0, 8), sessionId: idle, pid: process.pid, status: 'idle', state: 'done' },
+]));
 
 // A phone-sized touch page that has opened the session titled `title` from the sidebar.
 async function openOnPhone(t: { after: (fn: () => unknown) => void }, app: Hono, title: string) {
@@ -45,17 +48,13 @@ async function openOnPhone(t: { after: (fn: () => unknown) => void }, app: Hono,
   return { page, failures };
 }
 
-// This test runs first: the server keeps Claude Code's agent list for 5 seconds per process (src/claude.ts),
-// so the list it writes must come before any screen in this file has read one.
 test('a phone offers Reply for Claude Code\'s questions and opens on their choices', { timeout: 30_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
-  const id = '44444444-4444-4444-8444-444444444444', short = id.slice(0, 8), root = join(dir, 'repo');
-  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
-  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: short, sessionId: id, pid: process.pid, status: 'waiting' }]));
-  t.after(() => writeFileSync(claudeAgents.list, '[]'));
-  const job = join(dir, 'claude', 'jobs', short);
+  const root = join(dir, 'repo');
+  transcript(dir, 'claude', asking, claudeLines.map((line) => ({ ...line, cwd: root })));
+  const job = join(dir, 'claude', 'jobs', asking.slice(0, 8));
   mkdirSync(job, { recursive: true });
-  writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, tempo: 'blocked', block: { questions: [
+  writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: asking, tempo: 'blocked', block: { questions: [
     { question: 'When?', options: [{ label: 'Later' }] },
     { question: 'Where?', options: [{ label: 'Here' }] },
   ] } }));
@@ -73,13 +72,15 @@ test('a phone offers Reply for Claude Code\'s questions and opens on their choic
 });
 
 test('a phone shows the session title row and a message button until the user opens them', { timeout: 30_000 }, async (t) => {
-  const { app, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
-  const root = join(dir, 'repo');
-  const session = { id: 'phone', active: true, thinking: false, createdAt: Date.now(),
-    metadata: { name: 'Phone session', path: root, flavor: 'claude' }, agentState: { requests: {} } };
-  hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), config = join(dir, 'claude');
   const paragraphs = Array.from({ length: 30 }, (_, index) => `Paragraph ${index + 1} of a long reply to read on a phone.`);
-  hapi.behaviour.messages = [user('u1', 'Explain the change.'), reply('a1', paragraphs.join('\n\n'))];
+  transcript(dir, 'claude', idle, [{ type: 'ai-title', aiTitle: 'Phone session', sessionId: 'x' }, said('u1', 1, 'user', 'Explain the change.'),
+    said('a1', 2, 'assistant', [{ type: 'text', text: paragraphs.join('\n\n') }])].map((line) => ({ ...line, cwd: root })));
+  mkdirSync(join(config, 'daemon'), { recursive: true });
+  writeFileSync(join(config, 'daemon', 'control.key'), 'synthetic-control-key');
+  const daemon = await standInDaemon(t, config);
+  daemon.answer({ ok: true, op: 'reply' });
   const { page, failures } = await openOnPhone(t, app, 'Phone session');
   await page.locator('.conversation').getByText('Paragraph 30 of a long reply', { exact: false }).waitFor();
 
@@ -109,7 +110,8 @@ test('a phone shows the session title row and a message button until the user op
   const reading = (await conversation.boundingBox())!.height;
   await unfold.tap();
   await message.waitFor();
-  assert.ok(await message.evaluate((element) => element === document.activeElement));
+  // It takes the keyboard on the next frame.
+  await page.waitForFunction(() => document.activeElement?.matches('textarea[aria-label="Message"]'));
   // A reader at the end of the conversation stays there as the composer takes its space.
   await page.waitForFunction(() => {
     const el = document.querySelector('.conversation')!;
@@ -127,7 +129,7 @@ test('a phone shows the session title row and a message button until the user op
   await page.getByRole('button', { name: 'Send', exact: true }).tap();
   await message.waitFor({ state: 'hidden' });
   assert.equal(await label(), 'Message');
-  assert.ok(hapi.calls.some((call) => call.path === '/api/sessions/phone/messages' && call.body?.text === 'Keep this draft.'));
+  assert.deepEqual(daemon.requests.map((request) => [request.short, request.text]), [[idle.slice(0, 8), 'Keep this draft.']]);
 
   // A wider screen shows the whole heading and composer, without either toggle.
   await page.setViewportSize({ width: 1000, height: 800 });

@@ -82,11 +82,12 @@ test('a shown screen holds one update stream and a hidden one none, so a fifth s
   await pages[0].getByText('Shown again.', { exact: true }).waitFor();
 });
 
-test('a screen reads what it shows again when its update stream comes after its first reads, or when it is shown again, also while hapi refuses its event stream', { timeout: 30_000 }, async (t) => {
-  const { app, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
-  const session = { id: 'stopped', active: false, createdAt: Date.now(), agentState: {},
-    metadata: { name: 'Stopped session', path: join(dir, 'repo'), flavor: 'codex' } };
-  hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
+test('a screen reads what it shows again when its update stream comes after its first reads, or when it is shown again', { timeout: 30_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  // A Claude Code conversation no worker runs.
+  const id = '55555555-5555-4555-8555-555555555555';
+  transcript(dir, 'claude', id, [{ type: 'ai-title', aiTitle: 'Stopped session', sessionId: 'x' }, ...claudeLines.slice(1)]
+    .map((line) => ({ ...line, cwd: join(dir, 'repo') })));
   // What the server holds back for half a second, as a browser holds back a request beyond its connections.
   let held: RegExp | undefined;
   const screen = await serveScreen(t, app, (path) => held?.test(path) ? new Promise((done) => setTimeout(done, 500)) : undefined);
@@ -101,14 +102,14 @@ test('a screen reads what it shows again when its update stream comes after its 
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
       if (list.test(path)) reads.lists++;
-      if (path === '/api/sessions/stopped') reads.snapshots++;
+      if (path === `/api/conversations/claude/${id}`) reads.snapshots++;
     });
     await page.goto(screen);
     await page.waitForTimeout(1_000);
     held = undefined;
     return { page, reads };
   };
-  // An update stream that comes while the first list is read needs no second read, though hapi's stream opens later.
+  // An update stream that comes while the first list is read needs no second read.
   const first = await start(list);
   assert.equal(first.reads.lists, 1);
   await first.page.close();
@@ -117,8 +118,7 @@ test('a screen reads what it shows again when its update stream comes after its 
   assert.equal(reads.lists, 2);
   const streamOpened = () => page.waitForResponse((response) => new URL(response.url()).pathname === '/api/events');
 
-  // While hapi refuses its stream, a screen shown again still reads the stopped session it shows.
-  hapi.behaviour.eventsStatus = 503;
+  // A screen shown again reads the stopped session it shows.
   await page.getByRole('button', { name: /Open workspace/ }).click();
   await page.getByRole('button', { name: 'Repo', exact: true }).click();
   await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
@@ -131,5 +131,29 @@ test('a screen reads what it shows again when its update stream comes after its 
   await setHidden(page, false);
   await reopened;
   for (let tries = 0; tries < 100 && reads.snapshots === before; tries++) await page.waitForTimeout(20);
-  assert.equal(reads.snapshots, before + 1);
+  // The stream's `ready` reads it again; following it again may read it once more, when the follow starts.
+  assert.ok(reads.snapshots > before);
+});
+
+test('a reload checkpoint saved on a hapi session opens the home view', { timeout: 30_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  transcript(dir, 'claude', '55555555-5555-4555-8555-555555555555', claudeLines.map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  const screen = await serveScreen(t, app, () => undefined);
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  page.setDefaultTimeout(5_000);
+  const failures: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  await page.goto(screen);
+  await page.getByRole('button', { name: /Open workspace/ }).waitFor();
+  // What watchVersion saved before a deployment reload, in a build that opened hapi sessions.
+  await page.evaluate(() => history.replaceState({ 'coding-sessions:reload': { space: 'repo', filter: '', barOpen: true,
+    route: { view: 'session', sessionId: 'hapi-session' }, notice: '', text: '', browserRoot: null, folderPickerOpen: false, fields: {} } }, ''));
+  await page.reload();
+  await page.getByRole('heading', { name: 'Choose a session', exact: true }).waitFor();
+  assert.equal(await page.locator('.workspace-picker strong').innerText(), 'Repo');
+  assert.equal(await page.locator('.session-heading').count(), 0);
+  assert.equal(await page.evaluate(() => history.state), null);
+  assert.deepEqual(failures, []);
 });

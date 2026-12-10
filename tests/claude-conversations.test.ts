@@ -208,7 +208,7 @@ test("a running Claude Code background session is steered through its daemon's c
 });
 
 test("Claude settings wake the same conversation without a prompt and change it in Claude Code's own picker", { timeout: 30_000 }, async (t) => {
-  const { dir, hapi, post, request } = await setup(t);
+  const { dir, post, request } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`, settingsPath = path + "/settings";
   const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir }))), original = readFileSync(file);
   const listed = (status: string, kind = "background") => writeFileSync(claudeAgents.list,
@@ -262,12 +262,10 @@ test("Claude settings wake the same conversation without a prompt and change it 
   assert.match((await refused.json()).error, /Finish the draft in Claude Code's terminal/);
   assert.deepEqual(claudeAgents.ran(), [{ ...attached, input: "a draft" }]);
   assert.deepEqual(readFileSync(file), original);
-  // Nothing went to hapi.
-  assert.deepEqual(hapi.calls.filter((call) => call.body !== undefined), []);
 });
 
 test("Resume and send resumes a stopped Claude Code conversation without the message, then delivers only to its worker", async (t) => {
-  const { dir, hapi, post, request } = await setup(t);
+  const { dir, post, request } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
   transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
   writeFileSync(claudeAgents.list, "[]");
@@ -298,7 +296,6 @@ test("Resume and send resumes a stopped Claude Code conversation without the mes
   assert.deepEqual(claudeAgents.ran(), [resumeCall]);
   assert.deepEqual(delivered(), [[short, "Go on."]]);
   assert.equal((await snapshot()).status, "idle");
-  assert.equal(hapi.calls.filter((call) => call.path !== "/api/auth").length, 0);
   // A listed worker is left as it is.
   assert.deepEqual(await send("And then?", { resume: true }), [200, { status: "sent" }]);
   assert.deepEqual(claudeAgents.ran(), []);
@@ -388,7 +385,7 @@ test("Send restarts an idle worker left on an earlier Claude Code build, then de
 });
 
 test("Resume runs a stopped Claude Code conversation under its own id without a message, and only a send delivers", async (t) => {
-  const { dir, hapi, post, request } = await setup(t);
+  const { dir, post, request } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
   transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
   writeFileSync(claudeAgents.list, "[]");
@@ -417,7 +414,6 @@ test("Resume runs a stopped Claude Code conversation under its own id without a 
   // A listed worker is left as it is.
   assert.equal((await post(`${path}/resume`, {})).status, 200);
   assert.deepEqual(claudeAgents.ran(), []);
-  assert.equal(hapi.calls.filter((call) => call.path !== "/api/auth").length, 0);
 
   daemon.answer({ ok: true, op: "reply" });
   assert.deepEqual(await (await post(`${path}/messages`, { text: "Go on.", requestId: randomUUID() })).json(), { status: "sent" });

@@ -4,18 +4,27 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { serve } from '@hono/node-server';
-import { base, claudeAgents, claudeLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { base, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 
 test('embedded Stop confirmation expires with its run and submits only once', { timeout: 30_000 }, async (t) => {
-  const { app, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { app, codex, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo'), id = '33333333-3333-4333-8333-333333333333';
   transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
   writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: id.slice(0, 8), sessionId: id,
     pid: process.pid, cwd: root, status: 'waiting', state: 'blocked', waitingFor: 'permission prompt' }]));
   t.after(() => writeFileSync(claudeAgents.list, '[]'));
-  const session = { id: 'running', active: true, thinking: true, createdAt: Date.now(), activeTurnStartedAt: Date.now(),
-    metadata: { name: 'Running session', path: root, flavor: 'codex' }, agentState: { requests: {} as Record<string, object> } };
-  hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
+  // A Codex conversation this app's connection follows after a send, whose status and turns come from Codex.
+  const running = '019f0000-0000-7000-8000-000000000001', lines = codexLines(running);
+  lines[0] = { ...lines[0], payload: { ...lines[0].payload, cwd: root } };
+  lines[2] = { ...lines[2], payload: { ...lines[2].payload, content: [{ type: 'input_text', text: 'Running session' }] } };
+  transcript(dir, 'codex', running, lines);
+  assert.equal((await post(`/api/conversations/codex/${running}/messages`, { text: 'Go on.', requestId: crypto.randomUUID() })).status, 200);
+  let turnStartedAt = Math.floor(Date.now() / 1000);
+  const status = (activeFlags?: string[]) => codex.notify('thread/status/changed', { threadId: running,
+    status: activeFlags ? { type: 'active', activeFlags } : { type: 'idle' } });
+  const turn = () => codex.notify('turn/started', { threadId: running, turn: { id: `turn-${turnStartedAt}`, startedAt: turnStartedAt } });
+  turn();
+  status([]);
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);
     return app.fetch(new Request(base + url.pathname + url.search, request));
@@ -59,36 +68,39 @@ test('embedded Stop confirmation expires with its run and submits only once', { 
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual(stops, []);
   assert.equal(await message.inputValue(), 'Keep my draft.');
-  const refreshSnapshot = async (conversationId?: string) => {
-    const path = conversationId ? `/api/conversations/claude/${conversationId}` : '/api/sessions/running';
-    await Promise.all([page.waitForResponse(screenOrigin + path), page.evaluate(({ origin, conversationId }) => {
+  const refreshSnapshot = async (agent = 'codex', conversationId = running) => {
+    await Promise.all([page.waitForResponse(screenOrigin + `/api/conversations/${agent}/${conversationId}`), page.evaluate(({ origin, agent, conversationId }) => {
       window.frames[0].postMessage({ version: 2, token: 'test', type: 'relay.present', commandId: 'refresh',
         expectedGeneration: (window as any).appContext.generation,
-        intent: conversationId ? { viewId: 'conversation', state: { agent: 'claude', id: conversationId } }
-          : { viewId: 'session', state: { sessionId: 'running' } } }, origin);
-    }, { origin: screenOrigin, conversationId })]);
+        intent: { viewId: 'conversation', state: { agent, id: conversationId } } }, origin);
+    }, { origin: screenOrigin, agent, conversationId })]);
     await frame.locator('.session-heading').evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   };
   await headerStop.click();
   await dialog.waitFor();
-  session.thinking = false;
+  status();
   await refreshSnapshot();
   await headerStop.waitFor({ state: 'hidden' });
   await dialog.waitFor({ state: 'hidden' });
-  session.thinking = true;
-  session.activeTurnStartedAt = Date.now() + 1_000;
+  turnStartedAt += 1;
+  turn();
+  status([]);
   await refreshSnapshot();
   await headerStop.waitFor();
   assert.equal(await dialog.count(), 0);
   assert.deepEqual(stops, []);
   await headerStop.click();
-  session.agentState.requests = { permission: { tool: 'Bash', arguments: { command: 'npm test' } } };
+  const approval = codex.ask('item/commandExecution/requestApproval', { threadId: running, turnId: `turn-${turnStartedAt}`, itemId: 'call-1',
+    startedAtMs: 5, command: 'npm test' });
+  status(['waitingOnApproval']);
   await refreshSnapshot();
   assert.ok(await dialog.isVisible()); // Waiting for approval still offers Stop for this turn.
-  session.activeTurnStartedAt += 1_000;
+  turnStartedAt += 1;
+  turn();
+  status([]);
   await refreshSnapshot();
   await dialog.waitFor({ state: 'hidden' }); // A different known turn cannot inherit confirmation.
-  session.agentState.requests = {};
+  codex.notify('serverRequest/resolved', { threadId: running, requestId: approval });
   await refreshSnapshot();
   assert.deepEqual(stops, []);
   await headerStop.click();
@@ -102,15 +114,20 @@ test('embedded Stop confirmation expires with its run and submits only once', { 
   assert.deepEqual(stops, []);
   await frame.locator('.session-row .session').filter({ hasText: 'Running session' }).click();
   assert.equal(await dialog.count(), 0);
+  codex.answers['thread/loaded/list'] = () => ({ data: [running], nextCursor: null });
+  codex.answers['thread/turns/list'] = () => ({ data: [{ id: `turn-${turnStartedAt}`, status: 'inProgress' }] });
+  codex.answers['turn/interrupt'] = () => ({});
+  const stopPath = `**/api/conversations/codex/${running}/stop`;
   let releaseStop!: () => Promise<void>;
-  await page.route('**/api/sessions/running/stop', (route) => { releaseStop = () => route.fallback(); }, { times: 1 });
+  await page.route(stopPath, (route) => { releaseStop = () => route.fallback(); }, { times: 1 });
   await headerStop.click();
-  await Promise.all([page.waitForRequest('**/api/sessions/running/stop'), dialog.getByRole('button', { name: 'Stop run', exact: true }).click()]);
+  await Promise.all([page.waitForRequest(stopPath), dialog.getByRole('button', { name: 'Stop run', exact: true }).click()]);
   await headerStop.click(); // A request already in flight cannot be repeated.
   assert.equal(await dialog.count(), 0);
   assert.equal(stops.length, 1);
-  await Promise.all([page.waitForResponse('**/api/sessions/running/stop'), releaseStop()]);
-  assert.equal(hapi.calls.filter((call) => call.path === '/api/sessions/running/abort').length, 1);
+  await Promise.all([page.waitForResponse(stopPath), releaseStop()]);
+  assert.deepEqual(codex.calls.filter((call) => call.method === 'turn/interrupt').map((call) => call.params),
+    [{ threadId: running, turnId: `turn-${turnStartedAt}` }]);
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
   await message.fill('Keep the blocked draft too.');
   await frame.getByRole('button', { name: 'Stop run', exact: true }).click();
@@ -118,7 +135,7 @@ test('embedded Stop confirmation expires with its run and submits only once', { 
   assert.equal(stops.length, 1);
   assert.equal(await message.inputValue(), 'Keep the blocked draft too.');
   await frame.getByRole('button', { name: 'Stop run', exact: true }).click();
-  await refreshSnapshot(id);
+  await refreshSnapshot('claude', id);
   assert.ok(await dialog.isVisible()); // A still-blocked Claude run remains confirmable after refresh.
   await Promise.all([page.waitForResponse(`**/api/conversations/claude/${id}/stop`), dialog.getByRole('button', { name: 'Stop run', exact: true }).click()]);
   assert.equal(stops.length, 2);

@@ -169,11 +169,11 @@ function TreeCounts({ tree }) {
   return html`<span title=${`${files} changed`}>${tree.added || tree.removed ? html`<${Counts} added=${tree.added} removed=${tree.removed} />` : files}</span>`;
 }
 
-// A hapi session, or a conversation started outside hapi.
+// A Claude Code or Codex conversation.
 function Row({ session, current, app }) {
   const where = session.worktree ?? session.folder;
-  const source = [session.agent, where, session.conversation && 'outside hapi'].filter(Boolean).join(' · ');
-  const open = session.conversation ? () => app.openConversation(session.conversation) : () => app.openSession(session.sessionId);
+  const source = [session.agent, where].filter(Boolean).join(' · ');
+  const open = () => app.openConversation(session.conversation);
   const [saving, setSaving] = useState(false);
   const title = session.title || session.folder || 'Untitled session';
   const pinLabel = `${session.pinned ? 'Unpin' : 'Pin'} ${title}`;

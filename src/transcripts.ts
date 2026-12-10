@@ -1,4 +1,4 @@
-// Conversations started outside hapi, read from Claude Code's and Codex's own transcript files: the list, a page of
+// Claude Code's and Codex's conversations, read from their own transcript files: the list, a page of
 // entries from the end, a conversation's status and watches. Each tool's file format stays in its own module
 // (claude-transcript.ts, codex-transcript.ts), which decodes its records into blocks.ts entries.
 import { watch as watchFile, type FSWatcher } from "node:fs";
@@ -12,7 +12,7 @@ import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
 
 export { QUESTION_LENGTH } from "./codex-transcript.ts";
 
-/** What a session is doing, as the list and the screen show it, for a hapi session and a conversation alike. */
+/** What a conversation is doing, as the list and the screen show it. */
 export interface SessionActivity {
   status: "running" | "idle" | "waiting" | "blocked" | "stopped";
   asking?: boolean; // an explicit request for the user's reply
@@ -99,7 +99,7 @@ const claudeAsk = (replyRevision: number) => `reply:${replyRevision}`;
 
 /**
  * `dismissed` is the question the user said no longer needs them, or undefined; asking only that, the conversation is
- * idle. Every status of a conversation outside hapi comes from here, so none skips the user's choice.
+ * idle. Every status of a conversation comes from here, so none skips the user's choice.
  */
 export function conversationActivity(conversation: Conversation, dismissed: string | undefined): SessionActivity {
   if (conversation.blocked) return { status: "blocked" };
@@ -127,14 +127,12 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     roster(claudePath).then((map) => ({ map }), () => ({ map: new Map(), failed: true }))]);
   const conversations: Conversation[] = [], live: Conversation[] = [];
   const scanned: typeof descriptions = new Map();
-  const older = new Set<string>();
   for (const file of [...claude, ...codex].sort((a, b) => b.mtime - a.mtime)) {
     const listable = conversations.length < limit || isPinned(file.agent, file.id);
     // A Codex conversation waiting for an answer stops writing, so one from the last 3 days is read for its turn. One
     // this app's Codex connection follows may run however long it has been quiet.
     const followed = file.agent === "codex" && isFollowed(file.id);
     const mayRun = file.agent === "claude" ? running.map.has(file.id) : followed || Date.now() - file.mtime < CODEX_ASKING;
-    if (!listable) older.add(`${file.agent}:${file.id}`);
     if (!listable && !mayRun) continue;
     const cached = descriptions.get(file.path), indexedTitle = titles.get(file.id);
     const entryMetadata = cached && cached.size === file.size && cached.mtime === file.mtime && cached.indexedTitle === indexedTitle
@@ -159,7 +157,7 @@ export async function list(claudePath: string, limit: number, accept: (folder: s
     conversations.push(conversation(file, about, running.map, entryMetadata.replyRevision ?? 0, entryMetadata.turn, entryMetadata.followUps));
   }
   descriptions = scanned;
-  return { conversations, live, older, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
+  return { conversations, live, ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
 }
 
 /** One conversation and its newest page, or nothing when it has no transcript. */

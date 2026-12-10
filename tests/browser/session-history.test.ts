@@ -1,35 +1,30 @@
 import assert from "node:assert/strict";
 import { serve } from "@hono/node-server";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium } from "playwright";
-import { base, gitTarget, parent, setup } from "../fixture.ts";
+import { at, base, claudeAgents, codexItem, gitTarget, parent, said, setup, transcript } from "../fixture.ts";
 
-const message = (seq: number): { id: string; localId: null; seq: number; createdAt: number; content: object } => ({
-  id: `message-${seq}`, localId: null, seq, createdAt: 1_000,
-  content: { role: "user", content: { type: "text", text: `Message ${seq}` } },
-});
+// A Claude Code conversation that works on, so the page reads it again when shown. The server keeps Claude Code's agent
+// list for 5 seconds per process (src/claude.ts), so the list is written before any screen in this file reads one.
+const working = "66666666-6666-4666-8666-666666666666";
+writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: working.slice(0, 8), sessionId: working, pid: process.pid, status: "busy", state: "working" }]));
 
-const toolMessage = (seq: number, role: "assistant" | "user", content: object, extra: object = {}) => ({
-  role: "agent", content: { type: "output", data: {
-    type: role, uuid: `tool-message-${seq}`, parentUuid: null, message: { role, content: [content] }, ...extra,
-  } },
-});
+const message = (n: number) => said(`message-${n}`, n, "user", `Message ${n}`);
+const tool = (n: number, role: "assistant" | "user", content: object) => said(`tool-message-${n}`, n, role, [content]);
 
-async function openHistory(t: TestContext, messages: ReturnType<typeof message>[], queued?: object, flavor = "claude", state: object = {}) {
-  const { app, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
-  const id = "history";
-  const session = { id, active: true, thinking: true, createdAt: Date.now(), metadata: { name: "History fixture", path: join(dir, "repo"), flavor }, ...state };
-  hapi.behaviour.sessions = [session];
-  hapi.behaviour.session[id] = session;
-  hapi.behaviour.messagePage = ({ beforeSeq, limit }) => {
-    const end = beforeSeq ? Number(beforeSeq) - 1 : messages.length;
-    const start = Math.max(0, end - Number(limit));
-    return { messages: [...(!beforeSeq && queued ? [queued] : []), ...messages.slice(start, end)], page: { hasMore: start > 0, nextBeforeAt: 1_000, nextBeforeSeq: start + 1,
-      snapshotHeadAt: 1_000, snapshotHeadSeq: messages.length } };
-  };
+// A screen showing one conversation in Repo, whose transcript has `lines`; `add` writes more. `served` holds each path
+// the server answered.
+async function openHistory(t: TestContext, lines: object[], agent: "claude" | "codex" = "claude", id = "77777777-7777-4777-8777-777777777777") {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, "repo");
+  const file = transcript(dir, agent, id, agent === "claude" ? lines.map((line) => ({ ...line, cwd: root }))
+    : [{ timestamp: at(0), type: "session_meta", payload: { id, cwd: root, timestamp: at(0), source: "cli" } }, ...lines]);
+  const served: string[] = [];
   const server = serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => {
     const url = new URL(request.url);
+    served.push(url.pathname + url.search);
     return app.fetch(new Request(base + url.pathname + url.search, request));
   } });
   t.after(() => server.close());
@@ -44,16 +39,15 @@ async function openHistory(t: TestContext, messages: ReturnType<typeof message>[
   await page.getByRole("button", { name: /Open workspace/ }).click();
   await page.getByRole("button", { name: "Repo", exact: true }).click();
   await page.getByRole("button", { name: /^Sessions/ }).click();
-  await page.locator(".session-row .session").filter({ hasText: "History fixture" }).click();
-  return { page, hapi, chat: page.locator(".conversation") };
+  await page.locator(".session-row .session").first().click();
+  const add = (more: object[]) => appendFileSync(file, more.map((line) => JSON.stringify({ ...line, cwd: root }) + "\n").join(""));
+  return { page, id, served, add, chat: page.locator(".conversation") };
 }
 
 test("sent messages stay inset and the agent is identified after a tool step", async (t) => {
-  const messages = [message(1), message(2), message(3)];
-  messages[0].content = { role: "user", content: { type: "text", text: "long-filename-".repeat(60) } };
-  messages[1].content = toolMessage(2, "assistant", { type: "tool_use", name: "Read", id: "read", input: { file_path: "notes.txt" } });
-  messages[2].content = toolMessage(3, "assistant", { type: "text", text: "I read the file." });
-  const { page, chat } = await openHistory(t, messages);
+  const { page, chat } = await openHistory(t, [said("long", 1, "user", "long-filename-".repeat(60)),
+    tool(2, "assistant", { type: "tool_use", name: "Read", id: "read", input: { file_path: "notes.txt" } }),
+    tool(3, "assistant", { type: "text", text: "I read the file." })]);
   const sent = chat.locator(".user"), reply = chat.locator(".agent");
   await sent.getByText("You", { exact: true }).waitFor();
   await reply.getByText("Claude Code", { exact: true }).waitFor();
@@ -67,15 +61,13 @@ test("sent messages stay inset and the agent is identified after a tool step", a
 });
 
 test("scrolling to the top loads older messages in place", { timeout: 30_000 }, async (t) => {
-  const messages = Array.from({ length: 405 }, (_, index) => message(index + 1));
-  messages[205].content = toolMessage(206, "assistant",
-    { type: "tool_use", name: "Read", id: "history-tool", input: { file_path: "older.txt" } });
-  const queued = { ...message(1_000), createdAt: 900, localId: "queued-request", invokedAt: null };
-  const { page, hapi, chat } = await openHistory(t, messages, queued);
+  const lines = Array.from({ length: 405 }, (_, index) => message(index + 1));
+  lines[205] = tool(206, "assistant", { type: "tool_use", name: "Read", id: "history-tool", input: { file_path: "older.txt" } });
+  const { page, id, served, add, chat } = await openHistory(t, lines, "claude", working);
   const row = (number: number) => chat.getByText(`Message ${number}`, { exact: true });
   const mounted = () => chat.locator("[data-id]").count();
   await chat.evaluate((el) => { (el as HTMLElement).style.overflowAnchor = "none"; });
-  const olderCalls = () => hapi.calls.filter((call) => call.path.includes("beforeSeq=")).map((call) => call.path);
+  const olderCalls = () => served.filter((path) => path.startsWith(`/api/conversations/claude/${id}/history?before=`));
   const top = () => chat.evaluate((el) => { el.scrollTop = 0; });
   const revealTo = async (number: number) => {
     await top();
@@ -85,18 +77,16 @@ test("scrolling to the top loads older messages in place", { timeout: 30_000 }, 
   await row(405).waitFor();
   assert.equal(await mounted(), 20);
   for (let first = 366; first >= 226; first -= 20) await revealTo(first);
-  const tool = chat.locator(".step");
+  const step = chat.locator(".step");
   await top();
-  await tool.waitFor({ state: "attached" });
+  await step.waitFor({ state: "attached" });
   assert.equal(await mounted(), 200);
-  await revealTo(1_000);
-  assert.equal(await mounted(), 201);
   assert.deepEqual(olderCalls(), []);
 
   await page.route("**/history?before=*", (route) => route.fulfill({ status: 502, json: { error: "Synthetic history refusal" } }), { times: 1 });
   await top();
   await chat.getByText("Synthetic history refusal", { exact: true }).waitFor();
-  const offset = () => tool.evaluate((text) => {
+  const offset = () => step.evaluate((text) => {
     const el = text.closest(".conversation")!;
     return Math.round(text.getBoundingClientRect().top - el.getBoundingClientRect().top);
   });
@@ -111,11 +101,11 @@ test("scrolling to the top loads older messages in place", { timeout: 30_000 }, 
   const reading = await offset();
   release();
   await row(186).waitFor({ state: "attached" });
-  assert.equal(await mounted(), 221);
+  assert.equal(await mounted(), 220);
   assert.equal(await row(185).count(), 0);
-  assert.equal(await tool.count(), 1);
-  assert.equal(await tool.locator(".step-title").innerText(), "Read");
-  assert.equal(await tool.locator(".detail").innerText(), "older.txt");
+  assert.equal(await step.count(), 1);
+  assert.equal(await step.locator(".step-title").innerText(), "Read");
+  assert.equal(await step.locator(".detail").innerText(), "older.txt");
   assert.ok(Math.abs(await offset() - reading) <= 1);
   assert.equal(olderCalls().length, 1);
 
@@ -123,27 +113,21 @@ test("scrolling to the top loads older messages in place", { timeout: 30_000 }, 
   assert.equal(olderCalls().length, 1);
   await chat.getByRole("button", { name: "Show earlier messages" }).dispatchEvent("click", { detail: 1 });
   await row(1).waitFor({ state: "attached" });
-  assert.deepEqual(olderCalls(), [
-    "/api/sessions/history/messages?limit=200&beforeAt=1000&beforeSeq=206",
-    "/api/sessions/history/messages?limit=200&beforeAt=1000&beforeSeq=6",
-  ]);
+  assert.equal(olderCalls().length, 2);
   assert.equal(await chat.getByRole("button", { name: "Show earlier messages" }).count(), 0);
   assert.equal(await row(405).count(), 1);
 
   const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  const result = message(407);
-  result.content = toolMessage(407, "user", { type: "tool_result", tool_use_id: "history-tool", content: "Older file contents." });
-  messages.push(message(406), result);
+  add([message(406), tool(407, "user", { type: "tool_result", tool_use_id: "history-tool", content: "Older file contents." })]);
   await refresh();
   await row(406).waitFor({ state: "attached" });
   assert.equal(await row(1).count(), 1);
   assert.equal(await row(207).count(), 1);
-  assert.equal(await row(1_000).count(), 1);
   assert.equal(await row(207).evaluate((entry) => entry.closest("[data-id]")?.previousElementSibling?.getAttribute("data-id")), "history-tool");
-  assert.equal(await tool.locator(".step-title").innerText(), "Read");
-  assert.equal(await tool.locator(".detail").innerText(), "older.txt");
-  await tool.locator(".step-line").dispatchEvent("click");
-  await tool.getByText("Older file contents.", { exact: true }).waitFor();
+  assert.equal(await step.locator(".step-title").innerText(), "Read");
+  assert.equal(await step.locator(".detail").innerText(), "older.txt");
+  await step.locator(".step-line").dispatchEvent("click");
+  await step.getByText("Older file contents.", { exact: true }).waitFor();
 
   async function center(number: number) {
     await row(number).evaluate((el) => {
@@ -167,7 +151,7 @@ test("scrolling to the top loads older messages in place", { timeout: 30_000 }, 
     versionChecks++;
     return waitingDeployment ? route.fulfill({ json: { version: "a".repeat(64) } }) : route.continue();
   });
-  const snapshotPath = "**/api/sessions/history";
+  const snapshotPath = `**/api/conversations/claude/${id}`;
   await Promise.all([page.waitForResponse(snapshotPath), refresh()]);
   assert.equal(versionChecks, 0);
   assert.deepEqual(await visiblePosition(), saved);
@@ -179,75 +163,23 @@ test("scrolling to the top loads older messages in place", { timeout: 30_000 }, 
   assert.equal(versionChecks, 1);
   await page.unroute(versionRoute);
 
-  messages.push(...Array.from({ length: 220 }, (_, index) => message(index + 408)));
+  add(Array.from({ length: 220 }, (_, index) => message(index + 408)));
   await refresh();
   await row(627).waitFor({ state: "attached" });
   assert.equal(await row(1).count(), 0);
   await chat.getByRole("button", { name: "Show earlier messages" }).dispatchEvent("click", { detail: 1 });
   await row(427).waitFor({ state: "attached" });
-  assert.equal(olderCalls().at(-1), "/api/sessions/history/messages?limit=200&beforeAt=1000&beforeSeq=428");
-});
-
-test("an older Agent card shows all its later sidechain records", { timeout: 30_000 }, async (t) => {
-  const messages = Array.from({ length: 205 }, (_, index) => message(index + 1));
-  messages[4].content = toolMessage(5, "assistant", {
-    type: "tool_use", name: "Agent", id: "parent-agent", input: { prompt: "Read two files" },
-  });
-  messages[3].content = toolMessage(4, "assistant", {
-    type: "tool_use", name: "Read", id: "split-read", input: { file_path: "boundary.txt" },
-  });
-  messages[5].content = toolMessage(6, "user", {
-    type: "tool_result", tool_use_id: "split-read", content: "Result from the next page.",
-  });
-  const child = { isSidechain: true, parentToolUseId: "parent-agent", parentUuid: "tool-message-5" };
-  messages[200].content = toolMessage(201, "assistant", { type: "tool_use", name: "Read", id: "child-a",
-    input: { file_path: "one.txt" } }, child);
-  messages[201].content = toolMessage(202, "user", { type: "tool_result", tool_use_id: "child-a",
-    content: "Contents of one." }, { ...child, parentUuid: "tool-message-201" });
-  messages[202].content = toolMessage(203, "assistant", { type: "tool_use", name: "Read", id: "child-b",
-    input: { file_path: "two.txt" } }, { ...child, parentUuid: null });
-  const queued = { ...message(1_000), createdAt: 900, localId: "queued-request", invokedAt: null };
-  const { page, hapi, chat } = await openHistory(t, messages, queued);
-  const rows = chat.locator("[data-id]");
-  const show = chat.getByRole("button", { name: "Show earlier messages" });
-  await rows.nth(19).waitFor({ state: "attached" });
-  for (let count = 40; count <= 180; count += 20) {
-    await show.dispatchEvent("click", { detail: 1 });
-    await rows.nth(count - 1).waitFor({ state: "attached" });
-  }
-  await show.dispatchEvent("click", { detail: 1 });
-  await chat.locator('[data-id="split-read"]').waitFor({ state: "attached" });
-  assert.ok(await rows.count() <= 200);
-  assert.equal(hapi.calls.filter((call) => call.path.includes("beforeSeq=")).length, 0);
-  await show.dispatchEvent("click", { detail: 1 });
-  const card = chat.locator('[data-id="parent-agent"]');
-  await card.waitFor({ state: "attached" });
-  assert.equal(await card.getByText("Agent", { exact: true }).count(), 1);
-  await card.locator(".step-line").first().dispatchEvent("click", { detail: 1 });
-  const children = card.locator(".children .step");
-  assert.deepEqual(await children.locator(".detail").allTextContents(), ["one.txt", "two.txt"]);
-  await children.first().locator(".step-line").dispatchEvent("click", { detail: 1 });
-  assert.equal(await children.first().getByText("Contents of one.", { exact: true }).count(), 1);
-  assert.equal(hapi.calls.filter((call) => call.path.includes("beforeSeq=")).length, 1);
-  assert.equal(await page.getByText("one.txt", { exact: true }).count(), 1);
-  assert.equal(await page.getByText("two.txt", { exact: true }).count(), 1);
-  assert.equal(await chat.locator('[data-id="child-b"]').count(), 0);
-  const splitRead = chat.locator('[data-id="split-read"]');
-  assert.equal(await splitRead.count(), 1);
-  assert.equal(await splitRead.locator(".step-title").innerText(), "Read");
-  assert.equal(await splitRead.locator(".detail").innerText(), "boundary.txt");
-  await splitRead.locator(".step-line").dispatchEvent("click", { detail: 1 });
-  assert.equal(await splitRead.getByText("Result from the next page.", { exact: true }).count(), 1);
+  assert.equal(olderCalls().length, 3);
 });
 
 test("an optional Codex question asked long ago is answered or dismissed under Waiting for your reply", { timeout: 30_000 }, async (t) => {
-  const questionId = JSON.stringify(["request_user_input_async", "item-1", 0]);
-  const requestId = "codex-async-question:" + JSON.stringify(["thread", questionId]);
-  const input = { isBlocking: false, questions: [{ id: questionId, question: "Which roles did you apply for?", isOther: true, options: [] }] };
-  const messages = Array.from({ length: 40 }, (_, index) => message(index + 1));
-  messages[1].content = { role: "agent", content: { type: "codex", data: { type: "tool-call", callId: requestId, id: "q1", name: "request_user_input", input } } };
-  const { hapi, chat } = await openHistory(t, messages, undefined, "codex", { thinking: false,
-    agentState: { requests: { [requestId]: { tool: "request_user_input", toolCallId: requestId, arguments: input, createdAt: 1_000 } } } });
+  const questionId = JSON.stringify(["request_user_input_async", "item-question", 0]);
+  const question = { timestamp: at(2), type: "event_msg", payload: { type: "item_completed", turn_id: "turn-1",
+    item: { type: "AgentMessage", id: "item-question", delivery: "async", questions: [{ title: "Which roles did you apply for?" }] } } };
+  const lines = [{ timestamp: at(1), type: "event_msg", payload: { type: "task_started", turn_id: "turn-1" } }, codexItem(1, "UserMessage", "Message 1"),
+    question, ...Array.from({ length: 38 }, (_, index) => codexItem(index + 3, "AgentMessage", `Message ${index + 3}`)),
+    { timestamp: at(41), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } }];
+  const { page, id, chat } = await openHistory(t, lines, "codex", "019f0000-0000-7000-8000-000000000066");
   const waiting = chat.locator(".activity", { hasText: "Waiting for your reply" });
   await waiting.waitFor();
   // The question keeps its place in the history. Its reply and Dismiss controls sit under the label, in view.
@@ -259,8 +191,13 @@ test("an optional Codex question asked long ago is answered or dismissed under W
     const box = el.getBoundingClientRect(), view = el.closest(".conversation")!.getBoundingClientRect();
     return box.top >= view.top && box.bottom <= view.bottom;
   }));
+  const dismissal = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.includes("/questions/"));
   await dismiss.click();
-  await chat.getByText("Question dismissed.").waitFor();
-  assert.equal(hapi.calls.filter((call) => call.path.includes("/permissions/")).at(-1)!.path,
-    "/api/sessions/history/permissions/" + encodeURIComponent(requestId) + "/deny");
+  const answered = await dismissal;
+  assert.equal(answered.status(), 200);
+  assert.equal(new URL(answered.url()).pathname, `/api/conversations/codex/${id}/questions/${encodeURIComponent(questionId)}`);
+  assert.deepEqual(answered.request().postDataJSON(), { dismiss: true });
+  // Set aside, it no longer waits for the user.
+  await waiting.waitFor({ state: "detached" });
+  assert.equal(await dismiss.count(), 0);
 });

@@ -62,8 +62,8 @@
         "src/codex-transcript.ts"
       ],
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\./build/|\\./(?:hapi|conversation)\\.ts[\"'])",
-      "why": "Conversations outside hapi are read from Claude Code's and Codex's own files by this app's readers, so they keep working without hapi.",
-      "fix": "Decode the format in claude-transcript.ts or codex-transcript.ts; keep hapi's shapes in conversation.ts and hapi.ts, which may use blocks.ts.",
+      "why": "Conversations are read from Claude Code's and Codex's own files by this app's readers; hapi's code was removed and stays out.",
+      "fix": "Decode the format in claude-transcript.ts or codex-transcript.ts.",
       "allow": []
     },
     {
@@ -73,8 +73,8 @@
         "src/codex*.ts"
       ],
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\./build/hapi|\\./(?:hapi|conversation)\\.ts[\"'])",
-      "why": "Claude Code and Codex are reached through their own channels, so they keep working without hapi.",
-      "fix": "Put agent-neutral contracts in config.ts or blocks.ts; keep hapi's shapes in hapi.ts and conversation.ts.",
+      "why": "Claude Code and Codex are reached through their own channels; hapi's code was removed and stays out.",
+      "fix": "Put agent-neutral contracts in config.ts or blocks.ts.",
       "allow": []
     },
     {

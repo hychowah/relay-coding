@@ -1,6 +1,6 @@
 // Session identity and actions shared by the workbench header and conversation composer.
 // Stop results belong to one navigation lifetime; confirmation also expires when its run no longer applies.
-import { api, html, sessionPath, StatusBadge, useEffect, useRef, useState } from './ui.js';
+import { api, html, pathOf, StatusBadge, useEffect, useRef, useState } from './ui.js';
 import { useReloadState } from './refresh.js';
 
 export function useSessionStop(path, session, app) {
@@ -17,7 +17,7 @@ export function useSessionStop(path, session, app) {
   const stop = () => {
     const owner = current.current;
     if (!canStop || owner.pending || owner.submitting) return;
-    owner.pending = { owner, endpoint: sessionPath(session), turnStartedAt: session.turnStartedAt };
+    owner.pending = { owner, endpoint: pathOf(session), turnStartedAt: session.turnStartedAt };
     setConfirmation(owner.pending);
   };
   const cancel = () => {
@@ -68,7 +68,7 @@ function Namesakes({ session, app }) {
   const stop = async (namesake) => {
     setConfirming(null);
     setStopping(namesake.id);
-    const { ok, body } = await api(`${sessionPath({ conversation: { agent: 'claude', id: namesake.id } })}/stop`, {});
+    const { ok, body } = await api(`${pathOf({ conversation: { agent: 'claude', id: namesake.id } })}/stop`, {});
     setStopping(null);
     setError(ok ? '' : body.error || 'The session was not stopped.');
     app.refresh();
@@ -90,7 +90,6 @@ function Namesakes({ session, app }) {
 }
 
 export function SessionHeading({ session, app, busy, stop, stopError }) {
-  const nativeId = session.conversation?.id || session.nativeSessionId;
   // A phone shows only the title row until the user opens the rest, the header's layout controls included (code.css).
   // Wider layouts always show everything and hide the toggle.
   const [open, setOpen] = useState(false), toggleButton = useRef(null);
@@ -99,17 +98,17 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
   const tapTitle = () => { if (toggleButton.current?.getClientRects().length) toggle(); };
   return html`<div class=${open ? 'session-heading open' : 'session-heading'}>
     <div class="title-row"><${SessionName} session=${session} app=${app} onTitle=${tapTitle} /><${StatusBadge} session=${session} />
-      ${session.asked && html`<${NotWaiting} key=${sessionPath(session)} session=${session} app=${app} />`}
+      ${session.asked && html`<${NotWaiting} key=${pathOf(session)} session=${session} app=${app} />`}
       ${busy && session.canSend && html`<button type="button" class="header-stop" onClick=${stop}>Stop</button>`}
       <button type="button" class="icon details-toggle" ref=${toggleButton} aria-expanded=${open} aria-label="Session details"
         title=${open ? 'Hide session details' : 'Show session details'} onClick=${toggle}><span class="chevron" aria-hidden="true"></span></button>
     </div>
     <div class="session-details">
-      <span class="session-id quiet">${nativeId ? `${session.agentName} session ID` : 'hapi session ID'}: <code>${nativeId || session.id}</code></span>
+      <span class="session-id quiet">${session.agentName} session ID: <code>${session.conversation.id}</code></span>
       ${session.claudeName && html`<span class="session-id quiet" title="Other Claude Code sessions reach it by this name">Claude Code name: <code>${session.claudeName}</code></span>`}
       <span class="session-location quiet" title=${session.folder}>Session: <code>${session.branch || 'no branch'}</code> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span>
       ${session.agent === 'claude' && html`<${ClaudeSettings} session=${session} />`}
-      ${session.namesakes && html`<${Namesakes} key=${sessionPath(session)} session=${session} app=${app} />`}
+      ${session.namesakes && html`<${Namesakes} key=${pathOf(session)} session=${session} app=${app} />`}
     </div>
     ${stopError && html`<p class="error session-stop-error" role="status">${stopError}</p>`}
   </div>`;
@@ -123,14 +122,14 @@ function ClaudeSettings({ session }) {
     · Thinking effort: <code>${shown(effort)}</code></span>`;
 }
 
-// A conversation outside hapi left asking something: a Codex question, or a Claude Code reply that asks. The user sets
+// A conversation left asking something: a Codex question, or a Claude Code reply that asks. The user sets
 // it aside, so it no longer counts as waiting for them. Its status then comes from Claude Code or Codex, as without a
 // question. A later question counts again. A Codex conversation's open follow-up question has its own card instead.
 function NotWaiting({ session, app }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const set = async () => {
     setSaving(true);
-    const { ok, body } = await api(`${sessionPath(session)}/not-waiting`, { asked: session.asked });
+    const { ok, body } = await api(`${pathOf(session)}/not-waiting`, { asked: session.asked });
     setSaving(false);
     setError(ok ? '' : body.error || 'The choice could not be saved.');
     // Show the conversation as it is now: it may have asked something new since this snapshot.
@@ -143,7 +142,7 @@ function NotWaiting({ session, app }) {
 }
 
 function SessionName({ session, app, onTitle }) {
-  const [name, setName] = useReloadState(`${sessionPath(session)}:name`, () => null);
+  const [name, setName] = useReloadState(`${pathOf(session)}:name`, () => null);
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const input = useRef(null), renameButton = useRef(null);
   const editing = name !== null;
@@ -155,15 +154,15 @@ function SessionName({ session, app, onTitle }) {
     setError('');
     requestAnimationFrame(() => renameButton.current?.focus());
   };
-  // A conversation outside hapi keeps its name only in this app; Claude Code and Codex keep their own.
+  // A conversation keeps its name only in this app; Claude Code and Codex keep their own.
   // A tap on the title opens the heading's details too; the toggle beside it is the control for keyboards and readers.
   if (!editing) return html`<h1 title=${session.title} onClick=${onTitle}>${session.title || 'Untitled session'}</h1>
-    <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>${session.conversation ? 'Rename in this app' : 'Rename'}</button>`;
+    <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>Rename in this app</button>`;
   const save = async (event) => {
     event.preventDefault();
     if (saving || !name.trim()) return;
     setSaving(true);
-    const { ok, body } = await api(`${sessionPath(session)}/rename`, { title: name });
+    const { ok, body } = await api(`${pathOf(session)}/rename`, { title: name });
     if (ok) {
       app.reloadBar();
       await app.refresh();
@@ -179,7 +178,7 @@ function SessionName({ session, app, onTitle }) {
     <button type="submit" disabled=${saving || !name.trim()}>${saving ? 'Saving…' : 'Save'}</button>
     <button type="button" disabled=${saving} onClick=${close}>Cancel</button>
     ${error ? html`<span class="error" role="alert">${error}</span>` : ''}
-    ${session.conversation && html`<span class="rename-hint quiet">Shown only in this app.${session.claudeName
-      ? html` Other Claude Code sessions still reach it as <code>${session.claudeName}</code>.` : ''}</span>`}
+    <span class="rename-hint quiet">Shown only in this app.${session.claudeName
+      ? html` Other Claude Code sessions still reach it as <code>${session.claudeName}</code>.` : ''}</span>
   </form>`;
 }

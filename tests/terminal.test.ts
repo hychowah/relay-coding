@@ -1,5 +1,5 @@
 // The Terminal dock's shell. These run a real /bin/sh in a temporary folder, a stand-in for the user's login
-// shell; no agent, hapi or Claude Code is involved.
+// shell; no agent or Claude Code is involved.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -144,6 +144,15 @@ test("the shell starts as the user's, without this app's own settings in its env
   const { terminal } = loadSettings({ HAPI_SETTINGS_FILE: join(dir, "hapi.json"), CODING_TARGETS_FILE: targets, HAPI_SOURCE_DIR: "/srv/hapi",
     PORT: "4000", RELAY_ALLOWED_ORIGINS: "http://127.0.0.1:3210", CLAUDE_PATH: "claude", CODEX_PATH: "codex", SHELL: "/bin/zsh", HOME: "/home/u" });
   assert.deepEqual(terminal, { shell: "/bin/zsh", env: { SHELL: "/bin/zsh", HOME: "/home/u" } });
+});
+
+test("settings load with no HAPI_ variable set", (t) => {
+  const dir = folder(t), targets = join(dir, "targets.json");
+  writeFileSync(targets, JSON.stringify([{ id: "a", name: "A", description: "", directory: "/srv/a", agents: ["claude"] }]));
+  const settings = loadSettings({ CODING_TARGETS_FILE: targets, PORT: "4000", SHELL: "/bin/sh", HOME: "/home/u" });
+  assert.deepEqual([settings.port, settings.targets.map((target) => target.id), settings.claudePath, settings.codexPath],
+    [4000, ["a"], "claude", "codex"]);
+  assert.deepEqual(settings.terminal, { shell: "/bin/sh", env: { SHELL: "/bin/sh", HOME: "/home/u" } });
 });
 
 // The screen's terminal API. Opening answers a stream of JSON lines, read here as the page reads it.

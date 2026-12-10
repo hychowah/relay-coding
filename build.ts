@@ -1,14 +1,10 @@
-// Bundles hapi's own code and the screen into the ignored build/, following the hapi checkout in HAPI_SOURCE_DIR;
-// rebuild after hapi or screen changes. build/hapi-chat.js: hapi web's chat normalizer and reducer, with hapi's mode,
-// effort and model lists, so conversation.ts reads hapi's messages exactly as hapi's web app does. Transcripts are read
-// without hapi's code. build/view: the screen, below, built first so that a hapi build failure cannot leave it stale.
+// Bundles the screen into the ignored build/view; rebuild after screen changes.
 import { build } from "esbuild";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const hapi = resolve(here, process.env.HAPI_SOURCE_DIR ?? "../hapi");
 const out = resolve(here, "build");
 
 /**
@@ -69,27 +65,3 @@ const visit = (name: string) => {
 };
 visit(entry);
 writeFileSync(resolve(view, "manifest.json"), JSON.stringify({ entry, preload, stylesheets: Object.keys(stylesheets).map((key) => entryOf(key, "css")) }) + "\n");
-
-const bundles = {
-  "hapi-chat": { "@": "web/src", exports: {
-    "@/chat/normalize": ["normalizeDecryptedMessage"],
-    "@/chat/reducer": ["reduceChatBlocks"],
-    "@/chat/presentation": ["renderEventLabel"],
-    "@/chat/modelConfig": ["getContextBudgetTokens"],
-    "@hapi/protocol": ["computePendingRequestKinds", "getPermissionModesForFlavor", "PERMISSION_MODE_LABELS", "CLAUDE_MODEL_PRESETS", "CLAUDE_EFFORT_LEVELS"],
-  } },
-};
-
-mkdirSync(out, { recursive: true });
-for (const [name, { "@": source, exports }] of Object.entries(bundles)) {
-  await build({
-    stdin: {
-      contents: Object.entries(exports).map(([from, names]) => `export { ${names.join(", ")} } from "${from}";`).join("\n"),
-      resolveDir: here, loader: "ts",
-    },
-    bundle: true, platform: "node", format: "esm", target: "node24", outfile: resolve(out, `${name}.js`), logLevel: "warning",
-    alias: { "@": resolve(hapi, source), "@hapi/protocol": resolve(hapi, "shared/src") },
-  });
-  // hapi's types stay in hapi; the modules that use these check the shapes they read.
-  writeFileSync(resolve(out, `${name}.d.ts`), Object.values(exports).flat().map((name) => `export declare const ${name}: any;`).join("\n") + "\n");
-}

@@ -1,5 +1,5 @@
 // The scrollable session history, including tool steps and their approval controls.
-import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, sessionPath, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { useSessionHistory } from './session-history.js';
 import { FollowUp } from './composer.js';
 import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
@@ -30,8 +30,8 @@ function restoreAnchor(scroller, history, anchor) {
 
 export function Conversation({ snapshot, app }) {
   const { session, blocks: latest } = snapshot;
-  const path = sessionPath(session), key = `${path}:scroll`;
-  const pages = useSessionHistory(path, snapshot, app.refresh);
+  const path = pathOf(session), key = `${path}:scroll`;
+  const pages = useSessionHistory(path, snapshot);
   const { blocks } = pages;
   const [position] = useState(() => takeReloadValue(key, () => null));
   // Old deployment checkpoints measured scrollTop in a fully mounted transcript.
@@ -168,7 +168,7 @@ function PermissionRequest({ request, session, app }) {
   const disabled = busy || ready !== request.requestId;
   const answer = async (decision) => {
     setBusy(true);
-    const { ok, body } = await api(`${sessionPath(session)}/approvals/${encodeURIComponent(request.requestId)}`, { decision });
+    const { ok, body } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(request.requestId)}`, { decision });
     setError(ok ? '' : `${body.error} Check the request shown before answering.`);
     await app.refresh();
     app.reloadBar();
@@ -276,10 +276,9 @@ function Step({ step, session, app }) {
 function Approval({ step, session, app }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   if (step.approval.followUp) return html`<div class="approval"><span>Reply or dismiss it at the end of the conversation.</span></div>`;
-  if (step.approval.question) return html`<div class="approval"><span>This app cannot answer this type of question yet.</span></div>`;
   const answer = async (decision) => {
     setBusy(true);
-    const { ok, body } = await api(`${sessionPath(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
+    const { ok, body } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
     setBusy(false);
     setError(ok ? '' : body.error);
     app.refresh();

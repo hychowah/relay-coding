@@ -1,5 +1,5 @@
-// The screen's conversation blocks: their contract, and how a tool call shows as a step. Transcripts and hapi's
-// messages both end here, so a tool looks the same whichever reader found it.
+// The screen's conversation blocks: their contract, and how a tool call shows as a step. Claude Code's and Codex's
+// transcripts both end here, so a tool looks the same whichever reader found it.
 import { fromPatch, fromStrings, type Diff } from "./diff.ts";
 
 export type StepState = "pending" | "running" | "completed" | "error";
@@ -9,7 +9,7 @@ export interface FollowUp { id: string; text: string; options: { label: string; 
 
 /** All text is untrusted: the page renders `agent` text as Markdown without HTML and everything else as text. */
 export type Block =
-  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string; queued?: true }
+  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
       diffs?: Diff[]; output?: string; approval?: Approval; steps?: Block[] }
@@ -24,7 +24,7 @@ export const REQUEST_SHOWN = 4000;
  * step's diffs, which are then the request's own. One that cannot be shown in full has `unreadable`, the reason, and
  * may only be denied.
  */
-export interface Approval { requestId: string; state: string; question?: true; followUp?: FollowUp; asks?: string; unreadable?: string }
+export interface Approval { requestId: string; state: string; followUp?: FollowUp; asks?: string; unreadable?: string }
 
 /**
  * What a pending approval asks, as the host that holds it states it: a command (and the folder it runs in, when it
@@ -78,12 +78,11 @@ export interface Entry { time: number; model?: string; context?: { used: number;
 export interface PageBlocks { blocks: Block[]; contextUsed?: number; lastUsedModel?: string }
 
 /**
- * A request held for the user, by call id (by this app's Codex connection, a Codex rollout's open follow-up question,
- * or hapi): its id and state, when it was made, and what it is. A pending approval has what it `asks` and its `card`,
- * which the host that holds it decided; a follow-up question has `followUp`; `question` marks a question the screen
- * does not answer.
+ * A request held for the user, by call id (by this app's Codex connection, or a Codex rollout's open follow-up
+ * question): its id and state, when it was made, and what it is. A pending approval has what it `asks` and its `card`,
+ * which the host that holds it decided; a follow-up question has `followUp`.
  */
-export interface Request { requestId: string; state: string; at: number; asks?: Asks; card?: Card; followUp?: FollowUp; question?: true }
+export interface Request { requestId: string; state: string; at: number; asks?: Asks; card?: Card; followUp?: FollowUp }
 
 interface Step { id: string; at: number; name: string; input: unknown; state: StepState; startedAt: number; completedAt?: number; durationMs?: number;
   result: string; approval?: Request; named?: Named }
@@ -174,7 +173,7 @@ export function stepBlock(call: StepFacts, folder: string): Block {
   const output = patch !== undefined ? bounded(patch) : (!diffs && !call.steps?.length) || call.state === "error" ? call.result : "";
   const approval = call.approval;
   // A pending approval shows the card its host decided; one with changes shows them on its step, as what it asks.
-  const card = approval?.state === "pending" && !approval.followUp && !approval.question
+  const card = approval?.state === "pending" && !approval.followUp
     ? approval.card ?? { unreadable: "It does not say here what it asks to do." } : undefined;
   const stepDiffs = card && "diffs" in card ? card.diffs.map((diff) => ({ ...diff, file: relative(diff.file) })) : diffs;
   return { kind: "step", id: call.id, at: call.at, title, detail: oneLine(detail), state: call.state,
@@ -182,7 +181,7 @@ export function stepBlock(call: StepFacts, folder: string): Block {
     ...(stepDiffs?.length ? { diffs: stepDiffs } : {}),
     ...(output ? { output } : {}),
     ...(approval ? { approval: { requestId: approval.requestId, state: approval.state,
-      ...(approval.followUp ? { question: true as const, followUp: approval.followUp } : approval.question ? { question: true as const } : {}),
+      ...(approval.followUp ? { followUp: approval.followUp } : {}),
       ...(card && !("diffs" in card) ? card : {}) } } : {}),
     ...(call.steps?.length ? { steps: call.steps } : {}) };
 }

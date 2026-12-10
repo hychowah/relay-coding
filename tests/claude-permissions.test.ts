@@ -183,6 +183,6 @@ test("the screen shows a held request and answers it through the approvals route
   const again = await post(`${path}/approvals/${shown.requestId}`, { decision: "approve" });
   assert.deepEqual([again.status, (await again.json()).error], [409, "This approval is no longer waiting."]);
   assert.equal((await snapshot()).permissionRequest, undefined);
-  // Codex conversations and hapi sessions keep hapi's two answers.
+  // A Codex conversation's approval takes only approve or deny.
   assert.equal((await post(`/api/conversations/codex/${background}/approvals/${shown.requestId}`, { decision: "always" })).status, 400);
 });

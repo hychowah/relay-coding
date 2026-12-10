@@ -11,11 +11,11 @@ export function SessionView({ app, snapshot, error, notice, text, files, barOpen
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
-  const { session, blocks, historyEpoch } = snapshot;
+  const { session, blocks } = snapshot;
   return html`<div class="session-view">
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error ? html`<p class="error line" role="status">${error}</p>` : ''}
-    <${Conversation} key=${historyEpoch} snapshot=${snapshot} app=${app} />
+    <${Conversation} snapshot=${snapshot} app=${app} />
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFiles=${files} />
   </div>`;
 }
@@ -138,7 +138,7 @@ export function DraftView({ app, draft, barOpen }) {
     setError(body.error || '');
     setDirectory(body.trustDirectory);
     if (body.draft) app.showDraft(body.draft);
-    if (body.draft?.sessionId || body.draft?.conversation) app.reloadBar();
+    if (body.draft?.conversation) app.reloadBar();
   };
   return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
     <h1>${draft.title}</h1>
@@ -150,7 +150,8 @@ export function DraftView({ app, draft, barOpen }) {
           <button type="button" disabled=${busy} onClick=${() => act('discard')}>Discard</button>
           <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${() => act('start')}>${busy ? 'Starting…' : 'Start'}</button></div></div>`
     : html`<p class=${draft.status === 'failed' ? 'error' : ''}>${draft.status === 'starting' ? 'Starting the session. Reopen this request to see the result.'
-        : draft.status === 'discarded' ? 'This request was discarded. Nothing was started.' : draft.reason}</p>
+        : draft.status === 'discarded' ? 'This request was discarded. Nothing was started.'
+        : draft.status === 'started' ? 'This request started a session that this app does not open.' : draft.reason}</p>
       <details><summary>Request</summary><pre class="output">${draft.request}</pre></details>`}
     ${directory && draft.status === 'draft'
       ? html`<${TrustFolder} directory=${directory} disabled=${busy || !text.trim()} approve=${() => act('start', directory)} />`

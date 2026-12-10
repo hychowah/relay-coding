@@ -1,20 +1,17 @@
 import { agentNames, type Agent } from "./config.ts";
 import type { Conversation, SessionActivity } from "./transcripts.ts";
-import { outsideOf, type Hapi, type ListedSession } from "./hapi.ts";
 import type { ConversationNames, ConversationPins, DismissedQuestions } from "./store.ts";
 import { CODEX_ASKING, conversationActivity, list } from "./transcripts.ts";
 
 const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
-export type Row = SessionActivity & { replyRevision?: number; sessionId?: string; agentSessionId?: string; conversation?: { agent: Agent; id: string }; title: string; path: string; agent: string; active: boolean; lastUsedAt: number; pinned: boolean; unlisted?: boolean };
-export const listed = ({ sessionId, conversation, title, path, agent, active, lastUsedAt, status, asking, pinned, replyRevision }: Row) => ({
-    ...(conversation ? { conversation } : { sessionId }), title, folder: lastName(path), agent: agentNames[agent as Agent] ?? agent, active, lastUsedAt, status,
+export type Row = SessionActivity & { replyRevision?: number; conversation: { agent: Agent; id: string }; title: string; path: string; agent: Agent; active: boolean; lastUsedAt: number; pinned: boolean; unlisted?: boolean };
+export const listed = ({ conversation, title, path, agent, active, lastUsedAt, status, asking, pinned, replyRevision }: Row) => ({
+    conversation, title, folder: lastName(path), agent: agentNames[agent], active, lastUsedAt, status,
     ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
 
-// A row's own identity, the same in every listing: a hapi session's id, else its conversation's agent and id. Not the
-// agent session id, which a hapi session gets only after it starts. One limit: a hapi-started session's transcript may
-// list as its own conversation until hapi reports that id, and that key then ends while the session runs.
-const activityKey = (row: Row) => row.sessionId ? `hapi:${row.sessionId}` : `${row.conversation!.agent}:${row.conversation!.id}`;
+// A row's own identity, the same in every listing: its conversation's agent and id.
+const activityKey = (row: Row) => `${row.conversation.agent}:${row.conversation.id}`;
 
 /**
  * Which rows in each workspace are working or waiting for the user (a reply, an approval or a prompt), by workspace id,
@@ -37,49 +34,34 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
 }
 
 /**
- * Reconcile hapi sessions and native transcripts once, retaining pins. `rows` is what the sidebar lists; `counted` also
- * has every other hapi session and possibly running conversation, in any folder, for activity counts. A Codex
- * conversation's activity is `codexActivity`'s, the rule its page uses too; `codexFollowed` says whether this app's
- * Codex connection follows one, which lists it however long it has been quiet.
+ * The sidebar's rows: the recent Claude Code and Codex conversations whose folder `accept`s, pinned ones beyond the
+ * cutoff, each with this app's name and pin; `counted` adds the conversations that may still run, in any folder, for
+ * the workspace activity counts. A Codex conversation's activity is `codexActivity`'s, the rule its page uses too;
+ * `codexFollowed` says whether this app's Codex connection follows one, which lists it however long it has been quiet.
+ * Throws nothing; `warning` says what could not be read.
  */
-export function createSessionList(hapi: Hapi, claudePath: string, pins: ConversationPins, names: ConversationNames,
+export function createSessionList(claudePath: string, pins: ConversationPins, names: ConversationNames,
   dismissed: DismissedQuestions, codexActivity: (conversation: Conversation) => SessionActivity & { followed: boolean },
   codexFollowed: (id: string) => boolean) {
   return async function sessions(accept: (folder: string) => boolean = () => true) {
-    const [own, { conversations, live, older, warning }] = await Promise.all([hapi.sessions(),
-      list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id), codexFollowed)]);
-    const isAttachment = async (sessionId: string) => outsideOf((await hapi.summary(sessionId).catch(() => null))?.metadata);
-    const keyOf = (conversation: { agent: string; id: string }) => `${conversation.agent}:${conversation.id}`;
-    const listable = new Set(conversations.map(keyOf));
-    const outside = new Map([...live, ...conversations].map((conversation) => [keyOf(conversation), conversation]));
-    const rows: Row[] = [];
-    await Promise.all(own.map(async (session: ListedSession) => {
-      const key = `${session.agent}:${session.agentSessionId}`, conversation = outside.get(key);
-      // An older hapi attachment to a conversation lists as that conversation.
-      if (conversation && await isAttachment(session.sessionId)) return;
-      outside.delete(key);
-      // A conversation the sidebar does not list leaves its hapi session as it is.
-      if (!session.archived) rows.push(conversation && listable.has(key) ? { ...session, active: session.active || conversation.running,
-        lastUsedAt: Math.max(session.lastUsedAt, conversation.lastWriteAt) } : session);
-    }));
-    for (const conversation of outside.values()) {
+    const { conversations, live, warning } = await list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id), codexFollowed);
+    const listable = new Set(conversations);
+    const rows: Row[] = [...conversations, ...live].map((conversation) => {
       const { agent, id, title, folder, running, lastWriteAt } = conversation;
       const { followed, ...activity } = agent === "codex" ? codexActivity(conversation) : { ...conversationActivity(conversation, dismissed.get(agent, id)), followed: false };
-      rows.push({ replyRevision: conversation.replyRevision, status: activity.status, asking: activity.asking, conversation: { agent, id },
+      return { replyRevision: conversation.replyRevision, status: activity.status, asking: activity.asking, conversation: { agent, id },
         pinned: pins.has(agent, id), title: names.get(agent, id) ?? title, path: folder, agent, active: running || followed, lastUsedAt: lastWriteAt,
-        ...(listable.has(keyOf(conversation)) ? {} : { unlisted: true }) });
-    }
+        ...(listable.has(conversation) ? {} : { unlisted: true }) };
+    });
     const visible: Row[] = [];
     for (const row of rows.filter((row) => !row.unlisted && accept(row.path)).sort((a, b) => b.lastUsedAt - a.lastUsedAt)) {
       if (visible.length >= LISTED_SESSIONS && !row.pinned) continue;
-      // An older, unpinned transcript must not reappear as its more recent hapi attachment.
-      if (row.sessionId && older.has(`${row.agent}:${row.agentSessionId}`) && await isAttachment(row.sessionId)) continue;
       visible.push(row);
     }
-    // A shown row counts as the sidebar shows it. A hidden Codex conversation outside hapi counts while it runs or is
-    // followed, or for CODEX_ASKING after its last write while it asks, whichever cutoff hid it.
+    // A shown row counts as the sidebar shows it. A hidden Codex conversation counts while it runs or is followed, or
+    // for CODEX_ASKING after its last write while it asks, whichever cutoff hid it.
     const shown = new Set(visible);
-    const counted = rows.filter((row) => shown.has(row) || row.conversation?.agent !== "codex" || row.active
+    const counted = rows.filter((row) => shown.has(row) || row.conversation.agent !== "codex" || row.active
       || Date.now() - row.lastUsedAt < CODEX_ASKING);
     return { rows: visible, counted, warning };
   }

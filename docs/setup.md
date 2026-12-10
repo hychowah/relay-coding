@@ -7,7 +7,7 @@ with `@xterm/headless`, plain JavaScript, so no compiler is needed. Copy
 `targets.example.json` to `targets.json` and list your repositories. Then:
 
 ```sh
-HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
+npm start
 ```
 
 | Setting | Purpose and default |
@@ -15,9 +15,6 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `PORT` | Loopback listener. Defaults to 3263. |
 | `CODING_BROWSER_URL` | This app's origin as reached from the user's device: the `browserUrl` in Relay's apps file. Requests must name `127.0.0.1:PORT`, `localhost:PORT` or this origin's host. Not needed when the client uses loopback. |
 | `RELAY_ALLOWED_ORIGINS` | Comma-separated Relay client origins that may show the screen. Defaults to localhost and 127.0.0.1 over HTTP on ports 3210 and 3250. |
-| `HAPI_URL` | hapi origin as reached from this server. Defaults to `http://127.0.0.1:3006`. |
-| `HAPI_SETTINGS_FILE` | Required. hapi's settings file. The app reads only `cliApiToken` from it, at startup and at each sign-in. |
-| `HAPI_SOURCE_DIR` | hapi's source checkout for `npm run build`: the clean checkout the running hub was built from, not a working copy with other changes. Defaults to `../hapi` beside this app. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
 | `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins, set-aside questions, dismissed Codex follow-up questions, Claude Code attachments and Codex attachments, and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
 | `CODEX_PATH` | Codex CLI for Codex conversations, its model list and account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. Conversations go through Codex's shared app-server (`codex app-server daemon`), the one the Codex app and CLI use. When it is not running, the user's first Codex action on the screen starts it with `systemd-run --user --scope` so that it outlives this app's service; the app never stops, restarts or updates it. Its socket must belong to the service's user, in a folder no one else can write. |
@@ -26,11 +23,40 @@ HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. A stale Claude Code process record in `sessions/` is removed there only when the user confirms it on **Resume** (see [using](using.md)). |
 
 
-**Rebuild with hapi.** `npm run build` (run before start, test and check)
-bundles the screen, and hapi's chat code from `HAPI_SOURCE_DIR`, into the ignored `build/`.
-The server does not start without the built screen.
-That checkout must be the source the running hub was built from. After either
-changes, rebuild and restart this app.
+**Rebuild.** `npm run build` (run before start, test and check) bundles the
+screen into the ignored `build/`. The server does not start without it.
+
+## Moving from hapi
+
+Earlier builds listed and ran sessions through hapi. This app now reads Claude
+Code's and Codex's own conversations, so every session hapi started on this
+machine still lists, as its Claude Code or Codex conversation. Titles and pins
+set in hapi live only in hapi; copy them once:
+
+1. Let the sessions hapi runs finish, or stop them in hapi. A session hapi still
+   runs is not one this app can see running, so a send or **Resume** here could
+   start a second copy of it.
+2. Stop this app. It keeps names and pins in memory and would write over the copy.
+3. With hapi's hub running, run the import with this app's own settings
+   (`CODING_DATA_DIR`, `CODING_TARGETS_FILE`, `PORT`) and hapi's:
+
+   ```sh
+   HAPI_SETTINGS_FILE=/path/to/hapi/settings.json HAPI_URL=http://127.0.0.1:3006 node src/hapi-import.ts
+   ```
+
+   It copies each session's hapi name (else its summary) and hapi pin onto its
+   conversation, never over a name or pin set here, and prints counts only. It
+   reads only `cliApiToken` from hapi's settings file and changes nothing in
+   hapi. Running it again changes nothing. If it stops, it says whether it
+   copied anything first; run it again to finish. A session hapi attached to a
+   conversation started elsewhere keeps this app's own name and pin.
+4. Start this app. hapi is no longer needed; remove the `HAPI_*` settings from
+   its service when you no longer need the import.
+
+Not carried over: sessions hapi ran on another machine, sessions that never got
+a Claude Code or Codex conversation, other agents' sessions, and hapi's archive
+(an archived session's conversation lists by its last use). Rows that were hapi
+sessions may show as unread once.
 
 ## Claude Code permission hook
 

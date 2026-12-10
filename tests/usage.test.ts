@@ -8,7 +8,7 @@ import { accountUsage } from "../src/usage.ts";
 import { setup } from "./fixture.ts";
 
 test("weekly usage reads only the two account windows and shares concurrent reads", async (t) => {
-  const { request, hapi, dir } = await setup(t);
+  const { request, dir } = await setup(t);
   const codexCalls = join(dir, "codex-calls");
   writeFileSync(join(dir, "codex-cli"), `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -32,7 +32,6 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   assert.deepEqual(readFileSync(codexCalls, "utf8").trimEnd().split("\n"), ["initialize", "initialized", "account/rateLimits/read"]);
   rmSync(join(dir, "codex-cli"));
   assert.deepEqual(await read(), expected);
-  assert.deepEqual(hapi.calls, []);
 });
 
 test("a reading over a minute old answers at once while one new reading replaces it", async (t) => {

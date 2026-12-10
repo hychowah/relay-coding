@@ -22,10 +22,7 @@ import { createCodexConversations } from "./codex-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
 import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type CodexModel, type MessageFile, type SessionSettings, type Target } from "./config.ts";
-import { getPermissionModesForFlavor, PERMISSION_MODE_LABELS } from "../build/hapi-chat.js";
 import { pageBlocks } from "./blocks.ts";
-import { toBlocks } from "./conversation.ts";
-import { Hapi, outsideOf, readHapiSettings, sessionActivity, titleOf, type MessagePosition } from "./hapi.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { conversationActivity, QUESTION_LENGTH, read, readHistory, watch } from "./transcripts.ts";
@@ -41,7 +38,7 @@ const screen = readScreenFiles();
 const version = (() => {
   const hash = createHash("sha256").update(screen.version).update("\0");
   const serverFiles = readdirSync(new URL(".", import.meta.url)).filter((file) => file.endsWith(".ts")).sort();
-  for (const file of [...serverFiles, "../build/hapi-chat.js", "../package-lock.json"]) {
+  for (const file of [...serverFiles, "../package-lock.json"]) {
     hash.update(file).update("\0").update(readFileSync(new URL(file, import.meta.url))).update("\0");
   }
   return hash.digest("hex");
@@ -56,10 +53,10 @@ const screenLimit = limit(BODY_BYTES),
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
-/** What else is known about a Claude Code session's model and effort, besides hapi's values. */
+/** What is known about a Claude Code conversation's model and effort: its job's saved choice and its latest reply's model. */
 interface ClaudeKnown { saved?: SavedSelections; lastUsedModel?: string }
-/** The model, effort and permission mode a session's agent reports, and the branch hapi names for a hapi session. */
-interface HeaderSettings { model?: string | null; effort?: string | null; permissionMode?: string | null; branch?: string }
+/** The model, effort and permission mode a Codex conversation's rollout reports. */
+interface HeaderSettings { model?: string | null; effort?: string | null; permissionMode?: string | null }
 const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message}.` });
 // Codex may have taken the message, and it keeps every copy, so the user checks before sending it again.
 const unconfirmed = (error: Error) => ({ error: `Codex did not confirm the message (${error.message}). Check the conversation before sending it again.` });
@@ -71,8 +68,6 @@ export interface CodingAppOptions {
   hosts: string[];
   targets: Target[];
   parentOrigins: string[];
-  hapi: Hapi;
-  hapiSettingsFile: string; // excluded from code reads, including hard links
   store: DraftStore;
   names: ConversationNames;
   pins: ConversationPins;
@@ -85,7 +80,7 @@ export interface CodingAppOptions {
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, hapi, hapiSettingsFile, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = agentAttachmentRoot(dataDir, "claude");
   const claudeConversations = createClaudeConversations(claudePath, attachmentRoot);
@@ -138,7 +133,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
-    const acceptsFile = c.req.method === "POST" && /^\/api\/(?:sessions|conversations\/(?:claude|codex))\/[^/]+\/messages$/.test(c.req.path);
+    const acceptsFile = c.req.method === "POST" && /^\/api\/conversations\/(?:claude|codex)\/[^/]+\/messages$/.test(c.req.path);
     return (acceptsFile ? messageLimit : screenLimit)(c, next);
   });
   // JSON answers only: event streams and the terminal's output must reach the page as they are written. Its answers
@@ -153,14 +148,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // A session's mode from its target. Each agent always gets one of its own modes, else its default.
   const modeOf = (target: Target, agent: Agent): string => agent === "codex"
     ? (isCodexMode(target.permissionMode) ? target.permissionMode : "default")
-    : claudeCode.PERMISSION_MODES.includes(target.permissionMode) ? target.permissionMode : claudeCode.DEFAULT_MODE;
+    : claudeCode.isPermissionMode(target.permissionMode) ? target.permissionMode : claudeCode.DEFAULT_MODE;
   // What the screen shows the user.
   const view = (draft: Draft) => {
     const target = findTarget(draft.targetId);
     return { ...draftSummary(draft, target?.name), agentName: agentNames[draft.agent], request: draft.request,
       permissionMode: target ? modeOf(target, draft.agent) : "",
-      ...(draft.conversationId ? { conversation: { agent: draft.agent, id: draft.conversationId } }
-        : draft.sessionId ? { sessionId: draft.sessionId } : {}) };
+      ...(draft.conversationId ? { conversation: { agent: draft.agent, id: draft.conversationId } } : {}) };
   };
   app.get("/api/drafts/:id", (c) => {
     const draft = store.get(c.req.param("id"));
@@ -190,7 +184,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return name && name.length <= 200 && !/\p{Cc}/u.test(name) ? name : undefined;
   };
   const nameRule = "Enter a single-line name of up to 200 characters.";
-  // The settings the screen chose, or undefined when one given is not non-blank text; hapi checks the values.
+  // The settings the screen chose, or undefined when one given is not non-blank text; each agent's route checks the values.
   const chosen = (input: Record<string, unknown>, keys: (keyof SessionSettings)[]) => {
     const settings: SessionSettings = {};
     for (const key of keys) {
@@ -240,13 +234,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
-    // Claude Code takes a name only at its start. hapi's start has none.
+    // Claude Code takes a name only at its start.
     const name = input.name === undefined ? undefined : singleLineName(input.name);
     if (input.name !== undefined && agent !== "claude") return c.json({ error: "Only a Claude Code session takes a name here." }, 400);
     if (input.name !== undefined && !name) return c.json({ error: nameRule }, 400);
     const choice = chosen(input, ["model", "effort", "permissionMode"]);
     if (!choice) return c.json({ error: "Not a model, effort or permission mode." }, 400);
-    if (choice.permissionMode !== undefined && !(agent === "claude" ? claudeCode.PERMISSION_MODES.includes(choice.permissionMode) : isCodexMode(choice.permissionMode)))
+    if (choice.permissionMode !== undefined && !(agent === "claude" ? claudeCode.isPermissionMode(choice.permissionMode) : isCodexMode(choice.permissionMode)))
       return c.json({ error: `Not a ${agentNames[agent]} permission mode.` }, 400);
     let places: string[];
     try { places = foldersOf(target, await treesOf(target)); }
@@ -266,7 +260,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const mode = (await placeOf(folder))?.target.permissionMode;
     return isCodexMode(mode) ? mode : undefined;
   });
-  const sessions = createSessionList(hapi, claudePath, pins, names, dismissed, codexConversations.activity, (id) => codex.live(id) !== undefined);
+  const sessions = createSessionList(claudePath, pins, names, dismissed, codexConversations.activity, (id) => codex.live(id) !== undefined);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
   async function treesOf(target: Target): Promise<Worktree[]> {
@@ -309,14 +303,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const branches = new Map(foldersOf(target, trees).map((folder) =>
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
-        try {
-          const { rows, counted, warning } = await sessions((folder) => branches.has(folder));
-          return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), activity: await activityOf(counted),
-            ...(warning ? { warning } : {}) };
-        } catch (error) {
-          // Session services do not own local roots. Keep browsing usable and expose the listing failure.
-          return { sessions: [], activity: [], warning: failed("The sessions could not be listed", error).error };
-        }
+        const { rows, counted, warning } = await sessions((folder) => branches.has(folder));
+        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), activity: await activityOf(counted),
+          ...(warning ? { warning } : {}) };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
       if (c.req.query("sessions") === "only") return c.json(await sessionRows());
@@ -341,7 +330,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       if (c.req.param("what") === "changes") return c.json({ changes: list });
       const change = list.find((entry) => entry.file === c.req.query("file"));
       if (!change) return c.json({ error: "This file has no uncommitted changes." }, 404);
-      const scope = await codeBrowser.readScope(folder, [hapiSettingsFile, claudeCode.daemonControlKeyPath()]);
+      const scope = await codeBrowser.readScope(folder, [claudeCode.daemonControlKeyPath()]);
       const candidate = await stat(join(folder, change.file)).catch(() => null);
       if (codeBrowser.isProtected(scope, change.file, candidate))
         return c.json({ error: "This file is not available in the code browser." }, 403);
@@ -366,7 +355,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const checked = await worktreeRoot(target, c.req.query("worktree")), what = c.req.param("what");
       if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
       const { root } = checked;
-      const scope = await codeBrowser.readScope(root, [hapiSettingsFile, claudeCode.daemonControlKeyPath()]);
+      const scope = await codeBrowser.readScope(root, [claudeCode.daemonControlKeyPath()]);
       if (what === "search") {
         const query = c.req.query("q") ?? "", mode = c.req.query("mode");
         if (!query.trim() || query.length > 200 || /[\x00-\x1f]/.test(query) || !["names", "text"].includes(mode ?? ""))
@@ -381,7 +370,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     } catch { return c.json({ error: "This path is unavailable. It may have moved or be a symbolic link." }, 404); }
   });
   // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
-  // repository's project, as in hapi's own list. Groups keep the order of their most recent session.
+  // repository's project. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
     try {
       const { rows, counted, warning } = await sessions();
@@ -426,95 +415,50 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const usage = accountUsage({ claude: () => claudeCode.weeklyUsage(claudePath), codex: () => codexWeeklyUsage(codexPath) });
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
-  // A Codex model lists its own efforts. The top-level efforts are for the machine's default model.
-  const claudeModels = (current?: string | null) => [...new Set([...claudeCode.MODEL_ALIASES, ...(current ? [current] : [])])]
-    .map((id) => ({ id, label: id }));
-  // Codex's modes are this app's own; a hapi session's are hapi's for its agent.
-  const modes = (agent: string, ids: string[] = getPermissionModesForFlavor(agent)) => agent === "codex"
-    ? Object.entries(CODEX_MODES).map(([id, { label }]) => ({ id, label })) : ids.map((id) => ({ id, label: PERMISSION_MODE_LABELS[id] ?? id }));
+  // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
+  const claudeModels = claudeCode.MODEL_ALIASES.map((id) => ({ id, label: id }));
+  const labelled = (table: Record<string, { label: string }>) => Object.entries(table).map(([id, { label }]) => ({ id, label }));
   app.get("/api/choices/:agent{claude|codex}", async (c) => {
-    if (c.req.param("agent") === "claude") return c.json({ models: claudeModels(), efforts: claudeCode.EFFORT_LEVELS,
-      permissionModes: modes("claude", claudeCode.PERMISSION_MODES), permissionMode: claudeCode.DEFAULT_MODE });
+    if (c.req.param("agent") === "claude") return c.json({ models: claudeModels, efforts: claudeCode.EFFORT_LEVELS,
+      permissionModes: labelled(claudeCode.PERMISSION_MODES), permissionMode: claudeCode.DEFAULT_MODE });
     let models: CodexModel[];
     try { models = await codex.models(); }
     catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
     return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: modes("codex") });
+      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: labelled(CODEX_MODES) });
   });
 
   // Native Claude Code's picker accepts the preset aliases or Default and an explicit effort level.
-  const nativeClaudeModels = [{ id: "default", label: "Default" }, ...claudeModels()];
+  const nativeClaudeModels = [{ id: "default", label: "Default" }, ...claudeModels];
 
-  // What a session's or a conversation's header and composer show, from the settings its agent reports (hapi's for a
-  // hapi session, the rollout's for a Codex conversation). The composer shows `model` and `effort` as reported.
-  async function header(agent: string, folder: string, { model = null, effort = null, permissionMode = null, branch }: HeaderSettings,
-    models: CodexModel[] | undefined, directClaude: boolean, known: ClaudeKnown = {}) {
-    const place = await placeOf(folder);
-    return { agent, agentName: agentNames[agent as Agent] ?? agent, attachmentLimits: ATTACHMENT_LIMITS, model, effort,
-      ...(agent === "claude" ? { claudeSettings: claudeSettings(model, effort, known) } : {}),
-      permissionMode: directClaude ? null : permissionMode,
-      folder, branch: branch || place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
-      choices: directClaude ? { models: nativeClaudeModels, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] } : {
-        models: agent === "codex" ? (models ?? []).map(({ id, label }) => ({ id, label })) : claudeModels(model),
-        efforts: agent === "codex" ? models?.find((entry) => entry.id === model)?.efforts ?? [] : claudeCode.EFFORT_LEVELS,
-        permissionModes: modes(agent),
+  // What a conversation's header and composer show. A Claude Code conversation's model and effort come from its job's
+  // saved choice and its latest reply, and change through Claude Code's own picker; a Codex conversation's settings
+  // come from its rollout, and it has this app's own modes.
+  async function header(agent: Agent, folder: string, { model = null, effort = null, permissionMode = null }: HeaderSettings,
+    models: CodexModel[] | undefined, known: ClaudeKnown = {}) {
+    const place = await placeOf(folder), claude = agent === "claude";
+    return { agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS, model, effort,
+      ...(claude ? { claudeSettings: claudeSettings(known) } : {}),
+      permissionMode: claude ? null : permissionMode,
+      folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
+      choices: claude ? { models: nativeClaudeModels, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] } : {
+        models: (models ?? []).map(({ id, label }) => ({ id, label })),
+        efforts: models?.find((entry) => entry.id === model)?.efforts ?? [],
+        permissionModes: labelled(CODEX_MODES),
       } };
   }
   /**
-   * The model and thinking effort the header shows for a Claude Code session. A job's explicit saved choice follows
-   * every change Claude Code makes, also in its terminal, so it wins; then hapi's value, which only a session hapi
-   * started has; then a saved Default. With no
-   * model from any of these, `lastUsed` marks the model of the latest reply instead. Null: nothing reports it.
+   * The model and thinking effort the header shows for a Claude Code conversation: its job's saved choice, which
+   * follows every change Claude Code makes, also in its terminal. With no saved model, `lastUsed` marks the model of
+   * the latest reply instead. Null: nothing reports it.
    */
-  function claudeSettings(model: string | null, effort: string | null, { saved, lastUsedModel }: ClaudeKnown) {
-    const pick = (savedValue: string | undefined, reported: string | null) =>
-      savedValue && savedValue !== "default" ? savedValue : reported || savedValue || null;
-    const selected = pick(saved?.model, model);
-    return { model: selected ?? lastUsedModel ?? null, effort: pick(saved?.effort, effort), ...(!selected && lastUsedModel ? { lastUsed: true } : {}) };
+  function claudeSettings({ saved, lastUsedModel }: ClaudeKnown) {
+    const selected = saved?.model || null;
+    return { model: selected ?? lastUsedModel ?? null, effort: saved?.effort || null, ...(!selected && lastUsedModel ? { lastUsed: true } : {}) };
   }
-  // The status line's elapsed time counts from the start of the current turn, when it is known.
-  const turnOf = (session: any) => session?.activeTurnStartedAt ? { turnStartedAt: session.activeTurnStartedAt as number } : {};
 
   const cursorNumber = (value = "") => /^(?:0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
-  const hapiCursor = (before: MessagePosition | null) => before ? `${before.at}:${before.seq}` : null;
   const transcriptCursor = (before: number | null) => before === null ? null : String(before);
-  app.get("/api/sessions/:id/history", async (c) => {
-    const cursor = c.req.query("before")?.split(":") ?? [];
-    const [at, seq] = cursor.map(cursorNumber);
-    if (cursor.length !== 2 || !Number.isFinite(at) || !(seq > 0)) return c.json({ error: "Invalid history cursor." }, 400);
-    const id = c.req.param("id");
-    try {
-      const { metadata: meta, model } = await hapi.summary(id);
-      if (outsideOf(meta)) return c.json({ error: "Open the original conversation to read its history." }, 404);
-      const page = await hapi.messages(id, { at, seq });
-      const { blocks, sidechains } = toBlocks(page.messages, null, { agent: meta?.flavor ?? "claude", folder: meta?.path ?? "", model });
-      return c.json({ blocks, sidechains, before: hapiCursor(page.before), historyEpoch: page.epoch });
-    } catch (error) { return c.json(failed("Earlier messages could not be read", error), 502); }
-  });
-
-  // One session as the screen draws it: its header and its latest blocks. A session hapi attached to a
-  // conversation outside it, such as one a restored tab names, answers with that conversation instead.
-  app.get("/api/sessions/:id", async (c) => {
-    const sessionId = c.req.param("id");
-    let data;
-    try { data = await hapi.session(sessionId); }
-    catch (error) { return c.json(failed("The session could not be read", error), 502); }
-    const session = data.session ?? {}, meta = session.metadata ?? {};
-    const conversation = outsideOf(meta);
-    if (conversation) return c.json({ conversation });
-    const agent: string = typeof meta.flavor === "string" ? meta.flavor : "claude";
-    const folder: string = typeof meta.path === "string" ? meta.path : "";
-    const { blocks, contextUsed, sidechains, lastUsedModel } = toBlocks(data.messages, session.agentState, { agent, folder, model: session.model });
-    return c.json({ session: {
-      replyRevision: data.replyRevision, id: sessionId, title: titleOf(meta) || lastName(folder),
-      ...await header(agent, folder, { model: session.model ?? null, effort: (agent === "codex" ? session.modelReasoningEffort : session.effort) ?? null,
-        permissionMode: session.permissionMode ?? null, branch: meta.worktree?.branch }, data.models, false, { lastUsedModel }),
-      ...(data.nativeSessionId ? { nativeSessionId: data.nativeSessionId } : {}),
-      ...sessionActivity(session), startedAt: session.createdAt ?? 0, ...turnOf(session),
-      ...(contextUsed !== undefined ? { contextUsed } : {}), canSend: true,
-    }, blocks, sidechains, before: hapiCursor(data.before), historyEpoch: data.epoch, historyRange: data.range });
-  });
-
   // Read the native transcript. For Codex, this app's connection adds the approvals it holds and Codex's own status.
   const CONVERSATION = "/api/conversations/:agent/:id";
   const isConversation = (agent: unknown, id: unknown) => (agent === "claude" || agent === "codex") && typeof id === "string" && CONVERSATION_ID.test(id);
@@ -526,9 +470,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const agent = c.req.param("agent") as Agent, id = c.req.param("id");
     const transcript = await read(claudePath, agent, id, attachmentRoot);
     if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
-    const directClaude = agent === "claude";
-    const saved = directClaude && !transcript.terminal ? await savedSelections(claudePath, id) : undefined;
-    const codexPage = directClaude ? undefined : await codexConversations.page(transcript);
+    const claude = agent === "claude";
+    const saved = claude && !transcript.terminal ? await savedSelections(claudePath, id) : undefined;
+    const codexPage = claude ? undefined : await codexConversations.page(transcript);
     const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder, codexPage?.requests);
     const activity = codexPage?.activity ?? conversationActivity(transcript, dismissed.get(agent, id));
     const turnStartedAt = codexPage?.turnStartedAt;
@@ -538,15 +482,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
       ...(transcript.listedName ? { claudeName: transcript.listedName.name,
         ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
-      ...await header(agent, transcript.folder, codexPage?.settings ?? {}, codexPage?.models, directClaude, { saved, lastUsedModel }), ...activity,
+      ...await header(agent, transcript.folder, codexPage?.settings ?? {}, codexPage?.models, { saved, lastUsedModel }), ...activity,
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(setAside ? { asked: setAside } : {}),
       startedAt: transcript.startedAt, ...(turnStartedAt ? { turnStartedAt } : {}), ...(contextUsed !== undefined ? { contextUsed } : {}),
-      ...(directClaude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
+      ...(claude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
         ...await keepRunningState(claudePath, id) } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       canSend: !transcript.terminal, prompt: transcript.prompt,
-      ...(directClaude ? { permissionRequest: claudePermissions.held(id) } : {}),
+      ...(claude ? { permissionRequest: claudePermissions.held(id) } : {}),
     }, blocks, before: transcriptCursor(transcript.before) });
   });
 
@@ -585,30 +529,31 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
   });
   // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
-  // It opens with {type: "ready", streamId}, then carries hapi's "session X changed" ({type, sessionId, active?}),
-  // `missed` when hapi's stream opens again after it ended or failed, and `conversation-changed` for the conversation
-  // the screen follows. A screen reads again what it shows on `ready` (unless its first reads are still being
-  // answered), so the first open of hapi's stream sends no `missed`.
+  // It opens with {type: "ready", streamId}, then carries `conversation-changed` for the conversation the screen
+  // follows. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
   const updateStreams = new Map<string, ConversationFollow["follow"]>();
   const conversationWatches: ConversationWatches = {
     saved: (id, onChange) => watchSavedSelections(claudePath, id, onChange), transcript: watch,
     live: (agent, id, onChange) => agent === "claude" ? claudePermissions.watch(id, onChange) : codex.watch(id, onChange) };
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
-    const streamId = randomUUID(), controller = new AbortController();
+    const streamId = randomUUID();
     const send = (event: object) => stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {});
     // The followed conversation refreshes when its watch starts, when its transcript changes, when its Claude Code
     // job's saved model or effort changes, and when what this app holds for it live changes: a tool permission request
     // held for the screen, or Codex's status and approvals.
     const following = createConversationFollow(conversationWatches, () => { void send({ type: "conversation-changed" }); });
-    // Closing stops the watch at once, not when hapi's stream ends, which can wait on a hapi that does not answer.
-    const close = () => { controller.abort(); updateStreams.delete(streamId); return following.close(); };
-    stream.onAbort(() => { void close(); });
+    // The stream stays open until the screen closes it. A comment line every 25 seconds makes a screen that left
+    // without closing it fail a write, which closes it, and keeps a proxy's idle timeout from cutting a quiet stream.
+    const closed = new Promise<void>((done) => stream.onAbort(done));
+    const alive = setInterval(() => { void stream.write(": keep-alive\n\n").catch(() => {}); }, 25_000);
     updateStreams.set(streamId, following.follow);
     try {
       await send({ type: "ready", streamId });
-      for await (const event of hapi.events(controller.signal)) await send(event);
+      await closed;
     } finally {
-      await close();
+      clearInterval(alive);
+      updateStreams.delete(streamId);
+      await following.close();
     }
   }));
   // The conversation, {agent, id}, whose changes the screen's update stream carries from now on; {} for none.
@@ -654,36 +599,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return { text: text ?? "", files };
   }
 
-  // Sends exactly the user's text. A stopped session is started again first, always with an explicit
-  // permission mode, since hapi's own fallback may skip approvals: the session's current one (which the
-  // user may have chosen in the composer), else its target's, else hapi's "default".
-  app.post("/api/sessions/:id/messages", async (c) => {
-    const parsed = message(c, await body(c));
-    if (parsed instanceof Response) return parsed;
-    const targetId = c.req.param("id");
-    let sessionId = targetId;
-    return withSendLog(targetId, async (receipt) => {
-      try {
-        const session = await hapi.summary(targetId);
-        if (!session) throw new Error("hapi could not identify this session");
-        if (outsideOf(session.metadata)?.agent === "claude")
-          return c.json({ error: "Open the Claude Code conversation to send this message." }, 409);
-        if (!session.active) {
-          const target = (await placeOf(String(session.metadata?.path ?? "")))?.target;
-          receipt.method = "hapi-resume";
-          receipt.outcome = "unconfirmed";
-          sessionId = await hapi.resume(targetId, session.permissionMode ?? target?.permissionMode ?? "default");
-        } else receipt.method = "hapi";
-        receipt.resultingSessionId = sessionId;
-        receipt.outcome = "unconfirmed";
-        await hapi.send(sessionId, parsed.text, parsed.files);
-        receipt.outcome = "sent";
-        return c.json({ sessionId });
-      } catch (error) {
-        return c.json({ ...failed(parsed.files.length ? "Attachment send failed" : "The message was not sent", error), sessionId }, 502);
-      }
-    });
-  });
   app.post(`${CONVERSATION}/messages`, async (c) => {
     const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
     const parsed = message(c, input);
@@ -725,7 +640,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
     } catch (error) { return staleClaim(c, "The message was not sent", error) ?? c.json(failed("The message was not sent", error), 502); }
   });
-  // Not waiting: the user says what a conversation outside hapi asked, as the page showed it (`asked` from its
+  // Not waiting: the user says what a conversation asked, as the page showed it (`asked` from its
   // snapshot), no longer needs them. conversationActivity compares it with what the conversation asks at each read, so
   // a stale one sets nothing aside and a new question waits again.
   app.post(`${CONVERSATION}/not-waiting`, async (c) => {
@@ -734,109 +649,83 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try { dismissed.set(agent, id, asked); return c.json({ ok: true }); }
     catch { return c.json({ error: "The choice could not be saved." }, 500); }
   });
-  for (const base of ["/api/sessions/:id", CONVERSATION]) {
-    app.post(`${base}/pin`, async (c) => {
-      const { pinned } = await body(c);
-      if (typeof pinned !== "boolean") return c.json({ error: "Expected a pin state." }, 400);
-      const agent = c.req.param("agent") as Agent | undefined, id = c.req.param("id")!;
-      if (agent) {
-        try { pins.set(agent, id, pinned); }
-        catch { return c.json({ error: "The conversation pin could not be saved." }, 500); }
-      } else {
-        try { await hapi.pin(id, pinned); }
-        catch (error) { return c.json(failed("The session pin could not be saved", error), 502); }
-      }
+  app.post(`${CONVERSATION}/pin`, async (c) => {
+    const { pinned } = await body(c);
+    if (typeof pinned !== "boolean") return c.json({ error: "Expected a pin state." }, 400);
+    try { pins.set(c.req.param("agent") as Agent, c.req.param("id")!, pinned); }
+    catch { return c.json({ error: "The conversation pin could not be saved." }, 500); }
+    return c.json({ ok: true });
+  });
+  app.post(`${CONVERSATION}/rename`, async (c) => {
+    const title = singleLineName((await body(c)).title);
+    if (!title) return c.json({ error: nameRule }, 400);
+    try { names.set(c.req.param("agent") as Agent, c.req.param("id")!, title); }
+    catch { return c.json({ error: "The conversation name could not be saved." }, 500); }
+    return c.json({ ok: true });
+  });
+  app.post(`${CONVERSATION}/questions/:requestId`, async (c) => {
+    const input = await body(c), text = typed(input.text);
+    const dismiss = input.dismiss === true && input.text === undefined;
+    if (!dismiss && (!text || input.dismiss !== undefined)) return c.json({ error: "Enter a reply or dismiss the question." }, 400);
+    try {
+      const agent = c.req.param("agent"), id = c.req.param("id")!, requestId = c.req.param("requestId");
+      // A Codex follow-up question still open in its rollout. Dismissing it only sets it aside here; a reply is a
+      // message in Codex's own reply form, which never interrupts the turn.
+      const answered = agent === "codex" ? await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! }) : "gone";
+      return answered === "done" ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
+    } catch (error) { return c.json(error instanceof CodexUnconfirmed ? unconfirmed(error) : failed("The question could not be updated", error), 502); }
+  });
+  app.post(`${CONVERSATION}/approvals/:requestId`, async (c) => {
+    const { decision } = await body(c), requestId = c.req.param("requestId");
+    // A tool permission request that a Claude Code background session holds for this screen.
+    if (c.req.param("agent") === "claude") {
+      if (decision !== "approve" && decision !== "deny" && decision !== "always" || !CONVERSATION_ID.test(requestId))
+        return c.json({ error: "Expected approve, always or deny." }, 400);
+      const outcome = claudePermissions.answer(c.req.param("id")!, requestId, decision);
+      if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
+      if (outcome === "no-rule") return c.json({ error: "Claude Code offered no rule to always allow." }, 409);
       return c.json({ ok: true });
-    });
-    app.post(`${base}/rename`, async (c) => {
-      const title = singleLineName((await body(c)).title);
-      if (!title) return c.json({ error: nameRule }, 400);
-      const agent = c.req.param("agent") as Agent | undefined, id = c.req.param("id")!;
-      if (agent) {
-        try {
-          names.set(agent, id, title);
-        } catch { return c.json({ error: "The conversation name could not be saved." }, 500); }
-      } else {
-        try { await hapi.rename(id, title); }
-        catch (error) { return c.json(failed("The session was not renamed", error), 502); }
-      }
+    }
+    // An approval Codex asked this app's connection.
+    if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
+    const outcome = CONVERSATION_ID.test(requestId) ? codex.answer(c.req.param("id")!, requestId, decision) : "gone";
+    if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
+    if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
+    return c.json({ ok: true });
+  });
+  // A conversation's run stops (a Claude Code background session, or Codex's turn) and the conversation stays.
+  app.post(`${CONVERSATION}/stop`, async (c) => {
+    try {
+      const agent = c.req.param("agent"), id = c.req.param("id")!;
+      if (agent === "claude") await claudeConversations.stop(id);
+      else await codex.stop(id);
       return c.json({ ok: true });
-    });
-    app.post(`${base}/questions/:requestId`, async (c) => {
-      const input = await body(c), text = typed(input.text);
-      const dismiss = input.dismiss === true && input.text === undefined;
-      if (!dismiss && (!text || input.dismiss !== undefined)) return c.json({ error: "Enter a reply or dismiss the question." }, 400);
+    }
+    catch (error) { return c.json(failed("The session was not stopped", error), 502); }
+  });
+  app.post(`${CONVERSATION}/settings`, async (c) => {
+    const input = await body(c);
+    const settings = chosen(input, ["model", "effort", "permissionMode"]);
+    if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
+    if (c.req.param("agent") === "claude") {
+      const { model, effort, permissionMode } = settings, id = c.req.param("id")!;
+      if (permissionMode !== undefined || (model === undefined) === (effort === undefined)
+        || model !== undefined && !nativeClaudeModels.some((option) => option.id === model)
+        || effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort))
+        return c.json({ error: "Choose a Claude Code model or effort level." }, 400);
       try {
-        const agent = c.req.param("agent"), id = c.req.param("id")!, requestId = c.req.param("requestId");
-        if (!agent) {
-          const accepted = await hapi.answerFollowUp(id, requestId, text);
-          return accepted ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
-        }
-        // A Codex follow-up question still open in its rollout. Dismissing it only sets it aside here; a reply is a
-        // message in Codex's own reply form, which never interrupts the turn.
-        const answered = agent === "codex" ? await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! }) : "gone";
-        return answered === "done" ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
-      } catch (error) { return c.json(error instanceof CodexUnconfirmed ? unconfirmed(error) : failed("The question could not be updated", error), 502); }
-    });
-    app.post(`${base}/approvals/:requestId`, async (c) => {
-      const { decision } = await body(c), requestId = c.req.param("requestId");
-      // A tool permission request that a Claude Code background session holds for this screen.
-      if (c.req.param("agent") === "claude") {
-        if (decision !== "approve" && decision !== "deny" && decision !== "always" || !CONVERSATION_ID.test(requestId))
-          return c.json({ error: "Expected approve, always or deny." }, 400);
-        const outcome = claudePermissions.answer(c.req.param("id")!, requestId, decision);
-        if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
-        if (outcome === "no-rule") return c.json({ error: "Claude Code offered no rule to always allow." }, 409);
+        const result = await claudeConversations.setSetting(id, model !== undefined ? { model } : { effort: effort! });
+        if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
+        if (result.kind === "unavailable") return c.json({ error: result.reason }, 409);
         return c.json({ ok: true });
-      }
-      if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
-      if (c.req.param("agent") === "codex") {
-        const outcome = CONVERSATION_ID.test(requestId) ? codex.answer(c.req.param("id")!, requestId, decision) : "gone";
-        if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
-        if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
-        return c.json({ ok: true });
-      }
-      try { await hapi.answer(c.req.param("id")!, requestId, decision); return c.json({ ok: true }); }
-      catch (error) { return c.json(failed("The answer was not sent", error), 502); }
-    });
-    // A Claude Code conversation's background session stops and its conversation stays.
-    app.post(`${base}/stop`, async (c) => {
-      try {
-        const agent = c.req.param("agent"), id = c.req.param("id")!;
-        if (agent === "claude") await claudeConversations.stop(id);
-        else if (agent === "codex") await codex.stop(id);
-        else await hapi.abort(id);
-        return c.json({ ok: true });
-      }
-      catch (error) { return c.json(failed("The session was not stopped", error), 502); }
-    });
-    app.post(`${base}/settings`, async (c) => {
-      const input = await body(c);
-      const settings = chosen(input, ["model", "effort", "permissionMode"]);
-      if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
-      if (c.req.param("agent") === "claude") {
-        const { model, effort, permissionMode } = settings, id = c.req.param("id")!;
-        if (permissionMode !== undefined || (model === undefined) === (effort === undefined)
-          || model !== undefined && !nativeClaudeModels.some((option) => option.id === model)
-          || effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort))
-          return c.json({ error: "Choose a Claude Code model or effort level." }, 400);
-        try {
-          const result = await claudeConversations.setSetting(id, model !== undefined ? { model } : { effort: effort! });
-          if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
-          if (result.kind === "unavailable") return c.json({ error: result.reason }, 409);
-          return c.json({ ok: true });
-        } catch (error) { return staleClaim(c, "The setting was not changed", error) ?? c.json(failed("The setting was not changed", error), 502); }
-      }
-      try {
-        const id = c.req.param("id")!;
-        if (c.req.param("agent") === "codex") {
-          if (settings.permissionMode !== undefined && !isCodexMode(settings.permissionMode)) return c.json({ error: "Not a Codex permission mode." }, 400);
-          await codexConversations.setSettings(id, { ...settings, permissionMode: settings.permissionMode as CodexMode | undefined });
-        } else await hapi.setSettings(id, (await hapi.summary(id))?.metadata?.flavor ?? "claude", settings);
-        return c.json({ ok: true });
-      } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
-    });
-  }
+      } catch (error) { return staleClaim(c, "The setting was not changed", error) ?? c.json(failed("The setting was not changed", error), 502); }
+    }
+    if (settings.permissionMode !== undefined && !isCodexMode(settings.permissionMode)) return c.json({ error: "Not a Codex permission mode." }, 400);
+    try {
+      await codexConversations.setSettings(c.req.param("id")!, { ...settings, permissionMode: settings.permissionMode as CodexMode | undefined });
+      return c.json({ ok: true });
+    } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
+  });
 
   // The Terminal dock: the user's login shell in the worktree the code pane shows, for the user on this screen only.
   // No operation or view context reaches these terminals. Opening one answers a stream of JSON lines: the terminal's
@@ -889,14 +778,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const settings = loadSettings();
-  readHapiSettings(settings.hapiSettingsFile); // fail at startup, not at the first Start
-  const hapi = new Hapi(settings.hapiUrl, settings.hapiSettingsFile);
   // A staged file is needed until the turn that takes the message reads it.
   for (const agent of ["claude", "codex"] as const) keepAttachmentsPruned(agentAttachmentRoot(settings.dataDir, agent));
   const codex = createCodex(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"));
   // Claude Code's PermissionRequest hook connects here (docs/setup.md). Startup fails when it cannot listen.
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
-  const app = createCodingApp({ ...settings, hapi, codex, claudePermissions, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
+  const app = createCodingApp({ ...settings, codex, claudePermissions, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));

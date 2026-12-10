@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { serve } from '@hono/node-server';
-import { base, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
+import { at, base, claudeAgents, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
 
 // Optional real-browser suite: npm run test:browser. Every session and shell is a local stand-in.
-test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 30_000 }, async (t) => {
-  const { app, hapi, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 45_000 }, async (t) => {
+  const { app, codex, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo'), fix = join(dir, 'repo-fix-x');
   mkdirSync(join(root, 'src'));
   const code = 'export const token = "<script>plain text</script>";\nexport const revoked = false;\n';
@@ -29,9 +29,16 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   const nativeTranscript = transcript(dir, 'codex', conversationId, lines, Date.now());
   const addedFolder = join(dir, 'added-folder'); mkdirSync(addedFolder);
   writeFileSync(join(addedFolder, 'added.txt'), 'An independent folder');
+  // A second Codex conversation, titled by its first prompt. Its rollout says whether its turn is done.
   const nativeId = '77777777-7777-4777-8777-777777777777';
-  const session = { id: 'browser-session', active: true, thinking: false, createdAt: Date.now(), metadata: { name: 'Browser session', path: root, flavor: 'codex', codexSessionId: nativeId }, agentState: {} };
-  hapi.behaviour.sessions = [session]; hapi.behaviour.session[session.id] = session;
+  const browserSession = (folder: string, done: boolean) => {
+    const own = codexLines(nativeId).map((line, index) => index === 0 ? { ...line, payload: { ...line.payload, cwd: folder } } : line);
+    own[2] = { ...own[2], payload: { ...own[2].payload, content: [{ type: 'input_text', text: 'Browser session' }] } };
+    own[3].payload.item.content[0].text = 'Browser session';
+    const complete = { timestamp: at(4), type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1' } };
+    transcript(dir, 'codex', nativeId, done ? [...own, complete] : own, Date.now());
+  };
+  browserSession(root, true);
   // The fixture app keeps its checked origin while the browser uses an ephemeral local listener.
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);
@@ -117,22 +124,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   assert.equal(await page.locator('.cm-content').getAttribute('contenteditable'), 'false');
   await shellsAre({ opened: 0, live: 0 });
   await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
-  hapi.behaviour.session[session.id] = { ...session, agentState: { requests: {
-    blocking: { tool: 'request_user_input', createdAt: Date.now(), arguments: { isBlocking: true, questions: [
-      { id: 'scope', header: 'Scope', question: 'Which scope?', options: [
-        { label: 'Current file', description: 'Use this file.' },
-        { label: 'Whole project', description: 'Use the workspace.' },
-      ] },
-    ] } },
-  } } };
   await page.getByRole('button', { name: /Browser session/ }).first().click();
-  await t.test('an unsupported question notice stays in the app', async () => {
-    const conversation = page.locator('.conversation');
-    await conversation.locator('.approval').waitFor();
-    assert.equal(await conversation.locator('a[href^="https://hapi.test/"]').count(), 0);
-    assert.ok(await conversation.getByText('This app cannot answer this type of question yet.').isVisible());
-  });
-  hapi.behaviour.session[session.id] = session;
   await t.test('sidebar navigation opens native conversations and sessions in Focus', async () => {
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
@@ -303,8 +295,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       assert.equal(await page.locator('.main header').count(), 1);
       assert.equal(await header.locator('h1').innerText(), 'Browser session');
       assert.equal(await header.locator('.session-id code').innerText(), nativeId);
-      assert.ok(await header.getByRole('button', { name: 'Rename', exact: true }).isVisible());
-      assert.equal(await header.locator('a[href^="https://hapi.test/"]').count(), 0);
+      assert.ok(await header.getByRole('button', { name: 'Rename in this app', exact: true }).isVisible());
       const control = header.getByRole('button', { name: mode, exact: true });
       const description = ({ Focus: 'Conversation', Build: 'Code + conversation', 'Code only': 'Files + terminal' } as Record<string, string>)[mode];
       assert.equal(await control.getAttribute('title'), description);
@@ -320,7 +311,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.getByRole('button', { name: 'Ask agent', exact: true }).click();
   const draft = 'Explain this code:\n\nCode from src/token.ts:1-2\n\n' + code;
   assert.equal(await message.inputValue(), draft);
-  assert.deepEqual(hapi.calls.filter((call) => call.body && call.path !== '/api/auth'), []);
+  assert.deepEqual(codex.calls.filter((call) => call.method === 'turn/start'), []);
   await t.test('Focus preserves preview and source reading positions across deployment reloads', async () => {
     await page.getByRole('button', { name: 'Files', exact: true }).click();
     await page.locator('.file-tabs').getByRole('button', { name: 'README.md', exact: true }).click();
@@ -461,11 +452,15 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.terminal-box').getByText(addedFolder).waitFor();
     await shellsAre({ opened: 3, live: 1 });
   });
-  await t.test('a failed hapi listing leaves local code browsable and its error visible', async () => {
-    hapi.behaviour.listStatus = 503;
+  await t.test('a failed listing leaves local code browsable and its warning visible', async () => {
+    // A `claude agents --json` that fails, once the server's last answer is over 5 s old.
+    writeFileSync(claudeAgents.list, 'not JSON');
+    await page.waitForTimeout(5_100);
     await page.getByRole('button', { name: /Open workspace/ }).click();
     await page.getByRole('button', { name: 'Repo', exact: true }).click();
-    await page.locator('.bar-note').filter({ hasText: 'The sessions could not be listed' }).waitFor();
+    await page.locator('.bar-note').filter({ hasText: 'Claude Code could not say which of its conversations are running' }).waitFor();
+    // The rows it could read stay listed.
+    assert.equal(await page.getByRole('button', { name: 'Sessions 2', exact: true }).count(), 1);
     await page.getByRole('button', { name: /plain.ts/ }).first().click();
     await page.locator('.cm-content').waitFor();
     assert.match(await page.locator('.cm-content').innerText(), /unchanged = true/);
@@ -474,15 +469,16 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   });
   assert.equal(await message.inputValue(), draft);
   await t.test('combined header keeps rename and shared Stop actions, rejecting late responses', async () => {
-    hapi.behaviour.listStatus = 200;
-    session.thinking = true;
+    writeFileSync(claudeAgents.list, '[]');
+    // Its turn starts again.
+    browserSession(root, false);
     const header = page.locator('.workbench-header');
-    await header.getByRole('button', { name: 'Rename', exact: true }).click();
+    await header.getByRole('button', { name: 'Rename in this app', exact: true }).click();
     const title = 'A long session title about readable documentation and a compact conversation header';
     await page.getByRole('textbox', { name: 'Session name', exact: true }).fill(title);
     await header.getByRole('button', { name: 'Save', exact: true }).click();
     await header.getByRole('heading', { name: title, exact: true }).waitFor();
-    assert.equal(session.metadata.name, title);
+    await page.locator('.session-row .session').filter({ hasText: title }).waitFor({ state: 'attached' });
     assert.equal(await message.inputValue(), draft);
     await page.getByRole('button', { name: 'Focus', exact: true }).click();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -515,7 +511,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     }
     await details.click();
     await page.setViewportSize({ width: 1500, height: 950 });
-    await header.getByRole('button', { name: 'Rename', exact: true }).click();
+    await header.getByRole('button', { name: 'Rename in this app', exact: true }).click();
     await page.getByRole('textbox', { name: 'Session name', exact: true }).fill('Browser session');
     await header.getByRole('button', { name: 'Save', exact: true }).click();
     await header.getByRole('heading', { name: 'Browser session', exact: true }).waitFor();
@@ -542,34 +538,38 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await stopDialog.waitFor({ state: 'hidden' });
     assert.deepEqual(stopRequests, []);
     const confirmStop = () => stopDialog.getByRole('button', { name: 'Stop run', exact: true }).click();
+    codex.answers['thread/loaded/list'] = () => ({ data: [nativeId], nextCursor: null });
+    codex.answers['thread/turns/list'] = () => ({ data: [{ id: 'turn-1', status: 'inProgress' }] });
+    codex.answers['turn/interrupt'] = () => ({});
+    const stopPath = `**/api/conversations/codex/${nativeId}/stop`;
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
-    await page.route('**/api/sessions/browser-session/stop', (route) => route.fulfill({ status: 503, json: { error: 'Synthetic Stop refused' } }), { times: 1 });
+    await page.route(stopPath, (route) => route.fulfill({ status: 503, json: { error: 'Synthetic Stop refused' } }), { times: 1 });
     await header.getByRole('button', { name: 'Stop', exact: true }).click();
     await confirmStop();
     await header.getByRole('status').filter({ hasText: 'Synthetic Stop refused' }).waitFor();
     await page.getByRole('button', { name: 'Build', exact: true }).click();
     await message.press('Escape');
-    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), confirmStop()]);
+    await Promise.all([page.waitForResponse(stopPath), confirmStop()]);
     await header.getByText('Synthetic Stop refused', { exact: true }).waitFor({ state: 'hidden' });
     await header.getByRole('button', { name: 'Stop', exact: true }).click();
-    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), confirmStop()]);
-    assert.equal(hapi.calls.filter((call) => call.path === '/api/sessions/browser-session/abort').length, 2);
+    await Promise.all([page.waitForResponse(stopPath), confirmStop()]);
+    assert.equal(codex.calls.filter((call) => call.method === 'turn/interrupt').length, 2);
     assert.equal(await message.inputValue(), draft);
     await shellsAre({ opened: 3, live: 0 });
     let releaseLate!: () => Promise<void>;
-    await page.route('**/api/sessions/browser-session/stop', (route) => { releaseLate = () => route.fulfill({ status: 503, json: { error: 'Stale Stop response' } }); }, { times: 1 });
+    await page.route(stopPath, (route) => { releaseLate = () => route.fulfill({ status: 503, json: { error: 'Stale Stop response' } }); }, { times: 1 });
     await header.getByRole('button', { name: 'Stop', exact: true }).click();
-    await Promise.all([page.waitForRequest('**/api/sessions/browser-session/stop'), confirmStop()]);
+    await Promise.all([page.waitForRequest(stopPath), confirmStop()]);
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
     await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
-    await Promise.all([page.waitForResponse('**/api/sessions/browser-session/stop'), releaseLate()]);
+    await Promise.all([page.waitForResponse(stopPath), releaseLate()]);
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     assert.equal(await page.getByText('Stale Stop response', { exact: true }).count(), 0);
   });
-  // A conversation started outside hapi gets the shell too. It belongs to the worktree, so switching to the hapi
-  // session in that same worktree keeps it, also in a worktree other than the first, and so does going to +.
-  session.metadata.path = fix;
+  // Each conversation gets the shell. It belongs to the worktree, so switching to another conversation in that same
+  // worktree keeps it, also in a worktree other than the first, and so does going to +.
+  browserSession(fix, true);
   transcript(dir, 'codex', conversationId, lines.map((line, index) => index ? line : { ...line, payload: { ...line.payload, cwd: fix } }), Date.now());
   await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
   await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();

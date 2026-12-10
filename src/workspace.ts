@@ -10,7 +10,7 @@ const gitOptions = { timeout: 10_000, maxBuffer: 32 * 1024 * 1024 };
 // No optional locks: reading a worktree's state must not take the index lock from an agent running git there.
 const git = async (folder: string, ...args: string[]) => (await run("git", gitArgs(folder, args), gitOptions)).stdout;
 
-/** A git worktree of a target. Its folder is the path git reports; a session belongs to the worktree whose folder is its hapi folder. */
+/** A git worktree of a target. Its folder is the path git reports; a session belongs to the worktree whose folder is its own. */
 export interface Worktree {
   branch: string; // empty when detached
   folder: string;

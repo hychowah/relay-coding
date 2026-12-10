@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
-import { backgroundWorker, PERMISSION_MODES, roster } from "./claude.ts";
+import { backgroundWorker, isPermissionMode, roster } from "./claude.ts";
 
 /**
  * A request shown on the screen. All of it is untrusted text, shown whole: `tool` is Claude Code's tool name, `input`
@@ -174,5 +174,5 @@ function describe(entry: any): string | undefined {
     && entry.rules.every((rule: any) => typeof rule?.toolName === "string" && rule.toolName && (rule.ruleContent === undefined || typeof rule.ruleContent === "string")))
     return `Allow ${entry.rules.map((rule: any) => rule.ruleContent ? `${rule.toolName}(${rule.ruleContent})` : rule.toolName).join(", ")} ${place}`;
   if (entry.type === "addDirectories" && strings(entry.directories)) return `Allow access to ${entry.directories.join(", ")} ${place}`;
-  if (entry.type === "setMode" && PERMISSION_MODES.includes(entry.mode)) return `Switch to ${entry.mode} mode ${place}`;
+  if (entry.type === "setMode" && isPermissionMode(entry.mode)) return `Switch to ${entry.mode} mode ${place}`;
 }

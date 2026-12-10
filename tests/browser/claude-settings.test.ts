@@ -9,21 +9,22 @@ import { base, claudeLines, gitTarget, parent, said, setup, transcript } from '.
 test('the header shows a Claude Code session\'s model and thinking effort, the last used model, or Unavailable', {
   timeout: 20_000,
 }, async (t) => {
-  const { app, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo');
   const conversation = (id: string, title: string, extra: object[] = []) => transcript(dir, 'claude', id,
     [{ type: 'ai-title', aiTitle: title, sessionId: 'x' }, ...claudeLines.slice(1), ...extra].map((line) => ({ ...line, cwd: root })));
   const reply = said('modeled', 6, 'assistant', [], { message: { role: 'assistant', model: 'claude-sonnet-4-6', content: [{ type: 'text', text: 'Done.' }] } });
   conversation('88888888-8888-4888-8888-888888888881', 'Replied', [reply]);
   conversation('88888888-8888-4888-8888-888888888882', 'Nothing known');
-  const savedId = '88888888-8888-4888-8888-888888888883';
-  conversation(savedId, 'Saved job');
-  // A background job saved with no model or effort flag runs on Default (format read on Linux).
-  const job = join(dir, 'claude', 'jobs', savedId.slice(0, 8));
-  mkdirSync(job, { recursive: true });
-  writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: savedId, template: 'bg', respawnFlags: [] }));
-  const managed = { id: 'managed-claude', active: false, model: 'opus', effort: 'high', metadata: { name: 'Managed Claude', path: root, flavor: 'claude' } };
-  hapi.behaviour.sessions = [managed]; hapi.behaviour.session[managed.id] = managed;
+  // Background jobs saved with and without model and effort flags (format read on Linux).
+  const saved = (id: string, title: string, respawnFlags: string[]) => {
+    conversation(id, title);
+    const job = join(dir, 'claude', 'jobs', id.slice(0, 8));
+    mkdirSync(job, { recursive: true });
+    writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, template: 'bg', respawnFlags }));
+  };
+  saved('88888888-8888-4888-8888-888888888883', 'Saved job', []);
+  saved('99999999-9999-4999-8999-999999999994', 'Saved settings', ['--model', 'opus', '--effort', 'high']);
 
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);
@@ -55,8 +56,10 @@ test('the header shows a Claude Code session\'s model and thinking effort, the l
     await settings.filter({ hasText: new RegExp(words.join('\\s+')) }).waitFor();
     assert.equal((await settings.innerText()).replace(/\s+/g, ' ').trim(), expected);
   };
-  await shown('Managed Claude', 'Model: opus · Thinking effort: high');
   await shown('Replied', 'Last used model: claude-sonnet-4-6 · Thinking effort: Unavailable');
   await shown('Nothing known', 'Model: Unavailable · Thinking effort: Unavailable');
-  if (process.platform === 'linux') await shown('Saved job', 'Model: Default · Thinking effort: Default');
+  if (process.platform === 'linux') {
+    await shown('Saved settings', 'Model: opus · Thinking effort: high');
+    await shown('Saved job', 'Model: Default · Thinking effort: Default');
+  }
 });

@@ -47,7 +47,7 @@ composer opens or folds.
 
 Long conversations open at the newest 20 entries. Scroll to the top or select
 **Show earlier messages** to reveal another batch. The app uses the entries it
-already fetched first, then reads an older page from hapi or the native transcript.
+already fetched first, then reads an older page from the transcript.
 Pending approvals and questions keep their entries available. Browser Find searches
 the entries currently shown.
 
@@ -79,8 +79,8 @@ can still be opened in the explorer. Non-Git added folders use a bounded directo
 walk. Git metadata is hidden, symlinks are listed but never followed, and binary,
 non-UTF-8 or files larger than 512 KiB show placeholders. Directories show at most
 2,000 entries. Searches examine at most 10,000 candidates, 16 MiB of text and five
-seconds, and return at most 200 results; partial results are labeled. The configured
-hapi settings file and Claude daemon control key are excluded by configured path
+seconds, and return at most 200 results; partial results are labeled. Claude
+Code's daemon control key is excluded by configured path
 and file identity from text reads, text search and diff content. Hard links are
 excluded too; a missing Claude key does not prevent ordinary browsing.
 
@@ -95,8 +95,7 @@ Open files and their changes refresh every five seconds while visible; **↻** r
 the explorer. A changed file keeps its reading position where possible and clears its
 old selection. The terminal is your login shell in the code pane's worktree, opened
 only by clicking **Terminal** at the bottom of the code pane. It works the same for
-hapi sessions, Claude Code sessions, conversations started outside hapi and a
-worktree browsed with no session, and does not need hapi. It stays open when
+Claude Code and Codex conversations and a worktree browsed with no session. It stays open when
 collapsed, in any layout, on **+**, a draft or the home view, and while sessions in
 the same worktree are shown, and closes when the code pane shows another worktree, when you leave the screen or when
 the shell exits. A folder outside every workspace has no terminal until you add it
@@ -105,8 +104,8 @@ started with, minus this app's own settings and the launcher variables listed in
 [Setup](setup.md). A paste the shell is not reading is refused once about 1 MB of
 keys waits; the dock says so, and those keys are not typed.
 
-If hapi cannot list sessions, locally checked workspace roots remain available for
-browsing and the sidebar displays the session error.
+If Claude Code cannot say which of its conversations run, the sidebar still lists
+them, with that warning, and the workspace stays available for browsing.
 
 ## Workspaces
 
@@ -120,7 +119,7 @@ other workspaces. A listing whose `warning` says it could not tell which session
 raises no mark, and the marks stay in this browser across reloads. **✕** then **Confirm**
 in the workspace menu forgets it. A click anywhere else on this screen closes the open
 workspace menu, and that click still does what it would have done. The server owns the
-session model: hapi web's chat normalizer and reducer, bundled from hapi's source, turn messages into blocks, and
+session model: its readers turn Claude Code's and Codex's transcripts into blocks, and
 the page draws the server's snapshots.
 
 ## Sessions in detail
@@ -135,16 +134,13 @@ the page draws the server's snapshots.
 - **Live updates.** A screen that is shown keeps one update stream open, and a screen in a background tab keeps
   none; it reads what it shows again when it returns. A browser opens at most six connections to this app for all
   its tabs, and each shown screen and each open terminal holds one, so keep at most five of them open at once, or
-  the screens' requests wait. While hapi restarts, conversations outside hapi keep updating.
+  the screens' requests wait.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
-  unpin. Workspace and worktree filters still apply. Hapi sessions use hapi’s
-  global pin. Conversations opened from transcripts keep their pins in this
-  app’s data folder.
-- **Rename** in the session header saves the title in hapi. For conversations
-  opened from transcripts the button reads **Rename in this app**: it saves a
-  display name in this app's data folder only, and Claude Code and Codex keep
-  their own names.
+  unpin. Workspace and worktree filters still apply. Pins are kept in this
+  app’s data folder; [Setup](setup.md#moving-from-hapi) copies hapi's once.
+- **Rename in this app** in the session header saves a display name in this
+  app's data folder only; Claude Code and Codex keep their own names.
 - **Claude Code name.** Other Claude Code sessions reach a session only by the
   name in Claude Code's list, never by its ID. For a running Claude Code
   conversation the header shows that name beside the session ID. The app cannot
@@ -156,11 +152,9 @@ the page draws the server's snapshots.
   session; its conversation is kept. One running in a terminal is stopped there.
 - **Stop** asks for confirmation, including the composer's Stop buttons and Escape shortcut. Cancel keeps the run and your draft.
 - The session header shows the full, selectable Claude Code or Codex session ID.
-  If the native ID is unavailable, it shows the **hapi session ID** instead.
 - **Model and thinking effort.** For a Claude Code session the header shows
   **Model** and **Thinking effort**: a background job's saved model or effort,
-  else, for a session hapi started, what hapi reports, else **Default** when the
-  job saved the agent's own default. With no model from these, it shows the
+  or **Default** when the job saved the agent's own default. With no model from these, it shows the
   model of the latest reply as **Last used model**.
   A value nothing reports shows as **Unavailable**. The saved choice is read
   only on Linux and on Claude Code versions whose job format was checked; the
@@ -190,10 +184,8 @@ the page draws the server's snapshots.
   rows refresh every 15 seconds. Working sessions show animated bars in the
   sidebar, session header and conversation. The bars stay still when reduced
   motion is enabled. Collapse **Worktrees** to give the session list more room.
-- **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn. A hapi session's optional questions work the same way through hapi.
-- **Last use** is the user's last message in a hapi session, or its creation
-  before one; hapi's `updatedAt` also moves when its runner reconnects, so it is
-  not used. For a conversation outside hapi it is its transcript's last write.
+- **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn.
+- **Last use** is a conversation's transcript's last write.
 - Open **Weekly usage** at the foot of the sidebar to see the percentage used and
   the next reset in local time for each CLI account on the app server. The panel
   keeps showing its last reading, also after it is closed or the screen reloads for a new build, and checks again
@@ -236,8 +228,7 @@ the page draws the server's snapshots.
   to the files already chosen. Selected images show a small preview, and each
   file has its own **Remove**. A message takes up to 10 nonempty files, 8 MiB each
   and 32 MiB in all, and an optional caption; a pick that would pass a limit is
-  refused whole. Hapi uploads the files for its sessions and sends them as one
-  message. For a Codex conversation, the app saves private copies in one folder
+  refused whole. For a Codex conversation, the app saves private copies in one folder
   per message in `codex-attachments/` under its data directory and sends Codex
   their paths, each image also as an image. For a Claude Code background conversation, the
   app saves private copies in one folder per message in `claude-attachments/`
@@ -314,12 +305,10 @@ the page draws the server's snapshots.
   composer first. The header names a mode only when the rollout records exactly
   that mode: a managed permission profile names none, since Codex may let it
   write, and a disabled one is full access.
-  One the Codex app has loaded keeps its own settings. Sending to a stopped hapi session resumes it first with the session's current mode, else
-  its target's, else hapi's `default`; hapi may give the resumed session a new
-  id. The screen opens the resulting session and shows both IDs, including when delivery fails after resume. hapi always gets the mode, because its own default may skip approvals.
-- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, hapi, hapi-resume, or none), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
-- **Conversations started outside hapi** (Claude Code or Codex in a terminal or
-  app) are listed with hapi's sessions and read
+  One the Codex app has loaded keeps its own settings.
+- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, or none; lines from earlier builds may say hapi or hapi-resume), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
+- **Conversations** (Claude Code or Codex, started here, in a terminal or in an
+  app) are listed and read
   from their own transcript files, with this app's own readers; reading starts and
   attaches nothing. A Codex reply shows once Codex has completed it; a rollout
   from before Codex recorded completed items shows only its tool steps. A Codex
@@ -333,11 +322,10 @@ the page draws the server's snapshots.
   command with its folder, file changes as their lines (the step opens to show
   them), and, for a request that asks for more, such as network access or extra
   permissions, all of it. One that cannot be shown in full (longer than 4,000
-  characters, or changes not shown whole) says why and offers only **Deny**;
-  this holds for a hapi session's approvals too. A conversation open in a Codex program that does not
+  characters, or changes not shown whole) says why and offers only **Deny**.
+  A conversation open in a Codex program that does not
   use the shared server (such as `codex` started on its own) cannot take
-  messages here; the screen says so. A conversation hapi attached to earlier is
-  listed once, as itself. Claude Code's
+  messages here; the screen says so. Claude Code's
   list (`claude agents`) says which of its sessions run, work, or wait for a
   prompt's answer (status `waiting`, shown as blocked); an
   idle one in state `blocked` has asked the user something and still takes a
@@ -346,10 +334,10 @@ the page draws the server's snapshots.
   minutes while its newest turn has not ended (a long command writes nothing until
   it ends), and as working while it runs and that turn has not ended. An unanswered synchronous Codex question stays
   **Waiting for your reply** until its call receives an output or the turn ends.
-  To stop such a Codex question outside hapi, or a Claude Code reply that asks
+  To stop such a Codex question, or a Claude Code reply that asks
   you something, from counting as waiting, click **Not waiting** beside its status
   in the session header. It then shows as idle in the header, the sidebar and the
   workspace menu, and the choice is kept in the data folder. It counts again when
   Codex asks a new question, or when Claude Code's next reply asks again.
-  Without that choice, a hapi session stops waiting once stopped, and a Claude
-  Code conversation once its background job exits.
+  Without that choice, a Claude Code conversation stops waiting once its
+  background job exits.

@@ -10,7 +10,7 @@ import { createClaudeConversations } from "../src/claude-conversations.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
 test("Claude Code stores the attachment privately and sends its reference only to the selected worker", async (t) => {
-  const { hapi, post, request, dir, seen } = await setup(t);
+  const { post, request, dir, seen } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8);
   const path = `/api/conversations/claude/${id}`, messages = path + "/messages";
   // A name that could otherwise cause Claude to expand a second file mention.
@@ -98,7 +98,6 @@ test("Claude Code stores the attachment privately and sends its reference only t
   assert.equal(older.before, null);
   assert.deepEqual(older.blocks.slice(-2), snapshot.blocks.slice(-2));
   assert.ok(seen.every((body) => !body.includes(pathOnDisk) && !body.includes(file.content) && !body.includes("synthetic-control-key")));
-  assert.deepEqual(hapi.calls.filter(({ path }) => /\/open|\/upload|\/messages/.test(path)), []);
   assert.deepEqual(claudeAgents.ran(), []);
 });
 

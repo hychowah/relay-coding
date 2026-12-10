@@ -26,13 +26,12 @@ send, resume or stop anything.
 
 ## Quick start
 
-Needs Node 24 (24.9 or later), a running hapi hub and its source checkout (by
-default `../hapi`).
+Needs Node 24 (24.9 or later), with Claude Code or Codex installed.
 
 ```sh
 npm install
 cp targets.example.json targets.json   # list your repositories
-HAPI_SETTINGS_FILE=/path/to/hapi/settings.json npm start
+npm start
 ```
 
 Then add the app to Relay's apps file and restart Relay:

@@ -2,13 +2,13 @@ import { api } from './ui.js';
 
 /**
  * What tells this screen that something it shows changed: one event stream, open only while the page is visible, so a
- * hidden screen leaves the browser's six connections to this server free. `session` gets hapi's session changes,
- * `conversation` a change of the followed conversation, and `missed` says changes may have come unseen, as while the
- * page was hidden, its stream reconnected or hapi restarted. `follow({agent, id})`, or `follow(null)`, chooses the
+ * hidden screen leaves the browser's six connections to this server free. `conversation` gets a change of the followed
+ * conversation, and `missed` says changes may have come unseen, as while the page was hidden or its stream
+ * reconnected. `follow({agent, id})`, or `follow(null)`, chooses the
  * conversation; the choice carries over reconnects. Called as the page starts its first reads of what it shows;
  * `firstReadsAnswered()` says they have been answered.
  */
-export function connectUpdates({ session, conversation, missed }) {
+export function connectUpdates({ conversation, missed }) {
   let events = null, streamId = null, following = null, posting = false, again = false;
   // A stream's `ready` reads again what the page shows, unless it is the first stream's and comes while the page's
   // first reads are still being answered: they then cover the time before it. A stream the browser held back until
@@ -37,9 +37,7 @@ export function connectUpdates({ session, conversation, missed }) {
         if (following) post();
         if (!firstReads) missed();
         firstReads = false;
-      } else if (event.type === 'missed') missed();
-      else if (event.type === 'conversation-changed') conversation();
-      else session(event);
+      } else if (event.type === 'conversation-changed') conversation();
     };
   }
   document.addEventListener('visibilitychange', () => {

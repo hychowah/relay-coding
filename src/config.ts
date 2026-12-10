@@ -65,8 +65,6 @@ export interface Settings {
   port: number;
   hosts: string[];
   parentOrigins: string[];
-  hapiUrl: string;
-  hapiSettingsFile: string;
   targets: Target[];
   dataDir: string;
   claudePath: string;
@@ -74,23 +72,20 @@ export interface Settings {
   terminal: TerminalLaunch;
 }
 
-// The variables loadSettings reads, and hapi's build settings: this app's own, so the user's terminal does not inherit them.
-// A new setting outside the HAPI_ and CODING_ prefixes goes in this list too.
+// The variables loadSettings reads: this app's own, so the user's terminal does not inherit them. HAPI_ is hapi's
+// former settings, which a service environment may still set; it goes with src/hapi-import.ts. A new setting outside
+// the CODING_ prefix goes in this list too.
 const isAppSetting = (name: string) => /^(HAPI|CODING)_/.test(name)
   || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH"].includes(name);
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
-  if (!env.HAPI_SETTINGS_FILE) throw new Error("Set HAPI_SETTINGS_FILE to hapi's settings file.");
   const port = Number(env.PORT ?? 3263);
-  const hapiUrl = httpOrigin(env.HAPI_URL ?? "http://127.0.0.1:3006");
   return {
     port,
     hosts: [`127.0.0.1:${port}`, `localhost:${port}`,
       ...(env.CODING_BROWSER_URL ? [new URL(httpOrigin(env.CODING_BROWSER_URL)).host] : [])],
     parentOrigins: (env.RELAY_ALLOWED_ORIGINS ?? "http://127.0.0.1:3210,http://localhost:3210,http://127.0.0.1:3250,http://localhost:3250")
       .split(",").map((origin) => httpOrigin(origin.trim())),
-    hapiUrl,
-    hapiSettingsFile: env.HAPI_SETTINGS_FILE,
     targets: parseTargets(JSON.parse(readFileSync(env.CODING_TARGETS_FILE ?? "targets.json", "utf8"))),
     dataDir: env.CODING_DATA_DIR ?? "data",
     codexPath: env.CODEX_PATH ?? "codex",

@@ -100,7 +100,7 @@ test("a saved job's model and effort show in the header and refresh the open con
   skip: process.platform !== "linux" && "saved job settings use the format read on Linux",
   timeout: 10_000,
 }, async (t) => {
-  const { app, dir, hapi, request } = await setup(t);
+  const { app, dir, request } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
   const save = savedJob(dir, id);
   // `-m` is not re-applied on restart, and the last `--model` counts.
@@ -134,7 +134,6 @@ test("a saved job's model and effort show in the header and refresh the open con
   assert.deepEqual(await next, event);
   assert.deepEqual((await snapshot()).claudeSettings, { model: "sonnet[1m]", effort: "high" });
   assert.deepEqual(claudeAgents.ran(), []);
-  assert.ok(!hapi.calls.some((call) => call.body && call.path !== "/api/auth"));
 });
 
 test("saved settings are read only for a matching job's plain file on a listed version", {

@@ -1,5 +1,5 @@
 // Replies and follow-ups for an existing session, including drafts restored after a reload.
-import { AgentMark, api, html, sessionPath, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { AgentMark, api, html, pathOf, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 
 function QuestionChoices({ question, selected, choose }) {
@@ -27,7 +27,7 @@ function useClaudeAttempt(key) {
 
 // Claude's daemon resolves the whole prompt with one string under its first question.
 function GroupReply({ group, session, app }) {
-  const key = `${sessionPath(session)}:group:${group.id}`;
+  const key = `${pathOf(session)}:group:${group.id}`;
   const [answers, setAnswers] = useReloadState(key, () => group.questions.map(() => ''));
   const [sent, setSent] = useReloadState(`${key}:sent`, () => false);
   const [sending, setSending] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
@@ -47,7 +47,7 @@ function GroupReply({ group, session, app }) {
     if (!complete || sending || sent) return;
     if (attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
     setSending(true);
-    const { ok, body } = await api(`${sessionPath(session)}/messages`, { ...attempt.current, answerTo: group.id });
+    const { ok, body } = await api(`${pathOf(session)}/messages`, { ...attempt.current, answerTo: group.id });
     setSending(false);
     if (ok) setSent(true);
     setError(ok ? '' : body.error || 'Delivery was not confirmed. Check the conversation before trying again.');
@@ -76,14 +76,14 @@ function GroupReply({ group, session, app }) {
 }
 
 export function FollowUp({ approval, session, app }) {
-  const key = `${sessionPath(session)}:answer:${approval.requestId}`;
+  const key = `${pathOf(session)}:answer:${approval.requestId}`;
   const [text, edit] = useReloadState(key, () => '');
   const [busy, setBusy] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
   const [notice, setNotice] = useReloadState(`${key}:notice`, () => '');
   const submit = async (dismiss) => {
     if (busy || notice || (!dismiss && !text.trim())) return;
     setBusy(true);
-    const { ok, body } = await api(`${sessionPath(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
+    const { ok, body } = await api(`${pathOf(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
     if (ok) setNotice(dismiss ? 'Question dismissed.' : 'Reply submitted.');
     else setError(body.error || 'The question could not be updated.');
     await app.refresh();
@@ -143,7 +143,7 @@ function AttachmentChip({ file, remove, disabled }) {
 }
 
 export function Composer({ session, blocks, app, busy, stop, initial, initialFiles }) {
-  const key = `${sessionPath(session)}:composer`;
+  const key = `${pathOf(session)}:composer`;
   const [files, setFiles] = useState(initialFiles ?? []), picker = useRef(null);
   const mounted = useRef(true);
   useLayoutEffect(() => () => { mounted.current = false; }, []);
@@ -170,8 +170,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const replyTo = files.length ? undefined : question?.id;
   const promptChanged = !files.length && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
-  // Resume and send: hapi resumes a stopped session itself. A stopped Claude Code conversation is resumed only when
-  // this send asks for it, and the server delivers only after the resume is confirmed. Resume alone sends nothing.
+  // Resume and send: a stopped Claude Code conversation is resumed only when this send asks for it, and the server delivers only after the resume is confirmed. Resume alone sends nothing.
   const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
   const resumable = claude && stopped, [resuming, setResuming] = useState(false);
   // When Claude Code would answer a resume with a copy because of a stale record, the button the user pressed becomes
@@ -197,7 +196,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (attempt.current?.text !== value) attempt.current = null;
   };
   // A screen-only insertion appends to the current draft. It never invokes send or chooses a session.
-  useLayoutEffect(() => app.registerCodeDraft(sessionPath(session), (selection) => {
+  useLayoutEffect(() => app.registerCodeDraft(pathOf(session), (selection) => {
     const reference = `Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`;
     edit(text ? `${text}\n\n${reference}` : reference);
     setOpen(true);
@@ -222,7 +221,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setResuming(true);
     const confirmed = staleOffer === 'resume';
     setOffer(null);
-    const { ok, body } = await api(`${sessionPath(session)}/resume`, confirmed ? { clearStaleClaim: true } : {});
+    const { ok, body } = await api(`${pathOf(session)}/resume`, confirmed ? { clearStaleClaim: true } : {});
     if (!mounted.current) { app.reloadBar(); return; }
     if (!ok && body.staleClaim) offerClear('resume', body.error);
     else setError(ok ? '' : body.error || 'Claude Code did not resume this conversation.');
@@ -235,26 +234,23 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
     setOffer(null);
-    if (session.conversation && (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo))
+    if (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo)
       attempt.current = { text, answerTo, requestId: uuid() };
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text;
     const payload = { text };
     if (answerTo) payload.answerTo = answerTo;
-    if (session.conversation) payload.requestId = attempt.current.requestId;
+    payload.requestId = attempt.current.requestId;
     if (claude && stopped) payload.resume = true;
     if (claude && stopped && clearStale) payload.clearStaleClaim = true;
     if (files.length) {
       try { payload.files = await readFiles(files); }
       catch (error) { setSending(false); setError(error.message); return; }
     }
-    const { ok, body } = await api(`${sessionPath(session)}/messages`, payload);
+    const { ok, body } = await api(`${pathOf(session)}/messages`, payload);
     if (!mounted.current) { app.reloadBar(); return; }
     setSending(false);
-    // On a failure the error and the typed text stay: here, or on the session a resume moved to.
-    const moved = body.sessionId && body.sessionId !== session.id
-      ? `Session ${session.id} resumed as ${body.sessionId}.` : '';
-    if (!ok && moved) return app.openSession(body.sessionId, { notice: `${moved} ${body.error || 'Delivery was not confirmed.'}`, text, files });
+    // On a failure the error and the typed text stay.
     if (!ok && body.staleClaim) { offerClear(stopped ? 'send' : 'resume', body.error); return app.refresh(); }
     if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
     setError('');
@@ -265,9 +261,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (attempt.current?.text === sent) attempt.current = null;
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
-    // Resuming can give a hapi session a new id.
-    if (moved) app.openSession(body.sessionId, { notice: moved });
-    else app.refresh();
+    app.refresh();
   };
   const onKeyDown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -346,8 +340,8 @@ function SettingsMenu({ session, app, onStaleClaim }) {
     setError('');
     const retention = key === 'keepRunningWhenIdle';
     const { ok, body } = retention
-      ? await api(`${sessionPath(session)}/keep-running`, { enabled: value })
-      : await api(`${sessionPath(session)}/settings`, { [key]: value });
+      ? await api(`${pathOf(session)}/keep-running`, { enabled: value })
+      : await api(`${pathOf(session)}/settings`, { [key]: value });
     // A stale record: the composer's Resume offers to clear it; the setting is chosen again after the resume.
     if (!ok && body.staleClaim) onStaleClaim(body.error);
     setError(ok ? '' : body.staleClaim ? 'Resume below offers to clear a stale record first. Once the conversation runs, change the setting again.'

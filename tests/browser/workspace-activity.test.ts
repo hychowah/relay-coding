@@ -1,18 +1,28 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, type Route } from 'playwright';
 import { serve } from '@hono/node-server';
-import { base, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { at, base, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 
-const session = (id: string, path: string, fields: object = {}) =>
-  ({ id, active: true, lastUserMessageAt: 1_000, metadata: { name: id, flavor: 'codex', path }, ...fields });
+// A Codex conversation in `folder` whose rollout was just written: working on a turn until it finishes or asks.
+function working(dir: string, folder: string) {
+  const id = randomUUID(), lines = codexLines(id);
+  lines[0] = { ...lines[0], payload: { ...lines[0].payload, cwd: folder } };
+  const file = transcript(dir, 'codex', id, lines);
+  const add = (record: object) => appendFileSync(file, JSON.stringify(record) + '\n');
+  return {
+    finish: () => add({ timestamp: at(9), type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1' } }),
+    ask: () => add({ timestamp: at(9), type: 'response_item', payload: { type: 'function_call', name: 'request_user_input', call_id: 'ask-1', arguments: '{}' } }),
+  };
+}
+const asking = (dir: string, folder: string) => working(dir, folder).ask();
 
-// The screen in Relay's frame, against the stand-in hapi, with Repo and the added folders `names`.
+// The screen in Relay's frame, with Repo and the added folders `names`.
 async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
-  const { app, hapi, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { app, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
   const added: Record<string, { id: string; name: string; folder: string }> = {};
   for (const name of names) {
     const folder = join(dir, name);
@@ -59,19 +69,17 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
     await frame.locator('.show-bar').click();
     await listed;
   };
-  return { page, frame, hapi, dir, added, failures, picker, choose, refresh, setRewrite: (change: (body: any) => any) => { rewrite = change; } };
+  return { page, frame, dir, added, failures, picker, choose, refresh, setRewrite: (change: (body: any) => any) => { rewrite = change; } };
 }
 
 test('the workspace menu shows which workspaces have an agent working or waiting', { timeout: 30_000 }, async (t) => {
   const long = 'a-folder-name-too-long-for-the-sidebar';
-  const { frame, hapi, dir, added: { added, [long]: wide }, failures, picker, choose } = await openScreen(t, ['added', long]);
-  hapi.behaviour.sessions = [
-    session('main', join(dir, 'repo'), { thinking: true }),
-    session('tree', join(dir, 'repo-fix-x'), { thinking: true }),
-    session('asking', added.folder, { pendingRequestsCount: 1, pendingRequestKinds: ['input'] }),
-    session('wide-working', wide.folder, { thinking: true }),
-    session('wide-asking', wide.folder, { pendingRequestsCount: 1, pendingRequestKinds: ['input'] }),
-  ];
+  const { frame, dir, added: { added, [long]: wide }, failures, picker, choose } = await openScreen(t, ['added', long]);
+  working(dir, join(dir, 'repo'));
+  working(dir, join(dir, 'repo-fix-x'));
+  asking(dir, added.folder);
+  working(dir, wide.folder);
+  asking(dir, wide.folder);
   const repo = frame.getByRole('button', { name: 'Repo', exact: true });
 
   // The counts come with the bar's own listing. Shown in Repo, the picker counts only the other workspaces.
@@ -94,7 +102,7 @@ test('the workspace menu shows which workspaces have an agent working or waiting
   assert.equal(await frame.locator('.menu [aria-current="true"]').getAttribute('aria-label'), 'Repo');
 
   // A later listing replaces the counts: a third session starts working in Repo.
-  hapi.behaviour.sessions.push(session('third', join(dir, 'repo'), { thinking: true }));
+  working(dir, join(dir, 'repo'));
   await frame.getByRole('button', { name: 'Recent sessions in all projects' }).click();
   await frame.getByRole('img', { name: 'In all workspaces: 4 working, 2 waiting for you' }).waitFor();
   // The picker's counts stay clear of its chevron.
@@ -104,10 +112,9 @@ test('the workspace menu shows which workspaces have an agent working or waiting
 });
 
 test('a workspace where an agent finished is flagged until it is chosen, across a reload', { timeout: 30_000 }, async (t) => {
-  const { page, frame, hapi, dir, added: { here, other }, failures, picker, choose, refresh, setRewrite } = await openScreen(t, ['here', 'other']);
-  const main = session('main', join(dir, 'repo'), { thinking: true }), tree = session('tree', join(dir, 'repo-fix-x'), { thinking: true });
-  const mine = session('mine', here.folder, { thinking: true }), asks = session('asks', other.folder, { thinking: true });
-  hapi.behaviour.sessions = [main, tree, mine, asks];
+  const { page, frame, dir, added: { here, other }, failures, picker, choose, refresh, setRewrite } = await openScreen(t, ['here', 'other']);
+  const main = working(dir, join(dir, 'repo')), mine = working(dir, here.folder), asks = working(dir, other.folder);
+  working(dir, join(dir, 'repo-fix-x'));
   const label = (name: string) => frame.getByRole('img', { name });
   await choose(here.name);
   await label('In other workspaces: 3 working').waitFor();
@@ -119,9 +126,9 @@ test('a workspace where an agent finished is flagged until it is chosen, across 
   assert.equal(await frame.locator('.badge.finished').count(), 0);
 
   // Repo's main session finishes, the other folder's session asks instead, and a session in the shown folder finishes.
-  Object.assign(main, { thinking: false });
-  Object.assign(asks, { thinking: false, pendingRequestsCount: 1, pendingRequestKinds: ['input'] });
-  Object.assign(mine, { thinking: false });
+  main.finish();
+  asks.ask();
+  mine.finish();
   await refresh();
   await label('In other workspaces: 1 working, 1 waiting for you, 1 with an agent finished').waitFor();
   await picker.click();

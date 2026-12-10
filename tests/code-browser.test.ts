@@ -8,7 +8,7 @@ import { claudeAgents, gitTarget, setup } from './fixture.ts';
 const route = (root: string, what: string, params = {}, target = 'repo') => `/api/workspaces/${target}/browser/${what}?` + new URLSearchParams({ worktree: root, ...params });
 
 test('code browsing and both search scopes read one selected worktree without any agent calls', async (t) => {
-  const { request, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { request, dir, codex } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo-fix-x');
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'src', 'auth.ts'), 'export const token = "<script>not HTML</script>";\nTOKEN();\n');
@@ -28,7 +28,7 @@ test('code browsing and both search scopes read one selected worktree without an
   assert.equal(text.truncated, false);
   // Ignored files remain explicitly browsable, but do not enter the worktree search universe.
   assert.match((await (await request(route(root, 'text', { path: 'ignored.txt' }))).json()).text, /token/);
-  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual(codex.calls, []);
   assert.deepEqual(claudeAgents.ran(), []);
   writeFileSync(join(root, 'src', 'auth.ts'), 'changed externally');
   assert.equal((await (await request(route(root, 'text', { path: 'src/auth.ts' }))).json()).text, 'changed externally');
@@ -37,7 +37,7 @@ test('code browsing and both search scopes read one selected worktree without an
 });
 
 test('browser rejects other roots, traversal, Git metadata, links and cross-origin reads', async (t) => {
-  const { request, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { request, dir, codex } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo');
   writeFileSync(join(dir, 'secret.txt'), 'outside-secret');
   symlinkSync(join(dir, 'secret.txt'), join(root, 'link.txt'));
@@ -55,7 +55,7 @@ test('browser rejects other roots, traversal, Git metadata, links and cross-orig
   for (const site of ['cross-site', 'same-site', 'none']) assert.equal((await request(route(root, 'directory'), { headers: { 'Sec-Fetch-Site': site } })).status, 403);
   const found = await (await request(route(root, 'search', { q: 'outside-secret', mode: 'text' }))).json();
   assert.deepEqual(found.results, []);
-  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual(codex.calls, []);
   // A removed worktree fails a fresh membership check even if the screen retains its old selection.
   const fix = join(dir, 'repo-fix-x');
   execFileSync('git', ['-C', root, 'worktree', 'remove', fix]);
@@ -88,19 +88,6 @@ test('an added non-git folder can be browsed and searched without a session', as
   assert.equal((await (await request(route(root, 'search', { q: 'hello', mode: 'text' }, workspace.id))).json()).results.length, 1);
 });
 
-test('the hapi settings file and hard links to it never enter code text or search results', async (t) => {
-  const { request, dir, settingsFile } = await setup(t, (dir) => [gitTarget(dir)]);
-  const root = join(dir, 'repo');
-  linkSync(settingsFile, join(root, 'config.json'));
-  const file = await (await request(route(root, 'text', { path: 'config.json' }))).json();
-  assert.equal(file.text, undefined);
-  assert.ok(file.unavailable);
-  const diff = await request('/api/workspaces/repo/worktrees/file?' + new URLSearchParams({ worktree: root, file: 'config.json' }));
-  assert.equal(diff.status, 403);
-  const matches = await (await request(route(root, 'search', { mode: 'text', q: 'synthetic' }))).json();
-  assert.deepEqual(matches.results, []);
-});
-
 test('replacing an added root with a symlink cannot authorize its new destination', async (t) => {
   const { request, post, dir } = await setup(t);
   const root = join(dir, 'plain'), outside = join(dir, 'outside'); mkdirSync(root); mkdirSync(outside);
@@ -114,7 +101,7 @@ test('replacing an added root with a symlink cannot authorize its new destinatio
 });
 
 test('Claude daemon keys are excluded by configured path and hard-link identity from text, search and diffs', async (t) => {
-  const { request, dir, hapi } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { request, dir, codex } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo'), config = join(root, 'local-claude');
   const previous = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = config;
@@ -139,7 +126,7 @@ test('Claude daemon keys are excluded by configured path and hard-link identity 
   rmSync(join(root, keyFile));
   const deleted = await diff(keyFile);
   assert.equal(deleted.status, 403); assert.ok(!(await deleted.text()).includes(key));
-  assert.equal(hapi.calls.length, 0);
+  assert.deepEqual(codex.calls, []);
   assert.deepEqual(claudeAgents.ran(), []);
 });
 

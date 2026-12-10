@@ -43,6 +43,16 @@ by line. Keep the module path on the same line as `from` for the check to see it
 - The PermissionRequest hook command (`src/claude-permission-hook.ts`) imports only Node's own modules: Claude Code runs it in every session on this machine.
 - The PTY hosts (`src/terminal-host.ts`, `src/claude-picker-host.ts`) import only Node's own modules, `@lydell/node-pty` and `@xterm/headless`: node-pty leaves the PTY open to every process its owner starts, so a host must not reach app code that starts processes.
 
+## Structure window
+
+The [agent seam refactor](plans/agent-seam/master-plan.md) owns the structure
+of these files until its slice 3 merges: `src/server.ts`,
+`src/session-list.ts`, `src/transcripts.ts`, every `src/claude*.ts` except
+`src/claude-permission-hook.ts`, and every `src/codex*.ts`; from slice 3 also
+`tools/structure.json` and the file paths in `AGENTS.md` and this map. A
+change that must edit one makes the smallest edit and is brought up to date
+after each slice. The plan holds the slices and their status.
+
 ## Known debt
 
 None.

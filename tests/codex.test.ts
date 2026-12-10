@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CodexUnavailable, CodexUnconfirmed, createCodex, fromRecord, PERMISSION_MODES, type PermissionMode } from "../src/codex.ts";
-import type { RecordedPolicy } from "../src/codex-transcript.ts";
+import { CodexUnavailable, CodexUnconfirmed, createCodex, fromRecord, PERMISSION_MODES, type PermissionMode } from "../src/codex/codex.ts";
+import type { RecordedPolicy } from "../src/codex/codex-transcript.ts";
 import { fromPatch } from "../src/diff.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
 

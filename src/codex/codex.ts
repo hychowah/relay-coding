@@ -7,13 +7,13 @@
 // connection closes, and answers only accept or decline. It leaves every other request of Codex's unanswered (a
 // question, a permission grant, an MCP elicitation), for the Codex app or CLI to answer, or for Codex's own timeout.
 import { randomUUID } from "node:crypto";
-import { discardAttachments, stageAttachments } from "./attachments.ts";
-import { ASKS_UNSTATED, cardOf, CHANGES_UNSHOWN, type Asks, type Request } from "./blocks.ts";
-import type { CodexModel, MessageFile, StartOutcome } from "./config.ts";
+import { discardAttachments, stageAttachments } from "../attachments.ts";
+import { ASKS_UNSTATED, cardOf, CHANGES_UNSHOWN, type Asks, type Request } from "../blocks.ts";
+import type { CodexModel, MessageFile, StartOutcome } from "../config.ts";
 import { CodexRefused, CodexUnavailable, CodexUnconfirmed, connectCodex, spawnCodex, type CodexChannel, type RequestId } from "./codex-rpc.ts";
 import type { RecordedPolicy } from "./codex-transcript.ts";
-import { fromPatch, fromStrings, type Diff } from "./diff.ts";
-import type { SessionActivity } from "./transcripts.ts";
+import { fromPatch, fromStrings, type Diff } from "../diff.ts";
+import type { SessionActivity } from "../transcripts.ts";
 
 /** Codex's own approval policy, sandbox and approvals reviewer for a conversation, in the values Codex takes. */
 export interface Policy {

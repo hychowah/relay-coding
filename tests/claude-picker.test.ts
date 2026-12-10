@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { changeSessionSetting, type ClaudeSetting } from "../src/claude-picker.ts";
+import { changeSessionSetting, type ClaudeSetting } from "../src/claude/claude-picker.ts";
 import { claudeAgents } from "./fixture.ts";
 
 const DRAFT = "Finish the draft in Claude Code's terminal before changing model or effort.";

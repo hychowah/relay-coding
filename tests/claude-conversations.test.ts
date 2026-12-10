@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
-import { listFailure } from "../src/claude.ts";
+import { listFailure } from "../src/claude/claude.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
 // Native Claude Code background conversations: worker selection, daemon delivery, settings wake and resume.

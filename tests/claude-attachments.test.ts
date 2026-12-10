@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ATTACHMENT_RETENTION, attachmentRoot, pruneAttachments } from "../src/attachments.ts";
-import { displayedClaudeAttachments, stageClaudeAttachments } from "../src/claude-attachments.ts";
-import { createClaudeConversations } from "../src/claude-conversations.ts";
+import { displayedClaudeAttachments, stageClaudeAttachments } from "../src/claude/claude-attachments.ts";
+import { createClaudeConversations } from "../src/claude/claude-conversations.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
 test("Claude Code stores the attachment privately and sends its reference only to the selected worker", async (t) => {

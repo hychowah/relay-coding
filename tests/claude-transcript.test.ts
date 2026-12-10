@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pageBlocks } from "../src/blocks.ts";
-import { decoder, questionTurn } from "../src/claude-transcript.ts";
+import { decoder, questionTurn } from "../src/claude/claude-transcript.ts";
 import { at, said } from "./fixture.ts";
 
 /** Decode lines as one read would, in order, each at a byte offset of its own. */

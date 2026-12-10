@@ -1,13 +1,13 @@
-import type { ConversationPage } from "./agent-conversations.ts";
-import { pageBlocks } from "./blocks.ts";
+import type { ConversationPage } from "../agent-conversations.ts";
+import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
 import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { keepRunningState, savedSelections, type SavedSelections } from "./claude-retention.ts";
-import type { MessageFile } from "./config.ts";
-import { withSendLog } from "./send-log.ts";
-import type { DismissedQuestions } from "./store.ts";
-import { claudeSendContext, stillAsks, type Conversation, type SessionActivity, type Transcript } from "./transcripts.ts";
+import type { MessageFile } from "../config.ts";
+import { withSendLog } from "../send-log.ts";
+import type { DismissedQuestions } from "../store.ts";
+import { claudeSendContext, stillAsks, type Conversation, type SessionActivity, type Transcript } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 

@@ -5,13 +5,13 @@
 import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { Entry } from "./blocks.ts";
-import * as claudeTranscript from "./claude-transcript.ts";
-import { listedName, pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude.ts";
-import * as codexTranscript from "./codex-transcript.ts";
+import * as claudeTranscript from "./claude/claude-transcript.ts";
+import { listedName, pendingPrompt, roster, type PendingPrompt, type Roster } from "./claude/claude.ts";
+import * as codexTranscript from "./codex/codex-transcript.ts";
 import type { Agent } from "./config.ts";
 import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
 
-export { QUESTION_LENGTH } from "./codex-transcript.ts";
+export { QUESTION_LENGTH } from "./codex/codex-transcript.ts";
 
 // This file tells the agents apart with tests whose else takes every other agent for one of these two, and lists
 // the two by hand in places (search for "claude" and "codex"). A new member of Agent fails the type check on the

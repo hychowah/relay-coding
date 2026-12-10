@@ -9,13 +9,13 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { cliControl } from "./cli-control.ts";
-import type { SendReceipt } from "./send-log.ts";
-import { weeklyWindow } from "./usage.ts";
-import { discardAttachments } from "./attachments.ts";
+import { cliControl } from "../cli-control.ts";
+import type { SendReceipt } from "../send-log.ts";
+import { weeklyWindow } from "../usage.ts";
+import { discardAttachments } from "../attachments.ts";
 import { stageClaudeAttachments } from "./claude-attachments.ts";
 import { settleStaleRecords } from "./claude-claims.ts";
-import type { MessageFile, StartOutcome } from "./config.ts";
+import type { MessageFile, StartOutcome } from "../config.ts";
 
 const run = promisify(execFile);
 

@@ -6,9 +6,9 @@
 import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { outputText, type Entry, type Part } from "./blocks.ts";
-import { CONVERSATION_ID } from "./config.ts";
-import { lines, parse, WINDOW, type Line } from "./jsonl.ts";
+import { outputText, type Entry, type Part } from "../blocks.ts";
+import { CONVERSATION_ID } from "../config.ts";
+import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
 
 const home = () => process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);

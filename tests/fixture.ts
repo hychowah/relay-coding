@@ -11,9 +11,9 @@ import type { Hono } from "hono";
 import type { FrameLocator, Page } from "playwright";
 import { parseTargets, type Target } from "../src/config.ts";
 import { createCodingApp } from "../src/server.ts";
-import { listenForClaudePermissions } from "../src/claude-permissions.ts";
+import { listenForClaudePermissions } from "../src/claude/claude-permissions.ts";
 import { ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
-import { createCodex } from "../src/codex.ts";
+import { createCodex } from "../src/codex/codex.ts";
 import { standInCodex } from "./codex-stand-in.ts";
 
 export const base = "http://127.0.0.1:3263";

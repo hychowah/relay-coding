@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CodexRefused, CodexUnavailable, CodexUnconfirmed, connectCodex, type Method } from "../src/codex-rpc.ts";
+import { CodexRefused, CodexUnavailable, CodexUnconfirmed, connectCodex, type Method } from "../src/codex/codex-rpc.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
 
 const scratch = (t: { after: (fn: () => void) => void }) => {

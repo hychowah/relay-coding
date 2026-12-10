@@ -4,11 +4,11 @@
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { outputText, type Entry, type Part } from "./blocks.ts";
+import { outputText, type Entry, type Part } from "../blocks.ts";
 import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { claudeModelId } from "./claude.ts";
-import { CONVERSATION_ID } from "./config.ts";
-import { lines, parse, WINDOW, type Line } from "./jsonl.ts";
+import { CONVERSATION_ID } from "../config.ts";
+import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
 
 const projects = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
 

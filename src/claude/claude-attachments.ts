@@ -1,6 +1,6 @@
 // The text that gives Claude Code a message's staged files (attachments.ts), and the screen's reading of it back.
-import { stagedFolder, stageAttachments } from "./attachments.ts";
-import type { MessageFile } from "./config.ts";
+import { stagedFolder, stageAttachments } from "../attachments.ts";
+import type { MessageFile } from "../config.ts";
 
 const label = "Attached file ";
 const readAt = "Read the attached file at ";

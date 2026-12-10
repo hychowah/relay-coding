@@ -1,6 +1,6 @@
 // Short-lived CLI control channels for account usage, and the one reading all screens share. Only the percentage and
 // reset time leave the server.
-import { spawnCodex } from "./codex-rpc.ts";
+import { spawnCodex } from "./codex/codex-rpc.ts";
 
 export interface WeeklyUsage {
   usedPercent: number;

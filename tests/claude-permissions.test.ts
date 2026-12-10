@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { listenForClaudePermissions, type ClaudePermissions } from "../src/claude-permissions.ts";
+import { listenForClaudePermissions, type ClaudePermissions } from "../src/claude/claude-permissions.ts";
 import { claudeAgents, claudeLines, permissionRequest, runPermissionHook, setup, transcript, updateStream } from "./fixture.ts";
 
 const background = "44444444-4444-4444-8444-444444444444", terminal = "55555555-5555-4555-8555-555555555555";

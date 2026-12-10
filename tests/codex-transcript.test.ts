@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { cardOf, CHANGES_UNSHOWN, pageBlocks, type Asks, type Request } from "../src/blocks.ts";
 import { fromPatch, fromStrings } from "../src/diff.ts";
-import { decoder, followUpReply, latest } from "../src/codex-transcript.ts";
+import { decoder, followUpReply, latest } from "../src/codex/codex-transcript.ts";
 import { at, codexItem } from "./fixture.ts";
 
 /** Decode records as one read would, in order, each at a byte offset of its own. */

@@ -13,14 +13,14 @@ import { fileURLToPath } from "node:url";
 import { accountUsage, codexWeeklyUsage } from "./usage.ts";
 import { readScreenFiles } from "./screen-files.ts";
 import type { AgentConversations } from "./agent-conversations.ts";
-import * as claudeCode from "./claude.ts";
-import { StaleClaim } from "./claude-claims.ts";
-import { setKeepRunningWhenIdle, watchSavedSelections } from "./claude-retention.ts";
+import * as claudeCode from "./claude/claude.ts";
+import { StaleClaim } from "./claude/claude-claims.ts";
+import { setKeepRunningWhenIdle, watchSavedSelections } from "./claude/claude-retention.ts";
 import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
-import { createClaudeConversations, PICKER_MODELS } from "./claude-conversations.ts";
-import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex.ts";
-import { createCodexConversations } from "./codex-conversations.ts";
-import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
+import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
+import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
+import { createCodexConversations } from "./codex/codex-conversations.ts";
+import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
 import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type CodexModel, type MessageFile, type SessionSettings, type Target } from "./config.ts";
 import { pageBlocks } from "./blocks.ts";
@@ -43,7 +43,7 @@ const screen = readScreenFiles();
 // A restart of the same build keeps its version.
 const version = (() => {
   const hash = createHash("sha256").update(screen.version).update("\0");
-  const serverFiles = readdirSync(new URL(".", import.meta.url)).filter((file) => file.endsWith(".ts")).sort();
+  const serverFiles = readdirSync(new URL(".", import.meta.url), { encoding: "utf8", recursive: true }).filter((file) => file.endsWith(".ts")).sort();
   for (const file of [...serverFiles, "../package-lock.json"]) {
     hash.update(file).update("\0").update(readFileSync(new URL(file, import.meta.url))).update("\0");
   }

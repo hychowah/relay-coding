@@ -2,13 +2,13 @@
 // (codex-transcript.ts), as claude-conversations.ts is for Claude Code: what waits on the user, what a page shows, and
 // the policy a conversation loads in. server.ts checks the screen's input and routes; this module trusts it.
 import { randomUUID } from "node:crypto";
-import type { AgentConversations } from "./agent-conversations.ts";
-import { pageBlocks, type Request } from "./blocks.ts";
-import type { MessageFile } from "./config.ts";
+import type { AgentConversations } from "../agent-conversations.ts";
+import { pageBlocks, type Request } from "../blocks.ts";
+import type { MessageFile } from "../config.ts";
 import { CodexUnavailable, DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import { followUpReply } from "./codex-transcript.ts";
-import type { DismissedFollowUps, DismissedQuestions } from "./store.ts";
-import { codexLatest, stillAsks, type Conversation, type SessionActivity } from "./transcripts.ts";
+import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
+import { codexLatest, stillAsks, type Conversation, type SessionActivity } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */

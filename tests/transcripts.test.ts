@@ -237,6 +237,23 @@ test("an unattached Codex question waits for its own output or turn end, even af
   await check("idle");
 });
 
+test("the update stream says a followed Codex conversation changed when Codex's status for it changes", async (t) => {
+  const { app, codex, post, dir } = await setup(t);
+  t.mock.method(console, "info", () => {}); // the send's record
+  const id = randomUUID();
+  transcript(dir, "codex", id, [...codexLines(id), { timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } }]);
+  assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() })).status, 200);
+  const updates = await updateStream(app, t);
+  assert.equal((await updates.follow({ agent: "codex", id })).status, 200);
+  const changed = { type: "conversation-changed" };
+  assert.deepEqual(await updates.next(), changed); // the transcript watch's start
+  const next = updates.next();
+  const within = (ms: number) => Promise.race([next, new Promise((done) => setTimeout(done, ms, "quiet"))]);
+  assert.equal(await within(200), "quiet");
+  codex.notify("thread/status/changed", { threadId: id, status: { type: "active", activeFlags: [] } });
+  assert.deepEqual(await within(5_000), changed);
+});
+
 test("a Codex conversation this app's connection follows takes Codex's own status in both its row and header", async (t) => {
   const { codex, request, post, dir } = await setup(t);
   const id = "44444444-4444-4444-8444-444444444445";

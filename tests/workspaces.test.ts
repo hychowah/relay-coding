@@ -336,6 +336,23 @@ test("a Codex conversation this app's connection follows has one key in every wo
   assert.deepEqual(await working(`/api/workspaces/${workspace.id}?sessions=only`), [`codex:${id}`]);
 });
 
+test("a Codex row this app's connection follows is active however long it has been quiet, also while Codex says it is idle", async (t) => {
+  const { request, post, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  t.mock.method(console, "info", () => {}); // the send's record
+  const id = randomUUID(), lines = [...codexIn(id, join(dir, "repo")), turnEnded], quiet = Math.floor(Date.now() / 1000) * 1000 - 60 * 60_000;
+  // Its turn ended and it has been quiet for an hour, so its rollout alone shows it idle and not running.
+  transcript(dir, "codex", id, lines, quiet);
+  const row = async () => (await (await request("/api/workspaces/repo?sessions=only")).json()).sessions.find((row: any) => row.conversation.id === id);
+  // Its latest reply is codexLines' completed item, the sixth line.
+  const replyRevision = Buffer.byteLength(lines.slice(0, 5).map((line) => JSON.stringify(line) + "\n").join("")) + 1;
+  const shown = (active: boolean) => ({ conversation: { agent: "codex", id }, title: "Add a test.", folder: "repo", agentName: "Codex", active,
+    lastUsedAt: quiet, status: "idle", replyRevision, worktree: "main" });
+  assert.deepEqual(await row(), shown(false));
+  // The stand-in's Codex answers the send's load with the conversation idle.
+  assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() })).status, 200);
+  assert.deepEqual(await row(), shown(true));
+});
+
 test("Not waiting sets aside an abandoned Codex question until the conversation asks another", async (t) => {
   const { request, post, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = randomUUID(), hour = 60 * 60_000;

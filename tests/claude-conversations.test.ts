@@ -265,6 +265,23 @@ test("Claude settings wake the same conversation without a prompt and change it 
   assert.deepEqual(readFileSync(file), original);
 });
 
+test("the Claude Code settings route takes only a model of Claude Code's picker, Default included, and refuses another with its reason", async (t) => {
+  const { post } = await setup(t);
+  claudeAgents.ran();
+  // A conversation with no transcript here: a choice the route takes goes no further than looking the conversation up.
+  const path = `/api/conversations/claude/${randomUUID()}/settings`;
+  for (const model of ["default", "opus", "fable", "sonnet", "haiku"]) {
+    const taken = await post(path, { model });
+    assert.deepEqual([taken.status, await taken.json()], [404, { error: "This conversation has no transcript here." }], model);
+  }
+  for (const input of [{ model: "Default" }, { model: "gpt-5-codex" }, { model: "claude-opus-4-8" }, { model: "sonnet[1m]" }, { effort: "auto" },
+    { model: "opus", permissionMode: "auto" }]) {
+    const refused = await post(path, input);
+    assert.deepEqual([refused.status, await refused.json()], [400, { error: "Choose a Claude Code model or effort level." }], JSON.stringify(input));
+  }
+  assert.deepEqual(claudeAgents.ran(), []);
+});
+
 test("Resume and send resumes a stopped Claude Code conversation without the message, then delivers only to its worker", async (t) => {
   const { dir, post, request } = await setup(t);
   const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;

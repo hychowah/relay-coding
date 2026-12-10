@@ -42,6 +42,12 @@ A merge that moves or renames a file the server starts by path, the two PTY host
 `src/claude/claude-picker.ts` work out their host's path once, when the module loads, and start it at each use, so the
 running server goes on starting the old path, and the terminal or the picker fails until the restart.
 
+Run one browser suite at a time, and start it only when the machine's 1-minute load (`cat /proc/loadavg`) is below
+about 8. Do not run browser files or experiments side by side with it. The user's own Claude Code sessions run on the
+same machine: at a load of about 34, with several suites and a 12-process browser experiment running at once,
+Claude Code's own session list failed and a **Resume** on the real screen failed with it. Repeated whole-suite runs,
+such as break-it-on-purpose checks, go one after another for the same reason.
+
 ## What is verified
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.

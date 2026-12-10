@@ -1,22 +1,22 @@
 # Agent seam: slice 1 baseline
 
 Working note for the [agent seam refactor](../../../master-plan.md), deleted when
-the plan closes. Every test named here passes on commit `b9386d9`, the last commit
+the plan closes. Every test named here passes on commit `60b30f0`, the last commit
 of slice 1's tests; slices 2 and 3 must keep them passing unedited. The counts and
 names below are the runners' own output, written by a script; only the pin list was
 written by hand. Everything is verified only against the stand-ins.
 
-## Runs on `b9386d9`
+## Runs on `60b30f0`
 
 `npm test`:
 
-- tests 161
-- pass 161
+- tests 162
+- pass 162
 - fail 0
 - cancelled 0
 - skipped 0
 - todo 0
-- duration_ms 42515.108787
+- duration_ms 42271.384306
 
 `npm run check`: exit code 0, 0 type errors.
 
@@ -30,7 +30,7 @@ written by hand. Everything is verified only against the stand-ins.
 - cancelled 0
 - skipped 0
 - todo 0
-- duration_ms 28584.31939
+- duration_ms 26961.152392
 
 ## Pin list
 
@@ -44,6 +44,9 @@ Codex daemon. "new" tests came with slice 1.
 |---|---|---|
 | Claude Code's whole `session`: idle, in a turn, at a prompt, in its terminal, stopped, saved model and effort, `lastUsed` with context use, listed name and namesakes, asking (`asked`), keep-running (on and greyed out), held permission request | `conversation-snapshot.test.ts`: a Claude Code snapshot's whole session in each state its list, its job and its hook give it | new |
 | Codex's whole `session`: not followed (settled, running), followed (idle, running with Codex's turn start), approval on its step (with the blocks), open follow-up questions (with the blocks), a question before and after Not waiting, the model list | `conversation-snapshot.test.ts`: a Codex snapshot's whole session, whether this app's connection follows the conversation or not | new |
+| A followed Codex conversation that Codex says is asking, with an unanswered question in its rollout, has no `asked` | `conversation-snapshot.test.ts`: a Codex snapshot offers its question to set aside only when nothing else asks, and a running turn's follow-ups do not make it wait | new |
+| An unfollowed Codex conversation with an unanswered question and open follow-ups waits and asks, with no `asked` | the same test | new |
+| An unfollowed Codex conversation with open follow-ups in a running turn is `running` with no `asking`, in its snapshot and its row | the same test | new |
 | Codex's `session` when its model list fails | `conversation-snapshot.test.ts`: a Codex snapshot whose model list Codex cannot give offers no models | new |
 | Row and page agree on status and `asking`, before and after Not waiting: Codex | `workspaces.test.ts`: Not waiting sets aside an abandoned Codex question until the conversation asks another | existing |
 | The same: Claude Code | `workspaces.test.ts`: Not waiting sets aside a Claude Code reply that asks until its next reply | existing |
@@ -116,6 +119,7 @@ the whole-buffer reading across batch boundaries".
 - a Codex rollout is read from its completed items
 - a Codex row this app's connection follows is active however long it has been quiet, also while Codex says it is idle
 - a Codex send that ends before Codex was asked to take the message says it was not sent
+- a Codex snapshot offers its question to set aside only when nothing else asks, and a running turn's follow-ups do not make it wait
 - a Codex snapshot whose model list Codex cannot give offers no models
 - a Codex snapshot's whole session, whether this app's connection follows the conversation or not
 - a command Enter did not take is cleared, and a picker that opens after the host stopped waiting is closed

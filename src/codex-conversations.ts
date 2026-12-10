@@ -2,35 +2,15 @@
 // (codex-transcript.ts), as claude-conversations.ts is for Claude Code: what waits on the user, what a page shows, and
 // the policy a conversation loads in. server.ts checks the screen's input and routes; this module trusts it.
 import { randomUUID } from "node:crypto";
-import type { Request } from "./blocks.ts";
-import type { CodexModel, MessageFile } from "./config.ts";
+import type { AgentConversations } from "./agent-conversations.ts";
+import { pageBlocks, type Request } from "./blocks.ts";
+import type { MessageFile } from "./config.ts";
 import { CodexUnavailable, DEFAULT_MODE, fromRecord, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import { followUpReply } from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "./store.ts";
-import { codexLatest, conversationActivity, type Conversation, type SessionActivity, type Transcript } from "./transcripts.ts";
+import { codexLatest, conversationActivity, type Conversation, type SessionActivity } from "./transcripts.ts";
 
-/** The settings a conversation's header shows: Codex's own names, and this app's name of its policy when it has one. */
-export interface CodexSettings { model: string | null; effort: string | null; permissionMode: PermissionMode | null }
-
-/** What a Codex conversation's page shows beyond its transcript. */
-export interface CodexPage {
-  activity: SessionActivity;
-  followed: boolean; // this app's connection follows it, so `activity` is Codex's own
-  requests: Map<string, Request>; // the approvals this connection holds and the open follow-up questions, by call id
-  turnStartedAt?: number;
-  settings: CodexSettings;
-  models: CodexModel[];
-  setAside?: string; // what Not waiting would set aside: the question the page shows as waiting for the user
-}
-
-export interface CodexConversations {
-  /**
-   * The rule for what a Codex conversation is doing, the same for the sidebar, the workspace counts and its page:
-   * Codex's own status while this app's connection follows it, else its rollout's. A follow-up question still open
-   * in the rollout, which the user has not dismissed, waits for the user while the conversation does not work.
-   */
-  activity(conversation: Conversation): SessionActivity & { followed: boolean };
-  page(transcript: Transcript): Promise<CodexPage>;
+export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
   send(id: string, message: { text: string; files: MessageFile[]; requestId: string }): Promise<void>;
   /** Replies to an open follow-up question in Codex's own reply form, or sets it aside here; "gone" when none is open by that id. */
@@ -53,7 +33,13 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     return PERMISSION_MODES[(latest && await workspaceMode(latest.folder)) ?? DEFAULT_MODE].policy;
   };
 
-  function activity(conversation: Conversation) {
+  /**
+   * The rule for what a Codex conversation is doing, the same for the sidebar, the workspace counts and its page:
+   * Codex's own status while this app's connection follows it, else its rollout's. A follow-up question still open
+   * in the rollout, which the user has not dismissed, waits for the user while the conversation does not work.
+   * `followed`: this app's connection follows it, so the answer is Codex's own.
+   */
+  function activityOf(conversation: Conversation): SessionActivity & { followed: boolean } {
     const live = codex.live(conversation.id);
     const own: SessionActivity = live ? { status: live.status, ...(live.asking ? { asking: true } : {}) } : conversationActivity(conversation, dismissed.get("codex", conversation.id));
     const open = (conversation.followUps ?? []).some((question) => !dismissedFollowUps.has(conversation.id, question));
@@ -61,19 +47,29 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   }
 
   return {
-    activity,
+    // A conversation this app's connection follows shows as active however long its rollout has been quiet.
+    activity(conversation) {
+      const { followed, ...now } = activityOf(conversation);
+      return { ...now, running: conversation.running || followed };
+    },
 
+    // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
+    // shows Codex's own names of the model and effort, and this app's name of the policy when it has one.
     async page(transcript) {
       const { id } = transcript, latest = transcript.codex, live = codex.live(id);
       const questions = (latest?.followUps ?? []).filter((question) => !dismissedFollowUps.has(id, question.id));
       const requests = new Map<string, Request>([...live?.requests ?? [], ...questions.map((question): [string, Request] => [question.id, { requestId: question.id,
         state: "pending", at: question.at, followUp: { id: question.id, text: question.text, options: question.options.map((label) => ({ label })) } }])]);
-      const { followed, ...now } = activity(transcript);
+      const { followed, ...now } = activityOf(transcript);
       const turnStartedAt = live?.turnStartedAt ?? (now.status === "running" ? latest?.turnStartedAt : undefined);
-      return { activity: now, followed, requests, ...(turnStartedAt ? { turnStartedAt } : {}),
-        settings: { model: latest?.model ?? null, effort: latest?.effort ?? null, permissionMode: latest?.policy ? fromRecord(latest.policy).named : null },
-        models: await codex.models().catch(() => []),
-        ...(!followed && !questions.length && now.asking && transcript.question ? { setAside: transcript.question } : {}) };
+      const model = latest?.model ?? null, models = await codex.models().catch(() => []);
+      const { blocks, contextUsed } = pageBlocks(transcript.entries, transcript.folder, requests);
+      return { blocks, contextUsed, activity: now, ...(turnStartedAt ? { turnStartedAt } : {}),
+        ...(!followed && !questions.length && now.asking && transcript.question ? { asked: transcript.question } : {}),
+        canSend: true, // no terminal of Codex's own takes a conversation's input alone
+        model, effort: latest?.effort ?? null, permissionMode: latest?.policy ? fromRecord(latest.policy).named : null,
+        choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],
+          permissionModes: Object.entries(PERMISSION_MODES).map(([id, { label }]) => ({ id, label })) } };
     },
 
     send: (id, message) => codex.send(id, message, loadPolicy(id)),

@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountUsage, codexWeeklyUsage } from "./usage.ts";
 import { readScreenFiles } from "./screen-files.ts";
+import type { ConversationPage } from "./agent-conversations.ts";
 import * as claudeCode from "./claude.ts";
 import { StaleClaim } from "./claude-claims.ts";
 import { keepRunningState, savedSelections, setKeepRunningWhenIdle, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
@@ -25,7 +26,7 @@ import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type CodexModel,
 import { pageBlocks } from "./blocks.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { conversationActivity, QUESTION_LENGTH, read, readHistory, watch } from "./transcripts.ts";
+import { conversationActivity, QUESTION_LENGTH, read, readHistory, watch, type Transcript } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";
@@ -55,8 +56,6 @@ const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
 /** What is known about a Claude Code conversation's model and effort: its job's saved choice and its latest reply's model. */
 interface ClaudeKnown { saved?: SavedSelections; lastUsedModel?: string }
-/** The model, effort and permission mode a Codex conversation's rollout reports. */
-interface HeaderSettings { model?: string | null; effort?: string | null; permissionMode?: string | null }
 const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message}.` });
 // Codex may have taken the message, and it keeps every copy, so the user checks before sending it again.
 const unconfirmed = (error: Error) => ({ error: `Codex did not confirm the message (${error.message}). Check the conversation before sending it again.` });
@@ -430,21 +429,26 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Native Claude Code's picker accepts the preset aliases or Default and an explicit effort level.
   const nativeClaudeModels = [{ id: "default", label: "Default" }, ...claudeModels];
 
-  // What a conversation's header and composer show. A Claude Code conversation's model and effort come from its job's
-  // saved choice and its latest reply, and change through Claude Code's own picker; a Codex conversation's settings
-  // come from its rollout, and it has this app's own modes.
-  async function header(agent: Agent, folder: string, { model = null, effort = null, permissionMode = null }: HeaderSettings,
-    models: CodexModel[] | undefined, known: ClaudeKnown = {}) {
-    const place = await placeOf(folder), claude = agent === "claude";
-    return { agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS, model, effort,
-      ...(claude ? { claudeSettings: claudeSettings(known) } : {}),
-      permissionMode: claude ? null : permissionMode,
-      folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
-      choices: claude ? { models: nativeClaudeModels, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] } : {
-        models: (models ?? []).map(({ id, label }) => ({ id, label })),
-        efforts: models?.find((entry) => entry.id === model)?.efforts ?? [],
-        permissionModes: labelled(CODEX_MODES),
-      } };
+  // Claude Code's part of a conversation's snapshot. Its model and effort come from its job's saved choice and its
+  // latest reply, in `claudeSettings`, and change through Claude Code's own picker.
+  async function claudePage(transcript: Transcript): Promise<ConversationPage> {
+    const { id } = transcript;
+    const saved = transcript.terminal ? undefined : await savedSelections(claudePath, id);
+    const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder);
+    const activity = conversationActivity(transcript, dismissed.get("claude", id));
+    const own = {
+      // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
+      ...(transcript.listedName ? { claudeName: transcript.listedName.name,
+        ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
+      claudeSettings: claudeSettings({ saved, lastUsedModel }),
+      settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
+      ...await keepRunningState(claudePath, id),
+      prompt: transcript.prompt, permissionRequest: claudePermissions.held(id),
+    };
+    return { blocks, contextUsed, activity, ...(activity.asking && transcript.question ? { asked: transcript.question } : {}),
+      canSend: !transcript.terminal, // an interactive Claude Code session takes input only in its own terminal
+      model: null, effort: null, permissionMode: null, // the header shows `claudeSettings`
+      choices: { models: nativeClaudeModels, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] }, own };
   }
   /**
    * The model and thinking effort the header shows for a Claude Code conversation: its job's saved choice, which
@@ -469,28 +473,19 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const agent = c.req.param("agent") as Agent, id = c.req.param("id");
     const transcript = await read(claudePath, agent, id, attachmentRoot);
     if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
-    const claude = agent === "claude";
-    const saved = claude && !transcript.terminal ? await savedSelections(claudePath, id) : undefined;
-    const codexPage = claude ? undefined : await codexConversations.page(transcript);
-    const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder, codexPage?.requests);
-    const activity = codexPage?.activity ?? conversationActivity(transcript, dismissed.get(agent, id));
-    const turnStartedAt = codexPage?.turnStartedAt;
-    const setAside = codexPage ? codexPage.setAside : activity.asking ? transcript.question : undefined;
-    return c.json({ session: {
+    const page = await (agent === "claude" ? claudePage(transcript) : codexConversations.page(transcript));
+    const place = await placeOf(transcript.folder);
+    // The agent's own fields first, so one named like a field below does not replace it.
+    return c.json({ session: { ...page.own,
       replyRevision: transcript.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
-      // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
-      ...(transcript.listedName ? { claudeName: transcript.listedName.name,
-        ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
-      ...await header(agent, transcript.folder, codexPage?.settings ?? {}, codexPage?.models, { saved, lastUsedModel }), ...activity,
+      agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
+      folder: transcript.folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
+      startedAt: transcript.startedAt, ...page.activity,
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
-      ...(setAside ? { asked: setAside } : {}),
-      startedAt: transcript.startedAt, ...(turnStartedAt ? { turnStartedAt } : {}), ...(contextUsed !== undefined ? { contextUsed } : {}),
-      ...(claude ? { settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
-        ...await keepRunningState(claudePath, id) } : {}),
-      // An interactive Claude Code session takes input only in its own terminal.
-      canSend: !transcript.terminal, prompt: transcript.prompt,
-      ...(claude ? { permissionRequest: claudePermissions.held(id) } : {}),
-    }, blocks, before: transcriptCursor(transcript.before) });
+      ...(page.asked ? { asked: page.asked } : {}),
+      ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
+      canSend: page.canSend, model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
+    }, blocks: page.blocks, before: transcriptCursor(transcript.before) });
   });
 
   app.get(`${CONVERSATION}/history`, async (c) => {

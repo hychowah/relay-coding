@@ -42,12 +42,12 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
  * long it has been quiet. Throws nothing; `warning` says what could not be read.
  */
 export function createSessionList(claudePath: string, pins: ConversationPins, names: ConversationNames,
-  dismissed: DismissedQuestions, codexActivity: (conversation: Conversation) => SessionActivity & { followed: boolean },
+  dismissed: DismissedQuestions, codexActivity: (conversation: Conversation) => SessionActivity & { running: boolean },
   codexFollowed: (id: string) => boolean) {
   const rowOf = (conversation: Conversation): Row => {
-    const { agent, id, title, folder, running, lastWriteAt, replyRevision } = conversation;
-    const { followed, status, asking } = agent === "codex" ? codexActivity(conversation) : { ...conversationActivity(conversation, dismissed.get(agent, id)), followed: false };
-    return { agent, id, title: names.get(agent, id) ?? title, folder, running: running || followed, lastWriteAt, replyRevision,
+    const { agent, id, title, folder, lastWriteAt, replyRevision } = conversation;
+    const { running, status, asking } = agent === "codex" ? codexActivity(conversation) : { ...conversationActivity(conversation, dismissed.get(agent, id)), running: conversation.running };
+    return { agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision,
       status, asking, pinned: pins.has(agent, id) };
   };
   return async function sessions(accept: (folder: string) => boolean = () => true) {

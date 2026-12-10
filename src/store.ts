@@ -3,6 +3,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { basename, join } from "node:path";
 import type { Agent, Target } from "./config.ts";
 
+// This file lists the agents by hand (`FolderStore.list`). A new member of Agent fails the type check on the next
+// line: decide that list for it, then name it here. The line does nothing at run time.
+(undefined as unknown as Exclude<Agent, "claude" | "codex">) satisfies never;
+
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
 export interface Draft {

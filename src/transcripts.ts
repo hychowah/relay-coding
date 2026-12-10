@@ -12,6 +12,11 @@ import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
 
 export { QUESTION_LENGTH } from "./codex-transcript.ts";
 
+// This file tells the agents apart with tests whose else takes every other agent for one of these two, and lists
+// the two by hand in places (search for "claude" and "codex"). A new member of Agent fails the type check on the
+// next line: decide each of those tests and lists for it, then name it here. The line does nothing at run time.
+(undefined as unknown as Exclude<Agent, "claude" | "codex">) satisfies never;
+
 /** What a conversation is doing, as the list and the screen show it. */
 export interface SessionActivity {
   status: "running" | "idle" | "waiting" | "blocked" | "stopped";

@@ -3,6 +3,10 @@ import { bodyLimit } from "hono/body-limit";
 import type { Agent, Target } from "./config.ts";
 import type { Draft, DraftStore } from "./store.ts";
 
+// This file lists the agents by hand (the draft operation's `enum`). A new member of Agent fails the type check on
+// the next line: decide that list for it, then name it here. The line does nothing at run time.
+(undefined as unknown as Exclude<Agent, "claude" | "codex">) satisfies never;
+
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
 

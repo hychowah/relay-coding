@@ -33,6 +33,11 @@ import * as codeBrowser from "./code-browser.ts";
 import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
 
+// This file tells the agents apart with tests whose else takes every other agent for one of these two, and lists
+// the two by hand in places (search for "claude" and "codex"). A new member of Agent fails the type check on the
+// next line: decide each of those tests and lists for it, then name it here. The line does nothing at run time.
+(undefined as unknown as Exclude<Agent, "claude" | "codex">) satisfies never;
+
 const screen = readScreenFiles();
 // The fingerprint of this build: the screen's files and the server's own code. Open screens reload when it changes.
 // A restart of the same build keeps its version.

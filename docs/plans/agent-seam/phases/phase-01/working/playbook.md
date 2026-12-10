@@ -1,8 +1,9 @@
 # Agent seam: playbook
 
 Working note for the [agent seam refactor](../../../master-plan.md), deleted when
-the plan closes. It records how slice 2 was done, so the next slice can repeat
-the method. Everything was verified only against the stand-ins.
+the plan closes. It records how slice 2 was done, and what its merge review
+sent back, so the next slice can repeat the method. Everything was verified
+only against the stand-ins.
 
 ## Steps
 
@@ -25,6 +26,9 @@ the method. Everything was verified only against the stand-ins.
    - the records.
 4. Run the done measures and the third-agent probe on the last code commit,
    then `npm run test:browser`.
+5. The merge review sent back four findings, fixed in three more commits: each
+   agent's module owning its whole activity rule, the smaller reshapes
+   together, and the records. See "What the merge review taught".
 
 Moving inline code into a local function first, and into its module in the
 next commit, kept each diff readable: the first shows the route's new shape,
@@ -40,9 +44,6 @@ the second is a move.
 - **Reviewers read the working tree.** The auditor and the bug reviewer run
   `git diff HEAD` themselves. Leave the tree alone until both have reported,
   or they review the next step's edits too.
-- **A page's activity.** `ConversationPage.activity` holds only `status` and
-  `asking`. Each module takes `running` (and Codex's `followed`) off the
-  answer before it returns the page, or the key reaches the snapshot.
 - **A statement that starts with `(`.** The check line joins the statement
   before it unless that one ends with `;`. In all four files it follows an
   import or export line that does.
@@ -53,15 +54,46 @@ the second is a move.
   the table doing its job.
 - **Counting the route's agent tests.** The plan's count of 11 includes
   `codexPage ?` written with a space. Use the pattern under Checks.
-- **The design's comments are a start.** Audits reworded two of them where the
-  code said more than the comment: the page's `activity` in
-  `src/agent-conversations.ts`, and the check line's comment in `src/server.ts`
-  and `src/transcripts.ts`, which also list the two agents by hand in places.
+- **The design's comments are a start.** An audit reworded the check line's
+  comment in `src/server.ts` and `src/transcripts.ts`, which also list the two
+  agents by hand in places.
 - **`canSend` for Codex.** The route used `!transcript.terminal` for both
   agents. `terminal` is always false for a Codex transcript, so Codex's page
   answers `true`.
 - **The build version changes with every edit under `src/`.** Open screens
   reload once after a deploy of any slice. That is expected.
+
+## What the merge review taught
+
+- **Search the neutral files for the decision you are moving before you count
+  it done.** Both agent modules called `conversationActivity` in
+  `src/transcripts.ts`, which tested the agent twice. A shared function that
+  tests the agent is a place that chooses, even when only the agent modules
+  call it. Count the lines that test the agent in every file the rule passes
+  through, before and after.
+- **Break each branch before you move a rule.** Change one branch of the old
+  function in scratch, run the whole default suite, note the test that fails,
+  restore, and go to the next. A break that passes every test needs a pin
+  before the code moves: stop and ask. Slice 2 ran eleven breaks from a scratch
+  script that edited the file, ran `npm test` and restored it; each failed at
+  least one test.
+- **Keep the moment of each read.** In Claude Code's rule, `dismissed.get` was
+  an argument of the old call, so it ran on every call, also for a blocked or
+  busy conversation. Moved into the one branch that uses it, it would run less
+  often, and a store that throws would throw in fewer states. Codex's rule read
+  it only for a conversation no connection follows, before and after.
+- **Take fields by name where a module's object goes to the screen.** A spread
+  sends whatever the module left on the object, and the type check says
+  nothing. The snapshot route names `status` and `asking`.
+- **A move can turn one derivation into two copies.** Before the move, one
+  list was built from the other in the same file. Check each list the moved
+  code builds, and give it one derivation beside its agent's table
+  (`MODEL_CHOICES` in `src/claude.ts`, `MODE_CHOICES` in `src/codex.ts`).
+- **A comment above moved code may describe what left.** Read the comments
+  around each place code moved out of.
+- **One suite at a time.** Run whole-suite runs one after another, and the
+  browser suite only when the 1-minute load (`cat /proc/loadavg`) is below
+  about 8.
 
 ## Checks
 
@@ -86,7 +118,9 @@ awk '/app.get\(CONVERSATION,/,/^  \}\);/' src/server.ts \
 Where an activity rule is chosen, and where the Claude Code page is defined:
 
 ```sh
-grep -n "conversationActivity\|\.activity(" src/*.ts
+grep -n "stillAsks\|\.activity(" src/*.ts
+# Lines that test the agent: 15 now, 17 while conversationActivity was there.
+grep -cE '=== "claude"|=== "codex"|claude \?|claude &&' src/transcripts.ts
 grep -n "claudeSettings\|settingsUnavailable\|keepRunningState(" src/*.ts
 ```
 
@@ -99,5 +133,5 @@ Names the slice removes, searched for after the last code commit (prints
 nothing):
 
 ```sh
-grep -n "ClaudeKnown\|HeaderSettings\|nativeClaudeModels\|codexPage\|setAside\|CodexPage\|CodexSettings\|codexActivity" src/*.ts
+grep -n "ClaudeKnown\|HeaderSettings\|nativeClaudeModels\|codexPage\|setAside\|CodexPage\|CodexSettings\|codexActivity\|conversationActivity" src/*.ts
 ```

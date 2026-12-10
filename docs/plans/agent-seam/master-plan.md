@@ -15,9 +15,10 @@ The design is in
 
 ## Why
 
-- Which activity rule applies to which agent is chosen in three places: the
+- Which activity rule applies to which agent is chosen in four places: the
   sidebar's rows (`src/session-list.ts`), the conversation route
-  (`src/server.ts`) and `src/codex-conversations.ts`.
+  (`src/server.ts`), `src/codex-conversations.ts` and `conversationActivity`
+  in `src/transcripts.ts`.
 - The Codex page has one definition (`codexConversations.page`). The Claude
   Code page is assembled inline in the conversation route from five modules.
 - With a third member added to `Agent`, the type check reports one error
@@ -50,7 +51,7 @@ The design is in
 
 | Measure | Before | Done |
 |---|---|---|
-| Places that choose the activity rule by agent | 3 | 1, the agents table |
+| Places that choose the activity rule by agent | 4 | 1, the agents table |
 | Definitions of the Claude Code page | none: inline in the route | 1, in Claude Code's conversations module |
 | Expressions in the snapshot route that test the agent or the Codex page (`agent === "claude"`, `claude ?`, `claude &&`, `codexPage?`) | 11 | 0 |
 | Type errors with a scratch third member of `Agent` | 1, in `src/config.ts` | also at least 1 in each of `src/server.ts`, `src/transcripts.ts`, `src/store.ts` and `src/relay.ts` |

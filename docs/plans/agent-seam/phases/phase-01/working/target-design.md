@@ -119,6 +119,11 @@ Decisions and their reasons:
 - `activity` answers `running` itself: Claude Code gives the conversation's
   `running`, Codex gives `running || followed`. The row needs to know whether
   it shows as active; `followed` is Codex's word.
+- Each agent's module owns its whole activity rule, and `src/transcripts.ts`
+  keeps only `stillAsks`: whether the conversation still asks, given what the
+  user set aside. The shared `conversationActivity` tested the agent twice, so
+  the agents table was not the only place that picked a rule (merge review,
+  2026-12-10).
 - Claude Code's module takes the dismissed-questions store, as Codex's already
   does for the same rule. Its construction in `server.ts` moves from line 86
   to beside Codex's, after the store exists (line 256). Nothing between uses

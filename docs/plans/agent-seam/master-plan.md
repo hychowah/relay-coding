@@ -69,7 +69,7 @@ what they land; slice 1 lands nothing the map describes.
 
 | # | Slice | Status | Commit |
 |---|---|---|---|
-| 1 | Safety net | not started | |
+| 1 | Safety net | done | |
 | 2 | Pilot: one page definition and one activity rule per agent | not started | |
 | 3 | Agent folders | not started | |
 | 4 | Close | not started | |
@@ -179,4 +179,6 @@ The main agent stops and reports to the user:
 
 ## Next
 
-Slice 1, the safety net, from the main branch commit that holds this plan.
+Slice 1 is done; its baseline is
+[phases/phase-01/working/baseline.md](phases/phase-01/working/baseline.md). The
+main agent pauses to report to the user, then slice 2, the pilot.

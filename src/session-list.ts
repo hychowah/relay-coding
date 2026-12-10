@@ -1,11 +1,12 @@
-import { agentNames } from "./config.ts";
+import type { AgentConversations } from "./agent-conversations.ts";
+import { agentNames, type Agent } from "./config.ts";
 import type { Conversation, SessionActivity } from "./transcripts.ts";
-import type { ConversationNames, ConversationPins, DismissedQuestions } from "./store.ts";
-import { conversationActivity, list } from "./transcripts.ts";
+import type { ConversationNames, ConversationPins } from "./store.ts";
+import { list } from "./transcripts.ts";
 
 const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
-/** A conversation with its activity and this app's name and pin; `running` also holds while this app's Codex connection follows it. */
+/** A conversation with its activity and this app's name and pin; `running` is its agent's answer: its row shows as active. */
 export type Row = SessionActivity & Pick<Conversation, "agent" | "id" | "folder" | "lastWriteAt" | "running" | "replyRevision"> & { title: string; pinned: boolean };
 export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, pinned, replyRevision }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
@@ -37,16 +38,15 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
 /**
  * The sidebar's rows: `list`'s recent Claude Code and Codex conversations whose folder `accept`s, and pinned ones beyond
  * its cutoff, each with its activity and this app's name and pin. `counted` adds `list`'s other conversations that may
- * still run, in any folder, for the workspace activity counts. A Codex conversation's activity is `codexActivity`'s, the
+ * still run, in any folder, for the workspace activity counts. A conversation's activity is its agent's in `agents`, the
  * rule its page uses too; `codexFollowed` says whether this app's Codex connection follows one, which lists it however
  * long it has been quiet. Throws nothing; `warning` says what could not be read.
  */
-export function createSessionList(claudePath: string, pins: ConversationPins, names: ConversationNames,
-  dismissed: DismissedQuestions, codexActivity: (conversation: Conversation) => SessionActivity & { running: boolean },
-  codexFollowed: (id: string) => boolean) {
+export function createSessionList(claudePath: string, agents: Record<Agent, Pick<AgentConversations, "activity">>,
+  pins: ConversationPins, names: ConversationNames, codexFollowed: (id: string) => boolean) {
   const rowOf = (conversation: Conversation): Row => {
     const { agent, id, title, folder, lastWriteAt, replyRevision } = conversation;
-    const { running, status, asking } = agent === "codex" ? codexActivity(conversation) : { ...conversationActivity(conversation, dismissed.get(agent, id)), running: conversation.running };
+    const { running, status, asking } = agents[agent].activity(conversation);
     return { agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision,
       status, asking, pinned: pins.has(agent, id) };
   };

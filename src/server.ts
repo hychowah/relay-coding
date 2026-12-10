@@ -258,7 +258,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // Each agent's own rules for its conversations: the only place that picks an agent's activity rule or its page.
   const agents = { claude: claudeConversations, codex: codexConversations } satisfies Record<Agent, AgentConversations>;
-  const sessions = createSessionList(claudePath, pins, names, dismissed, codexConversations.activity, (id) => codex.live(id) !== undefined);
+  const sessions = createSessionList(claudePath, agents, pins, names, (id) => codex.live(id) !== undefined);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
   async function treesOf(target: Target): Promise<Worktree[]> {

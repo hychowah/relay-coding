@@ -328,6 +328,24 @@ test("a Codex conversation no Codex program has loads in the policy its rollout 
   assert.deepEqual([resumed().threadId, resumed().approvalPolicy, resumed().sandbox], [unplaced, "on-request", "workspace-write"]);
 });
 
+test("an action that belongs to the other agent is refused with its reason, and reaches neither agent", async (t) => {
+  const { codex, post } = await setup(t);
+  claudeAgents.ran();
+  const id = randomUUID(), claude = `/api/conversations/claude/${id}`, other = `/api/conversations/codex/${id}`;
+  for (const [path, body, error] of [
+    [`${other}/keep-running`, { enabled: true }, "This setting belongs to Claude Code."],
+    [`${other}/resume`, {}, "Only a Claude Code conversation resumes here."],
+    [`${claude}/questions/ask-1`, { text: "Yes" }, "Only a Codex conversation asks follow-up questions."],
+    [`${other}/approvals/${randomUUID()}`, { decision: "always" }, "Expected approve or deny."],
+    [`${other}/settings`, { permissionMode: "plan" }, "Not a Codex permission mode."],
+    [`${claude}/settings`, { permissionMode: "default" }, "Choose a Claude Code model or effort level."],
+  ] as const) {
+    const refused = await post(path, body);
+    assert.deepEqual([refused.status, await refused.json()], [400, { error }], path);
+  }
+  assert.deepEqual([codex.calls, claudeAgents.ran()], [[], []]);
+});
+
 test("a Codex send that ends before Codex was asked to take the message says it was not sent", async (t) => {
   const { codex, post, dir } = await setup(t);
   const id = randomUUID();

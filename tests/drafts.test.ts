@@ -166,6 +166,52 @@ test("a new session from + starts in an existing worktree, with the same outcome
   assert.deepEqual(claudeAgents.ran(), []);
 });
 
+test("both start forms refuse bad input with their reasons, and start nothing", async (t) => {
+  const { codex, post, draft, status, action, dir } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex"] }]);
+  claudeAgents.ran();
+  const create = (fields: object) => post("/api/sessions", { targetId: "repo", agent: "codex", worktree: join(dir, "repo-fix-x"), text: "Fix x.", ...fields });
+  for (const [fields, error] of [
+    [{ targetId: "missing" }, "Unknown workspace."], [{ targetId: 7 }, "Unknown workspace."],
+    [{ agent: "gemini" }, "Repo allows claude or codex."], [{ targetId: "planner", agent: "codex" }, "Planner allows claude."],
+    [{ text: " " }, "The request is empty."], [{ text: 7 }, "The request is empty."],
+    [{ name: "orchestrator-a" }, "Only a Claude Code session takes a name here."],
+    [{ agent: "claude", name: "two\nlines" }, "Enter a single-line name of up to 200 characters."],
+    [{ model: " " }, "Not a model, effort or permission mode."], [{ effort: 1 }, "Not a model, effort or permission mode."],
+    [{ permissionMode: "auto" }, "Not a Codex permission mode."], [{ agent: "claude", permissionMode: "default" }, "Not a Claude Code permission mode."],
+    [{ worktree: "/srv/example/elsewhere" }, "Not a worktree of this workspace."],
+    [{ trustDirectory: join(dir, "repo") }, "Invalid trust directory."], [{ agent: "claude", trustDirectory: "repo" }, "Invalid trust directory."],
+  ] as const) {
+    const refused = await create(fields);
+    assert.deepEqual([refused.status, await refused.json()], [400, { error }], JSON.stringify(fields));
+  }
+
+  // A draft's Start: the empty request also answers the draft as the screen shows it.
+  const { draftId } = await draft();
+  const empty = await action(draftId, "start", { text: " " });
+  assert.deepEqual([empty.status, (await empty.json()).error], [400, "The request is empty."]);
+  for (const trustDirectory of [join(dir, "repo"), "repo"]) {
+    const { draftId: other } = await draft({ agent: trustDirectory === "repo" ? "claude" : "codex" });
+    const refused = await action(other, "start", { text: "x", trustDirectory });
+    assert.deepEqual([refused.status, await refused.json()], [400, { error: "Invalid trust directory." }]);
+    assert.equal((await status(other)).status, "draft");
+  }
+  assert.equal((await status(draftId)).status, "draft");
+  assert.deepEqual([codex.calls, claudeAgents.ran()], [[], []]);
+});
+
+test("the + form's Claude Code choices, and Codex's reason when it cannot list its models", async (t) => {
+  const { codex, request } = await setup(t);
+  const choices = (agent: string) => request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+  assert.deepEqual(await (await choices("claude")).json(), {
+    models: ["opus", "fable", "sonnet", "haiku"].map((id) => ({ id, label: id })), efforts: ["low", "medium", "high", "xhigh", "max"],
+    permissionModes: [{ id: "acceptEdits", label: "Accept Edits" }, { id: "auto", label: "Auto" }, { id: "bypassPermissions", label: "Yolo" },
+      { id: "manual", label: "manual" }, { id: "dontAsk", label: "dontAsk" }, { id: "plan", label: "Plan Mode" }], permissionMode: "auto" });
+  // The stand-in's model/list answers with data that is not a list.
+  codex.setModels("not a list" as unknown as object[]);
+  const refused = await choices("codex");
+  assert.deepEqual([refused.status, await refused.json()], [502, { error: "Codex's models could not be listed: Codex did not list its models." }]);
+});
+
 test("Claude Code starts its own background session in the folder, always with an explicit permission mode", async (t) => {
   const { post, dir, draft, action, screen } = await setup(t, (dir) => [{ ...gitTarget(dir), directory: join(dir, "repo") + "/" },
     { id: "plain", name: "Plain", description: "A target in a mode Claude Code does not have.", directory: dir, agents: ["claude"], permissionMode: "default" }]);

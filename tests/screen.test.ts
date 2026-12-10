@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
+import { parseTargets } from "../src/config.ts";
 import { ConversationNames, ConversationPins } from "../src/store.ts";
-import { at, base, claudeAgents, claudeLines, codexLines, gitTarget, parent, said, setup, transcript, updateStream } from "./fixture.ts";
+import { at, base, claudeAgents, claudeLines, codexLines, gitTarget, parent, recentConversation, said, setup, transcript, updateStream } from "./fixture.ts";
 
 const same = { headers: { "Sec-Fetch-Site": "same-origin" } };
 const claudeIn = (folder: string, prompt: string, title?: string) =>
@@ -31,6 +32,50 @@ test("publishes the v2 manifest, operations and view described by the integratio
   assert.match(view.headers.get("content-security-policy")!, /frame-ancestors https:\/\/relay\.test;.*form-action 'none'/);
   assert.doesNotMatch(view.headers.get("content-security-policy")!, /frame-src/);
   assert.equal((await request("/_relay/view?token=t&parentOrigin=https://other.test")).status, 403);
+});
+
+test("Relay's operations take exactly these inputs", async (t) => {
+  const { request } = await setup(t);
+  const text = { type: "string" };
+  assert.deepEqual((await (await request("/_relay/operations")).json()).operations.map(({ name, inputSchema }: any) => ({ name, inputSchema })), [
+    { name: "sessions.targets", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+    { name: "sessions.draft", inputSchema: { type: "object", properties: { targetId: text,
+      agent: { type: "string", enum: ["claude", "codex"], description: "Defaults to the target's first agent." },
+      request: { type: "string", minLength: 1, maxLength: 20_000 }, title: { type: "string", maxLength: 120 } },
+    required: ["targetId", "request"], additionalProperties: false } },
+    { name: "sessions.status", inputSchema: { type: "object", properties: { draftId: text }, required: ["draftId"], additionalProperties: false } },
+  ]);
+});
+
+test("a targets file is refused with a reason that names the target and what it lacks", () => {
+  // The targets file has no route: it is read at startup.
+  const target = { id: "notes", name: "Notes", description: "", directory: "/srv/example/notes", agents: ["claude"] };
+  const agents = "Target 1 needs agents chosen from claude and codex.";
+  for (const [value, error] of [
+    [[], "The targets file must be a non-empty JSON array."], [{}, "The targets file must be a non-empty JSON array."],
+    [[null], "Target 1 must be an object."], [[[target]], "Target 1 must be an object."],
+    [[{ ...target, extra: 1, more: 2 }], "Target 1 has unknown fields: extra, more."],
+    [[{ ...target, id: "Notes" }], "Target 1 needs a unique lower-case id."], [[target, target], "Target 2 needs a unique lower-case id."],
+    [[{ ...target, name: " " }], "Target 1 needs a name and a description."], [[{ ...target, description: 7 }], "Target 1 needs a name and a description."],
+    [[{ ...target, directory: "notes" }], "Target 1 needs an absolute directory."],
+    [[{ ...target, agents: [] }], agents], [[{ ...target, agents: ["claude", "claude"] }], agents], [[{ ...target, agents: ["gemini"] }], agents],
+    [[{ ...target, permissionMode: " " }], "Target 1 has an empty permissionMode."],
+  ] as const) assert.throws(() => parseTargets(value), { message: error }, JSON.stringify(value));
+  assert.deepEqual(parseTargets([target]), [{ ...target, permissionMode: "default" }]);
+});
+
+test("a Codex conversation shows the latest name Codex's index gives it, in its row and its snapshot", async (t) => {
+  const { request, dir } = await setup(t);
+  const id = randomUUID(), index = join(dir, "codex", "session_index.jsonl");
+  transcript(dir, "codex", id, codexLines(id), 1_000_000);
+  const titles = async () => [(await recentConversation(request, id)).title, (await (await request(`/api/conversations/codex/${id}`)).json()).session.title];
+  assert.deepEqual(await titles(), ["Add a test.", "Add a test."]);
+  const named = (thread_name: string, updated_at: string) => JSON.stringify({ id, thread_name, updated_at }) + "\n";
+  writeFileSync(index, named("First name", "2026-01-01T00:00:10Z"));
+  assert.deepEqual(await titles(), ["First name", "First name"]);
+  // A newer name replaces it; an older record read after it and a blank name do not.
+  appendFileSync(index, named("Second name", "2026-01-01T00:00:20Z") + named("Older name", "2026-01-01T00:00:05Z") + named(" ", "2026-01-01T00:00:30Z"));
+  assert.deepEqual(await titles(), ["Second name", "Second name"]);
 });
 
 test("the screen's built files are kept for good, gzipped when the browser accepts it", async (t) => {

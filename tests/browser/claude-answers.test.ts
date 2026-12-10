@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, recentConversation, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
 
 // The screen in a sandboxed Relay frame, served by `app`, with the Repo workspace's "Login fix" conversation open.
 async function openLoginFix(t: { after: (fn: () => unknown) => void }, app: { fetch: (request: Request) => Response | Promise<Response> }) {
@@ -101,7 +101,7 @@ test('a second click that lands as the next permission request appears does not 
 });
 
 test('Send answers delivers a Claude question group from the sandboxed Relay frame', { timeout: 20_000 }, async (t) => {
-  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { app, dir, request } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = '33333333-3333-4333-8333-333333333333', short = id.slice(0, 8);
   const root = join(dir, 'repo'), config = join(dir, 'claude');
   transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
@@ -117,6 +117,9 @@ test('Send answers delivers a Claude question group from the sandboxed Relay fra
   writeFileSync(join(config, 'daemon', 'control.key'), 'synthetic-control-key');
   const daemon = await standInDaemon(t, config);
   daemon.answer({ ok: false, code: 'ENOREPLY' }, { ok: true, op: 'reply' });
+  // The app keeps Claude Code's list for 5 s, across this file's tests too. A read the test before was still making as
+  // it ended can hold that test's emptied list, with no worker to ask; the screen opens once the app lists this one.
+  for (let tries = 0; tries < 60 && !(await recentConversation(request, id))?.active; tries++) await new Promise((done) => setTimeout(done, 100));
 
   const { page, frame, origin } = await openLoginFix(t, app);
   await frame.getByRole('radio', { name: 'Later', exact: true }).check();

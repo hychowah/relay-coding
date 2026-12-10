@@ -74,6 +74,13 @@ if (args[0] === "agents") {
     fs.rmSync(slow);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
   }
+  // A \`.fails\` file makes this one read exit with code 1, its text on stderr, and is removed.
+  const fails = ${JSON.stringify(list)} + ".fails";
+  if (fs.existsSync(fails)) {
+    process.stderr.write(fs.readFileSync(fails, "utf8"));
+    fs.rmSync(fails);
+    process.exit(1);
+  }
   process.stdout.write(JSON.stringify(agents));
   // A session started in a folder with a \`listed-late\` file gets its process id at the next look, as real ones can.
   // A \`nextPid\` entry shows that process id from the next look, as a worker that restarted under the same id.

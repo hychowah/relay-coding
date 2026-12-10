@@ -97,8 +97,25 @@ function listing(claudePath: string, fresh = false): Promise<Listing> {
   return last.answer;
 }
 
+const LIST_TIMEOUT = 10_000; // ms
+
+/**
+ * Why Claude Code's list gave no answer, as a phrase to show. Node's own message names only the command, so a list
+ * that took too long and one that exited with nothing on stderr read the same. Only stderr is quoted: stdout is the
+ * list itself.
+ */
+export function listFailure(error: { killed?: boolean; signal?: string | null; code?: unknown; stderr?: string; message: string }) {
+  const list = "Claude Code's list of sessions (`claude agents --json`)";
+  if (error.killed) return `${list} did not answer within ${LIST_TIMEOUT / 1000} seconds`;
+  if (error.signal) return `${list} was ended by ${error.signal}`;
+  if (typeof error.code !== "number") return error.message;
+  const said = error.stderr?.trim();
+  return `${list} exited with code ${error.code}${said ? `: ${phrase(said)}` : " and printed no reason"}`;
+}
+
 async function ask(claudePath: string): Promise<Listing> {
-  const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
+  const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: LIST_TIMEOUT, maxBuffer: 2 * 1024 * 1024 })
+    .catch((error) => { throw new Error(listFailure(error)); });
   const running: Roster = new Map(), withoutProcess = new Set<string>();
   const sessionClaims = new Map<string, number>(), addressClaims = new Map<string, number>();
   for (const agent of JSON.parse(stdout)) {

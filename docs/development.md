@@ -56,6 +56,9 @@ Clearing a stale record before **Resume** is tested only against stand-in record
 restart, deleting such a record and its key made the next resume continue under its own id, twice. The step that puts
 back a record replaced while it was being cleared is not tested. That a computer without a machine id offers nothing is
 tested only with a mocked read of `/etc/machine-id`; the stale-record tests skip on a computer without one.
+A failed `claude agents --json` before **Resume** is tested with the stand-in exiting with an error. The 10-second
+timeout's wording is tested only against the fields Node's `execFile` gave for a real timeout, because Node's mock
+timers do not reach that timeout and a real one would make the suite wait 10 seconds.
 That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
 exercises selecting several files, screenshot paste and image previews in headless Chromium; previews on phone
 browsers are checked only by hand. Attachment consumption by a live Claude Code worker, including several files in one

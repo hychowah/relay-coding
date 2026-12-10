@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
+import { listFailure } from "../src/claude.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
 // Native Claude Code background conversations: worker selection, daemon delivery, settings wake and resume.
@@ -437,6 +438,32 @@ test("Resume runs a stopped Claude Code conversation under its own id without a 
   assert.equal(copies.length, 1);
   assert.equal(copies[0].name, "orchestrator-a");
   assert.match(kept.error, new RegExp(`started a copy \\(${copies[0].id}\\).*did not stop it: Could not stop`));
+});
+
+test("Resume says why Claude Code's list failed, and starts nothing", async (t) => {
+  const { dir, post } = await setup(t);
+  const id = randomUUID(), path = `/api/conversations/claude/${id}`, fails = `${claudeAgents.list}.fails`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => rmSync(fails, { force: true }));
+  claudeAgents.ran();
+  const list = "Claude Code's list of sessions (`claude agents --json`)";
+
+  writeFileSync(fails, "Synthetic list failure.\n");
+  const refused = await post(`${path}/resume`, {});
+  assert.equal(refused.status, 502);
+  assert.deepEqual(await refused.json(), { error: `The conversation was not resumed: ${list} exited with code 1: Synthetic list failure.` });
+  writeFileSync(fails, "");
+  assert.deepEqual(await (await post(`${path}/resume`, {})).json(),
+    { error: `The conversation was not resumed: ${list} exited with code 1 and printed no reason.` });
+  assert.deepEqual(claudeAgents.ran(), []);
+  // A list that ran past its time, with the fields Node's execFile gave for its own timeout.
+  assert.equal(listFailure({ killed: true, signal: "SIGTERM", code: null, message: "Command failed: claude agents --json\n" }),
+    `${list} did not answer within 10 seconds`);
+  assert.equal(listFailure({ killed: false, signal: "SIGKILL", code: null, message: "Command failed: claude agents --json\n" }),
+    `${list} was ended by SIGKILL`);
+  // A list that never ran keeps Node's own message.
+  assert.equal(listFailure({ code: "ENOENT", message: "spawn claude ENOENT" }), "spawn claude ENOENT");
 });
 
 // The app finds no stale record on a computer without a machine id, as Claude Code then cannot tell machines apart.

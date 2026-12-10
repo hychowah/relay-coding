@@ -246,7 +246,9 @@ the page draws the server's snapshots.
   to that worker only. Claude Code lists a stopped job without a process, and a starting
   one the same way for a moment, so such a session gets a second look after a second: a
   worker that has appeared is used instead of resuming. If Claude Code starts a copy, the resume command
-  fails, or the worker changes before delivery, nothing is sent and the draft stays. Claude Code
+  fails, or the worker changes before delivery, nothing is sent and the draft stays. If Claude Code's list
+  (`claude agents --json`) fails before the resume, nothing is resumed or sent, and the error says whether the list
+  took more than 10 seconds, was ended by a signal, or exited with an error, with what Claude Code printed. Claude Code
   starts a copy for every resume of a conversation that was running when the computer
   restarted, hours later too, because it keeps that run's record in `~/.claude/sessions` and counts it
   as running. On Claude Code 2.1.333 to 2.1.335 on Linux, **Resume**, **Resume and send** and a model or

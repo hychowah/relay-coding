@@ -69,8 +69,8 @@ what they land; slice 1 lands nothing the map describes.
 
 | # | Slice | Status | Commit |
 |---|---|---|---|
-| 1 | Safety net | done | |
-| 2 | Pilot: one page definition and one activity rule per agent | not started | |
+| 1 | Safety net | done | `5bc6105..b2fa9d0` |
+| 2 | Pilot: one page definition and one activity rule per agent | done | |
 | 3 | Agent folders | not started | |
 | 4 | Close | not started | |
 
@@ -138,7 +138,8 @@ Until slice 3 merges, this refactor owns the structure of these files. Other
 work that must edit them makes the smallest edit and is brought up to date
 after each slice.
 
-- `src/server.ts`, `src/session-list.ts`, `src/transcripts.ts`
+- `src/server.ts`, `src/session-list.ts`, `src/transcripts.ts`,
+  `src/agent-conversations.ts`
 - every `src/claude*.ts` except `src/claude-permission-hook.ts`
 - every `src/codex*.ts`
 - from slice 3: `tools/structure.json`, and the file paths in `AGENTS.md` and
@@ -179,6 +180,9 @@ The main agent stops and reports to the user:
 
 ## Next
 
-Slice 1 is done; its baseline is
-[phases/phase-01/working/baseline.md](phases/phase-01/working/baseline.md). The
-main agent pauses to report to the user, then slice 2, the pilot.
+Slices 1 and 2 are done. The baseline is
+[phases/phase-01/working/baseline.md](phases/phase-01/working/baseline.md) and
+the method is in
+[phases/phase-01/working/playbook.md](phases/phase-01/working/playbook.md). The
+main agent pauses to report to the user, then slice 3, the agent folders, which
+first needs the orchestrator's change to the PTY host rule.

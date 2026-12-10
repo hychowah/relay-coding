@@ -1,180 +1,72 @@
 # Agent seam refactor
 
-Status: active
+Status: complete
 
-## Goal
+## What it did
 
-Give each agent's conversation page and activity rule one definition in that
-agent's own module, and put the agent files in a folder per agent. This is a
-refactor: the code's structure changes and its behavior stays the same. The
-screen's API ([docs/api.md](../../api.md)), every snapshot field, every error
-text and every status code stay as they are.
+A conversation's page and its activity rule (working, waiting or idle) now have one definition per agent, in that agent's own module. A small contract, `src/agent-conversations.ts`, describes what each module answers. One agents table in `src/server.ts` is the only place that picks an agent's module. Each agent's files also sit in a folder of their own, `src/claude/` and `src/codex/`.
 
-The design is in
-[phases/phase-01/working/target-design.md](phases/phase-01/working/target-design.md).
-
-## Why
-
-- Which activity rule applies to which agent is chosen in four places: the
-  sidebar's rows (`src/session-list.ts`), the conversation route
-  (`src/server.ts`), `src/codex-conversations.ts` and `conversationActivity`
-  in `src/transcripts.ts`.
-- The Codex page has one definition (`codexConversations.page`). The Claude
-  Code page is assembled inline in the conversation route from five modules.
-- With a third member added to `Agent`, the type check reports one error
-  (`agentNames` in `src/config.ts`). Every other place that tests the agent
-  still compiles and treats the new agent as one of the two existing ones.
-- `src/` holds 34 TypeScript files at one level; 15 of them are one agent's
-  own (11 for Claude Code, 4 for Codex).
+This was a refactor: the screen's API, every snapshot field, every error text and every status code stayed as they were. The reason was a third coding agent, which the user expects within months. Before this work, a new agent would have compiled with almost no complaint and then been treated as one of the two old ones.
 
 ## Decided with the user
 
-- A third coding agent beside Claude Code and Codex is expected within months.
-  Which one is not known.
-- Build only what helps upkeep and growth; avoid over-engineering.
-- Scope: slices 1 to 3 below. A wider design was planned and set aside: each
-  agent owning its listing, history, watches, start and stop behind the
-  contract, with `src/transcripts.ts` agent-neutral. It is not part of this
-  refactor.
-- The folder move covers the two agent folders only. File names keep their
-  prefixes. The other files in `src/` stay where they are.
-- Slice 2 adds a compile-time check that `Agent` has exactly two members to
-  the files that still tell the agents apart with a silent else or a list
-  written by hand: `src/server.ts`, `src/transcripts.ts`, `src/store.ts` and
-  `src/relay.ts`.
-- Slice 1 also pins the parts of the seam that slices 2 and 3 do not edit
-  (part B of its pin list), for the work that follows this refactor.
-- The key order inside a snapshot's `session` object may change. Its keys and
-  values may not.
+- A third coding agent is expected, but which one is not known. Build only what helps upkeep and growth, and avoid over-engineering.
+- The scope was slices 1 to 4 below. The folder move was added at the user's request, and it covers the two agent folders only: file names keep their prefixes and the other files in `src/` stayed where they were.
+- A wider design was planned and set aside (see "What is left").
+- The user asked to continue until the refactor was finished, without stopping at the end of each phase.
+- The order of keys inside a snapshot's `session` object may change. Its keys and values may not.
+- The repository has no records policy, so this one initiative keeps its summary here. The working notes were deleted when it closed.
 
 ## Done measures
 
-| Measure | Before | Done |
-|---|---|---|
-| Places that choose the activity rule by agent | 4 | 1, the agents table |
-| Definitions of the Claude Code page | none: inline in the route | 1, in Claude Code's conversations module |
-| Expressions in the snapshot route that test the agent or the Codex page (`agent === "claude"`, `claude ?`, `claude &&`, `codexPage?`) | 11 | 0 |
-| Type errors with a scratch third member of `Agent` | 1, in `src/config.ts` | also at least 1 in each of `src/server.ts`, `src/transcripts.ts`, `src/store.ts` and `src/relay.ts` |
-| Agent files at the top of `src/` | 15 | 1 (`claude-permission-hook.ts`) |
-| Structure rule between the agent folders | none | the two folders do not import each other, and the check passes |
-| Behavior | the baseline slice 1 records | every baseline test passes; slice 1's tests are not edited |
-
-The map ([docs/architecture.md](../../architecture.md)) matches the code
-after each slice.
-
-## Slices
-
-One worker at a time, in this order. Each slice follows the refactor rules its
-brief carries and marks itself done here. Slices 2 and 3 update the map for
-what they land; slice 1 lands nothing the map describes.
-
-| # | Slice | Status | Commit |
+| Measure | Before | After | How it was checked |
 |---|---|---|---|
-| 1 | Safety net | done | `5bc6105..b2fa9d0` |
-| 2 | Pilot: one page definition and one activity rule per agent | done | `5b83727..eb6f956` |
-| 3 | Agent folders | done | |
-| 4 | Close | not started | |
+| Places that choose the activity rule by agent | 4 | 1: the agents table | Search of `src/` for the rule's callers, and a break of each branch of the old rule in scratch, which failed a test each time |
+| Definitions of the Claude Code page | none (inline in the route) | 1, `page` in `src/claude/claude-conversations.ts` | Search |
+| Expressions in the snapshot route that test the agent or the Codex page | 11 | 0 | Pattern search of the route |
+| Type errors with a scratch third member of `Agent` | 1, in `src/config.ts` | 8, in `src/config.ts`, `src/server.ts`, `src/transcripts.ts`, `src/store.ts` and `src/relay.ts` | Add a third name to the `Agent` type in `src/config.ts`, run `npx tsc`, then revert |
+| Agent files at the top of `src/` | 15 | 1: `src/claude-permission-hook.ts`, whose path the user's Claude Code settings hold | Listing |
+| Structure rule between the agent folders | none | two rules, one each way; a scratch import across the folders fails each | `python3 tools/check_structure.py` with the scratch import |
+| Behavior | the 162 tests of slice 1 | the same 162 tests pass, with the same names | `npm test` |
 
-### 1. Safety net
+Since slice 1 recorded its tests, test files changed in two ways only: one constructor call in `tests/claude-attachments.test.ts` (slice 2) and 12 import paths and two comments (slice 3). The browser suite passed 42 of 42 when slice 1 recorded it and was not run again for the close, which changes no code. All of this was verified against the stand-in `claude` command and the stand-in Codex daemon. No real Claude Code or Codex was used.
 
-Tests through HTTP (`createCodingApp`) that pin what slices 2 and 3 can break
-(part A) and the rest of the seam (part B). No product code changes. The pin
-list is in the target design.
+## Slices and commits
 
-- Exits: each item on the pin list has a test; the baseline note
-  (`phases/phase-01/working/baseline.md`) holds the pass count and test names,
-  taken from the test runner's output by a command; one pinned behavior was
-  broken on purpose, a test failed, and the break was reverted.
-- Check: `npm test`, `npm run check`, `npm run test:browser`,
-  `python3 tools/check_structure.py`; the diff touches only `tests/` and this
-  plan folder.
-- Rollback: discard the branch, or revert the commit. No product code depends
-  on it.
+| # | Slice | Commits |
+|---|---|---|
+| 1 | Safety net: tests through HTTP that pin the seam, with no product code changed | `5bc6105..b2fa9d0` |
+| 2 | Pilot: the contract, the agents table, one page definition and one activity rule per agent, and a compile-time check that `Agent` has two members | `5b83727..eb6f956` |
+| | The orchestrator's change to the PTY host rule in `tools/structure.json` | `22e7379` |
+| 3 | Agent folders: the moves, the two structure rules and the paths in the docs | `64cd8c2..82b4446` |
+| 4 | Close: this summary, and the map's records | the commit that rewrote this plan as a summary and deleted the working notes |
 
-### 2. Pilot
+## What is left
 
-The contract for a conversation's page and activity, an agents table in
-`src/server.ts`, the Claude Code page built in Claude Code's conversations
-module, and the two-agent check. The worker writes the playbook
-(`phases/phase-01/working/playbook.md`): the steps it took, the traps and the
-check commands.
+Listing, history, watches, start, send and stop still tell the agents apart. The map's Known debt entry describes this and how to find each place.
 
-- Exits: the done measures in rows 1 to 4 hold; slice 1's tests pass
-  unedited; no option, mode or parameter beyond the target design was added.
-- Check: the four commands above; the type-check probe with a scratch third
-  member of `Agent`; a search of `src/server.ts` for the names the target
-  design removes.
-- Rollback: revert the slice's commits. Slice 1's tests stay.
+Not done on purpose:
 
-### 3. Agent folders
-
-Pure renames into `src/claude/` and `src/codex/`, the import paths that
-follow, the build version walking the folders, the two new structure rules, and
-the paths in the docs.
-
-- Before it starts: the orchestrator changes the PTY host rule in
-  `tools/structure.json` to cover `src/claude/claude-picker-host.ts` as well
-  as today's path, because the check refuses a worker's change to an existing
-  rule. After it merges, the orchestrator drops the old path.
-- Exits: the done measures in rows 5 and 6 hold; a change to a file in an
-  agent folder changes the build version; the PTY hosts still start; no file
-  content changes beyond import paths and the version walk; a scratch app
-  import in the moved host fails the check, and a scratch import across the
-  folders fails each new rule.
-- Check: the four commands above; `git diff --stat -M` shows renames; a
-  scratch edit under `src/claude/` changes the build version the server
-  reports.
-- Rollback: revert the slice's commit. Renames revert cleanly while no later
-  commit edits the moved files.
-
-### 4. Close
-
-Marked upkeep. Removes the structure window note from the map, records what
-is left, rewrites this file as a summary with `Status: complete` and deletes
-the working notes.
-
-## Structure window
-
-With slice 3 done, no source file is in this refactor's window. Until the
-close removes them, it owns only the structure window note in
-`docs/architecture.md` and this plan folder. The orchestrator drops the PTY
-host rule's old path, `src/claude-picker-host.ts`, from `tools/structure.json`.
-
-## Pause points
-
-The main agent stops and reports to the user:
-
-- after slice 1 merges, because the area holds a contract the screen shares;
-- after slice 2 merges, so the user can look at its diff and the playbook;
-- after two failed slices in a row.
-
-## Not now
-
-- The wider design above. If the third agent is named, check first whether it
-  keeps one transcript file per conversation.
-- The sidebar reading Codex subagent rollouts again at every listing. That is
-  a behavior change.
+- The wider design: each agent owning its listing, history, watches, start and stop behind the contract, with `src/transcripts.ts` neutral. If the third agent is named, first check whether it keeps one transcript file per conversation, because the design assumes it does.
+- The sidebar reads Codex subagent rollouts again at every listing. Changing that changes behavior.
 - Folders for the other files in `src/`.
-- How the browser screen derives "working" and "waiting" from a snapshot.
+- How the browser screen works out "working" and "waiting" from a snapshot.
 
-## Project limits
+Odd behavior that the tests pin as it is. A refactor changes no behavior, so these were left alone. Each is a candidate for a separate fix, not a decision.
 
-- `AGENTS.md` is binding. Screen input is checked once, in `src/server.ts`;
-  modules behind it trust their input.
-- Tests run against the stand-ins only, never a real Claude Code or Codex.
-- `src/claude-permission-hook.ts` keeps its path: the user's Claude Code
-  settings name it ([docs/setup.md](../../setup.md)). `src/server.ts` keeps
-  its path: `npm start` runs it. `src/relay.ts`, `src/config.ts` and
-  `src/store.ts` stay beside each other: the Relay structure rule allows only
-  those two imports.
-- A change to the structure config's rules is the orchestrator's decision.
-  Slice 3's hand-back asks for the path change and the two new rules.
-- Nothing is pushed or deployed.
+- A Claude Code session running in a terminal ignores the saved model and effort but still reads the keep-running pin. (`tests/conversation-snapshot.test.ts`, the Claude Code snapshot test.)
+- A Codex conversation with open follow-up questions waits and asks, but its snapshot sets no `asked`, so Not waiting has nothing to set aside. The same holds for a followed Codex conversation that Codex says is asking. (`tests/conversation-snapshot.test.ts`, the two Codex tests on questions.)
+- A Codex row that this app's connection follows stays active however long it has been quiet, even while Codex says it is idle. (`tests/workspaces.test.ts`.)
+- Claude Code's settings route checks the model before it looks the conversation up. A bad model for an unknown conversation answers 400, and a good one answers 404. (`tests/claude-conversations.test.ts`.)
+- When Codex cannot list its models, the snapshot offers no models, but the + form's choices answer 502 with Codex's reason. (`tests/conversation-snapshot.test.ts` and `tests/drafts.test.ts`.)
 
-## Next
+Limits of the safeguards:
 
-Slices 1 to 3 are done. The baseline is
-[phases/phase-01/working/baseline.md](phases/phase-01/working/baseline.md) and
-the method is in
-[phases/phase-01/working/playbook.md](phases/phase-01/working/playbook.md).
-Next is slice 4, the close.
+- The two-agent check line sees a new member of `Agent`. It stays silent when a member is removed.
+- The build version's walk of the agent folders has no test of its own. It was checked by hand in slice 3.
+- The PTY host rule in `tools/structure.json` still lists the picker host's old path, `src/claude-picker-host.ts`, beside the new one. It matches no file. A worker's commit cannot change an existing rule, so the orchestrator drops it.
+- A merge that moves a file the server starts by path needs a restart of the server with it. See [development](../../development.md).
+
+## Where to look now
+
+The [architecture map](../../architecture.md) says where code goes and how to add an agent.

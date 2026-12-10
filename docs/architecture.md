@@ -48,18 +48,13 @@ by line. Keep the module path on the same line as `from` for the check to see it
 - The PTY hosts (`src/terminal-host.ts`, `src/claude/claude-picker-host.ts`) import only Node's own modules, `@lydell/node-pty` and `@xterm/headless`: node-pty leaves the PTY open to every process its owner starts, so a host must not reach app code that starts processes.
 - The agent folders do not import each other: a file in `src/claude/` imports nothing from `src/codex/`, and a file in `src/codex/` nothing from `src/claude/` (two rules, one each way). What both need lives at the top of `src/`. The folders are not layers: files in both import `../transcripts.ts`, which imports from both, and `claude/claude.ts` reaches `codex/codex-rpc.ts` through `../usage.ts`. The rules see direct imports only.
 
-## Structure window
-
-No source file is in the window of the
-[agent seam refactor](plans/agent-seam/master-plan.md) any more. Until its
-close removes them, it owns only this note and its plan folder. The PTY host
-rule in `tools/structure.json` still lists the picker host's old path,
-`src/claude-picker-host.ts`, beside the new one; the orchestrator drops the
-old path. The plan holds the slices and their status.
-
 ## Known debt
 
-None.
+Listing, history, watches, start, send and stop still tell the agents apart with tests in `src/server.ts` and
+`src/transcripts.ts`, so a new agent needs a decision at each of them. The check line in `src/server.ts`,
+`src/transcripts.ts`, `src/store.ts` and `src/relay.ts` finds them. The
+[agent seam refactor](plans/agent-seam/master-plan.md) left this on purpose: the wider design that would move them
+behind the contract was planned and set aside.
 
 ## Checks
 

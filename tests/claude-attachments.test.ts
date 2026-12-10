@@ -142,7 +142,7 @@ test("one message's files share a folder and read back in order; a one-file mess
 test("pending attachment sends stay deduplicated while other requests fill the send history", async (t) => {
   const { dir } = await setup(t);
   t.mock.method(console, "info", () => {});
-  const { send } = createClaudeConversations(claudeAgents.command, attachmentRoot(join(dir, "data"), "claude"));
+  const { send } = createClaudeConversations(claudeAgents.command, attachmentRoot(join(dir, "data"), "claude"), { get: () => undefined }, { held: () => undefined });
   const id = randomUUID(), requestId = randomUUID();
   const file = { filename: "image.png", mimeType: "image/png", content: "YQ==", size: 1 };
   const pending = send(id, requestId, { text: "", files: [file] });

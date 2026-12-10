@@ -1,21 +1,56 @@
+import type { ConversationPage } from "./agent-conversations.ts";
+import { pageBlocks } from "./blocks.ts";
 import * as claudeCode from "./claude.ts";
+import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
+import { keepRunningState, savedSelections, type SavedSelections } from "./claude-retention.ts";
 import type { MessageFile } from "./config.ts";
 import { withSendLog } from "./send-log.ts";
-import { claudeSendContext } from "./transcripts.ts";
+import type { DismissedQuestions } from "./store.ts";
+import { claudeSendContext, conversationActivity, type Conversation, type Transcript } from "./transcripts.ts";
 
 const SENDS_KEPT = 64;
 
 type SettingOutcome = { kind: "applied" } | { kind: "missing" } | { kind: "unavailable"; reason: string };
 type SendOutcome = { kind: "accepted"; delivery: Awaited<ReturnType<typeof claudeCode.send>> } | { kind: "question-closed" | "unconfirmed"; reason: string };
 
-export function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
+function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
   return blocked ? "Finish the Claude Code prompt before changing model or effort."
     : busy ? "Wait for Claude Code to finish its turn." : "";
 }
 
-/** Coordinates checked screen actions on Claude Code conversations for one app instance. */
-export function createClaudeConversations(claudePath: string, attachmentRoot: string) {
+/** Native Claude Code's picker accepts the preset aliases or Default and an explicit effort level. */
+export const PICKER_MODELS = [{ id: "default", label: "Default" }, ...claudeCode.MODEL_ALIASES.map((id) => ({ id, label: id }))];
+
+/** The session fields of a snapshot that only Claude Code has (docs/api.md). */
+interface ClaudeSessionFields {
+  claudeName?: string; // the name other Claude Code sessions reach it by
+  namesakes?: claudeCode.Namesake[]; // the other running sessions listed under that name
+  claudeSettings: { model: string | null; effort: string | null; lastUsed?: boolean };
+  settingsUnavailable: string;
+  keepRunningWhenIdle?: boolean;
+  keepRunningUnavailable?: string;
+  prompt?: claudeCode.PendingPrompt;
+  permissionRequest?: HeldPermission;
+}
+
+/**
+ * The model and thinking effort the header shows for a Claude Code conversation: its job's saved choice, which
+ * follows every change Claude Code makes, also in its terminal. With no saved model, `lastUsed` marks the model of
+ * the latest reply instead. Null: nothing reports it.
+ */
+function claudeSettings({ saved, lastUsedModel }: { saved?: SavedSelections; lastUsedModel?: string }) {
+  const selected = saved?.model || null;
+  return { model: selected ?? lastUsedModel ?? null, effort: saved?.effort || null, ...(!selected && lastUsedModel ? { lastUsed: true } : {}) };
+}
+
+/**
+ * Claude Code conversations for one app instance: what each is doing and what its page shows, for the agents table
+ * (agent-conversations.ts), and the checked screen actions on them. `dismissed` holds what the user set aside with
+ * Not waiting; `permissions` the tool permission requests held for the screen.
+ */
+export function createClaudeConversations(claudePath: string, attachmentRoot: string, dismissed: Pick<DismissedQuestions, "get">,
+  permissions: Pick<ClaudePermissions, "held">) {
   const sends = new Map<string, Promise<SendOutcome>>();
   const settledSends = new Set<string>();
   const turns = new Map<string, Promise<void>>();
@@ -111,5 +146,32 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     });
   }
 
-  return { send, resume, stop, setSetting };
+  // Claude Code's list says whether a conversation runs; what it asked and the user set aside no longer waits.
+  function activity(conversation: Conversation) {
+    return { ...conversationActivity(conversation, dismissed.get("claude", conversation.id)), running: conversation.running };
+  }
+
+  // Claude Code's part of a conversation's snapshot. Its model and effort come from its job's saved choice and its
+  // latest reply, in `claudeSettings`, and change through Claude Code's own picker.
+  async function page(transcript: Transcript): Promise<ConversationPage> {
+    const { id } = transcript;
+    const saved = transcript.terminal ? undefined : await savedSelections(claudePath, id);
+    const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder);
+    const { running, ...now } = activity(transcript);
+    const own: ClaudeSessionFields = {
+      // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
+      ...(transcript.listedName ? { claudeName: transcript.listedName.name,
+        ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
+      claudeSettings: claudeSettings({ saved, lastUsedModel }),
+      settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
+      ...await keepRunningState(claudePath, id),
+      prompt: transcript.prompt, permissionRequest: permissions.held(id),
+    };
+    return { blocks, contextUsed, activity: now, ...(now.asking && transcript.question ? { asked: transcript.question } : {}),
+      canSend: !transcript.terminal, // an interactive Claude Code session takes input only in its own terminal
+      model: null, effort: null, permissionMode: null, // the header shows `claudeSettings`
+      choices: { models: PICKER_MODELS, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] }, own };
+  }
+
+  return { activity, page, send, resume, stop, setSetting };
 }

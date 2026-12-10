@@ -11,8 +11,7 @@ never fails it. Run `python3 tools/check_structure.py` to check the working
 tree.
 
 `npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
-app server and a stand-in daemon socket, and the import from hapi against a stand-in hapi of its own
-(`tests/hapi-import.test.ts`); the terminal tests run a real `/bin/sh`
+app server and a stand-in daemon socket; the terminal tests run a real `/bin/sh`
 in a temporary folder. `npm run check` runs the type check. Both
 build the screen first.
 
@@ -119,8 +118,7 @@ so it runs only on Linux); the user's own login shell and profile, and whether a
 background jobs end, which depends on that shell (bash ends them, dash does not); the screen
 inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's
-sessions against real Claude Code and Codex. The import from hapi is verified only
-against its stand-in hapi, never a real hub's sessions.
+sessions against real Claude Code and Codex.
 
 Codex conversations go through Codex's shared app-server (0.172.0's protocol). Scratch runs against a real
 0.172.0 daemon, in a throwaway `CODEX_HOME` and without model calls, showed: the socket speaks WebSocket JSON-RPC;

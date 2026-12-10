@@ -26,38 +26,6 @@ npm start
 **Rebuild.** `npm run build` (run before start, test and check) bundles the
 screen into the ignored `build/`. The server does not start without it.
 
-## Moving from hapi
-
-Earlier builds listed and ran sessions through hapi. This app now reads Claude
-Code's and Codex's own conversations, so every session hapi started on this
-machine still lists, as its Claude Code or Codex conversation. Titles and pins
-set in hapi live only in hapi; copy them once:
-
-1. Let the sessions hapi runs finish, or stop them in hapi. A session hapi still
-   runs is not one this app can see running, so a send or **Resume** here could
-   start a second copy of it.
-2. Stop this app. It keeps names and pins in memory and would write over the copy.
-3. With hapi's hub running, run the import with this app's own settings
-   (`CODING_DATA_DIR`, `CODING_TARGETS_FILE`, `PORT`) and hapi's:
-
-   ```sh
-   HAPI_SETTINGS_FILE=/path/to/hapi/settings.json HAPI_URL=http://127.0.0.1:3006 node src/hapi-import.ts
-   ```
-
-   It copies each session's hapi name (else its summary) and hapi pin onto its
-   conversation, never over a name or pin set here, and prints counts only. It
-   reads only `cliApiToken` from hapi's settings file and changes nothing in
-   hapi. Running it again changes nothing. If it stops, it says whether it
-   copied anything first; run it again to finish. A session hapi attached to a
-   conversation started elsewhere keeps this app's own name and pin.
-4. Start this app. hapi is no longer needed; remove the `HAPI_*` settings from
-   its service when you no longer need the import.
-
-Not carried over: sessions hapi ran on another machine, sessions that never got
-a Claude Code or Codex conversation, other agents' sessions, and hapi's archive
-(an archived session's conversation lists by its last use). Rows that were hapi
-sessions may show as unread once.
-
 ## Claude Code permission hook
 
 To answer a Claude Code background session's tool permission requests on the

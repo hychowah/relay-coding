@@ -138,7 +138,7 @@ the page draws the server's snapshots.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Pins are kept in this
-  app’s data folder; [Setup](setup.md#moving-from-hapi) copies hapi's once.
+  app’s data folder.
 - **Rename in this app** in the session header saves a display name in this
   app's data folder only; Claude Code and Codex keep their own names.
 - **Claude Code name.** Other Claude Code sessions reach a session only by the

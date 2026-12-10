@@ -121,10 +121,6 @@ surface.
   outcomes. Only a draft's Start updates the draft store. No await between its
   status check and the `starting` save, so a draft starts at most once. Return
   a draft to `draft` only when Claude Code or Codex clearly started nothing.
-- The one-time import from hapi (`src/hapi-import.ts`, run by hand, imported by
-  nothing) uses only `cliApiToken` from hapi's settings file. The token goes only
-  to hapi's sign-in call; keep it and every other key of that file out of logs,
-  output, errors and the data folder.
 - Always send a permission mode explicitly. A Claude Code session always gets
   one, `auto` by default: the **+** form's choice, or for a draft its target's
   mode when Claude Code has that mode. Codex's own configuration may skip
@@ -169,8 +165,8 @@ surface.
   fixes in one area. The check's note about a large file is a reason to look.
 - Build the smallest thing a current requirement needs.
 - Test with a stand-in `claude` command and a stand-in Codex daemon
-  (`tests/codex-stand-in.ts`), and the import from hapi with its own stand-in hapi.
-  Never point tests at a real hapi, Claude Code, Codex or session, and say which behaviour is verified only against
+  (`tests/codex-stand-in.ts`).
+  Never point tests at a real Claude Code, Codex or session, and say which behaviour is verified only against
   the stand-ins.
 - Keep the README short: what the app does and a quick start, for people on
   GitHub. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,

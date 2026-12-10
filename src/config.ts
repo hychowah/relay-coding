@@ -72,10 +72,9 @@ export interface Settings {
   terminal: TerminalLaunch;
 }
 
-// The variables loadSettings reads: this app's own, so the user's terminal does not inherit them. HAPI_ is hapi's
-// former settings, which a service environment may still set; it goes with src/hapi-import.ts. A new setting outside
-// the CODING_ prefix goes in this list too.
-const isAppSetting = (name: string) => /^(HAPI|CODING)_/.test(name)
+// The variables loadSettings reads: this app's own, so the user's terminal does not inherit them. A new setting
+// outside the CODING_ prefix goes in this list too.
+const isAppSetting = (name: string) => name.startsWith("CODING_")
   || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH"].includes(name);
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {

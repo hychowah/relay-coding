@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { serve } from '@hono/node-server';
-import { base, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 
 test('embedded Stop confirmation expires with its run and submits only once', { timeout: 30_000 }, async (t) => {
   const { app, codex, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -52,8 +52,7 @@ test('embedded Stop confirmation expires with its run and submits only once', { 
       src="${screenOrigin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
   await page.goto(`${parent}/stop-test`);
   const frame = page.frameLocator('iframe');
-  await frame.getByRole('button', { name: /Open workspace/ }).click();
-  await frame.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(frame, 'Repo');
   await frame.getByRole('button', { name: 'Sessions 2', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Running session' }).click();
   const headerStop = frame.locator('.workbench-header').getByRole('button', { name: 'Stop', exact: true });
@@ -168,8 +167,7 @@ test('another session under a Claude Code conversation\'s name stops only after 
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('request', (request) => { if (request.url().endsWith('/stop')) stops.push(request.url()); });
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(page, 'Repo');
   await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await page.locator('.session-row .session').filter({ hasText: 'orchestrator-a' }).click();
 

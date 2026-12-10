@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
 
 // The screen in a sandboxed Relay frame, served by `app`, with the Repo workspace's "Login fix" conversation open.
 async function openLoginFix(t: { after: (fn: () => unknown) => void }, app: { fetch: (request: Request) => Response | Promise<Response> }) {
@@ -30,8 +30,7 @@ async function openLoginFix(t: { after: (fn: () => unknown) => void }, app: { fe
       src="${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
   await page.goto(`${parent}/answers-test`);
   const frame = page.frameLocator('iframe');
-  await frame.getByRole('button', { name: /Open workspace/ }).click();
-  await frame.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(frame, 'Repo');
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
   return { page, frame, origin };

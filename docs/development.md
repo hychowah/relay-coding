@@ -31,6 +31,12 @@ and the update stream: one per shown screen, none for a hidden one, a fifth scre
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
 reads or when it is shown again (`tests/browser/update-stream.test.ts`).
 
+A browser test presses a row of the workspace menu only through `chooseWorkspace`, or after `openWorkspaceMenu`
+(both in `tests/fixture.ts`). They wait until the menu has unfolded. A Playwright click during those 200 ms scrolls
+the half-open menu to its target, the rows then move back under the pointer, and the press and its release can land
+on two rows: nothing is chosen, though Playwright reports the click done. The next step then waits 5 seconds for a
+workspace that was never opened.
+
 ## What is verified
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.

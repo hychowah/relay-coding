@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Hono } from "hono";
+import type { FrameLocator, Page } from "playwright";
 import { parseTargets, type Target } from "../src/config.ts";
 import { createCodingApp } from "../src/server.ts";
 import { listenForClaudePermissions } from "../src/claude-permissions.ts";
@@ -341,6 +342,23 @@ export async function updateStream(app: Hono, t: { after: (fn: () => unknown) =>
   const follow = (conversation: object, streamId = ready.streamId) => app.request(base + `/api/events/${streamId}/follow`, {
     method: "POST", headers: { "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify(conversation) });
   return { ready, next, follow };
+}
+
+/**
+ * Opens the workspace menu of a screen in a browser test, and answers once its rows are at rest. The menu takes 200 ms
+ * to unfold. Playwright scrolls a click's target into view, which scrolls the half-open menu; the browser takes that
+ * scroll back as the menu grows, so the rows move under the pointer and a press and its release can land on two rows.
+ * That chooses nothing, and Playwright still reports the click done. So every press in the menu comes after this.
+ */
+export async function openWorkspaceMenu(screen: Page | FrameLocator) {
+  await screen.getByRole("button", { name: /Open workspace/ }).click();
+  await screen.locator(".menu").evaluate((menu) => Promise.all(menu.closest(".fold")!.getAnimations().map((animation) => animation.finished)));
+}
+
+/** Opens the workspace menu and presses its row `name`: a workspace, or one of the menu's own actions. */
+export async function chooseWorkspace(screen: Page | FrameLocator, name: string) {
+  await openWorkspaceMenu(screen);
+  await screen.getByRole("button", { name, exact: true }).click();
 }
 
 export async function recentConversation(request: (path: string) => Promise<Response>, id: string) {

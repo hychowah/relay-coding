@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
 
 test('Resume and send runs a stopped Claude conversation again, then sends the draft', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -41,8 +41,7 @@ test('Resume and send runs a stopped Claude conversation again, then sends the d
       src="${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
   await page.goto(`${parent}/resume-test`);
   const frame = page.frameLocator('iframe');
-  await frame.getByRole('button', { name: /Open workspace/ }).click();
-  await frame.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(frame, 'Repo');
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
 
@@ -97,8 +96,7 @@ test('Resume runs a stopped Claude conversation again without sending, and keeps
       src="${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
   await page.goto(`${parent}/resume-only-test`);
   const frame = page.frameLocator('iframe');
-  await frame.getByRole('button', { name: /Open workspace/ }).click();
-  await frame.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(frame, 'Repo');
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
 
@@ -166,8 +164,7 @@ test('A stale record turns the pressed button into a confirmation, and only a cl
   const frame = page.frameLocator('iframe');
   const open = async () => {
     await page.goto(`${parent}/stale-record-test`);
-    await frame.getByRole('button', { name: /Open workspace/ }).click();
-    await frame.getByRole('button', { name: 'Repo', exact: true }).click();
+    await chooseWorkspace(frame, 'Repo');
     await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
     await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
   };

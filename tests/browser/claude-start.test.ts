@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
 
 test('a new Claude Code conversation opens when its transcript arrives after the session starts', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -22,8 +22,7 @@ test('a new Claude Code conversation opens when its transcript arrives after the
   page.setDefaultTimeout(7_000);
 
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(page, 'Repo');
   await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
   const initialMessage = 'Fix the login check.';
   await page.getByRole('textbox', { name: 'Request', exact: true }).fill(initialMessage);
@@ -65,8 +64,7 @@ test('the + form keeps its unstarted request while the user visits another view,
 
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   const openRepo = async () => {
-    await page.getByRole('button', { name: /Open workspace/ }).click();
-    await page.getByRole('button', { name: 'Repo', exact: true }).click();
+    await chooseWorkspace(page, 'Repo');
   };
   const newSession = () => page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
   const request = page.getByRole('textbox', { name: 'Request', exact: true });

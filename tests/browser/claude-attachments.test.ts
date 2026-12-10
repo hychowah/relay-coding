@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
 
 test('Claude Code composer selects several files, previews pasted screenshots and retains refused drafts', { timeout: 30_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -41,8 +41,7 @@ test('Claude Code composer selects several files, previews pasted screenshots an
     await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
   });
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(page, 'Repo');
   await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await page.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
   const message = page.getByRole('textbox', { name: 'Message' });

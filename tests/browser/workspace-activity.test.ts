@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, type Route } from 'playwright';
 import { serve } from '@hono/node-server';
-import { at, base, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { at, base, chooseWorkspace, claudeAgents, claudeLines, codexLines, gitTarget, openWorkspaceMenu, parent, setup, transcript } from '../fixture.ts';
 
 // A Codex conversation in `folder` whose rollout was just written: working on a turn until it finishes or asks.
 function working(dir: string, folder: string) {
@@ -61,7 +61,7 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
   await page.goto(`${parent}/activity-test`);
   const frame = page.frameLocator('iframe');
   const picker = frame.getByRole('button', { name: /Open workspace/ });
-  const choose = async (name: string) => { await picker.click(); await frame.getByRole('button', { name, exact: true }).click(); };
+  const choose = (name: string) => chooseWorkspace(frame, name);
   // Hiding and showing the sidebar refreshes its rows, as the 15 s refresh would.
   const refresh = async () => {
     const listed = page.waitForResponse((response) => response.url().includes('sessions=only'));
@@ -85,7 +85,7 @@ test('the workspace menu shows which workspaces have an agent working or waiting
   // The counts come with the bar's own listing. Shown in Repo, the picker counts only the other workspaces.
   await choose('Repo');
   await frame.getByRole('img', { name: 'In other workspaces: 1 working, 2 waiting for you' }).waitFor();
-  await picker.click();
+  await openWorkspaceMenu(frame);
   assert.equal(await repo.getAttribute('aria-describedby'), 'activity-repo');
   assert.equal(await frame.locator('#activity-repo').getAttribute('aria-label'), 'Repo: 2 working');
   assert.equal(await frame.locator(`[id="activity-${added.id}"]`).getAttribute('aria-label'), `${added.name}: 1 waiting for you`);
@@ -197,7 +197,7 @@ test('Not waiting clears a Claude Code reply that asks from the header', { timeo
 test('a press outside the open workspace menu closes it, and the press still acts', { timeout: 30_000 }, async (t) => {
   const { frame, failures, picker } = await openScreen(t, []);
   const menu = frame.locator('.menu');
-  await picker.click();
+  await openWorkspaceMenu(frame);
   await menu.waitFor();
   assert.equal(await picker.getAttribute('aria-expanded'), 'true');
 

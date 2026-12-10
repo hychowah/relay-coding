@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import type { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
 
 // The server keeps Claude Code's agent list for 5 seconds per process (src/claude.ts), so one list, written before any
 // screen in this file reads it, names every test's worker. Each test's sidebar shows only its own transcripts.
@@ -39,8 +39,7 @@ async function openOnPhone(t: { after: (fn: () => unknown) => void }, app: Hono,
   });
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.locator('.show-bar').click();
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(page, 'Repo');
   // Choosing a workspace folds the sidebar on a phone.
   await page.locator('.show-bar').click();
   await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();

@@ -4,7 +4,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright";
-import { at, base, claudeAgents, codexItem, gitTarget, parent, said, setup, transcript } from "../fixture.ts";
+import { at, base, chooseWorkspace, claudeAgents, codexItem, gitTarget, parent, said, setup, transcript } from "../fixture.ts";
 
 // A Claude Code conversation that works on, so the page reads it again when shown. The server keeps Claude Code's agent
 // list for 5 seconds per process (src/claude.ts), so the list is written before any screen in this file reads one.
@@ -36,8 +36,7 @@ async function openHistory(t: TestContext, lines: object[], agent: "claude" | "c
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   await page.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
-  await page.getByRole("button", { name: /Open workspace/ }).click();
-  await page.getByRole("button", { name: "Repo", exact: true }).click();
+  await chooseWorkspace(page, "Repo");
   await page.getByRole("button", { name: /^Sessions/ }).click();
   await page.locator(".session-row .session").first().click();
   const add = (more: object[]) => appendFileSync(file, more.map((line) => JSON.stringify({ ...line, cwd: root }) + "\n").join(""));

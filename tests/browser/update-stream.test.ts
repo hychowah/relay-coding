@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, type Page } from 'playwright';
 import { serve } from '@hono/node-server';
-import { base, claudeLines, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeLines, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
 
 // Serves the screen and gives its address. `before` sees each request first, and may hold it.
 async function serveScreen(t: { after: (fn: () => unknown) => void }, app: Awaited<ReturnType<typeof setup>>['app'],
@@ -52,8 +52,7 @@ test('a shown screen holds one update stream and a hidden one none, so a fifth s
     page.setDefaultTimeout(5_000);
     const followed = page.waitForRequest((request) => /\/api\/events\/[^/]+\/follow$/.test(request.url()));
     await page.goto(screen);
-    await page.getByRole('button', { name: /Open workspace/ }).click();
-    await page.getByRole('button', { name: 'Repo', exact: true }).click();
+    await chooseWorkspace(page, 'Repo');
     await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
     // The conversation answers at once, never held up behind the other screens' streams.
@@ -119,8 +118,7 @@ test('a screen reads what it shows again when its update stream comes after its 
   const streamOpened = () => page.waitForResponse((response) => new URL(response.url()).pathname === '/api/events');
 
   // A screen shown again reads the stopped session it shows.
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(page, 'Repo');
   await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await page.locator('.session-row .session').filter({ hasText: 'Stopped session' }).click();
   await page.locator('.workbench-header').getByText('Stopped session').first().waitFor();

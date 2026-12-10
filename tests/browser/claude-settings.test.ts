@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
-import { base, claudeLines, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
+import { base, chooseWorkspace, claudeLines, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
 
 test('the header shows a Claude Code session\'s model and thinking effort, the last used model, or Unavailable', {
   timeout: 20_000,
@@ -45,8 +45,7 @@ test('the header shows a Claude Code session\'s model and thinking effort, the l
     await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
   });
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(page, 'Repo');
   await page.getByRole('button', { name: 'Sessions 4', exact: true }).click();
   const settings = page.locator('.session-heading .session-model');
   const shown = async (title: string, expected: string) => {

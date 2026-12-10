@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { serve } from '@hono/node-server';
-import { at, base, claudeAgents, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
+import { at, base, chooseWorkspace, claudeAgents, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
 
 // Optional real-browser suite: npm run test:browser. Every session and shell is a local stand-in.
 test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 45_000 }, async (t) => {
@@ -71,8 +71,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   });
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   await page.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
-  await page.getByRole('button', { name: /Open workspace/ }).click();
-  await page.getByRole('button', { name: 'Repo', exact: true }).click();
+  await chooseWorkspace(page, 'Repo');
   await t.test('Markdown preview formats README safely and keeps source navigation and scroll', async () => {
     await page.getByRole('button', { name: /README.md/ }).first().click();
     const preview = page.getByRole('article', { name: 'Markdown preview' });
@@ -428,8 +427,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   });
   await t.test('folder picker cancellation and adding a workspace preserve draft and live shell', async () => {
     const chooseFolder = async () => {
-      await page.getByRole('button', { name: /Open workspace/ }).click();
-      await page.getByRole('button', { name: 'Choose a folder…', exact: true }).click();
+      await chooseWorkspace(page, 'Choose a folder…');
       await page.getByRole('dialog', { name: 'Choose a folder', exact: true }).waitFor();
     };
     await chooseFolder(); await page.keyboard.press('Escape');
@@ -456,8 +454,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     // A `claude agents --json` that fails, once the server's last answer is over 5 s old.
     writeFileSync(claudeAgents.list, 'not JSON');
     await page.waitForTimeout(5_100);
-    await page.getByRole('button', { name: /Open workspace/ }).click();
-    await page.getByRole('button', { name: 'Repo', exact: true }).click();
+    await chooseWorkspace(page, 'Repo');
     await page.locator('.bar-note').filter({ hasText: 'Claude Code could not say which of its conversations are running' }).waitFor();
     // The rows it could read stay listed.
     assert.equal(await page.getByRole('button', { name: 'Sessions 2', exact: true }).count(), 1);
@@ -600,8 +597,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     late.setDefaultTimeout(5_000);
     await late.route(/\/view\/code-view-[A-Z0-9]+\.js$/, (route) => route.fulfill({ status: 404 }));
     await late.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
-    await late.getByRole('button', { name: /Open workspace/ }).click();
-    await late.getByRole('button', { name: 'Repo', exact: true }).click();
+    await chooseWorkspace(late, 'Repo');
     await late.getByRole('button', { name: /README.md/ }).first().click();
     await late.getByRole('button', { name: 'Source', exact: true }).click();
     await late.getByText('This part of the screen could not be loaded. Reload the screen to try again.', { exact: true }).waitFor();

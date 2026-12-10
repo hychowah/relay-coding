@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { at, base, claudeAgents, codexItem, gitTarget, parent, said, setup, transcript } from "../fixture.ts";
 
 // A Claude Code conversation that works on, so the page reads it again when shown. The server keeps Claude Code's agent
@@ -172,14 +172,17 @@ test("scrolling to the top loads older messages in place", { timeout: 30_000 }, 
   assert.equal(olderCalls().length, 3);
 });
 
-test("an optional Codex question asked long ago is answered or dismissed under Waiting for your reply", { timeout: 30_000 }, async (t) => {
-  const questionId = JSON.stringify(["request_user_input_async", "item-question", 0]);
-  const question = { timestamp: at(2), type: "event_msg", payload: { type: "item_completed", turn_id: "turn-1",
-    item: { type: "AgentMessage", id: "item-question", delivery: "async", questions: [{ title: "Which roles did you apply for?" }] } } };
-  const lines = [{ timestamp: at(1), type: "event_msg", payload: { type: "task_started", turn_id: "turn-1" } }, codexItem(1, "UserMessage", "Message 1"),
-    question, ...Array.from({ length: 38 }, (_, index) => codexItem(index + 3, "AgentMessage", `Message ${index + 3}`)),
-    { timestamp: at(41), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } }];
-  const { page, id, chat } = await openHistory(t, lines, "codex", "019f0000-0000-7000-8000-000000000066");
+// A Codex turn that asked one optional question long ago, said much more and ended.
+const questionId = JSON.stringify(["request_user_input_async", "item-question", 0]);
+const askedLongAgo = [{ timestamp: at(1), type: "event_msg", payload: { type: "task_started", turn_id: "turn-1" } }, codexItem(1, "UserMessage", "Message 1"),
+  { timestamp: at(2), type: "event_msg", payload: { type: "item_completed", turn_id: "turn-1",
+    item: { type: "AgentMessage", id: "item-question", delivery: "async", questions: [{ title: "Which roles did you apply for?" }] } } },
+  ...Array.from({ length: 38 }, (_, index) => codexItem(index + 3, "AgentMessage", `Message ${index + 3}`)),
+  { timestamp: at(41), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } }];
+const questionPost = (page: Page) => page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.includes("/questions/"));
+
+test("an optional Codex question asked long ago is dismissed under Waiting for your reply, and the conversation says so", { timeout: 30_000 }, async (t) => {
+  const { page, id, chat, add } = await openHistory(t, askedLongAgo, "codex", "019f0000-0000-7000-8000-000000000066");
   const waiting = chat.locator(".activity", { hasText: "Waiting for your reply" });
   await waiting.waitFor();
   // The question keeps its place in the history. Its reply and Dismiss controls sit under the label, in view.
@@ -191,13 +194,38 @@ test("an optional Codex question asked long ago is answered or dismissed under W
     const box = el.getBoundingClientRect(), view = el.closest(".conversation")!.getBoundingClientRect();
     return box.top >= view.top && box.bottom <= view.bottom;
   }));
-  const dismissal = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.includes("/questions/"));
+  const dismissal = questionPost(page);
   await dismiss.click();
   const answered = await dismissal;
   assert.equal(answered.status(), 200);
   assert.equal(new URL(answered.url()).pathname, `/api/conversations/codex/${id}/questions/${encodeURIComponent(questionId)}`);
   assert.deepEqual(answered.request().postDataJSON(), { dismiss: true });
-  // Set aside, it no longer waits for the user.
+  // Set aside, it no longer waits for the user. Its card goes with it, and the notice shows where the card was.
   await waiting.waitFor({ state: "detached" });
   assert.equal(await dismiss.count(), 0);
+  const notice = chat.getByRole("status").filter({ hasText: "Question dismissed." });
+  await notice.waitFor();
+  // Later snapshots keep it.
+  add([codexItem(42, "AgentMessage", "Message 42")]);
+  await chat.getByText("Message 42", { exact: true }).waitFor();
+  assert.equal(await notice.count(), 1);
+});
+
+test("a reply to an optional Codex question says so until the conversation shows the answer", { timeout: 30_000 }, async (t) => {
+  const { page, id, chat, add } = await openHistory(t, askedLongAgo, "codex", "019f0000-0000-7000-8000-000000000067");
+  await chat.getByRole("textbox", { name: "Your answer" }).fill("Both roles");
+  const reply = questionPost(page);
+  await chat.getByRole("button", { name: "Send reply" }).click();
+  const answered = await reply;
+  assert.equal(answered.status(), 200);
+  assert.equal(new URL(answered.url()).pathname, `/api/conversations/codex/${id}/questions/${encodeURIComponent(questionId)}`);
+  assert.deepEqual(answered.request().postDataJSON(), { text: "Both roles" });
+  // The question stays open until Codex's rollout shows the reply. Until then its card says the reply went, and takes no other.
+  const notice = chat.getByRole("status").filter({ hasText: "Reply submitted." });
+  await notice.waitFor();
+  assert.equal(await chat.getByRole("button", { name: "Dismiss" }).count(), 0);
+  assert.equal(await chat.getByRole("button", { name: "Send reply" }).count(), 0);
+  add([codexItem(42, "UserMessage", `<send_user_message_question_reply>\n${JSON.stringify([{ answer: "Both roles", question: "Which roles did you apply for?", questionItemId: questionId }])}\n</send_user_message_question_reply>`)]);
+  await chat.locator(".user").getByText("Both roles", { exact: true }).waitFor();
+  await notice.waitFor({ state: "detached" });
 });

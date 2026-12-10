@@ -75,7 +75,9 @@ function GroupReply({ group, session, app }) {
   </div>`;
 }
 
-export function FollowUp({ approval, session, app }) {
+// The snapshot keeps an answered question, and so this card and its notice, until the rollout shows the reply. A
+// dismissed question leaves the next snapshot, so the conversation (`dismissed`) shows that notice.
+export function FollowUp({ approval, session, app, dismissed }) {
   const key = `${pathOf(session)}:answer:${approval.requestId}`;
   const [text, edit] = useReloadState(key, () => '');
   const [busy, setBusy] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
@@ -84,7 +86,8 @@ export function FollowUp({ approval, session, app }) {
     if (busy || notice || (!dismiss && !text.trim())) return;
     setBusy(true);
     const { ok, body } = await api(`${pathOf(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
-    if (ok) setNotice(dismiss ? 'Question dismissed.' : 'Reply submitted.');
+    if (ok && dismiss) dismissed('Question dismissed.');
+    else if (ok) setNotice('Reply submitted.');
     else setError(body.error || 'The question could not be updated.');
     await app.refresh();
     app.reloadBar();

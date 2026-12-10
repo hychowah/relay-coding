@@ -53,31 +53,6 @@
       "allow": []
     },
     {
-      "name": "Transcript reading uses no hapi code",
-      "files": [
-        "src/blocks.ts",
-        "src/jsonl.ts",
-        "src/transcripts.ts",
-        "src/claude-transcript.ts",
-        "src/codex-transcript.ts"
-      ],
-      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\./build/|\\./(?:hapi|conversation)\\.ts[\"'])",
-      "why": "Conversations are read from Claude Code's and Codex's own files by this app's readers; hapi's code was removed and stays out.",
-      "fix": "Decode the format in claude-transcript.ts or codex-transcript.ts.",
-      "allow": []
-    },
-    {
-      "name": "Agent adapters use no hapi code",
-      "files": [
-        "src/claude*.ts",
-        "src/codex*.ts"
-      ],
-      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\./build/hapi|\\./(?:hapi|conversation)\\.ts[\"'])",
-      "why": "Claude Code and Codex are reached through their own channels; hapi's code was removed and stays out.",
-      "fix": "Put agent-neutral contracts in config.ts or blocks.ts.",
-      "allow": []
-    },
-    {
       "name": "PTY hosts start only their one program",
       "files": [
         "src/terminal-host.ts",

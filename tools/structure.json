@@ -56,7 +56,6 @@
       "name": "PTY hosts start only their one program",
       "files": [
         "src/terminal-host.ts",
-        "src/claude-picker-host.ts",
         "src/claude/claude-picker-host.ts"
       ],
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?!node:|@lydell/node-pty[\"']|@xterm/headless[\"'])",

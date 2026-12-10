@@ -19,7 +19,7 @@ surface.
   systemd, terminal multiplexer, Node and npm variables). No Relay operation,
   result or view context reaches a terminal or its output.
 - Claude Code's model and effort picker holds the only other PTY.
-  `src/claude-picker-host.ts` runs `claude attach <short id>` for one checked,
+  `src/claude/claude-picker-host.ts` runs `claude attach <short id>` for one checked,
   idle background worker and one model or effort change the user chose on the
   screen, and starts nothing else. It types only `/model` or `/effort`, the keys
   that reach the chosen row, the key the picker's footer names for this session
@@ -36,12 +36,12 @@ surface.
   Code background job it also reads the model and effort saved in that job's
   state, checked as for the pin and only on a Claude Code version whose format
   was read (or, for a build whose code cannot be read, observed by hand); nothing
-  else of that file leaves `src/claude-retention.ts`. Only the
+  else of that file leaves `src/claude/claude-retention.ts`. Only the
   user's send, resume, stop, answer or setting on the screen acts on one. A model
   or effort change on an idle Claude Code background conversation goes through
   Claude Code's own picker (above).
 - A Codex conversation is reached only through Codex's shared app-server, in
-  `src/codex.ts` over `src/codex-rpc.ts`, on a socket checked as this user's
+  `src/codex/codex.ts` over `src/codex/codex-rpc.ts`, on a socket checked as this user's
   alone. Only the user's start, send, stop, answer or setting on the screen
   connects to it, and only that starts the daemon (`codex app-server daemon
   start`, in a systemd scope of its own); this app never stops, restarts, updates
@@ -55,7 +55,7 @@ surface.
   client answered it or the connection closes; leave every other request of
   Codex's unanswered. An approval shows everything it asks, whole, or offers only
   Deny: what a plain accept grants (network access, extra permissions, a moved
-  file, a writable root) shows with it. `src/codex.ts` decides that once, when it
+  file, a writable root) shows with it. `src/codex/codex.ts` decides that once, when it
   holds the request (`cardOf` in `src/blocks.ts`), and refuses to approve one it
   could not show. A follow-up
   question's reply is a message in Codex's own reply form; dismissing one only
@@ -77,7 +77,7 @@ surface.
   greyed out with its version. The sidebar pin is separate.
 - A tool permission request from Claude Code's PermissionRequest hook (which the
   user adds to Claude Code's settings by hand; this app never edits them) is held
-  in `src/claude-permissions.ts` only for the conversation's own background
+  in `src/claude/claude-permissions.ts` only for the conversation's own background
   worker in Claude Code's fresh list. Only the user's Approve, Always allow or
   Deny on the screen answers one: allow, allow with Claude Code's own suggested
   rules unchanged, or deny. Never send a changed tool input. Every other request,
@@ -85,7 +85,7 @@ surface.
   so Claude Code's own prompt decides. The hook command imports only Node's own modules.
 - A resume deletes a Claude Code process record (`sessions/<pid>.json` and that
   pid's `.key` files, never read) only on the user's second press, after the
-  screen offered it, and only in `src/claude-claims.ts`. The record names the
+  screen offered it, and only in `src/claude/claude-claims.ts`. The record names the
   checked conversation id, this machine (by a readable, nonempty machine id;
   without one nothing is stale) and another pid namespace that no
   visible process runs in, its own pid, and a start before the computer's; no
@@ -138,13 +138,13 @@ surface.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
 - The transcript formats stay in
-  `src/claude-transcript.ts` and `src/codex-transcript.ts`, Claude Code's command and daemon channel in
-  `src/claude.ts`, its picker in `src/claude-picker.ts` and its permission hook's format in `src/claude-permissions.ts`, Codex's app-server protocol in `src/codex.ts` and `src/codex-rpc.ts`; the page draws only the server's snapshots. Run commands with
+  `src/claude/claude-transcript.ts` and `src/codex/codex-transcript.ts`, Claude Code's command and daemon channel in
+  `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
   argument. The two exceptions are the PTY hosts, each spawned with an argument
   list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
-  own interactive login shell, and `src/claude-picker.ts` spawns
-  `src/claude-picker-host.ts`, which starts `claude attach`, each with an
+  own interactive login shell, and `src/claude/claude-picker.ts` spawns
+  `src/claude/claude-picker-host.ts`, which starts `claude attach`, each with an
   argument list.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations

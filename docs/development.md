@@ -37,6 +37,11 @@ the half-open menu to its target, the rows then move back under the pointer, and
 on two rows: nothing is chosen, though Playwright reports the click done. The next step then waits 5 seconds for a
 workspace that was never opened.
 
+A merge that moves or renames a file the server starts by path, the two PTY hosts `src/terminal-host.ts` and
+`src/claude/claude-picker-host.ts`, needs a restart of the server with it. `src/terminal.ts` and
+`src/claude/claude-picker.ts` work out their host's path once, when the module loads, and start it at each use, so the
+running server goes on starting the old path, and the terminal or the picker fails until the restart.
+
 ## What is verified
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs.
@@ -84,7 +89,7 @@ session's id, each with its own `agent_id` (a request of the session's own threa
 request carries the same `agent_id`, and so replaces its earlier one, is tested only against stand-in requests.
 A Claude Code session run by another program (such as hapi) was not tried; the list does not show one as
 this conversation's background worker, so its requests close with no answer. Once, by hand, this hook command and
-`src/claude-permissions.ts` on a scratch socket held a real session's Bash request and its approve ran the tool; the
+`src/claude/claude-permissions.ts` on a scratch socket held a real session's Bash request and its approve ran the tool; the
 screen and route in front of them were not part of that run.
 The model and effort read from a Claude Code background job's saved `respawnFlags`, and the watch that refreshes
 the header when they change, have been verified only against stand-in job files by the tests. Their format, for
@@ -92,7 +97,7 @@ Claude Code 2.1.332 to 2.1.334, comes from reading the CLI's own code. For 2.1.3
 was observed by hand on 2026-12-09: each session-only change in the picker run below rewrote the job's
 `respawnFlags` with `--model` or `--effort` as `savedSelections` reads them, the last change of each kind winning.
 
-A model or effort change goes through Claude Code's own picker in `src/claude-picker-host.ts`. The tests drive it
+A model or effort change goes through Claude Code's own picker in `src/claude/claude-picker-host.ts`. The tests drive it
 against a stand-in `claude attach` screen (`tests/claude-attach-stand-in.cjs`) drawn after the real one: its picker
 rows, effort slider, session-only key, switch notice, confirmation lines, a draft or prompt in the input, a picker
 without the session-only key, one that never confirms, one that opens after the host stopped waiting, a command that

@@ -71,8 +71,8 @@ what they land; slice 1 lands nothing the map describes.
 | # | Slice | Status | Commit |
 |---|---|---|---|
 | 1 | Safety net | done | `5bc6105..b2fa9d0` |
-| 2 | Pilot: one page definition and one activity rule per agent | done | |
-| 3 | Agent folders | not started | |
+| 2 | Pilot: one page definition and one activity rule per agent | done | `5b83727..eb6f956` |
+| 3 | Agent folders | done | |
 | 4 | Close | not started | |
 
 ### 1. Safety net
@@ -109,7 +109,7 @@ check commands.
 ### 3. Agent folders
 
 Pure renames into `src/claude/` and `src/codex/`, the import paths that
-follow, the build version walking the folders, the new structure rule, and
+follow, the build version walking the folders, the two new structure rules, and
 the paths in the docs.
 
 - Before it starts: the orchestrator changes the PTY host rule in
@@ -135,18 +135,10 @@ the working notes.
 
 ## Structure window
 
-Until slice 3 merges, this refactor owns the structure of these files. Other
-work that must edit them makes the smallest edit and is brought up to date
-after each slice.
-
-- `src/server.ts`, `src/session-list.ts`, `src/transcripts.ts`,
-  `src/agent-conversations.ts`
-- every `src/claude*.ts` except `src/claude-permission-hook.ts`
-- every `src/codex*.ts`
-- from slice 3: `tools/structure.json`, and the file paths in `AGENTS.md` and
-  `docs/architecture.md`
-
-Slice 1 touches only `tests/` and this plan folder.
+With slice 3 done, no source file is in this refactor's window. Until the
+close removes them, it owns only the structure window note in
+`docs/architecture.md` and this plan folder. The orchestrator drops the PTY
+host rule's old path, `src/claude-picker-host.ts`, from `tools/structure.json`.
 
 ## Pause points
 
@@ -176,14 +168,13 @@ The main agent stops and reports to the user:
   `src/store.ts` stay beside each other: the Relay structure rule allows only
   those two imports.
 - A change to the structure config's rules is the orchestrator's decision.
-  Slice 3's hand-back asks for the path change and the new rule.
+  Slice 3's hand-back asks for the path change and the two new rules.
 - Nothing is pushed or deployed.
 
 ## Next
 
-Slices 1 and 2 are done. The baseline is
+Slices 1 to 3 are done. The baseline is
 [phases/phase-01/working/baseline.md](phases/phase-01/working/baseline.md) and
 the method is in
-[phases/phase-01/working/playbook.md](phases/phase-01/working/playbook.md). The
-main agent pauses to report to the user, then slice 3, the agent folders, which
-first needs the orchestrator's change to the PTY host rule.
+[phases/phase-01/working/playbook.md](phases/phase-01/working/playbook.md).
+Next is slice 4, the close.

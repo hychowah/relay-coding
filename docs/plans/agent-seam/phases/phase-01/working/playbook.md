@@ -2,7 +2,8 @@
 
 Working note for the [agent seam refactor](../../../master-plan.md), deleted when
 the plan closes. It records how slice 2 was done, and what its merge review
-sent back, so the next slice can repeat the method. Everything was verified
+sent back, so the next slice can repeat the method, and the folder move of
+slice 3. Everything was verified
 only against the stand-ins.
 
 ## Steps
@@ -19,7 +20,7 @@ only against the stand-ins.
    - the contract file, Codex's module answering it, and the snapshot route
      building the session from one page. Claude Code's page became a local
      function in `src/server.ts` for this one commit;
-   - that function moving into `src/claude-conversations.ts`, with the
+   - that function moving into `src/claude/claude-conversations.ts`, with the
      constructor change, the one test edit and the agents table;
    - the session list taking the agents table;
    - the two-agent check line in four files;
@@ -88,12 +89,58 @@ the second is a move.
 - **A move can turn one derivation into two copies.** Before the move, one
   list was built from the other in the same file. Check each list the moved
   code builds, and give it one derivation beside its agent's table
-  (`MODEL_CHOICES` in `src/claude.ts`, `MODE_CHOICES` in `src/codex.ts`).
+  (`MODEL_CHOICES` in `src/claude/claude.ts`, `MODE_CHOICES` in `src/codex/codex.ts`).
 - **A comment above moved code may describe what left.** Read the comments
   around each place code moved out of.
 - **One suite at a time.** Run whole-suite runs one after another, and the
   browser suite only when the 1-minute load (`cat /proc/loadavg`) is below
   about 8.
+
+## A folder move (slice 3)
+
+Slice 3 moved 14 files into `src/claude/` and `src/codex/` in three commits:
+
+1. The move: `git mv` into folders made first with `mkdir`, the import paths,
+   and the build version's walk, together, because the code does not run with
+   the files moved and the imports unmoved. A scratch script rewrote every
+   relative specifier by resolving it against the file's old place and
+   writing it relative to the new one (53 specifiers, 12 of them in `tests/`).
+   `git diff --cached --stat -M` showed the 14 as renames before the commit.
+2. The two structure rules between the folders, and the paths in existing
+   rules' `fix` texts.
+3. The paths in text, and the records.
+
+Traps:
+
+- **Find paths by pattern, not by a list.** `git grep -nE 'src/(claude|codex)'`
+  over the tracked files, outside the working notes, found every old path in
+  text; a bare file name in a comment stays right, because names are kept.
+  Globs such as `src/claude*.ts` in prose are not paths and need rewriting by
+  hand.
+- **The build version listed only the top of `src/`.** It now reads
+  `readdirSync(..., { encoding: "utf8", recursive: true })`; without
+  `encoding` the type check takes the result for `string | Buffer`. Check it
+  with a scratch test that starts the app as `tests/screen.test.ts` does and
+  prints `/api/version`, once per edit, each in a process of its own: the
+  version is worked out when `src/server.ts` loads.
+- **A file the server starts by path.** `src/terminal.ts` and
+  `src/claude/claude-picker.ts` work out their PTY host's path when the module
+  loads and start it at each use. A merge that moves or renames a host leaves
+  the running server starting the old path until it restarts, so the
+  orchestrator picks the merge time with the user.
+- **An existing rule cannot change in a worker's commit.** The check's
+  `loosening()` fails a change to a rule's `files` or `forbid`. The
+  orchestrator added the moved host's path to the PTY host rule before the move
+  and drops the old one after it. `why` and `fix` texts may change.
+- **A rule's `why` is what a failing commit shows.** The first draft said the
+  folders let either agent change without the other; the audit pointed out
+  that `src/transcripts.ts` and `src/usage.ts` import from both. Keep the `why`
+  to what the rule checks; the map says the rules see direct imports only.
+- **Scratch imports prove a rule.** Append an import line to a file in one
+  folder, run `python3 tools/check_structure.py`, read the rule it names, then
+  `git checkout -- <file>`.
+- **Checks that searched `src/*.ts`** no longer see the moved files; the
+  commands below search `src/*.ts src/*/*.ts`.
 
 ## Checks
 
@@ -118,10 +165,10 @@ awk '/app.get\(CONVERSATION,/,/^  \}\);/' src/server.ts \
 Where an activity rule is chosen, and where the Claude Code page is defined:
 
 ```sh
-grep -n "stillAsks\|\.activity(" src/*.ts
+grep -n "stillAsks\|\.activity(" src/*.ts src/*/*.ts
 # Lines that test the agent: 15 now, 17 while conversationActivity was there.
 grep -cE '=== "claude"|=== "codex"|claude \?|claude &&' src/transcripts.ts
-grep -n "claudeSettings\|settingsUnavailable\|keepRunningState(" src/*.ts
+grep -n "claudeSettings\|settingsUnavailable\|keepRunningState(" src/*.ts src/*/*.ts
 ```
 
 The third-agent probe: add `| "third"` to `Agent` in `src/config.ts`, run
@@ -133,5 +180,5 @@ Names the slice removes, searched for after the last code commit (prints
 nothing):
 
 ```sh
-grep -n "ClaudeKnown\|HeaderSettings\|nativeClaudeModels\|codexPage\|setAside\|CodexPage\|CodexSettings\|codexActivity\|conversationActivity" src/*.ts
+grep -n "ClaudeKnown\|HeaderSettings\|nativeClaudeModels\|codexPage\|setAside\|CodexPage\|CodexSettings\|codexActivity\|conversationActivity" src/*.ts src/*/*.ts
 ```

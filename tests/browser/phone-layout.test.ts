@@ -7,7 +7,7 @@ import { serve } from '@hono/node-server';
 import { chromium } from 'playwright';
 import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
 
-// The server keeps Claude Code's agent list for 5 seconds per process (src/claude.ts), so one list, written before any
+// The server keeps Claude Code's agent list for 5 seconds per process (src/claude/claude.ts), so one list, written before any
 // screen in this file reads it, names every test's worker. Each test's sidebar shows only its own transcripts.
 const asking = '44444444-4444-4444-8444-444444444444', idle = '55555555-5555-4555-8555-555555555555';
 writeFileSync(claudeAgents.list, JSON.stringify([

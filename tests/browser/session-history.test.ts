@@ -7,7 +7,7 @@ import { chromium, type Page } from "playwright";
 import { at, base, chooseWorkspace, claudeAgents, codexItem, gitTarget, parent, said, setup, transcript } from "../fixture.ts";
 
 // A Claude Code conversation that works on, so the page reads it again when shown. The server keeps Claude Code's agent
-// list for 5 seconds per process (src/claude.ts), so the list is written before any screen in this file reads one.
+// list for 5 seconds per process (src/claude/claude.ts), so the list is written before any screen in this file reads one.
 const working = "66666666-6666-4666-8666-666666666666";
 writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: working.slice(0, 8), sessionId: working, pid: process.pid, status: "busy", state: "working" }]));
 

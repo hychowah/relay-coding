@@ -18,7 +18,7 @@ import { StaleClaim } from "./claude-claims.ts";
 import { setKeepRunningWhenIdle, watchSavedSelections } from "./claude-retention.ts";
 import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude-conversations.ts";
-import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, PERMISSION_MODES as CODEX_MODES, type Codex, type PermissionMode as CodexMode } from "./codex.ts";
+import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex.ts";
 import { createCodexConversations } from "./codex-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
@@ -419,21 +419,20 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
-  const claudeModels = claudeCode.MODEL_ALIASES.map((id) => ({ id, label: id }));
   const labelled = (table: Record<string, { label: string }>) => Object.entries(table).map(([id, { label }]) => ({ id, label }));
   app.get("/api/choices/:agent{claude|codex}", async (c) => {
-    if (c.req.param("agent") === "claude") return c.json({ models: claudeModels, efforts: claudeCode.EFFORT_LEVELS,
+    if (c.req.param("agent") === "claude") return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS,
       permissionModes: labelled(claudeCode.PERMISSION_MODES), permissionMode: claudeCode.DEFAULT_MODE });
     let models: CodexModel[];
     try { models = await codex.models(); }
     catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
     return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: labelled(CODEX_MODES) });
+      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: CODEX_MODE_CHOICES });
   });
 
   const cursorNumber = (value = "") => /^(?:0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
   const transcriptCursor = (before: number | null) => before === null ? null : String(before);
-  // Read the native transcript. For Codex, this app's connection adds the approvals it holds and Codex's own status.
+  // A conversation's snapshot: its native transcript, read here, and its agent's part of the page from the agents table.
   const CONVERSATION = "/api/conversations/:agent/:id";
   const isConversation = (agent: unknown, id: unknown) => (agent === "claude" || agent === "codex") && typeof id === "string" && CONVERSATION_ID.test(id);
   for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
@@ -451,7 +450,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       replyRevision: transcript.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
       agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
       folder: transcript.folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
-      startedAt: transcript.startedAt, ...page.activity,
+      startedAt: transcript.startedAt, status: page.activity.status, ...(page.activity.asking ? { asking: true } : {}),
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(page.asked ? { asked: page.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),

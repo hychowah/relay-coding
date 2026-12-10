@@ -32,6 +32,8 @@ export const PERMISSION_MODES = {
 export type PermissionMode = keyof typeof PERMISSION_MODES;
 export const isPermissionMode = (mode: unknown): mode is PermissionMode => typeof mode === "string" && Object.hasOwn(PERMISSION_MODES, mode);
 export const DEFAULT_MODE: PermissionMode = "default";
+/** The modes as the screen's choices, each with the name it shows. */
+export const MODE_CHOICES = Object.entries(PERMISSION_MODES).map(([id, { label }]) => ({ id, label }));
 
 // The mode this app names `policy` by, or null for a policy it has no name for.
 function modeNamed(policy: Policy): PermissionMode | null {

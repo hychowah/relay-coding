@@ -19,7 +19,7 @@ export interface ConversationPage {
   /** The transcript's page as blocks, with the agent's open requests on their steps. */
   blocks: Block[];
   contextUsed?: number;
-  /** The status and `asking` that `activity` gives for this conversation, without its `running`. */
+  /** The status and `asking` that `activity` gives for this conversation. */
   activity: SessionActivity;
   /** What Not waiting would set aside: the question or reply the page shows as waiting for the user. */
   asked?: string;

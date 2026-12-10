@@ -53,6 +53,8 @@ export const DEFAULT_MODE: PermissionMode = "auto";
 /** Claude Code's model aliases and effort levels, as its `--model` and `--effort` flags and its /model and /effort pickers take them. */
 export const MODEL_ALIASES = ["opus", "fable", "sonnet", "haiku"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+/** The aliases as the screen's model choices: an alias is its own label. */
+export const MODEL_CHOICES = MODEL_ALIASES.map((id) => ({ id, label: id }));
 
 /**
  * A model name read from Claude Code's files, such as an alias (`opus`, `sonnet[1m]`), a full model id or a provider's

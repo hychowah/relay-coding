@@ -20,7 +20,7 @@ function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
 }
 
 /** Native Claude Code's picker accepts the preset aliases or Default and an explicit effort level. */
-export const PICKER_MODELS = [{ id: "default", label: "Default" }, ...claudeCode.MODEL_ALIASES.map((id) => ({ id, label: id }))];
+export const PICKER_MODELS = [{ id: "default", label: "Default" }, ...claudeCode.MODEL_CHOICES];
 
 /** The session fields of a snapshot that only Claude Code has (docs/api.md). */
 interface ClaudeSessionFields {

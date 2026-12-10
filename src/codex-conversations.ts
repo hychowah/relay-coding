@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentConversations } from "./agent-conversations.ts";
 import { pageBlocks, type Request } from "./blocks.ts";
 import type { MessageFile } from "./config.ts";
-import { CodexUnavailable, DEFAULT_MODE, fromRecord, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
+import { CodexUnavailable, DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import { followUpReply } from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "./store.ts";
 import { codexLatest, stillAsks, type Conversation, type SessionActivity } from "./transcripts.ts";
@@ -72,7 +72,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
         canSend: true, // no terminal of Codex's own takes a conversation's input alone
         model, effort: latest?.effort ?? null, permissionMode: latest?.policy ? fromRecord(latest.policy).named : null,
         choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],
-          permissionModes: Object.entries(PERMISSION_MODES).map(([id, { label }]) => ({ id, label })) } };
+          permissionModes: MODE_CHOICES } };
     },
 
     send: (id, message) => codex.send(id, message, loadPolicy(id)),

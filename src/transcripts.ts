@@ -1,6 +1,7 @@
 // Claude Code's and Codex's conversations, read from their own transcript files: the list, a page of
-// entries from the end, a conversation's status and watches. Each tool's file format stays in its own module
-// (claude-transcript.ts, codex-transcript.ts), which decodes its records into blocks.ts entries.
+// entries from the end, what each agent's activity rule reads of a conversation, and watches. Each tool's file
+// format stays in its own module (claude-transcript.ts, codex-transcript.ts), which decodes its records into
+// blocks.ts entries.
 import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { Entry } from "./blocks.ts";
@@ -103,15 +104,12 @@ function conversation(file: File, about: { folder: string; title: string }, runn
 const claudeAsk = (replyRevision: number) => `reply:${replyRevision}`;
 
 /**
- * `dismissed` is the question the user said no longer needs them, or undefined; asking only that, the conversation is
- * idle. Every status of a conversation comes from here, so none skips the user's choice.
+ * Whether the conversation still asks for the user's reply. `dismissed` is the question the user said no longer needs
+ * them, or undefined; asking only that, it no longer asks. Each agent's activity rule (agent-conversations.ts) takes
+ * its asking from here, so none skips the user's choice.
  */
-export function conversationActivity(conversation: Conversation, dismissed: string | undefined): SessionActivity {
-  if (conversation.blocked) return { status: "blocked" };
-  const asking = conversation.asking && (conversation.question === undefined || conversation.question !== dismissed);
-  if (conversation.agent === "codex" && asking) return { status: "waiting", asking: true };
-  if (conversation.busy) return { status: "running" };
-  return { status: conversation.running || conversation.agent === "codex" ? "idle" : "stopped", ...(asking ? { asking: true } : {}) };
+export function stillAsks(conversation: Conversation, dismissed: string | undefined): boolean {
+  return conversation.asking && (conversation.question === undefined || conversation.question !== dismissed);
 }
 
 // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their

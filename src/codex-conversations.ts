@@ -8,7 +8,7 @@ import type { MessageFile } from "./config.ts";
 import { CodexUnavailable, DEFAULT_MODE, fromRecord, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import { followUpReply } from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "./store.ts";
-import { codexLatest, conversationActivity, type Conversation, type SessionActivity } from "./transcripts.ts";
+import { codexLatest, stillAsks, type Conversation, type SessionActivity } from "./transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -35,13 +35,16 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
   /**
    * The rule for what a Codex conversation is doing, the same for the sidebar, the workspace counts and its page:
-   * Codex's own status while this app's connection follows it, else its rollout's. A follow-up question still open
-   * in the rollout, which the user has not dismissed, waits for the user while the conversation does not work.
+   * Codex's own status while this app's connection follows it, else its rollout's: waiting while its question, unless
+   * the user set it aside, has no answer; else working, or idle. A follow-up question still open in the rollout,
+   * which the user has not dismissed, waits for the user while the conversation does not work.
    * `followed`: this app's connection follows it, so the answer is Codex's own.
    */
   function activityOf(conversation: Conversation): SessionActivity & { followed: boolean } {
     const live = codex.live(conversation.id);
-    const own: SessionActivity = live ? { status: live.status, ...(live.asking ? { asking: true } : {}) } : conversationActivity(conversation, dismissed.get("codex", conversation.id));
+    const own: SessionActivity = live ? { status: live.status, ...(live.asking ? { asking: true } : {}) }
+      : stillAsks(conversation, dismissed.get("codex", conversation.id)) ? { status: "waiting", asking: true }
+      : { status: conversation.busy ? "running" : "idle" };
     const open = (conversation.followUps ?? []).some((question) => !dismissedFollowUps.has(conversation.id, question));
     return { ...(open && own.status !== "running" ? { status: "waiting" as const, asking: true } : own), followed: !!live };
   }

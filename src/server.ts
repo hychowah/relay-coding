@@ -606,8 +606,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     } catch (error) { return staleClaim(c, "The message was not sent", error) ?? c.json(failed("The message was not sent", error), 502); }
   });
   // Not waiting: the user says what a conversation asked, as the page showed it (`asked` from its
-  // snapshot), no longer needs them. conversationActivity compares it with what the conversation asks at each read, so
-  // a stale one sets nothing aside and a new question waits again.
+  // snapshot), no longer needs them. stillAsks (transcripts.ts) compares it with what the conversation asks at each
+  // read, so a stale one sets nothing aside and a new question waits again.
   app.post(`${CONVERSATION}/not-waiting`, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id")!, { asked } = await body(c);
     if (typeof asked !== "string" || !asked || asked.length > QUESTION_LENGTH) return c.json({ error: "Invalid question." }, 400);

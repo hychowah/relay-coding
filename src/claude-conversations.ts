@@ -7,7 +7,7 @@ import { keepRunningState, savedSelections, type SavedSelections } from "./claud
 import type { MessageFile } from "./config.ts";
 import { withSendLog } from "./send-log.ts";
 import type { DismissedQuestions } from "./store.ts";
-import { claudeSendContext, conversationActivity, type Conversation, type Transcript } from "./transcripts.ts";
+import { claudeSendContext, stillAsks, type Conversation, type SessionActivity, type Transcript } from "./transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -146,9 +146,14 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     });
   }
 
-  // Claude Code's list says whether a conversation runs; what it asked and the user set aside no longer waits.
+  // Claude Code's rule, from its list of running sessions: a prompt in its own terminal blocks a conversation; else it
+  // works, or it is idle while listed and stopped when not. A reply that asks, unless the user set it aside, adds `asking`.
   function activity(conversation: Conversation) {
-    return { ...conversationActivity(conversation, dismissed.get("claude", conversation.id)), running: conversation.running };
+    const { blocked, busy, running } = conversation;
+    const asking = stillAsks(conversation, dismissed.get("claude", conversation.id));
+    const now: SessionActivity = blocked ? { status: "blocked" } : busy ? { status: "running" }
+      : { status: running ? "idle" : "stopped", ...(asking ? { asking: true } : {}) };
+    return { ...now, running };
   }
 
   // Claude Code's part of a conversation's snapshot. Its model and effort come from its job's saved choice and its

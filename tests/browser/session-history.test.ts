@@ -205,10 +205,15 @@ test("an optional Codex question asked long ago is dismissed under Waiting for y
   assert.equal(await dismiss.count(), 0);
   const notice = chat.getByRole("status").filter({ hasText: "Question dismissed." });
   await notice.waitFor();
-  // Later snapshots keep it.
-  add([codexItem(42, "AgentMessage", "Message 42")]);
-  await chat.getByText("Message 42", { exact: true }).waitFor();
+  // A snapshot that shows nothing new keeps it. The next thing the conversation shows clears it.
+  const read = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === `/api/conversations/codex/${id}`);
+  add([{ timestamp: at(42), type: "event_msg", payload: { type: "background_event" } }]);
+  await (await read).finished();
+  await page.waitForTimeout(200);
   assert.equal(await notice.count(), 1);
+  add([codexItem(43, "AgentMessage", "Message 43")]);
+  await chat.getByText("Message 43", { exact: true }).waitFor();
+  await notice.waitFor({ state: "detached" });
 });
 
 test("a reply to an optional Codex question says so until the conversation shows the answer", { timeout: 30_000 }, async (t) => {

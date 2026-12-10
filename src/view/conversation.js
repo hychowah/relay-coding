@@ -119,8 +119,12 @@ export function Conversation({ snapshot, app }) {
   }, [session]);
   const hasHidden = shown.length < items.length;
   // The notice of a follow-up question the user dismissed: its card goes with the next snapshot, so it is kept here,
-  // where the card was, while this conversation stays open.
-  const [dismissed, setDismissed] = useState('');
+  // where the card was, until the conversation shows a block it did not show then.
+  const [dismissed, setDismissed] = useState(null); // { notice, shown: the ids of the blocks shown at the dismissal }
+  const noteDismissed = (notice) => setDismissed({ notice, shown: new Set(previousBlocks.current.map((block) => block.id)) });
+  useEffect(() => {
+    if (dismissed && latest.some((block) => !dismissed.shown.has(block.id))) setDismissed(null);
+  }, [latest, dismissed]);
   function showEarlier(event) {
     if (hasHidden) {
       const hidden = items.slice(0, start).filter((item) => item !== anchorRow && !needsAnswer(item));
@@ -151,8 +155,8 @@ export function Conversation({ snapshot, app }) {
       <${Block} arriving=${appended && index > boundary} block=${block} previous=${shown[i - 1]?.index === index - 1 ? items[index - 1] : undefined} session=${session} app=${app} />
     </div>`)}</div>
     <${Activity} session=${session} blocks=${latest} />
-    ${pendingFollowUps(latest).map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} dismissed=${setDismissed} />`)}
-    ${dismissed && html`<p class="quiet" role="status">${dismissed}</p>`}
+    ${pendingFollowUps(latest).map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} dismissed=${noteDismissed} />`)}
+    ${dismissed && html`<p class="quiet" role="status">${dismissed.notice}</p>`}
     ${session.permissionRequest && html`<${PermissionRequest} key=${pathOf(session)} request=${session.permissionRequest} session=${session} app=${app} />`}
   </div></div>`;
 }

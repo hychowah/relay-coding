@@ -146,6 +146,15 @@ test("the shell starts as the user's, without this app's own settings in its env
   assert.deepEqual(terminal, { shell: "/bin/zsh", env: { SHELL: "/bin/zsh", HOME: "/home/u" } });
 });
 
+test("settings load with their defaults", (t) => {
+  const dir = folder(t), targets = join(dir, "targets.json");
+  writeFileSync(targets, JSON.stringify([{ id: "a", name: "A", description: "", directory: "/srv/a", agents: ["claude"] }]));
+  const settings = loadSettings({ CODING_TARGETS_FILE: targets, PORT: "4000", SHELL: "/bin/sh", HOME: "/home/u" });
+  assert.deepEqual([settings.port, settings.targets.map((target) => target.id), settings.claudePath, settings.codexPath],
+    [4000, ["a"], "claude", "codex"]);
+  assert.deepEqual(settings.terminal, { shell: "/bin/sh", env: { SHELL: "/bin/sh", HOME: "/home/u" } });
+});
+
 // The screen's terminal API. Opening answers a stream of JSON lines, read here as the page reads it.
 type App = { request: (url: string, init?: RequestInit) => Response | Promise<Response> };
 const request = (app: App, targetId: string, body: object) => app.request(`${base}/api/workspaces/${targetId}/terminal`,

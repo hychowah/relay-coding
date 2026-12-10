@@ -30,7 +30,7 @@ test("a conversation is read from its transcript, and a new line changes its sna
   const file = transcript(dir, "claude", id, claudeLines);
   const snapshot = async () => (await request(`/api/conversations/claude/${id}`, { headers: same })).json();
   const first = await snapshot();
-  assert.equal(first.session.id, id);
+  assert.equal(first.session.conversation.id, id);
   assert.deepEqual(first.blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]),
     [["user", "Fix the login check."], ["agent", "I will **fix** it."]]);
   const { title, status, canSend, conversation, settingsUnavailable } = first.session;
@@ -76,7 +76,7 @@ test("a Codex rollout is read from its completed items", async (t) => {
   const file = transcript(dir, "codex", id, codexLines(id));
   const snapshot = async () => (await request(`/api/conversations/codex/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const { session, blocks } = await snapshot();
-  assert.equal(session.id, id);
+  assert.equal(session.conversation.id, id);
   assert.deepEqual(blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]), [["user", "Add a test."], ["agent", "Added it."]]);
   // Just written and its turn not ended, so it works now.
   assert.deepEqual([session.title, session.status, session.canSend], ["Add a test.", "running", true]);

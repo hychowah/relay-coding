@@ -129,17 +129,17 @@ test("the home screen lists recent sessions by project and last use, with only t
   assert.deepEqual(groups.map((group: { project: string }) => group.project), ["notes", "planner", "repo-1", "repo-0", "repo-2"]);
   assert.deepEqual(groups.slice(0, 2), [
     { project: "notes", sessions: [
-      { conversation: { agent: "codex", id: asking }, title: "<script>alert(1)</script> Only a prompt", folder: "notes", agent: "Codex", active: false,
+      { conversation: { agent: "codex", id: asking }, title: "<script>alert(1)</script> Only a prompt", folder: "notes", agentName: "Codex", active: false,
         lastUsedAt: 5_000_000, status: "waiting", asking: true },
-      { conversation: { agent: "claude", id: inTree }, title: "In a worktree", folder: "fix-x", agent: "Claude Code", active: false, lastUsedAt: 4_500_000, status: "stopped" },
+      { conversation: { agent: "claude", id: inTree }, title: "In a worktree", folder: "fix-x", agentName: "Claude Code", active: false, lastUsedAt: 4_500_000, status: "stopped" },
     ] },
     { project: "planner", sessions: [
-      { conversation: { agent: "claude", id: inPlanner }, title: "Only a prompt title", folder: "planner", agent: "Claude Code", active: false, lastUsedAt: 4_000_000, status: "stopped" },
+      { conversation: { agent: "claude", id: inPlanner }, title: "Only a prompt title", folder: "planner", agentName: "Claude Code", active: false, lastUsedAt: 4_000_000, status: "stopped" },
     ] },
   ]);
   assert.deepEqual([groups[2].sessions[0], groups[3].sessions[0]], [
-    { conversation: { agent: "claude", id: repo[34] }, title: "Session 34", folder: "repo-1", agent: "Claude Code", active: true, lastUsedAt: 1_034_000, status: "running" },
-    { conversation: { agent: "claude", id: repo[33] }, title: "Session 33", folder: "repo-0", agent: "Claude Code", active: true, lastUsedAt: 1_033_000, status: "idle" },
+    { conversation: { agent: "claude", id: repo[34] }, title: "Session 34", folder: "repo-1", agentName: "Claude Code", active: true, lastUsedAt: 1_034_000, status: "running" },
+    { conversation: { agent: "claude", id: repo[33] }, title: "Session 33", folder: "repo-0", agentName: "Claude Code", active: true, lastUsedAt: 1_033_000, status: "idle" },
   ]);
   const titles = groups.slice(2).map((group: { sessions: { title: string }[] }) => group.sessions.map((session) => session.title.replace("Session ", "")).join(" "));
   assert.deepEqual(titles, ["34 31 28 25 22 19 16 13 10", "33 30 27 24 21 18 15 12 9", "32 29 26 23 20 17 14 11 8"]);

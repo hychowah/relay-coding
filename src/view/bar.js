@@ -172,7 +172,7 @@ function TreeCounts({ tree }) {
 // A Claude Code or Codex conversation.
 function Row({ session, current, app }) {
   const where = session.worktree ?? session.folder;
-  const source = [session.agent, where].filter(Boolean).join(' · ');
+  const source = [session.agentName, where].filter(Boolean).join(' · ');
   const open = () => app.openConversation(session.conversation);
   const [saving, setSaving] = useState(false);
   const title = session.title || session.folder || 'Untitled session';
@@ -187,7 +187,7 @@ function Row({ session, current, app }) {
   }
   return html`<div class="session-row ${pathOf(session) === current ? 'current' : ''}">
     <button type="button" class="session" aria-current=${pathOf(session) === current ? 'page' : undefined} onClick=${open}>
-      <${AgentMark} agent=${session.agent} />
+      <${AgentMark} agent=${session.conversation.agent} />
       <span class="title" title=${title}>${title}</span>
       <span class="session-meta"><${StatusBadge} session=${session} unread=${app.unread(session)} /><span class="sub" title=${source}>${source}</span>
         <span class="when">${session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span></span>

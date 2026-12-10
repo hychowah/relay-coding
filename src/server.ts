@@ -17,7 +17,7 @@ import { StaleClaim } from "./claude-claims.ts";
 import { keepRunningState, savedSelections, setKeepRunningWhenIdle, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { claudeSettingsUnavailable, createClaudeConversations } from "./claude-conversations.ts";
-import { CodexUnconfirmed, createCodex, isPermissionMode as isCodexMode, PERMISSION_MODES as CODEX_MODES, type Codex, type PermissionMode as CodexMode } from "./codex.ts";
+import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, PERMISSION_MODES as CODEX_MODES, type Codex, type PermissionMode as CodexMode } from "./codex.ts";
 import { createCodexConversations } from "./codex-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
@@ -147,7 +147,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // A session's mode from its target. Each agent always gets one of its own modes, else its default.
   const modeOf = (target: Target, agent: Agent): string => agent === "codex"
-    ? (isCodexMode(target.permissionMode) ? target.permissionMode : "default")
+    ? (isCodexMode(target.permissionMode) ? target.permissionMode : CODEX_DEFAULT_MODE)
     : claudeCode.isPermissionMode(target.permissionMode) ? target.permissionMode : claudeCode.DEFAULT_MODE;
   // What the screen shows the user.
   const view = (draft: Draft) => {
@@ -163,8 +163,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
-  // in the chosen mode, then gets the text. The answer's sessionId is the new conversation's id. Each reason is a
-  // sentence the screen shows.
+  // in the chosen mode, then gets the text. Each reason is a sentence the screen shows.
   async function start(target: Target, agent: Agent, directory: string, text: string, choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     const outcome = agent === "claude"
@@ -173,7 +172,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}.` };
     if (outcome.kind === "unknown") return { kind: outcome.kind,
       reason: `${agentNames[agent]}'s answer was unclear (${outcome.reason}), so ${unknownOutcome}` };
-    return { kind: outcome.kind, sessionId: outcome.sessionId };
+    return { kind: outcome.kind, conversationId: outcome.conversationId };
   }
   // Text the user typed on the screen: the body limit bounds it, so only blank text is refused.
   const typed = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
@@ -220,7 +219,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       store.update(draft, { status: "draft" });
       return c.json({ error: `${result.reason} You can press Start again.`, trustDirectory: result.trustDirectory, draft: view(draft) }, 502);
     }
-    if (result.kind === "started") store.update(draft, { status: "started", startedAt: new Date().toISOString(), conversationId: result.sessionId });
+    if (result.kind === "started") store.update(draft, { status: "started", startedAt: new Date().toISOString(), conversationId: result.conversationId });
     else store.update(draft, { status: "failed", reason: result.reason });
     return c.json({ draft: view(draft) });
   });
@@ -251,7 +250,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json({ error: "Invalid trust directory." }, 400);
     const result = await start(target, agent, input.worktree, text,
       { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted });
-    return result.kind === "started" ? c.json({ agent, id: result.sessionId }) : c.json({ error: result.reason, trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
+    return result.kind === "started" ? c.json({ agent, id: result.conversationId }) : c.json({ error: result.reason, trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
   });
 
   const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir);
@@ -304,7 +303,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
         const { rows, counted, warning } = await sessions((folder) => branches.has(folder));
-        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.path) })), activity: await activityOf(counted),
+        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.folder) })), activity: await activityOf(counted),
           ...(warning ? { warning } : {}) };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
@@ -376,7 +375,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const { rows, counted, warning } = await sessions();
       const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
       for (const row of rows) {
-        const project = projectOf(row.path);
+        const project = projectOf(row.folder);
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
         groups.get(project)!.sessions.push(listed(row));
       }
@@ -478,7 +477,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const turnStartedAt = codexPage?.turnStartedAt;
     const setAside = codexPage ? codexPage.setAside : activity.asking ? transcript.question : undefined;
     return c.json({ session: {
-      replyRevision: transcript.replyRevision, id, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
+      replyRevision: transcript.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
       // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
       ...(transcript.listedName ? { claudeName: transcript.listedName.name,
         ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
@@ -664,14 +663,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return c.json({ ok: true });
   });
   app.post(`${CONVERSATION}/questions/:requestId`, async (c) => {
+    if (c.req.param("agent") !== "codex") return c.json({ error: "Only a Codex conversation asks follow-up questions." }, 400);
     const input = await body(c), text = typed(input.text);
     const dismiss = input.dismiss === true && input.text === undefined;
     if (!dismiss && (!text || input.dismiss !== undefined)) return c.json({ error: "Enter a reply or dismiss the question." }, 400);
     try {
-      const agent = c.req.param("agent"), id = c.req.param("id")!, requestId = c.req.param("requestId");
+      const id = c.req.param("id")!, requestId = c.req.param("requestId");
       // A Codex follow-up question still open in its rollout. Dismissing it only sets it aside here; a reply is a
       // message in Codex's own reply form, which never interrupts the turn.
-      const answered = agent === "codex" ? await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! }) : "gone";
+      const answered = await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! });
       return answered === "done" ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
     } catch (error) { return c.json(error instanceof CodexUnconfirmed ? unconfirmed(error) : failed("The question could not be updated", error), 502); }
   });

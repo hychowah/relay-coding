@@ -92,7 +92,7 @@ test("a conversation snapshot has its header and blocks, and an unknown one is n
   const snapshot = await (await request(`/api/conversations/claude/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const { choices, ...header } = snapshot.session;
   assert.ok(header.replyRevision > 0);
-  assert.deepEqual(header, { replyRevision: header.replyRevision, id, conversation: { agent: "claude", id }, title: "Login fix", agent: "claude",
+  assert.deepEqual(header, { replyRevision: header.replyRevision, conversation: { agent: "claude", id }, title: "Login fix", agent: "claude",
     agentName: "Claude Code", attachmentLimits: { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 }, model: null, effort: null,
     claudeSettings: { model: null, effort: null }, permissionMode: null, folder: "/srv/example/notes", branch: "", status: "stopped",
     startedAt: Date.parse(at(1)), settingsUnavailable: "", canSend: true });
@@ -219,6 +219,7 @@ test("a Codex conversation's open follow-up question takes a reply in Codex's ow
       { requestId: second, state: "pending", followUp: { id: second, text: "Rename it?", options: [] } }]);
   const path = (question: string) => `/api/conversations/codex/${id}/questions/${encodeURIComponent(question)}`;
   for (const invalid of [{ text: " " }, { text: "yes", dismiss: true }, {}]) assert.equal((await post(path(first), invalid)).status, 400);
+  assert.equal((await post(`/api/conversations/claude/${id}/questions/${encodeURIComponent(first)}`, { text: "Keep working" })).status, 400);
   assert.equal((await post(path(first), { text: "Keep working" })).status, 200);
   const reply = codex.calls.find((call) => call.method === "turn/start")!.params.input[0].text;
   assert.equal(reply, `<send_user_message_question_reply>\n${JSON.stringify([{ answer: "Keep working", question: "Which action?", questionItemId: first }])}\n</send_user_message_question_reply>`);

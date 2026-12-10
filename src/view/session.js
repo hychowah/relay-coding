@@ -151,6 +151,7 @@ export function DraftView({ app, draft, barOpen }) {
           <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${() => act('start')}>${busy ? 'Starting…' : 'Start'}</button></div></div>`
     : html`<p class=${draft.status === 'failed' ? 'error' : ''}>${draft.status === 'starting' ? 'Starting the session. Reopen this request to see the result.'
         : draft.status === 'discarded' ? 'This request was discarded. Nothing was started.'
+        // A started draft with no conversation is one an earlier build started in hapi.
         : draft.status === 'started' ? 'This request started a session that this app does not open.' : draft.reason}</p>
       <details><summary>Request</summary><pre class="output">${draft.request}</pre></details>`}
     ${directory && draft.status === 'draft'

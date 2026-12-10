@@ -37,6 +37,7 @@ export type Asks = { command: string; folder?: string } | { diffs: Diff[] } | { 
 export type Card = { asks: string } | { diffs: Diff[] } | { unreadable: string };
 
 export const CHANGES_UNSHOWN = "The changes it asks to make cannot be shown here in full.";
+export const ASKS_UNSTATED = "It does not say here what it asks to do.";
 
 /**
  * The one check of whether what a request asks can be shown, and so approved: its text not empty and at most
@@ -47,7 +48,7 @@ export function cardOf(asks: Asks): Card {
   if ("unknown" in asks) return { unreadable: asks.unknown };
   if ("diffs" in asks) return asks.diffs.length && asks.diffs.every(complete) ? { diffs: asks.diffs } : { unreadable: CHANGES_UNSHOWN };
   const text = "command" in asks ? asks.command + (asks.command && asks.folder ? `\n\nin ${asks.folder}` : "") : JSON.stringify(asks.input ?? {}, null, 2) ?? "";
-  if (!text.trim() || text === "{}") return { unreadable: "It does not say here what it asks to do." };
+  if (!text.trim() || text === "{}") return { unreadable: ASKS_UNSTATED };
   return text.length > REQUEST_SHOWN ? { unreadable: `What it asks is longer than the ${REQUEST_SHOWN.toLocaleString("en")} characters shown here.` } : { asks: text };
 }
 
@@ -174,7 +175,7 @@ export function stepBlock(call: StepFacts, folder: string): Block {
   const approval = call.approval;
   // A pending approval shows the card its host decided; one with changes shows them on its step, as what it asks.
   const card = approval?.state === "pending" && !approval.followUp
-    ? approval.card ?? { unreadable: "It does not say here what it asks to do." } : undefined;
+    ? approval.card ?? { unreadable: ASKS_UNSTATED } : undefined;
   const stepDiffs = card && "diffs" in card ? card.diffs.map((diff) => ({ ...diff, file: relative(diff.file) })) : diffs;
   return { kind: "step", id: call.id, at: call.at, title, detail: oneLine(detail), state: call.state,
     ...(call.durationMs !== undefined && call.state !== "running" ? { durationMs: call.durationMs } : {}),

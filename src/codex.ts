@@ -8,7 +8,7 @@
 // question, a permission grant, an MCP elicitation), for the Codex app or CLI to answer, or for Codex's own timeout.
 import { randomUUID } from "node:crypto";
 import { discardAttachments, stageAttachments } from "./attachments.ts";
-import { cardOf, CHANGES_UNSHOWN, type Asks, type Request } from "./blocks.ts";
+import { ASKS_UNSTATED, cardOf, CHANGES_UNSHOWN, type Asks, type Request } from "./blocks.ts";
 import type { CodexModel, MessageFile, StartOutcome } from "./config.ts";
 import { CodexRefused, CodexUnavailable, CodexUnconfirmed, connectCodex, spawnCodex, type CodexChannel, type RequestId } from "./codex-rpc.ts";
 import type { RecordedPolicy } from "./codex-transcript.ts";
@@ -31,6 +31,7 @@ export const PERMISSION_MODES = {
 } as const satisfies Record<string, { label: string; policy: Policy }>;
 export type PermissionMode = keyof typeof PERMISSION_MODES;
 export const isPermissionMode = (mode: unknown): mode is PermissionMode => typeof mode === "string" && Object.hasOwn(PERMISSION_MODES, mode);
+export const DEFAULT_MODE: PermissionMode = "default";
 
 // The mode this app names `policy` by, or null for a policy it has no name for.
 function modeNamed(policy: Policy): PermissionMode | null {
@@ -104,7 +105,7 @@ export interface Codex {
   setSettings(id: string, settings: { model?: string; effort?: string; permissionMode?: PermissionMode }, policy: LoadPolicy): Promise<void>;
   /**
    * Answers an approval this connection holds for the conversation; "gone" when it holds none by that id. An approval
-   * whose card could not show what it asks is not approved here: the answer is its reason, and the request stays held.
+   * with no card, or whose card could not show what it asks, is not approved here: the answer is its reason, and the request stays held.
    */
   answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone" | { unreadable: string };
   /** What this connection knows of a conversation, or nothing when it has not heard of it since it opened. */
@@ -268,7 +269,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       } catch (error) {
         return error instanceof CodexRefused ? { kind: "refused", reason: error.message } : { kind: "unknown", reason: (error as Error).message };
       }
-      return { kind: "started", sessionId: id };
+      return { kind: "started", conversationId: id };
     },
 
     async send(id, { text, files, requestId }, policy) {
@@ -310,7 +311,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       const open = connection;
       if (!held || !entry || !open) return "gone";
       const card = entry.request.card;
-      if (decision === "approve" && card && "unreadable" in card) return { unreadable: card.unreadable };
+      if (decision === "approve" && (!card || "unreadable" in card)) return { unreadable: card?.unreadable ?? ASKS_UNSTATED };
       held.delete(requestId);
       void open.then((rpc) => rpc.respond(entry.nativeId, { decision: decision === "approve" ? "accept" : "decline" }), () => {});
       changed(id);

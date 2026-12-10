@@ -43,7 +43,7 @@ test("the models come from a private app-server, every page, without the hidden 
 test("a start creates the conversation in the chosen mode and sends the first message, and says what is known when it fails", async (t) => {
   const { daemon, codex, sent } = await setUp(t);
   daemon.answers["thread/start"] = () => ({ thread: { id: ID } });
-  assert.deepEqual(await codex.start("/work", "Hello", { model: "gpt-a", effort: "high", permissionMode: "autoReview" }), { kind: "started", sessionId: ID });
+  assert.deepEqual(await codex.start("/work", "Hello", { model: "gpt-a", effort: "high", permissionMode: "autoReview" }), { kind: "started", conversationId: ID });
   assert.deepEqual(sent("thread/start"), [{ cwd: "/work", model: "gpt-a", approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "auto_review" }]);
   assert.deepEqual(sent("turn/start"), [{ threadId: ID, input: [{ type: "text", text: "Hello", text_elements: [] }], effort: "high" }]);
 

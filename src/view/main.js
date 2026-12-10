@@ -239,7 +239,7 @@ function App() {
   let main;
   if (path)
     main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
-      notice=${notice} busy=${busy} stop=${stop} error=${snapshotError || (route.draft?.status === 'failed' ? route.draft.reason : '')} />`;
+      notice=${notice} busy=${busy} stop=${stop} error=${snapshotError} />`;
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
     : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;
   else if (route.view === 'new') main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}

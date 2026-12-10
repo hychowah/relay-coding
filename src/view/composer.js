@@ -185,7 +185,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     }, 10_000);
     return () => clearTimeout(timer);
   }, [offer]);
-  useEffect(() => setOffer(null), [session.id]);
+  useEffect(() => setOffer(null), [pathOf(session)]);
   const offerClear = (button, reason) => {
     setOffer({ button });
     offerText.current = `${reason} Choose ${button === 'send' ? 'Clear stale record, resume and send' : 'Clear stale record and resume'} to delete that record and resume.`;
@@ -201,7 +201,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     edit(text ? `${text}\n\n${reference}` : reference);
     setOpen(true);
     requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
-  }), [app, session.id, text, question?.id]);
+  }), [app, pathOf(session), text, question?.id]);
   // Keep the files in composer state and the reload checkpoint limited to retry metadata.
   const changeFiles = (next) => {
     attempt.current = null;

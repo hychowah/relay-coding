@@ -49,7 +49,7 @@ const ENTRIES_SHOWN = 200;
 const CODEX_RECENT = 60_000;
 const CODEX_TURN = 15 * 60_000;
 const TRANSCRIPT_RETRY = 3_000; // ms between looks for a watched transcript that does not exist yet
-export const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
+const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
 
 interface File { agent: Agent; id: string; path: string; mtime: number; size: number }
 

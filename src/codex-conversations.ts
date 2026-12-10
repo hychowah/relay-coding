@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import type { Request } from "./blocks.ts";
 import type { CodexModel, MessageFile } from "./config.ts";
-import { CodexUnavailable, fromRecord, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
+import { CodexUnavailable, DEFAULT_MODE, fromRecord, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import { followUpReply } from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "./store.ts";
 import { codexLatest, conversationActivity, type Conversation, type SessionActivity, type Transcript } from "./transcripts.ts";
@@ -50,7 +50,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     const recorded = latest?.policy && fromRecord(latest.policy);
     if (recorded && "refused" in recorded) throw new CodexUnavailable(recorded.refused);
     if (recorded) return recorded.load;
-    return PERMISSION_MODES[(latest && await workspaceMode(latest.folder)) ?? "default"].policy;
+    return PERMISSION_MODES[(latest && await workspaceMode(latest.folder)) ?? DEFAULT_MODE].policy;
   };
 
   function activity(conversation: Conversation) {

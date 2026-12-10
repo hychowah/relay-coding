@@ -217,7 +217,7 @@ export async function start(claudePath: string, folder: string, text: string,
     return { kind: "refused", reason: phrase(ran.said), trustDirectory: await trustScope(claudePath, folder) };
   if (!ran.id) return ran.late ? { kind: "unknown", reason: "Claude Code did not answer in time" } : { kind: "refused", reason: phrase(ran.said) };
   const listed = await waitForBackground(claudePath, ran.id);
-  return listed ? { kind: "started", sessionId: listed[0] }
+  return listed ? { kind: "started", conversationId: listed[0] }
     : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
 }
 const LIST_WAIT = 5_000; // ms

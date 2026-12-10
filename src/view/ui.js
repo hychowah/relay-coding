@@ -121,7 +121,7 @@ export async function api(path, body) {
   }
 }
 
-export const AgentMark = ({ agent }) => html`<span class="mark ${agent === 'codex' || agent === 'Codex' ? 'codex' : 'claude'}" aria-hidden="true">${agent === 'codex' || agent === 'Codex' ? '>_' : '✱'}</span>`;
+export const AgentMark = ({ agent }) => html`<span class="mark ${agent === 'codex' ? 'codex' : 'claude'}" aria-hidden="true">${agent === 'codex' ? '>_' : '✱'}</span>`;
 
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',
   blocked: 'Paused at a prompt', idle: 'Idle', unread: 'Unread reply', stopped: 'Stopped' };

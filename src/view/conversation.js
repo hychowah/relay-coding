@@ -149,7 +149,7 @@ export function Conversation({ snapshot, app }) {
     </div>`)}</div>
     <${Activity} session=${session} blocks=${latest} />
     ${pendingFollowUps(latest).map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} />`)}
-    ${session.permissionRequest && html`<${PermissionRequest} key=${session.id} request=${session.permissionRequest} session=${session} app=${app} />`}
+    ${session.permissionRequest && html`<${PermissionRequest} key=${pathOf(session)} request=${session.permissionRequest} session=${session} app=${app} />`}
   </div></div>`;
 }
 

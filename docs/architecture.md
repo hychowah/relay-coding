@@ -52,7 +52,8 @@ by line. Keep the module path on the same line as `from` for the check to see it
 
 Listing, history, watches, start, send and stop still tell the agents apart with tests in `src/server.ts` and
 `src/transcripts.ts`, so a new agent needs a decision at each of them. The check line in `src/server.ts`,
-`src/transcripts.ts`, `src/store.ts` and `src/relay.ts` finds them. The
+`src/transcripts.ts`, `src/store.ts` and `src/relay.ts` only fails the type check once in each file when `Agent` gains a
+member; the places inside the file are found by searching it for `claude` and `codex`, as the line's comment says. The
 [agent seam refactor](plans/agent-seam/master-plan.md) left this on purpose: the wider design that would move them
 behind the contract was planned and set aside.
 

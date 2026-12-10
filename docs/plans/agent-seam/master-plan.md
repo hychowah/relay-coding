@@ -4,7 +4,7 @@ Status: complete
 
 ## What it did
 
-A conversation's page and its activity rule (working, waiting or idle) now have one definition per agent, in that agent's own module. A small contract, `src/agent-conversations.ts`, describes what each module answers. One agents table in `src/server.ts` is the only place that picks an agent's module. Each agent's files also sit in a folder of their own, `src/claude/` and `src/codex/`.
+A conversation's page and its activity rule (what the conversation is doing: working, waiting for the user, idle or stopped) now have one definition per agent, in that agent's own module. A small contract, `src/agent-conversations.ts`, describes what each module answers. One agents table in `src/server.ts` is the one place that picks an agent's page or activity rule. Each agent's files also sit in a folder of their own, `src/claude/` and `src/codex/`.
 
 This was a refactor: the screen's API, every snapshot field, every error text and every status code stayed as they were. The reason was a third coding agent, which the user expects within months. Before this work, a new agent would have compiled with almost no complaint and then been treated as one of the two old ones.
 
@@ -29,7 +29,7 @@ This was a refactor: the screen's API, every snapshot field, every error text an
 | Structure rule between the agent folders | none | two rules, one each way; a scratch import across the folders fails each | `python3 tools/check_structure.py` with the scratch import |
 | Behavior | the 162 tests of slice 1 | the same 162 tests pass, with the same names | `npm test` |
 
-Since slice 1 recorded its tests, test files changed in two ways only: one constructor call in `tests/claude-attachments.test.ts` (slice 2) and 12 import paths and two comments (slice 3). The browser suite passed 42 of 42 when slice 1 recorded it and was not run again for the close, which changes no code. All of this was verified against the stand-in `claude` command and the stand-in Codex daemon. No real Claude Code or Codex was used.
+Since slice 1 recorded its tests, test files changed in two ways only: one constructor call in `tests/claude-attachments.test.ts` (slice 2) and 12 import paths and two comments (slice 3). The browser suite passed 42 of 42 on the last code commit of each of slices 1, 2 and 3, run once by the slice's worker and again by the merge reviewer, one run at a time. The close changes no code and did not run it. All of this was verified against the stand-in `claude` command and the stand-in Codex daemon. No real Claude Code or Codex was used.
 
 ## Slices and commits
 
@@ -55,16 +55,15 @@ Not done on purpose:
 Odd behavior that the tests pin as it is. A refactor changes no behavior, so these were left alone. Each is a candidate for a separate fix, not a decision.
 
 - A Claude Code session running in a terminal ignores the saved model and effort but still reads the keep-running pin. (`tests/conversation-snapshot.test.ts`, the Claude Code snapshot test.)
-- A Codex conversation with open follow-up questions waits and asks, but its snapshot sets no `asked`, so Not waiting has nothing to set aside. The same holds for a followed Codex conversation that Codex says is asking. (`tests/conversation-snapshot.test.ts`, the two Codex tests on questions.)
+- A Codex conversation with open follow-up questions waits and asks, but its snapshot sets no `asked`. The screen shows Not waiting only when the snapshot has `asked`, so it is not offered there; a follow-up question has its own dismissal. The same holds for a followed Codex conversation that Codex says is asking. (`tests/conversation-snapshot.test.ts`, the two Codex tests on questions.)
 - A Codex row that this app's connection follows stays active however long it has been quiet, even while Codex says it is idle. (`tests/workspaces.test.ts`.)
 - Claude Code's settings route checks the model before it looks the conversation up. A bad model for an unknown conversation answers 400, and a good one answers 404. (`tests/claude-conversations.test.ts`.)
 - When Codex cannot list its models, the snapshot offers no models, but the + form's choices answer 502 with Codex's reason. (`tests/conversation-snapshot.test.ts` and `tests/drafts.test.ts`.)
 
-Limits of the safeguards:
+Limits to know:
 
 - The two-agent check line sees a new member of `Agent`. It stays silent when a member is removed.
 - The build version's walk of the agent folders has no test of its own. It was checked by hand in slice 3.
-- The PTY host rule in `tools/structure.json` still lists the picker host's old path, `src/claude-picker-host.ts`, beside the new one. It matches no file. A worker's commit cannot change an existing rule, so the orchestrator drops it.
 - A merge that moves a file the server starts by path needs a restart of the server with it. See [development](../../development.md).
 
 ## Where to look now

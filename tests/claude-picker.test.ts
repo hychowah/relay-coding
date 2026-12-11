@@ -111,6 +111,29 @@ test("a footer left from the level the selection moved from for the whole wait r
   assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
 });
 
+test("a switch notice drawn no further than its Yes row is confirmed", { timeout: 30_000 }, async (t) => {
+  const { id, change } = worker(t, [".attach-notice", ".attach-notice-cut"]);
+  await change({ model: "haiku" });
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id], applied: { model: "haiku" } }]);
+});
+
+test("Enter goes only once three reads of the chosen value's footer agree, never `s` from the footer just left", { timeout: 30_000 }, async (t) => {
+  // From high to max, whose footer offers Enter for the session only; high's footer, offering `s`, stays 250 ms after
+  // the selection reaches max, so the first read sees it.
+  const { id, change } = worker(t, [".attach-enter-session-only", ".attach-opens-at-high", ".attach-brief-stale-footer"]);
+  await change({ effort: "max" });
+  // No `stray` `s` at max and no `savedDefault`.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id], applied: { effort: "max" } }]);
+});
+
+test("a selection that leaves the chosen value before the reads agree gets no key: the change is refused and the picker closed", { timeout: 30_000 }, async (t) => {
+  // high to xhigh; 100 ms later the selection moves back to high by itself.
+  const { id, change } = worker(t, [".attach-wander"]);
+  await assert.rejects(change({ effort: "xhigh" }), { message: "Choose this effort level in Claude Code's terminal." });
+  // No `applied` and nothing `open`.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
+});
+
 test("the session-only key is read from the footer of the chosen value, so Enter goes only where it saves nothing", { timeout: 20_000 }, async (t) => {
   // The picker opens at max, whose footer offers Enter for the session only; at high it offers `s` and Enter to save.
   const { id, change } = worker(t, [".attach-enter-session-only"]);

@@ -222,12 +222,10 @@ async function change() {
   if (!sessionOnly) throw new Error(CHOOSE);
   press(sessionOnly);
   if (kind === "model") {
-    // Only the notice's own Yes row is chosen, once the notice is drawn past it. The picker has gone without a notice
-    // only once the input box is back: a redraw cleared but not yet drawn shows neither.
-    const yes = () => {
-      const rows = noticeRows() ?? [], at = rows.findIndex((line) => /^\s*❯ 1\. Yes, switch to /.test(line));
-      return at >= 0 && rows.slice(at + 1).some((line) => line.trim());
-    };
+    // Only the notice's own Yes row is chosen, below its title: Claude Code is then in the notice, also while the rest
+    // of its frame is still arriving. The picker has gone without a notice only once the input box is back: a redraw
+    // cleared but not yet drawn shows neither.
+    const yes = () => (noticeRows() ?? []).some((line) => /^\s*❯ 1\. Yes, switch to /.test(line));
     await waitFor(() => yes() || inputBack(), STEP_WAIT);
     if (yes()) press("\r");
   }

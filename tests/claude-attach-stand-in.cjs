@@ -21,7 +21,11 @@
 // `.attach-notice-no-bar` (the switch notice drawn without the bar above its title), `.attach-stale-footer` (after an
 // effort key the selection moves at once and the footer of the level it left stays 450 ms) and `.attach-stuck-footer`
 // (that footer stays for good), `.attach-said-title` (the conversation holds the switch notice's title alone) and
-// `.attach-question-on-enter` (Enter on /model or /effort shows a question instead of a picker; an Esc there is stray).
+// `.attach-question-on-enter` (Enter on /model or /effort shows a question instead of a picker; an Esc there is stray),
+// `.attach-notice-cut` (the switch notice drawn with nothing below its Yes row), `.attach-brief-stale-footer` (as
+// `.attach-stale-footer`, for 250 ms), `.attach-opens-at-high` (with `.attach-enter-session-only`, effort starts at
+// high) and `.attach-wander` (100 ms after the first effort key, the selection moves one
+// level down by itself, as another attach client could move it).
 module.exports = function attach(list, calls, short) {
   const fs = require("node:fs");
   const flag = (name) => fs.existsSync(list + name);
@@ -53,10 +57,10 @@ module.exports = function attach(list, calls, short) {
   const LABELS = "         low     medium     high     xhigh      max      Tab to toggle";
   const enterOnly = (level = selection) => picker === "effort" && flag(".attach-enter-session-only") && LEVELS[level] === "max";
   // The selection whose footer is shown while `.attach-stale-footer` or `.attach-stuck-footer` keeps an old one.
-  let footerOf = null, freshening;
+  let footerOf = null, freshening, wandered = false;
   const footer = (keys) => enterOnly(footerOf ?? selection) ? `  ${keys} · Enter to use this session only · Esc to cancel`
     : `  ${keys} · ${flag(".attach-no-session-only") ? "" : "s to use this session only · "}Enter to save · Esc to cancel`;
-  let model = 1, effort = flag(".attach-enter-session-only") ? 4 : 2, input = flag(".attach-draft") ? "a draft" : "", picker = null, selection = 0, notice = false;
+  let model = 1, effort = flag(".attach-enter-session-only") && !flag(".attach-opens-at-high") ? 4 : 2, input = flag(".attach-draft") ? "a draft" : "", picker = null, selection = 0, notice = false;
   let pending = null, question = false;
   // Conversation text above the input that reads like the pickers' titles and a footer, and with `.attach-said-notice`
   // like the switch notice.
@@ -73,8 +77,8 @@ module.exports = function attach(list, calls, short) {
       cursor = 1;
     } else if (notice) {
       below = [...flag(".attach-notice-no-bar") ? [] : ["▔".repeat(80)], "  Switch model?", "  Switching models clears this conversation's cache.", "",
-        `  ❯ 1. Yes, switch to ${MODELS[selection][1]}`, `    2. No, keep ${MODELS[model][1]}`];
-      cursor = below.length - 2;
+        `  ❯ 1. Yes, switch to ${MODELS[selection][1]}`, ...flag(".attach-notice-cut") ? [] : [`    2. No, keep ${MODELS[model][1]}`]];
+      cursor = below.findIndex((row) => row.includes("❯ 1. Yes"));
     } else if (picker === "model") {
       below = ["▔".repeat(80), "  Select model", "  Your pick is the default for new sessions. For other models, use --model.", "",
         ...MODELS.map(([row], index) => `${index === selection ? "  ❯ " : "    "}${index + 1}.  ${row}${index === model ? " ✔" : ""}`),
@@ -154,10 +158,16 @@ module.exports = function attach(list, calls, short) {
       selection = Math.min(MODELS.length - 1, Math.max(0, selection + (sequence === "\x1b[B" ? 1 : -1)));
     else if (picker === "effort" && (sequence === "\x1b[C" || sequence === "\x1b[D")) {
       // A footer redrawn in place late: the old one stays 450 ms after the selection moves, or for good.
-      if (flag(".attach-stale-footer") || flag(".attach-stuck-footer")) {
+      if (flag(".attach-stale-footer") || flag(".attach-brief-stale-footer") || flag(".attach-stuck-footer")) {
         footerOf ??= selection;
         clearTimeout(freshening);
-        if (flag(".attach-stale-footer")) freshening = setTimeout(() => { footerOf = null; if (picker) draw(); }, 450);
+        const stays = flag(".attach-stale-footer") ? 450 : flag(".attach-brief-stale-footer") ? 250 : 0;
+        if (stays) freshening = setTimeout(() => { footerOf = null; if (picker) draw(); }, stays);
+      }
+      // Another client moves the selection one level down, once, 100 ms after this host's key.
+      if (flag(".attach-wander") && !wandered) {
+        wandered = true;
+        setTimeout(() => { if (picker === "effort" && selection > 0) { selection--; draw(); } }, 100);
       }
       selection = Math.min(LEVELS.length - 1, Math.max(0, selection + (sequence === "\x1b[C" ? 1 : -1)));
     }

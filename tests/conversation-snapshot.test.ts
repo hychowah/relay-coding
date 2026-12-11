@@ -66,13 +66,13 @@ test("a Claude Code snapshot's whole session in each state its list, its job and
   const session = (conversation: string, fields: object = {}, shown = lines) => ({ replyRevision: replyAt(shown, shown.length - 1),
     conversation: { agent: "claude", id: conversation }, title: "Login fix", agent: "claude", agentName: "Claude Code", attachmentLimits: ATTACHMENT_LIMITS,
     model: null, effort: null, claudeSettings: { model: null, effort: null }, permissionMode: null, folder: repo, branch: "main", worktree: repo,
-    targetId: "repo", choices: CLAUDE_CHOICES, status: "idle", startedAt: Date.parse(at(1)), settingsUnavailable: "", canSend: true, ...fields });
+    targetId: "repo", choices: CLAUDE_CHOICES, status: "idle", startedAt: Date.parse(at(1)), settingsUnavailable: "", ...fields });
 
   assert.deepEqual(await snapshot(id.idle), session(id.idle));
   assert.deepEqual(await snapshot(id.busy), session(id.busy, { status: "running", settingsUnavailable: "Wait for Claude Code to finish its turn." }));
   assert.deepEqual(await snapshot(id.prompt), session(id.prompt, AT_PROMPT));
   // In its terminal: only the terminal takes its input, and its job's saved choice is not read, though its pin state is.
-  assert.deepEqual(await snapshot(id.terminal), session(id.terminal, { canSend: false, keepRunningWhenIdle: false }));
+  assert.deepEqual(await snapshot(id.terminal), session(id.terminal, { cannotSend: "To type here, run /bg in its terminal.", keepRunningWhenIdle: false }));
   assert.deepEqual(await snapshot(id.saved), session(id.saved, { status: "stopped", claudeSettings: { model: "opus", effort: "high" }, keepRunningWhenIdle: true }));
   assert.deepEqual(await snapshot(id.lastUsed), session(id.lastUsed, { status: "stopped",
     claudeSettings: { model: "claude-sonnet-4-6", effort: null, lastUsed: true }, contextUsed: 0.25 }, lastUsedLines));
@@ -104,7 +104,7 @@ test("a Claude Code snapshot's whole session in each state its list, its job and
 const codexSession = (conversation: string, lines: object[], fields: object = {}) => ({ replyRevision: replyAt(lines, 5),
   conversation: { agent: "codex", id: conversation }, title: "Add a test.", agent: "codex", agentName: "Codex", attachmentLimits: ATTACHMENT_LIMITS,
   model: null, effort: null, permissionMode: null, folder: "/srv/example/notes", branch: "",
-  choices: { models: CODEX_MODELS, efforts: [], permissionModes: CODEX_MODES }, status: "idle", startedAt: Date.parse(at(1)), canSend: true, ...fields });
+  choices: { models: CODEX_MODELS, efforts: [], permissionModes: CODEX_MODES }, status: "idle", startedAt: Date.parse(at(1)), ...fields });
 
 test("a Codex snapshot's whole session, whether this app's connection follows the conversation or not", async (t) => {
   const { request, post, codex, dir } = await setup(t);

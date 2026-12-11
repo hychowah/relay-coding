@@ -7,7 +7,7 @@ export function useSessionStop(path, session, app) {
   const current = useRef({ path }), [failure, setFailure] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
   if (current.current.path !== path) current.current = { path };
-  const canStop = session?.canSend && (['running', 'waiting'].includes(session.status)
+  const canStop = !!session && !session.cannotSend && (['running', 'waiting'].includes(session.status)
     || (session.conversation?.agent === 'claude' && session.status === 'blocked'));
   let pending = confirmation?.owner === current.current && current.current.pending === confirmation ? confirmation : null;
   if (pending && (!canStop || (pending.turnStartedAt != null && session.turnStartedAt != null && pending.turnStartedAt !== session.turnStartedAt))) {
@@ -99,7 +99,7 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
   return html`<div class=${open ? 'session-heading open' : 'session-heading'}>
     <div class="title-row"><${SessionName} session=${session} app=${app} onTitle=${tapTitle} /><${StatusBadge} session=${session} />
       ${session.asked && html`<${NotWaiting} key=${pathOf(session)} session=${session} app=${app} />`}
-      ${busy && session.canSend && html`<button type="button" class="header-stop" onClick=${stop}>Stop</button>`}
+      ${busy && !session.cannotSend && html`<button type="button" class="header-stop" onClick=${stop}>Stop</button>`}
       <button type="button" class="icon details-toggle" ref=${toggleButton} aria-expanded=${open} aria-label="Session details"
         title=${open ? 'Hide session details' : 'Show session details'} onClick=${toggle}><span class="chevron" aria-hidden="true"></span></button>
     </div>

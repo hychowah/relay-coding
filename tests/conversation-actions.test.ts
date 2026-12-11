@@ -18,7 +18,7 @@ test("a stopped Claude Code run keeps its transcript and a send leaves it stoppe
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10_000 }); // past the roster cache window
   const { session } = await (await request(`/api/conversations/claude/${id}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
-  assert.deepEqual([session.status, session.canSend], ["blocked", true]);
+  assert.deepEqual([session.status, session.cannotSend], ["blocked", undefined]);
   assert.equal((await recentConversation(request, id)).status, "blocked");
   const reply = await recentConversation(request, asking);
   assert.deepEqual([reply.status, reply.asking], ["idle", true]);
@@ -95,7 +95,7 @@ test("a conversation snapshot has its header and blocks, and an unknown one is n
   assert.deepEqual(header, { replyRevision: header.replyRevision, conversation: { agent: "claude", id }, title: "Login fix", agent: "claude",
     agentName: "Claude Code", attachmentLimits: { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 }, model: null, effort: null,
     claudeSettings: { model: null, effort: null }, permissionMode: null, folder: "/srv/example/notes", branch: "", status: "stopped",
-    startedAt: Date.parse(at(1)), settingsUnavailable: "", canSend: true });
+    startedAt: Date.parse(at(1)), settingsUnavailable: "" });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));
   assert.deepEqual(choices.permissionModes, []);
   assert.deepEqual([snapshot.blocks.length, snapshot.before], [2, null]);

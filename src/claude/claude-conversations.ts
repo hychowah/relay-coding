@@ -173,7 +173,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       prompt: transcript.prompt, permissionRequest: permissions.held(id),
     };
     return { blocks, contextUsed, activity: now, ...(now.asking && transcript.question ? { asked: transcript.question } : {}),
-      canSend: !transcript.terminal, // an interactive Claude Code session takes input only in its own terminal
+      // An interactive Claude Code session takes input only in its own terminal.
+      ...(transcript.terminal ? { cannotSend: "To type here, run /bg in its terminal." } : {}),
       model: null, effort: null, permissionMode: null, // the header shows `claudeSettings`
       choices: { models: PICKER_MODELS, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] }, own };
   }

@@ -69,7 +69,6 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       const { blocks, contextUsed } = pageBlocks(transcript.entries, transcript.folder, requests);
       return { blocks, contextUsed, activity: now, ...(turnStartedAt ? { turnStartedAt } : {}),
         ...(!followed && !questions.length && now.asking && transcript.question ? { asked: transcript.question } : {}),
-        canSend: true, // no terminal of Codex's own takes a conversation's input alone
         model, effort: latest?.effort ?? null, permissionMode: latest?.policy ? fromRecord(latest.policy).named : null,
         choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],
           permissionModes: MODE_CHOICES } };

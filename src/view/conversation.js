@@ -211,7 +211,7 @@ function Activity({ session, blocks }) {
   }, [status]);
   if (session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
   if (status === 'waiting' || session.permissionRequest) return html`<p class="activity waiting">Waiting for your approval</p>`;
-  if (status === 'blocked') return (session.prompt?.question || session.prompt?.group) && session.canSend ? '' : html`<p class="activity waiting">${session.prompt?.reason || 'Claude Code is waiting for input.'}</p>`;
+  if (status === 'blocked') return (session.prompt?.question || session.prompt?.group) && !session.cannotSend ? '' : html`<p class="activity waiting">${session.prompt?.reason || 'Claude Code is waiting for input.'}</p>`;
   if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
   if (status !== 'running') {
     const reply = blocks.findLast((block) => block.kind !== 'user')?.at;

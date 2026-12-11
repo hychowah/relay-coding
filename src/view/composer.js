@@ -286,9 +286,9 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
       <button type="button" class="ghost composer-fold" onClick=${() => setOpen(false)}>Hide</button>
     </div>
-    ${blocked && session.prompt?.group && session.canSend && html`<${GroupReply} key=${session.prompt.group.id}
+    ${blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
-    ${session.canSend ? html`<div class="composer">
+    ${!session.cannotSend ? html`<div class="composer">
       ${files.length ? html`<div class="attachment-tray">${files.map((file) => html`<${AttachmentChip} file=${file} disabled=${sending}
         remove=${() => { changeFiles(files.filter((chosen) => chosen !== file)); setError(''); }} />`)}</div>` : ''}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
@@ -317,8 +317,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         <button type="button" class=${staleOffer === 'send' && stopped ? 'primary armed' : 'primary'} aria-busy=${sending} disabled=${sending || resuming || !canSend || (replyTo && promptChanged)}
           onClick=${() => send(replyTo, staleOffer === 'send' && stopped && !replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? (staleOffer === 'send' ? 'Clear stale record, resume and send' : 'Resume and send') : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
-    </div>` : html`<p class="quiet">To type here, run /bg in its terminal.</p>`}
-    ${session.canSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+    </div>` : html`<p class="quiet">${session.cannotSend}</p>`}
+    ${!session.cannotSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`

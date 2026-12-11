@@ -38,7 +38,7 @@ function TerminalDock({ root }) {
 export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const shown = special ? 'focus' : mode;
-  const canAsk = !!session?.canSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
+  const canAsk = !!session && !session.cannotSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
   const onAsk = (selection) => {
     if (!canAsk) return;
     onModeChange('build'); app.askCode(selection);

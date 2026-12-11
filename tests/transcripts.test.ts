@@ -33,9 +33,9 @@ test("a conversation is read from its transcript, and a new line changes its sna
   assert.equal(first.session.conversation.id, id);
   assert.deepEqual(first.blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]),
     [["user", "Fix the login check."], ["agent", "I will **fix** it."]]);
-  const { title, status, canSend, conversation, settingsUnavailable } = first.session;
-  assert.deepEqual({ title, status, canSend, conversation, settingsUnavailable },
-    { title: "Login fix", status: "stopped", canSend: true, conversation: { agent: "claude", id },
+  const { title, status, cannotSend, conversation, settingsUnavailable } = first.session;
+  assert.deepEqual({ title, status, cannotSend, conversation, settingsUnavailable },
+    { title: "Login fix", status: "stopped", cannotSend: undefined, conversation: { agent: "claude", id },
       settingsUnavailable: "" });
 
   writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", sessionId: id, pid: process.pid, status: "busy", name: "Fix login" }]));
@@ -49,7 +49,7 @@ test("a conversation is read from its transcript, and a new line changes its sna
   appendFileSync(file, JSON.stringify(said("a2", 5, "assistant", [{ type: "text", text: "Done." }])) + "\n");
   assert.deepEqual(await changed, notification);
   const second = await snapshot();
-  assert.deepEqual([second.blocks.length, second.session.title, second.session.status, second.session.canSend], [3, "Fix login", "running", true]);
+  assert.deepEqual([second.blocks.length, second.session.title, second.session.status, second.session.cannotSend], [3, "Fix login", "running", undefined]);
   // Reading starts and attaches nothing.
   assert.deepEqual(claudeAgents.ran(), []);
 
@@ -79,7 +79,7 @@ test("a Codex rollout is read from its completed items", async (t) => {
   assert.equal(session.conversation.id, id);
   assert.deepEqual(blocks.map((block: { kind: string; text: string }) => [block.kind, block.text]), [["user", "Add a test."], ["agent", "Added it."]]);
   // Just written and its turn not ended, so it works now.
-  assert.deepEqual([session.title, session.status, session.canSend], ["Add a test.", "running", true]);
+  assert.deepEqual([session.title, session.status, session.cannotSend], ["Add a test.", "running", undefined]);
   // The last turn marker can be older than the current tail window.
   appendFileSync(file, JSON.stringify({ type: "ignored", text: "x".repeat(300_000) }) + "\n");
   assert.equal((await recentConversation(request, id)).status, "running");

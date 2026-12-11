@@ -24,8 +24,8 @@ export interface ConversationPage {
   /** What Not waiting would set aside: the question or reply the page shows as waiting for the user. */
   asked?: string;
   turnStartedAt?: number;
-  /** False while only the agent's own terminal takes this conversation's input. */
-  canSend: boolean;
+  /** Why the screen cannot send to this conversation now, a phrase the screen shows as text; absent when it can. */
+  cannotSend?: string;
   /** The header's model, effort and permission mode. Null: nothing reports it, or the agent shows it in `own`. */
   model: string | null; effort: string | null; permissionMode: string | null;
   /** What the composer offers for each. */

@@ -454,7 +454,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(page.asked ? { asked: page.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
-      canSend: page.canSend, model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
+      ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
     }, blocks: page.blocks, before: transcriptCursor(transcript.before) });
   });
 

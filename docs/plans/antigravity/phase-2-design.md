@@ -77,9 +77,15 @@ export const MODES = { default: {label:"Default", modeId:"default"}, "accept-edi
   plan: {label:"Plan", modeId:"plan"}, "always-proceed": {label:"Always proceed", modeId:"default", skipsPermissions:true} };
 
 /** What this app knows of a conversation's run now: the open turn's start (from the prompt's write until agy answers
-    it or the process ends), the requests its process holds by this app's request id, and when this app's last
-    process for it ended (a stop, an exit, or a service restart, which the run records outlive). */
-export interface AntigravityLive { turnStartedAt?: number; requests: Map<string, Request>; endedAt?: number }
+    it or the process ends); the requests its process holds by this app's request id; whether a process of this app's
+    runs it (`processRuns`, also while this app is ending one); when this app's last turn for it ended
+    (`lastTurnEndedAt`: agy answered the prompt, Stop ended it, or the process ended; not a prompt agy refused, which
+    started no turn; in memory, so none after a service restart); and when this app's last process for it ended
+    (`endedAt`: a stop, an exit, or a service restart, which the run records outlive). agy marks the conversation idle
+    in its list a few seconds after it answers a prompt, which these times let the conversations module allow for. */
+export interface AntigravityLive {
+  turnStartedAt?: number; requests: Map<string, Request>; processRuns: boolean; lastTurnEndedAt?: number; endedAt?: number;
+}
 
 /** Where a conversation runs when a send must start its process: its folder, and its workspace's mode, unchecked. */
 export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
@@ -454,7 +460,8 @@ confirmed item moves from Assumed to Observed in `antigravity-acp.ts`'s header. 
 2. **Confirmation (U1, review point 2).** After **+** in Default, the draft and form clear within seconds, so the typed
    step is written promptly with the text unchanged. The page opens with no 404, so agy's list has the row by then. If
    it does not open, the follow-up is a named fallback that reads a conversation this app's process runs by its live
-   folder.
+   folder. agy's list row gets its `last_modified_time` when the turn starts, before agy answers, and shows idle a few
+   seconds after the answer (the driver's `lastTurnEndedAt`).
 3. **The approval card (U2, review point 6).** A command's approval shows, as a command card with `Cwd` or as the whole
    input when `WaitMsBeforeAsync` is present, and Approve runs it.
 4. **Stop (U3).** Stop ends the turn within 10 s. The log line says whether agy answered the cancel or the process was

@@ -353,4 +353,5 @@ the page draws the server's snapshots.
   leaves that status. The composer says this app does not send to them yet, and
   Stop, settings, approvals and questions do not act on them. Pin, Rename and
   Not waiting work as for the other agents. When agy's list cannot be read, the
-  sidebar says so and still lists the other agents' sessions.
+  sidebar says so and still lists the other agents' sessions, and an open
+  Antigravity conversation shows that reason rather than saying it is gone.

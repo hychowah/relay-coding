@@ -2,7 +2,7 @@
 // (antigravity-transcript.ts). Starts, attaches and sends nothing. server.ts checks the screen's input; this module
 // trusts it.
 import type { AgentConversations, ConversationPage, Listed } from "../agent-conversations.ts";
-import { oneLine, watchAll } from "../agent-shared.ts";
+import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as agy from "./antigravity-transcript.ts";
 import { listingCache, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
@@ -28,9 +28,12 @@ function rowOf(summary: agy.Summary, file: TranscriptFile, prompt: string, reply
 /** Antigravity conversations under agy's data folder `root`, for the agents table (agent-conversations.ts). */
 export function createAntigravityConversations(root: string): AgentConversations {
   const listing = listingCache<About>();
-  // A conversation in agy's list with its transcript here, or nothing.
+  // A conversation in agy's list with its transcript here, or nothing. A list that cannot be read is not taken for one
+  // without the conversation.
   async function find(id: string) {
-    const summary = agy.summaries(root).summaries.find((entry) => entry.id === id);
+    const { summaries, unreadable } = agy.summaries(root);
+    if (unreadable) throw new Unreadable(UNREADABLE);
+    const summary = summaries.find((entry) => entry.id === id);
     const [file] = summary ? await present([{ id, path: agy.transcriptPath(root, id) }]) : [];
     return summary && file && { summary, file };
   }

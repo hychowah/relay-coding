@@ -14,9 +14,12 @@ export interface AgentConversations {
       that could be read still come. Throws nothing. */
   candidates(): Promise<{ candidates: Candidate[]; warning?: string }>;
   /** The conversation's snapshot parts: its row, its start, the agent's page and the position before that page.
-      Undefined when it has no transcript here. Starts and attaches nothing. */
+      Undefined when it could not be found here. May throw `Unreadable` (agent-shared.ts) when agent state it needs
+      exists but cannot be read now, so that is not taken for absent (today only Antigravity's unreadable list does).
+      Starts and attaches nothing. */
   read(id: string): Promise<Opened | undefined>;
-  /** The page before `before` (a position from `read` or `history`) as blocks; undefined when nothing is there. */
+  /** The page before `before` (a position from `read` or `history`) as blocks; undefined when nothing is there. Throws
+      `Unreadable` as `read` does. */
   history(id: string, before: number): Promise<{ blocks: Block[]; before: number | null } | undefined>;
   /** Calls `onChange` once it watches and whenever what `read` answers may have changed, until the stop. */
   watch(id: string, onChange: () => void): Promise<() => void>;

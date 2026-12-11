@@ -87,7 +87,7 @@ test("a snapshot shows agy's steps as blocks and why it cannot send, and older s
   for (const missing of [ID.listedOnly, ID.untitled]) assert.equal((await request(`/api/conversations/antigravity/${missing}`)).status, 404);
 });
 
-test("a missing agy store lists the other agents' conversations without a warning; one it cannot read says so", async (t) => {
+test("a missing agy store lists the other agents' conversations without a warning; one it cannot read says so, also on an open page", async (t) => {
   const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]), repo = join(dir, "repo");
   const claudeId = "a9100006-0000-4000-8000-000000000006";
   transcript(dir, "claude", claudeId, claudeLines.map((line) => ({ ...line, cwd: repo })));
@@ -103,6 +103,12 @@ test("a missing agy store lists the other agents' conversations without a warnin
   assert.deepEqual([unreadable.sessions.map((row: any) => row.conversation.id), unreadable.warning],
     [[claudeId], "Antigravity's conversation list could not be read."]);
   assert.equal((await (await request("/api/sessions")).json()).warning, "Antigravity's conversation list could not be read.");
+  // An open page says the list could not be read, not that the conversation is gone.
+  const path = `/api/conversations/antigravity/${ID.working}`;
+  for (const read of [path, `${path}/history?before=100`]) {
+    const answer = await request(read);
+    assert.deepEqual([read, answer.status, await answer.json()], [read, 502, { error: "Antigravity's conversation list could not be read." }]);
+  }
   assert.deepEqual(claudeAgents.ran(), []);
 });
 

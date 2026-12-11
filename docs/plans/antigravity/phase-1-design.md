@@ -93,7 +93,8 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
 - **`src/antigravity/antigravity-transcript.ts`** (agy's format, as built in increment 2 after the probe's notes):
 
   ```ts
-  // Antigravity's own files, for agy 1.5.10 and later: the conversation list in conversation_summaries.db, read only,
+  // Antigravity's own files (read from agy 1.5.27 only; the header lists what was observed and what is assumed): the
+  // conversation list in conversation_summaries.db, read only,
   // and each conversation's steps in brain/<id>/.system_generated/logs/transcript_full.jsonl, decoded into blocks.ts
   // entries. Opens only these names under agy's data folder, by fixed name and a checked id. It never lists that
   // folder, so agy's OAuth token beside them is never opened.
@@ -145,7 +146,9 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
   `file:` one is used), or that is a child conversation. Each line parsed alone; a malformed one skipped. A missing data
   folder or db: no candidates, no warning. A db that exists but cannot be opened or queried (busy past a short timeout,
   schema changed): no candidates and the listing warning "Antigravity's conversation list could not be read." A missing
-  transcript drops the candidate; `read` gives undefined → 404.
+  transcript drops the candidate; `read` gives undefined → 404. A db that cannot be read makes `read` and `history` throw
+  `Unreadable` (agent-shared.ts) with the listing's reason, which the snapshot and history routes answer as 502 (added
+  at the merge review, so a busy list is not taken for a missing conversation).
 - **Untrusted text:** titles through one `oneLine` helper; step text rendered as today.
 
 #### Fits later phases
@@ -188,7 +191,7 @@ when the 1-minute load average is below about 8.
    Codex's modules now each repeat (generation swap, size and mtime check, `replyRevision`), not a third copy.
    `tests/antigravity.test.ts` through HTTP: listing per workspace and all projects, title and
    fallback, snapshot blocks, `before` and `/history` paging, working vs idle with the 15-minute bound, missing store
-   (other agents' rows still come, no warning), unreadable store (warning, no error), a transcript append firing
+   (other agents' rows still come, no warning), unreadable store (warning; snapshot and history 502 with the reason), a transcript append firing
    `conversation-changed`, every action route 400, the snapshot's `cannotSend`.
 4. **Exit evidence and close.** The user sees the probe conversation in its workspace's sidebar on the running app and
    opens it (a restart needs the user's go-ahead). Then update the master plan's status and delete this file and the

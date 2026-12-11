@@ -1,7 +1,29 @@
-// Antigravity's own files, for agy 1.5.10 and later: the conversation list in conversation_summaries.db, read only,
-// and each conversation's steps in brain/<id>/.system_generated/logs/transcript_full.jsonl, decoded into blocks.ts
-// entries. Opens only these names under agy's data folder, by fixed name and a checked id. It never lists that folder,
-// so agy's OAuth token beside them is never opened.
+// Antigravity's own files: the conversation list in conversation_summaries.db, read only, and each conversation's
+// steps in brain/<id>/.system_generated/logs/transcript_full.jsonl, decoded into blocks.ts entries. Opens only these
+// names under agy's data folder, by fixed name and a checked id. It never lists that folder, so agy's OAuth token beside
+// them is never opened.
+//
+// The plan supports agy 1.5.10 and later, but this format was read from agy 1.5.27 only, once, after one short
+// conversation run by hand (a command, a file read, a command sent to the background, an interrupt).
+// Observed there:
+// - The table conversation_summaries, keyed by conversation_id, with title, preview, workspace_uris (a JSON array of
+//   file:// URIs), parent_conversation_id ('' for a top-level conversation), status and last_modified_time
+//   (2026-12-11 02:22:35.153072982+00:00). After the interrupt the status was CASCADE_RUN_STATUS_IDLE.
+// - Steps with step_index 0, 1, 2… without gaps; types USER_INPUT, PLANNER_RESPONSE and GENERIC; statuses DONE and
+//   RUNNING; created_at in ISO 8601 UTC. USER_INPUT wraps the typed text in <USER_REQUEST> beside blocks of agy's own.
+//   A PLANNER_RESPONSE holds thinking, content and tool_calls [{name, args}] with plain JSON args, and never held more
+//   than one call; the next step, GENERIC, held that call's result, its content led by "Created At:" and
+//   "Completed At:" lines. A command sent to the background left its result RUNNING. Tools run_command {CommandLine}
+//   and read_file {Path}.
+// - transcript_full.jsonl was complete and the same as the first chunk of logs/chunks/transcript_full/.
+// Assumed, not observed:
+// - The call k of planner step n is answered by step n+1+k also for k > 0. Should agy answer otherwise, a call shows as
+//   a step that runs forever, and its result as an unnamed "Tool" step with the output.
+// - Status "ERROR" marks a failed result; a SYSTEM_MESSAGE step is a note.
+// - Any status but CASCADE_RUN_STATUS_IDLE means a turn runs (the value during a turn was not seen).
+// - transcript_full.jsonl stays complete once a second chunk exists; should it not, older steps go missing.
+// - transcript_full.jsonl is only appended to, so a byte offset from an earlier read still marks the same step; should
+//   agy rewrite it, older pages skip or repeat steps.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -105,8 +127,8 @@ const resultText = (content: unknown) => typeof content === "string" ? content.r
 
 /**
  * Decodes a transcript's steps in order, one entry per step the screen shows. A planner step gives its thinking, its
- * reply and its tool calls; the call k of planner step n is answered by step n+1+k, a GENERIC step, so ids come from
- * step indexes and stay the same on every page. A result agy left RUNNING (a background task) shows as its content.
+ * reply and its tool calls; the call k of planner step n is taken to be answered by step n+1+k, a GENERIC step
+ * (observed for k = 0 only; see the header), so ids come from step indexes and stay the same on every page. A result agy left RUNNING (a background task) shows as its content.
  */
 export function decoder() {
   return ({ text }: Line): Entry | undefined => {

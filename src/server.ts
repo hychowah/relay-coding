@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { accountUsage, codexWeeklyUsage } from "./usage.ts";
 import { readScreenFiles } from "./screen-files.ts";
 import type { AgentConversations } from "./agent-conversations.ts";
+import { Unreadable } from "./agent-shared.ts";
 import * as claudeCode from "./claude/claude.ts";
 import { StaleClaim } from "./claude/claude-claims.ts";
 import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
@@ -448,15 +449,21 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // this app keeps; inside the action routes the agent is a DrivenAgent. A new action route is refused here by default.
   const driven = (agent: Agent): agent is DrivenAgent => agent === "claude" || agent === "codex";
   const ownActions = ["pin", "rename", "not-waiting"];
-  app.post(`${CONVERSATION}/*`, async (c, next) => {
-    const agent = c.req.param("agent") as Agent, action = c.req.path.split("/")[5];
-    if (!driven(agent) && !ownActions.includes(action))
+  app.post(`${CONVERSATION}/:action/*`, async (c, next) => {
+    const agent = c.req.param("agent") as Agent;
+    if (!driven(agent) && !ownActions.includes(c.req.param("action")))
       return c.json({ error: `This app does not act on ${agentNames[agent]} conversations yet.` }, 400);
     await next();
   });
   app.get(CONVERSATION, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id");
-    const opened = await agents[agent].read(id);
+    let opened;
+    try { opened = await agents[agent].read(id); }
+    catch (error) {
+      // Agent state that exists but cannot be read now is not an absent conversation.
+      if (error instanceof Unreadable) return c.json({ error: error.message }, 502);
+      throw error;
+    }
     if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
     const { listed, page } = opened;
     const place = await placeOf(listed.folder);
@@ -481,7 +488,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const page = await agents[agent].history(c.req.param("id"), before);
       if (!page) return c.json({ error: "This conversation has no history at that position." }, 404);
       return c.json({ blocks: page.blocks, before: transcriptCursor(page.before) });
-    } catch { return c.json({ error: "Earlier messages could not be read from the transcript." }, 502); }
+    } catch (error) {
+      return c.json({ error: error instanceof Unreadable ? error.message : "Earlier messages could not be read from the transcript." }, 502);
+    }
   });
   app.post(`${CONVERSATION}/keep-running`, async (c) => {
     if (c.req.param("agent") !== "claude") return c.json({ error: "This setting belongs to Claude Code." }, 400);

@@ -65,7 +65,8 @@ sends nothing.
   Send for them yet, and says why.
 - Exit conditions and evidence:
   - Tests over a synthetic `brain/` folder and summaries database: listing per workspace, titles, history
-    blocks and paging, working/idle state, and a missing or unreadable store showing nothing without an error.
+    blocks and paging, working/idle state, a missing store showing nothing without an error, and an unreadable one
+    showing the sidebar's warning and answering an opened conversation and its history with that reason.
   - `npm test` and `npm run check` pass.
   - The user sees the probe conversation in the sidebar of its workspace on the running app and opens it.
 

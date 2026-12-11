@@ -1,5 +1,10 @@
 // What every agent's conversations module uses behind the contract (agent-conversations.ts), so none decides it alone:
-// the shared part of the activity rule, the bound on untrusted titles, and the start of a conversation's watches.
+// the shared part of the activity rule, the bound on untrusted titles, the start of a conversation's watches, and the
+// failure that says agent state exists but cannot be read now.
+
+/** Agent state a read needs exists but cannot be read now (busy, or in a form this app does not know), which is not
+    the same as absent. Its message is the reason, a sentence the screen shows. */
+export class Unreadable extends Error {}
 
 /**
  * Whether the conversation still asks for the user's reply. `dismissed` is the question the user said no longer needs

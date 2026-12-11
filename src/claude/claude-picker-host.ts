@@ -267,10 +267,12 @@ async function tidy() {
   if (exited) return;
   await parsed();
   if (entered) {
-    // Closing reads the notice more loosely than Enter does: with no input box and the screen quiet for SETTLE, a
-    // "Switch model?" line counts as a notice to close, also one drawn without the bar above its title.
-    const shown = () => pickerOpen() || noticeOpen()
-      || inputText() === null && Date.now() - lastOutput >= SETTLE && lines().some((line) => line.trim() === NOTICE_TITLE);
+    // Closing reads the notice more loosely than Enter does, with the bar above its title optional: with no input box
+    // and the screen quiet for SETTLE, a "Switch model?" line with a "1. Yes, switch to" row below it counts as a notice
+    // to close. A title alone, as conversation may hold, does not: Esc there could reach another prompt.
+    const unbarred = () => inputText() === null && Date.now() - lastOutput >= SETTLE && lines().some((line, y, all) =>
+      line.trim() === NOTICE_TITLE && all.slice(y + 1).some((below) => /^\s*(?:❯\s*)?1\. Yes, switch to /.test(below)));
+    const shown = () => pickerOpen() || noticeOpen() || unbarred();
     await waitFor(shown, LATE_WAIT, true);
     for (let tries = 0; tries < 2 && !exited && shown(); tries++) {
       attach.write(ESC);

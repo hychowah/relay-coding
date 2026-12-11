@@ -20,7 +20,8 @@
 // picker's first Esc only draws it again), `.attach-said-notice` (the conversation reads like the switch notice),
 // `.attach-notice-no-bar` (the switch notice drawn without the bar above its title), `.attach-stale-footer` (after an
 // effort key the selection moves at once and the footer of the level it left stays 450 ms) and `.attach-stuck-footer`
-// (that footer stays for good).
+// (that footer stays for good), `.attach-said-title` (the conversation holds the switch notice's title alone) and
+// `.attach-question-on-enter` (Enter on /model or /effort shows a question instead of a picker; an Esc there is stray).
 module.exports = function attach(list, calls, short) {
   const fs = require("node:fs");
   const flag = (name) => fs.existsSync(list + name);
@@ -56,17 +57,18 @@ module.exports = function attach(list, calls, short) {
   const footer = (keys) => enterOnly(footerOf ?? selection) ? `  ${keys} · Enter to use this session only · Esc to cancel`
     : `  ${keys} · ${flag(".attach-no-session-only") ? "" : "s to use this session only · "}Enter to save · Esc to cancel`;
   let model = 1, effort = flag(".attach-enter-session-only") ? 4 : 2, input = flag(".attach-draft") ? "a draft" : "", picker = null, selection = 0, notice = false;
-  let pending = null;
+  let pending = null, question = false;
   // Conversation text above the input that reads like the pickers' titles and a footer, and with `.attach-said-notice`
   // like the switch notice.
   const said = ["  Effort", "  Select model", "  ↑/↓ to navigate · s to use this session only · Esc to cancel",
-    ...flag(".attach-said-notice") ? ["  Switch model?", "  ❯ 1. Yes, switch to Haiku 5.5", "    2. No, keep Opus 5.5"] : [], ""];
+    ...flag(".attach-said-notice") ? ["  Switch model?", "  ❯ 1. Yes, switch to Haiku 5.5", "    2. No, keep Opus 5.5"] : [],
+    ...flag(".attach-said-title") ? ["  Switch model?"] : [], ""];
   let finishing, redrawing;
 
   /** Draws the screen, in two parts when a flag says so; `redraw`: the picker's own redraw (`.attach-redraw`). */
   function draw(redraw = false) {
     let below, cursor;
-    if (flag(".attach-prompt")) {
+    if (flag(".attach-prompt") || question) {
       below = ["Do you want to proceed?", "❯ 1. Yes", "  2. No"];
       cursor = 1;
     } else if (notice) {
@@ -123,6 +125,10 @@ module.exports = function attach(list, calls, short) {
 
   function key(sequence) {
     if (flag(".attach-prompt")) return;
+    if (question) {
+      if (sequence === "\x1b") stray.push("Esc");
+      return;
+    }
     if (sequence === "\x1b") {
       if (!picker && !notice) stray.push("Esc");
       if (picker && !notice && flag(".attach-first-esc") && !escaped) { escaped = true; return; }
@@ -132,7 +138,10 @@ module.exports = function attach(list, calls, short) {
     } else if (sequence === "\r") {
       if (notice) apply();
       else if (picker) { if (!enterOnly()) savedDefault = true; apply(); }
-      else if ((input === "/model" || input === "/effort") && !flag(".attach-deaf")) {
+      else if ((input === "/model" || input === "/effort") && flag(".attach-question-on-enter")) {
+        input = "";
+        question = true;
+      } else if ((input === "/model" || input === "/effort") && !flag(".attach-deaf")) {
         const opening = input.slice(1);
         input = "";
         const open = () => { pending = null; footerOf = null; picker = opening; selection = picker === "model" ? model : effort; draw(); };

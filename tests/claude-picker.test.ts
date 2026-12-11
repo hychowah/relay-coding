@@ -88,6 +88,14 @@ test("a switch notice drawn without a bar above its title gets no Enter, and is 
   assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
 });
 
+test("a quiet screen with the notice's title only in the conversation gets no Esc", { timeout: 30_000 }, async (t) => {
+  // Enter on /model shows a question with no input box instead of a picker; the conversation above says "Switch model?".
+  const { id, change } = worker(t, [".attach-said-title", ".attach-question-on-enter"]);
+  await assert.rejects(change({ model: "haiku" }), { message: UNCONFIRMED });
+  // No `stray` Esc reached the question.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
+});
+
 test("a footer left from the level the selection moved from is not read: `s` goes once the footer settles", { timeout: 30_000 }, async (t) => {
   // From max, whose footer offers Enter for the session only, to high, where Enter saves; max's footer stays 450 ms.
   const { id, change } = worker(t, [".attach-enter-session-only", ".attach-stale-footer"]);

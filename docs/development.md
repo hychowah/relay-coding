@@ -11,7 +11,7 @@ never fails it. Run `python3 tools/check_structure.py` to check the working
 tree.
 
 `npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
-app server and daemon socket, a stand-in `agy acp` (`tests/agy-stand-in.ts`) and
+app server and daemon socket, a stand-in `agy` (`tests/agy-stand-in.ts`, as `agy acp` and `agy models`) and
 a synthetic agy store; the terminal tests run a real `/bin/sh` in a temporary
 folder. `npm run check` runs the type check. Both build the screen first.
 
@@ -77,6 +77,9 @@ confirmed, refused and unconfirmed, the input refused, resume through Send, Stop
 declined, the held requests on the page and gone when the process ends, the next send's mode, recorded and fallback, the
 other-program notice, a restart's leftover working status, activity beyond the sidebar's recent rows, settings refused and
 the choices).
+agy's model list (`src/antigravity/antigravity-models.ts`) is verified only against the stand-in `agy models`, in
+`tests/antigravity-models.test.ts`: its command line and environment, reading and bounding the output, and keeping
+the list.
 
 Observed on the running app on 2026-12-12 (deployed at 03:52:19 HKT, main b95683d; the installed agy), by the orchestrator, who read only the service journal's identifier-only lines, this app's run
 records and row statuses, and no conversation text:

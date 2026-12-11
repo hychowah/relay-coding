@@ -1,0 +1,120 @@
+// agy's model list, from its one-shot command `agy --output-format=json models`. The command is run with execFile and an
+// argument list, never a shell, in the home folder, with the environment `agy acp` gets: the service's own with
+// `~/.local/bin` on PATH (`agentEnvironment`), without this app's own settings, its launcher's markers and npm's PATH
+// entries (`userEnvironment`); nothing is set or removed for agy's sign-in. Its standard input is closed at once. It is
+// killed after 15 seconds, or once its standard output or error passes 1 MiB (execFile's `maxBuffer`, per stream).
+// Only its standard output is read; agy's output is untrusted: ids are checked and labels bounded.
+//
+// It never blocks a page or the + form: a page asks `kept()`, which answers at once, and any failure leaves no model
+// to choose rather than an error. At most one read runs at a time, a kept list is read again only after ten minutes,
+// and a failed read is not retried for a minute, however often a page or the + form asks.
+//
+// This app supports agy 1.5.10 and later only, so there is no fallback to the text table older agy prints: a table is
+// a failed read, and no model choice is offered.
+//
+// Assumed, none observed (no probe of the real agy ran for this module):
+// - The output is one JSON line, `{conversation_id: "", status: "SUCCESS", response, command: {name: "models", data:
+//   {models: [{id, label}]}}}`, in agy's own order, with ids like `gemini-3.7-flash-high` and labels like "Gemini 3.7
+//   Flash (High)", the effort inside the label. hapi's "real capture, trimmed" (cli/src/modules/common/agyModels.test.ts),
+//   agy version not stated; a progress line may come beside it (hapi's test). Confirmed when the user opens + for
+//   Antigravity and sees agy's own models.
+// - The command creates no conversation and runs no model turn: the capture's `conversation_id` is empty. Confirmed
+//   when agy's list shows no new conversation after + lists the models.
+// - It signs in under the service with `agy acp`'s environment. hapi sets `GEMINI_FORCE_FILE_STORAGE` for this command
+//   and this app does not; `agy acp` signed in without it on 2026-12-12. Confirmed by the same + showing agy's models.
+// - agy 1.5.10 and later print the JSON envelope for `--output-format=json`, a global flag placed before the subcommand
+//   in its `=` form (hapi's code, cli/src/modules/common/agyModels.ts, and its test). Confirmed by the same + showing
+//   agy's models.
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { agentEnvironment, userEnvironment } from "../config.ts";
+import { oneLine } from "../agent-shared.ts";
+
+/** A model agy offers: its own id, which `session/set_model` takes, and its own label, which includes the effort
+    ("Gemini 3.8 Flash (Low)"). The label is untrusted text, bounded. */
+export interface AgyModel { id: string; label: string }
+
+/**
+ * agy's model list, from `agy --output-format=json models`: a short-lived command run with execFile and an argument
+ * list in the home folder, with the environment `agy acp` gets. It is never asked anything else and touches no
+ * conversation. One read runs at a time. A list read within ten minutes is answered at once; an older one is answered at
+ * once while one new read runs. After a failed read, no new read starts for a minute.
+ */
+export interface AntigravityModels {
+  /** The list in agy's order. Waits for a read when none is kept (at most 15 s). Rejects with a fixed phrase when agy
+      listed none: it could not start, timed out, exited with an error, or printed no models envelope. */
+  list(): Promise<AgyModel[]>;
+  /** The kept list at once, [] before the first good read, starting a read when `list` would. For a page, which never
+      waits for agy. */
+  kept(): AgyModel[];
+}
+
+/** How long, in ms, the command may run, a good read is kept before it is read again, and a failed read holds off the
+    next. The defaults are the product's; the tests pass shorter ones. */
+export interface ModelWaits { timeout: number; fresh: number; retry: number }
+const WAITS: ModelWaits = { timeout: 15_000, fresh: 10 * 60_000, retry: 60_000 };
+const ARGS = ["--output-format=json", "models"];
+const MAX_OUTPUT = 1024 * 1024; // bytes, per stream
+const ID = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,127}$/;
+const LABEL_LENGTH = 200;
+const NOT_LISTED = "Antigravity's models could not be listed.";
+
+export function createAntigravityModels({ command, waits = WAITS }: { command: string; waits?: ModelWaits }): AntigravityModels {
+  let models: AgyModel[] | undefined; // the last good read's list
+  let readAt = -Infinity, failedAt = -Infinity;
+  let reading: Promise<AgyModel[] | undefined> | undefined;
+
+  /** Starts a read when none runs, the kept list is missing or older than `fresh`, and no read failed within `retry`. */
+  function due() {
+    const now = performance.now();
+    if (reading || now - readAt < waits.fresh || now - failedAt < waits.retry) return;
+    reading = read().then((read) => {
+      if (read) { models = read; readAt = performance.now(); } else failedAt = performance.now();
+      reading = undefined;
+      return read;
+    });
+  }
+
+  return {
+    async list() {
+      due();
+      const listed = models ?? await reading;
+      if (!listed) throw new Error(NOT_LISTED);
+      return listed;
+    },
+    kept() {
+      due();
+      return models ?? [];
+    },
+  };
+
+  /** One run of the command: agy's list, or undefined for any failure, also one execFile throws (an empty command). */
+  function read() {
+    return new Promise<AgyModel[] | undefined>((done) => {
+      try {
+        const child = execFile(command, ARGS, { cwd: homedir(), env: userEnvironment(agentEnvironment()), timeout: waits.timeout,
+          killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (error, stdout) => done(error ? undefined : parse(stdout)));
+        child.stdin?.end();
+      } catch { done(undefined); }
+    });
+  }
+}
+
+/** The first standard output line that is agy's models envelope with at least one valid entry: its entries in agy's
+    order, without bad or repeated ids, each label bounded (the id when it has none). */
+function parse(stdout: string): AgyModel[] | undefined {
+  for (const line of stdout.split("\n")) {
+    let value: any;
+    try { value = JSON.parse(line); } catch { continue; }
+    const entries = value?.command?.name === "models" ? value.command.data?.models : undefined;
+    if (!Array.isArray(entries)) continue;
+    const seen = new Set<string>(), listed: AgyModel[] = [];
+    for (const entry of entries) {
+      const id = entry?.id;
+      if (typeof id !== "string" || !ID.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      listed.push({ id, label: oneLine(typeof entry.label === "string" ? entry.label : "", LABEL_LENGTH) || id });
+    }
+    if (listed.length) return listed;
+  }
+}

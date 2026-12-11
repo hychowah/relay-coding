@@ -1,8 +1,11 @@
-// A stand-in for `agy acp`, so no test starts the real agy. The executable records its arguments, folder and the
-// environment that bears on agy's sign-in, then relays its standard input and output, one JSON-RPC message a line, to a
-// Unix socket this side serves; it exits when either side closes. This side answers each method from `answers` (one
-// without an answer is refused as unknown) and records `spawns`, `calls` (the app's requests and notifications) and
-// `responses` (the app's answers to agy's own requests).
+// A stand-in for `agy`, so no test starts the real agy. The executable records its arguments, folder and the
+// environment that bears on agy's sign-in to a Unix socket this side serves, in `spawns`. As `agy acp` it then relays
+// its standard input and output, one JSON-RPC message a line, to that socket; it exits when either side closes. This
+// side answers each method from `answers` (one without an answer is refused as unknown) and records `calls` (the app's
+// requests and notifications) and `responses` (the app's answers to agy's own requests). As a one-shot command (its
+// arguments do not start with `acp`), it prints the standard output `commands` answers for its arguments, joined by
+// spaces, and exits with its code; an answer of HOLD never answers, as an agy that hangs, and a command without an
+// answer exits 2 with nothing printed. By default `--output-format=json models` prints `MODELS_LISTING`.
 //
 // By default: `initialize` answers version 1.5.27; `session/new` names a fresh UUID; `session/resume` and
 // `session/set_mode` answer `{}`; `session/prompt` types the text into the synthetic store (`antigravityStore`'s
@@ -26,9 +29,21 @@ export class StandInError {
 
 /** The environment variables a process records: agy's sign-in ones, and some this app or its launcher sets. */
 const RECORDED = ["PATH", "GEMINI_FORCE_FILE_STORAGE", "SSH_CONNECTION", "PORT", "CODING_DATA_DIR", "INVOCATION_ID", "KEPT"];
-/** One `agy acp` process: its arguments, folder and environment, the socket to it, and whether it reported SIGTERM. */
+/** One `agy` process: its arguments, folder and environment, the socket to it, and whether it reported SIGTERM. */
 export interface Spawn { argv: string[]; cwd: string; env: Record<string, string | null>; socket: Socket; exited: Promise<void>; signalled?: boolean }
 type Answer = (params: any, spawn: Spawn) => unknown;
+/** What a one-shot command prints on its standard output, and its exit code (0 when not given); or HOLD. */
+type CommandAnswer = (spawn: Spawn) => { stdout: string; code?: number } | typeof HOLD;
+
+/** agy's models envelope, as hapi's capture of `agy --output-format=json models` (trimmed), on one line. */
+export const MODELS_LISTING = JSON.stringify({
+  conversation_id: "", status: "SUCCESS", response: "gemini-3.7-flash-high\tGemini 3.7 Flash (High)\n",
+  command: { name: "models", data: { models: [
+    { id: "gemini-3.7-flash-high", label: "Gemini 3.7 Flash (High)" },
+    { id: "gemini-3.7-flash-medium", label: "Gemini 3.7 Flash (Medium)" },
+    { id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)" },
+  ] } },
+});
 
 export async function standInAgy(t: { after: (fn: () => unknown) => void }, dir: string, store: Pick<ReturnType<typeof antigravityStore>, "typed">) {
   const socketPath = join(dir, "agy.sock"), command = join(dir, "agy-stand-in"), lingerFile = join(dir, "agy-linger");
@@ -38,12 +53,19 @@ const socket = require("node:net").connect(${JSON.stringify(socketPath)});
 const env = {};
 for (const name of ${JSON.stringify(RECORDED)}) env[name] = process.env[name] ?? null;
 socket.write(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env }) + "\\n");
-if (fs.existsSync(${JSON.stringify(lingerFile)})) {
-  const linger = Number(fs.readFileSync(${JSON.stringify(lingerFile)}, "utf8"));
-  process.on("SIGTERM", () => { socket.write(JSON.stringify({ signal: "SIGTERM" }) + "\\n"); setTimeout(() => process.exit(0), linger); });
+if (process.argv[2] !== "acp") {
+  require("node:readline").createInterface({ input: socket }).once("line", (line) => {
+    const { stdout, code } = JSON.parse(line);
+    process.stdout.write(stdout, () => process.exit(code));
+  });
+} else {
+  if (fs.existsSync(${JSON.stringify(lingerFile)})) {
+    const linger = Number(fs.readFileSync(${JSON.stringify(lingerFile)}, "utf8"));
+    process.on("SIGTERM", () => { socket.write(JSON.stringify({ signal: "SIGTERM" }) + "\\n"); setTimeout(() => process.exit(0), linger); });
+  }
+  process.stdin.pipe(socket);
+  socket.pipe(process.stdout);
 }
-process.stdin.pipe(socket);
-socket.pipe(process.stdout);
 socket.on("close", () => process.exit(0));
 socket.on("error", () => process.exit(1));
 `);
@@ -60,6 +82,9 @@ socket.on("error", () => process.exit(1));
     "session/resume": () => ({}),
     "session/set_mode": () => ({}),
     "session/prompt": (params) => { store.typed(params.sessionId, params.prompt[0].text); return { stopReason: "end_turn" }; },
+  };
+  const commands: Record<string, CommandAnswer> = {
+    "--output-format=json models": () => ({ stdout: MODELS_LISTING + "\n" }),
   };
   const notified: Record<string, (params: any, spawn: Spawn) => void> = {
     "session/cancel": (_, spawn) => finish("cancelled", spawn),
@@ -80,7 +105,15 @@ socket.on("error", () => process.exit(1));
     socket.on("error", () => {});
     lines.on("line", async (line) => {
       const message = JSON.parse(line);
-      if (!spawn) { spawn = { ...message, socket, exited }; spawns.push(spawn!); return; }
+      if (!spawn) {
+        spawn = { ...message, socket, exited };
+        spawns.push(spawn!);
+        if (spawn!.argv[0] !== "acp") {
+          const answer = commands[spawn!.argv.join(" ")]?.(spawn!) ?? { stdout: "", code: 2 };
+          if (answer !== HOLD) socket.write(JSON.stringify({ stdout: answer.stdout, code: answer.code ?? 0 }) + "\n");
+        }
+        return;
+      }
       const self = spawn!;
       if (message.signal) { self.signalled = true; return; }
       if (message.method === undefined) { responses.push({ id: message.id, result: message.result, error: message.error }); return; }
@@ -104,7 +137,7 @@ socket.on("error", () => process.exit(1));
   let asked = 0;
   const latest = () => spawns.at(-1)!;
   return {
-    command, spawns, calls, responses, answers, notified, finish,
+    command, spawns, calls, responses, answers, commands, notified, finish,
     /** The app's requests and notifications of one method, their params. */
     sent: (method: string) => calls.filter((call) => call.method === method).map((call) => call.params),
     /** Sends one of agy's own requests to a process (the latest by default); returns its id. */

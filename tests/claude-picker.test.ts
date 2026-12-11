@@ -36,6 +36,51 @@ test("Claude Code's switch notice is confirmed, and a worker that draws late is 
   assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id], applied: { model: "haiku" } }]);
 });
 
+test("a switch notice that reaches the screen in parts is confirmed once drawn, and a picker gone without one gets no Enter", { timeout: 30_000 }, async (t) => {
+  // Each frame comes in two parts 100 ms apart: after the screen is cleared, neither the picker nor the notice shows.
+  for (const flags of [[".attach-split", ".attach-notice"], [".attach-split"]]) {
+    const { id, change } = worker(t, flags);
+    await change({ model: "haiku" });
+    // No `stray`: no Enter reached the input box once the picker had gone without a notice.
+    assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id], applied: { model: "haiku" } }]);
+    for (const flag of flags) rmSync(claudeAgents.list + flag);
+  }
+});
+
+test("the footer is read again from a picker drawn whole, while the picker redraws itself", { timeout: 30_000 }, async (t) => {
+  // The picker draws itself again just after each key, and the redraw takes 500 ms to reach its footer.
+  const { id, change } = worker(t, [".attach-redraw"]);
+  await change({ effort: "xhigh" });
+  await change({ model: "sonnet" });
+  assert.deepEqual(claudeAgents.ran(), [{ effort: "xhigh" }, { model: "sonnet" }]
+    .map((applied) => ({ cwd: tmpdir(), args: ["attach", id], applied })));
+});
+
+test("a picker's footer is read only below its title, not from conversation that reads like one", { timeout: 30_000 }, async (t) => {
+  // The conversation holds a line that reads like a footer offering `s`; the picker's own footer, drawn a second after
+  // the rest of it, offers none.
+  const { id, change } = worker(t, [".attach-split-footer", ".attach-no-session-only"]);
+  await assert.rejects(change({ effort: "xhigh" }), { message: "Choose this effort level in Claude Code's terminal." });
+  // No `stray` `s` and nothing `open`.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
+});
+
+test("a picker that an Esc left open gets a second Esc, decided from a screen drawn whole", { timeout: 30_000 }, async (t) => {
+  // The first Esc only redraws the picker, in two parts; the change fails because the picker offers no session-only key.
+  const { id, change } = worker(t, [".attach-split", ".attach-first-esc", ".attach-no-session-only"]);
+  await assert.rejects(change({ effort: "max" }), { message: "Choose this effort level in Claude Code's terminal." });
+  // Nothing `open` and no `stray` Esc.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
+});
+
+test("a switch notice in the conversation is not taken for Claude Code's own, so no Enter reaches the picker", { timeout: 30_000 }, async (t) => {
+  // The conversation above the picker reads like the notice; `s` leaves the picker open, whose Enter saves a default.
+  const { id, change } = worker(t, [".attach-said-notice", ".attach-silent"]);
+  await assert.rejects(change({ model: "haiku" }), { message: UNCONFIRMED });
+  // No `applied` and no `savedDefault`, and nothing `open`.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
+});
+
 test("the session-only key is read from the footer of the chosen value, so Enter goes only where it saves nothing", { timeout: 20_000 }, async (t) => {
   // The picker opens at max, whose footer offers Enter for the session only; at high it offers `s` and Enter to save.
   const { id, change } = worker(t, [".attach-enter-session-only"]);

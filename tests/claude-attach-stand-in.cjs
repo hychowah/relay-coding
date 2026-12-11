@@ -3,16 +3,21 @@
 // with a dim suggestion while empty, bracketed paste into the input, and /model and /effort opening their pickers.
 // Arrows move the selection, `s` applies it for the session only and prints Claude Code's confirmation, Esc closes
 // a picker ("Kept model as" for /model), Enter inside a picker saves a default and Ctrl-U clears the input.
-// When it ends, on a hang-up, it records {cwd, args, applied?, savedDefault?, open?, input?} in the calls file: `open`
-// is a picker or notice still shown and `input` the text left in the input. It never changes the list. Files beside
+// When it ends, on a hang-up, it records {cwd, args, applied?, savedDefault?, open?, input?, stray?} in the calls file:
+// `open` is a picker or notice still shown, `input` the text left in the input and `stray` the keys that reached a
+// screen with no place for them. It never changes the list. Files beside
 // the list change it: `.attach-draft` (a draft in the input), `.attach-prompt` (a question instead of the input),
 // `.attach-late` (draws after 1.5 s), `.attach-no-session-only` (pickers without `s`), `.attach-silent` (`s` does
 // nothing), `.attach-notice` (a model switch asks "Switch model?" first), `.attach-deaf` (Enter leaves a command in
 // the input), `.attach-slow-picker` (a picker opens 5.6 s after its Enter, after the host stopped waiting) and
 // `.attach-enter-session-only` (effort starts at max, and while max is selected the effort picker's Enter uses it for
 // the session only and its `s` does nothing, as 2.1.340's footer said under Haiku; at other levels `s` and Enter to
-// save, as usual), `.attach-ends` (the client ends 100 ms after drawing the conversation) and `.attach-partial` (the
-// client draws the conversation without its input box, then ends).
+// save, as usual), `.attach-ends` (the client ends 100 ms after drawing the conversation), `.attach-partial` (the
+// client draws the conversation without its input box, then ends), `.attach-split` (each frame in two parts 100 ms
+// apart: cleared with the conversation, then from the bar or the input's top rule down), `.attach-split-footer` (each
+// picker frame in two parts 1 s apart, the second its footer), `.attach-redraw` (an open picker draws itself again
+// 50 ms after each key, in two parts 500 ms apart, as a real picker redraws continually), `.attach-first-esc` (a
+// picker's first Esc only draws it again) and `.attach-said-notice` (the conversation reads like the switch notice).
 module.exports = function attach(list, calls, short) {
   const fs = require("node:fs");
   const flag = (name) => fs.existsSync(list + name);
@@ -21,13 +26,16 @@ module.exports = function attach(list, calls, short) {
     process.stdout.write(`No session matching '${short}'. Run 'claude agents' to list running sessions.\r\n`);
     process.exit(1);
   }
-  let applied, savedDefault = false, recorded = false;
+  let applied, savedDefault = false, recorded = false, escaped = false;
+  // Keys that reached a screen with no place for them: Enter on an empty input, Esc with nothing open, `s` in a picker
+  // that offers no session-only `s`, an arrow outside a picker.
+  const stray = [];
   const end = () => {
     // The worker, not the attach client, opens a picker: one still to draw counts as open.
     const open = notice ? "notice" : picker ?? pending;
     if (!recorded) fs.appendFileSync(calls, JSON.stringify({ cwd: process.cwd(), args: ["attach", short],
       ...(applied ? { applied } : {}), ...(savedDefault ? { savedDefault } : {}), ...(open ? { open } : {}),
-      ...(input ? { input } : {}) }) + "\n");
+      ...(input ? { input } : {}), ...(stray.length ? { stray } : {}) }) + "\n");
     recorded = true;
     process.exit(0);
   };
@@ -44,10 +52,14 @@ module.exports = function attach(list, calls, short) {
     : `  ${keys} · ${flag(".attach-no-session-only") ? "" : "s to use this session only · "}Enter to save · Esc to cancel`;
   let model = 1, effort = flag(".attach-enter-session-only") ? 4 : 2, input = flag(".attach-draft") ? "a draft" : "", picker = null, selection = 0, notice = false;
   let pending = null;
-  // Conversation text above the input that reads like the pickers' titles.
-  const said = ["  Effort", "  Select model", ""];
+  // Conversation text above the input that reads like the pickers' titles and a footer, and with `.attach-said-notice`
+  // like the switch notice.
+  const said = ["  Effort", "  Select model", "  ↑/↓ to navigate · s to use this session only · Esc to cancel",
+    ...flag(".attach-said-notice") ? ["  Switch model?", "  ❯ 1. Yes, switch to Haiku 5.5", "    2. No, keep Opus 5.5"] : [], ""];
+  let finishing, redrawing;
 
-  function draw() {
+  /** Draws the screen, in two parts when a flag says so; `redraw`: the picker's own redraw (`.attach-redraw`). */
+  function draw(redraw = false) {
     let below, cursor;
     if (flag(".attach-prompt")) {
       below = ["Do you want to proceed?", "❯ 1. Yes", "  2. No"];
@@ -76,7 +88,18 @@ module.exports = function attach(list, calls, short) {
     const above = said.slice(-(24 - below.length));
     const rows = [...above, ...Array(24 - below.length - above.length).fill(""), ...below];
     const at = 24 - below.length + cursor;
-    process.stdout.write(`\x1b[2J\x1b[H${rows.join("\r\n")}\x1b[${at + 1};${picker || notice ? 3 : 3 + input.length}H`);
+    // The second part starts at the bar or the input's top rule, or at a picker's footer for `.attach-split-footer`.
+    const footerLast = flag(".attach-split-footer") && picker && !notice;
+    const split = footerLast ? 23 : 24 - below.length;
+    const gap = redraw ? 500 : footerLast ? 1000 : flag(".attach-split") ? 100 : 0;
+    const first = `\x1b[2J\x1b[H${rows.slice(0, split).join("\r\n")}\r\n`;
+    const rest = `${rows.slice(split).join("\r\n")}\x1b[${at + 1};${picker || notice ? 3 : 3 + input.length}H`;
+    clearTimeout(finishing);
+    clearTimeout(redrawing);
+    if (gap) {
+      process.stdout.write(first);
+      finishing = setTimeout(() => process.stdout.write(rest), gap);
+    } else process.stdout.write(first + rest);
   }
 
   function apply() {
@@ -96,6 +119,8 @@ module.exports = function attach(list, calls, short) {
   function key(sequence) {
     if (flag(".attach-prompt")) return;
     if (sequence === "\x1b") {
+      if (!picker && !notice) stray.push("Esc");
+      if (picker && !notice && flag(".attach-first-esc") && !escaped) { escaped = true; return; }
       if (picker === "model") said.push("❯ /model", `  ⎿  Kept model as ${MODELS[model][1]}`, "");
       picker = null;
       notice = false;
@@ -109,7 +134,7 @@ module.exports = function attach(list, calls, short) {
         pending = opening;
         if (flag(".attach-slow-picker")) setTimeout(open, 5600);
         else open();
-      }
+      } else if (!input) stray.push("Enter");
     } else if (sequence === "\x15") input = "";
     else if (picker === "model" && (sequence === "\x1b[A" || sequence === "\x1b[B"))
       selection = Math.min(MODELS.length - 1, Math.max(0, selection + (sequence === "\x1b[B" ? 1 : -1)));
@@ -118,7 +143,9 @@ module.exports = function attach(list, calls, short) {
     else if (sequence === "s" && picker && !enterOnly() && !flag(".attach-no-session-only") && !flag(".attach-silent")) {
       if (picker === "model" && flag(".attach-notice") && selection !== model) notice = true;
       else apply();
-    } else if (!picker && !notice && !sequence.startsWith("\x1b")) input += sequence;
+    } else if (sequence === "s" && picker && !notice && !flag(".attach-silent")) stray.push("s");
+    else if (/^\x1b\[[A-D]$/.test(sequence) && !picker) stray.push("arrow");
+    else if (!picker && !notice && !sequence.startsWith("\x1b")) input += sequence;
   }
 
   process.stdin.setRawMode(true);
@@ -134,7 +161,9 @@ module.exports = function attach(list, calls, short) {
       } else if (/^\x1b\[[A-D]/.test(data.slice(at))) { key(data.slice(at, at + 3)); at += 3; }
       else { key(data[at]); at += 1; }
     }
-    if (started) draw();
+    if (!started) return;
+    draw();
+    if (picker && flag(".attach-redraw")) redrawing = setTimeout(() => draw(true), 50);
   });
   setTimeout(() => {
     started = true;

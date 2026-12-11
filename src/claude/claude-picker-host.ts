@@ -101,21 +101,39 @@ function titleRow() {
   return bar < 0 ? -1 : all.findIndex((line, y) => y > bar && line.trim() === TITLE);
 }
 const pickerOpen = () => titleRow() >= 0;
-// A picker is read only once its footer, its last row, is drawn: a redraw can reach the screen in parts.
-const pickerDrawn = () => pickerOpen() && lines().some((line) => line.includes("Esc to cancel"));
+// The open picker's footer, its last row, found only below its title: conversation above may read the same.
+function footerLine() {
+  const title = titleRow();
+  return title < 0 ? undefined : lines().slice(title + 1).findLast((line) => line.includes("Esc to cancel"));
+}
+// A picker is read only once its footer is drawn: a redraw can reach the screen in parts.
+const pickerDrawn = () => footerLine() !== undefined;
 /**
  * The key the open picker's footer names for a session-only choice of the selected value: `s`, or Enter only where the
  * footer says Enter uses the choice for this session and nothing saves it (2.1.340's effort picker at max). The footer
  * follows the selection, so it is read only once the selection has settled on the chosen value. Null: none.
  */
 function sessionOnlyKey() {
-  const footer = lines().findLast((line) => line.includes("Esc to cancel")) ?? "";
+  const footer = footerLine() ?? "";
   if (/(?:^|· )s to use this session only/.test(footer.trim())) return "s";
   if (/(?:^|· )Enter to use this session only/.test(footer.trim()) && !/\bsave\b/.test(footer)) return "\r";
   return null;
 }
-// Claude Code may ask before switching a conversation's model, about its cache.
-const noticeOpen = () => inputText() === null && lines().some((line) => line.trim() === "Switch model?");
+/**
+ * The rows of the switch notice Claude Code may show before switching a conversation's model, about its cache, below
+ * its title; null when none is shown. Like a picker, it replaces the input box and draws below a ▔ bar, so a
+ * conversation line above the bar that reads the same is not taken for it.
+ */
+function noticeRows() {
+  if (inputText() !== null) return null;
+  const all = lines(), bar = all.findLastIndex((line) => line.startsWith("▔"));
+  const title = bar < 0 ? -1 : all.findIndex((line, y) => y > bar && line.trim() === "Switch model?");
+  return title < 0 ? null : all.slice(title + 1);
+}
+const noticeOpen = () => noticeRows() !== null;
+// Claude Code's input box is back: no picker or notice is shown. A redraw cleared but not yet drawn down to the input
+// or a picker's bar shows neither this nor a picker, so a wait for a picker to go waits for this instead.
+const inputBack = () => inputText() !== null;
 
 async function waitFor(check: () => boolean, ms: number, whileAbandoned = false) {
   for (const end = Date.now() + ms; Date.now() < end;) {
@@ -191,16 +209,19 @@ async function change() {
     if (!await waitFor(() => pickerDrawn() && slider().selected === value, STEP_WAIT)) throw new Error(CHOOSE);
   }
   // The footer is read for the selected value, and must name the same key twice, a moment apart, while Claude Code
-  // redraws it (some pickers never stop redrawing).
+  // redraws it (some pickers never stop redrawing). The second read waits for a redraw under way to reach the footer.
   const sessionOnly = sessionOnlyKey();
   await sleep(SETTLE);
-  await parsed();
-  if (!sessionOnly || sessionOnlyKey() !== sessionOnly || !pickerDrawn()) throw new Error(CHOOSE);
+  if (!sessionOnly || !await waitFor(pickerDrawn, STEP_WAIT) || sessionOnlyKey() !== sessionOnly) throw new Error(CHOOSE);
   press(sessionOnly);
   if (kind === "model") {
-    // Only the notice's own Yes row is chosen.
-    const yes = () => noticeOpen() && lines().some((line) => /^\s*❯ 1\. Yes, switch to /.test(line));
-    await waitFor(() => !pickerOpen() || yes(), STEP_WAIT);
+    // Only the notice's own Yes row is chosen, once the notice is drawn past it. The picker has gone without a notice
+    // only once the input box is back: a redraw cleared but not yet drawn shows neither.
+    const yes = () => {
+      const rows = noticeRows() ?? [], at = rows.findIndex((line) => /^\s*❯ 1\. Yes, switch to /.test(line));
+      return at >= 0 && rows.slice(at + 1).some((line) => line.trim());
+    };
+    await waitFor(() => yes() || inputBack(), STEP_WAIT);
     if (yes()) press("\r");
   }
   if (!await waitFor(() => !pickerOpen() && inputText() === "" && confirmed(), STEP_WAIT)) throw new Error(UNCONFIRMED);
@@ -219,7 +240,9 @@ async function tidy() {
     await waitFor(shown, LATE_WAIT, true);
     for (let tries = 0; tries < 2 && !exited && shown(); tries++) {
       attach.write(ESC);
-      await waitFor(() => !shown(), CLOSE_WAIT, true);
+      // Closed once the input box is back. Otherwise the next try is decided from a screen drawn down to the picker's
+      // title or the input, never from a redraw still under way, which shows neither.
+      if (!await waitFor(inputBack, CLOSE_WAIT, true)) await waitFor(() => inputBack() || shown(), CLOSE_WAIT, true);
     }
   }
   if (typed && inputText() === typed) attach.write(CLEAR_INPUT);

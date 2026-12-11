@@ -202,24 +202,30 @@ A model or effort change goes through Claude Code's own picker in `src/claude/cl
 against a stand-in `claude attach` screen (`tests/claude-attach-stand-in.cjs`) drawn after the real one: its picker
 rows, effort slider, session-only key, switch notice, confirmation lines, a draft or prompt in the input, a picker
 without the session-only key, one that never confirms, one that opens after the host stopped waiting, a command that
-Enter did not take, conversation text that reads like a picker's title, and an attach client that ends after drawing
-the conversation, or part of it without its input box (its error quotes none of it). A real 2.1.340 `claude attach`
+Enter did not take, conversation text that reads like a picker's title or footer or the switch notice, frames that
+reach the screen in parts (cleared with the conversation first, or with a picker's footer last), a picker that redraws
+itself just after each key, a first Esc that leaves the picker open, and an attach client that ends after drawing the
+conversation, or part of it without its input box (its error quotes none of it). A real 2.1.340 `claude attach`
 for an unknown short id printed one line on an otherwise blank screen ("No session matching '…'. Run 'claude agents'
-to list running sessions."), the only screen the host quotes. The stand-in reports a picker, notice or
-input left behind when the host hangs up. A model list long enough to scroll is not modelled; the
-host's screen is a fixed 80 by 24. By hand, on 2026-12-09 with Claude Code 2.1.340: the daemon has no operation and
-the CLI no command that changes a running session's model or effort; in `/model` Enter saves the default for new
-sessions and `s` changes only the session; `/effort` is a slider whose Tab toggles another option, and its footer
-follows the selected level: at max it reads "Enter to use this session only" and offers no saving, at the others
-"s to use this session only · Enter to save"; Esc prints "Kept model as …"; a picker left open after its attach
-client closes keeps the worker `waiting`. A picker redraws continually at max, so its output never goes quiet. The
-host itself, run by hand against throwaway background sessions, changed models (sonnet, Default, haiku, opus) and
+to list running sessions."), the only screen the host quotes. The stand-in reports a picker, notice or input left
+behind, and keys that reached a screen with no place for them, when the host hangs up. A model list long enough to
+scroll is not modelled; the host's screen is a fixed 80 by 24. By hand, on 2026-12-09 with Claude Code 2.1.340: the
+daemon has no operation and the CLI no command that changes a running session's model or effort; in `/model` Enter
+saves the default for new sessions and `s` changes only the session; `/effort` is a slider whose Tab toggles another
+option, and its footer follows the selected level: at max it reads "Enter to use this session only" and offers no
+saving, at the others "s to use this session only · Enter to save"; Esc prints "Kept model as …"; a picker left open
+after its attach client closes keeps the worker `waiting`. A picker redraws continually at max, so its output never
+goes quiet. The host itself, run by hand against throwaway background sessions, changed models (sonnet, Default, haiku, opus) and
 effort levels (low, high, xhigh, max, also under Haiku), each confirmed in about a second, left the worker idle and
 `~/.claude/settings.json` unchanged (checked by its hash), and refused a half-typed draft without touching it.
-Neither the screen nor the route in front of the host was part of those runs, and the last host change (waiting for
-a picker's footer before reading it) was tested only against the stand-in. Known limit: when no matching job
-exists at the moment the page's update stream starts following the conversation, a later saved change shows only at the next transcript
-write or when the conversation is reopened.
+Neither the screen nor the route in front of the host was part of those runs, and the host changes since (waiting for
+a picker's footer before reading it; deciding that the switch notice is there, that a picker has gone or that its
+footer still names the same key only from a screen drawn whole, as the switch notice drawn below its Yes row, the
+input box back, or a picker down to a footer below its title) were tested only against the stand-in. A real Claude
+Code redraw that reaches the screen in parts was not observed: the stand-in's split frames are modelled on the
+host's own reading that a redraw can arrive in parts, and the real switch notice's rows below its Yes row were not
+checked by hand. Known limit: when no matching job exists at the moment the page's update stream starts following the
+conversation, a later saved change shows only at the next transcript write or when the conversation is reopened.
 
 Not yet verified: `claude agents --json`; this app starting, waking, steering and stopping real
 Claude Code background sessions (live tests by hand ran the same commands and

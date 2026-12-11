@@ -193,7 +193,9 @@ test("+ starts an agy conversation in each mode: the flag only for Always procee
   const before = agy.spawns.length;
   for (const [body, error] of [[{ permissionMode: "auto" }, "Not one of Antigravity's permission modes."],
     [{ model: "gemini" }, "Antigravity takes no model or effort here yet."], [{ effort: "high" }, "Antigravity takes no model or effort here yet."],
-    [{ name: "Mine" }, "Only a Claude Code session takes a name here."], [{ text: " /swarm go" }, "Type Antigravity's commands in agy itself."]] as const) {
+    [{ name: "Mine" }, "Only a Claude Code session takes a name here."], [{ text: " /swarm go" }, "Type Antigravity's commands in agy itself."],
+    // + always names a mode; the target's mode (which may be Always proceed) is for a draft's Start only.
+    [{}, "Choose an Antigravity permission mode."]] as const) {
     const refused = await post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo, text: "Go", ...body });
     assert.deepEqual([refused.status, await refused.json()], [400, { error }]);
   }
@@ -267,8 +269,11 @@ test("a send is confirmed, refused or unconfirmed with the draft kept; files, co
 test("Send resumes a conversation whose process ended, and Stop ends the turn this app's process runs", async (t) => {
   const { agy, store, start, send, methods, snapshot, post, path, antigravity } = await driven(t);
   const id = await start("One", "accept-edits");
+  await until(() => antigravity.live(id)?.ownEndedAt !== undefined, "the turn's end");
+  const turnEnded = antigravity.live(id)!.ownEndedAt!;
+  await new Promise((done) => setTimeout(done, 5));
   await agy.exit();
-  await until(() => antigravity.live(id)?.processRuns === false, "the process's end");
+  await until(() => antigravity.live(id)!.ownEndedAt! > turnEnded, "the process's end");
   assert.equal((await snapshot(id)).session.status, "idle");
   assert.equal((await send(id, "Two")).status, 200);
   assert.equal(agy.spawns.length, 2);
@@ -400,7 +405,7 @@ test("a working status agy wrote when this app's own turn started is not another
   const { agy, store, repo, start, snapshot, send, antigravity } = await driven(t);
   const startedAt = Date.now();
   const id = await start("One");
-  await until(() => antigravity.live(id)?.lastTurnEndedAt !== undefined, "the turn's end");
+  await until(() => antigravity.live(id)?.ownEndedAt !== undefined, "the turn's end");
   // agy wrote its row when the turn started and has not marked it idle yet; this app's process still runs.
   store.conversation(id, { workspace: repo, working: true, modified: startedAt });
   const { session } = await snapshot(id);

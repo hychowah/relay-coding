@@ -301,7 +301,6 @@ test("a send while this app's idle close is ending the process waits for its end
   const first = agy.spawns[0];
   await until(() => first.signalled, "the idle close");
   assert.ok(agy.running(first), "it is still ending");
-  assert.equal(acp.live(id)?.processRuns, true, "a process this app is ending still runs it");
   await acp.send(id, { text: "Two", requestId: "r1" }, place());
   assert.ok(!agy.running(first));
   assert.equal(agy.spawns.length, 2);
@@ -351,13 +350,12 @@ test("a run mark is set while this app's process runs and cleared at its end, an
   const { agy, acp, runs, data, folder } = await setUp(t);
   const id = (await acp.start(folder, "One", "default") as { conversationId: string }).conversationId;
   assert.ok(runs.get(id)?.processSince);
-  assert.equal(acp.live(id)?.endedAt, undefined);
-  assert.equal(acp.live(id)?.processRuns, true);
+  assert.equal(runs.get(id)?.endedAt, undefined);
   const before = Date.now();
   await agy.exit();
   await until(() => runs.get(id)?.processSince === undefined, "the run mark to clear");
-  assert.ok(acp.live(id)!.endedAt! >= before);
-  assert.equal(acp.live(id)?.processRuns, false);
+  assert.ok(runs.get(id)!.endedAt! >= before);
+  assert.equal(acp.live(id)?.ownEndedAt, runs.get(id)!.endedAt, "the process's end is the later one");
   assert.equal(acp.live(OTHER), undefined);
 
   runs.started(OTHER, 1_000);
@@ -365,27 +363,27 @@ test("a run mark is set while this app's process runs and cleared at its end, an
   assert.equal(reloaded.get(OTHER)?.processSince, undefined);
   assert.ok(reloaded.get(OTHER)!.endedAt! >= before);
   const restarted = createAntigravityAcp({ command: agy.command, root: join(data, "unused"), runs: reloaded, waits: WAITS });
-  assert.deepEqual(restarted.live(OTHER), { requests: new Map(), processRuns: false, endedAt: reloaded.get(OTHER)!.endedAt });
+  assert.deepEqual(restarted.live(OTHER), { requests: new Map(), ownEndedAt: reloaded.get(OTHER)!.endedAt });
 });
 
 test("a turn's end is kept when agy answers the prompt, Stop ends it, or its process ends, and not for a prompt refused or never written", async (t) => {
-  const { agy, acp, existing, place, turnEnded } = await setUp(t);
+  const { agy, acp, runs, existing, place, turnEnded } = await setUp(t);
   existing(ID);
   const prompt = agy.answers["session/prompt"];
   agy.answers["session/prompt"] = () => HOLD;
   await assert.rejects(acp.send(ID, { text: "One", requestId: "r1" }, place()), RpcUnconfirmed);
-  assert.equal(acp.live(ID)?.lastTurnEndedAt, undefined);
+  assert.equal(acp.live(ID)?.ownEndedAt, undefined);
   let before = Date.now();
   agy.finish();
   await turnEnded(ID);
-  const answered = acp.live(ID)!.lastTurnEndedAt!;
+  const answered = acp.live(ID)!.ownEndedAt!;
   assert.ok(answered >= before);
 
   await pause(5);
   await assert.rejects(acp.send(ID, { text: "Two", requestId: "r2" }, place()), RpcUnconfirmed);
   before = Date.now();
   await acp.stop(ID);
-  const stopped = acp.live(ID)!.lastTurnEndedAt!;
+  const stopped = acp.live(ID)!.ownEndedAt!;
   assert.ok(stopped >= before && stopped > answered);
 
   await pause(5);
@@ -393,20 +391,27 @@ test("a turn's end is kept when agy answers the prompt, Stop ends it, or its pro
   before = Date.now();
   await agy.exit();
   await turnEnded(ID);
-  const ended = acp.live(ID)!.lastTurnEndedAt!;
+  const ended = acp.live(ID)!.ownEndedAt!;
   assert.ok(ended >= before);
 
   // A prompt agy refuses, or a resume refused before any prompt, starts no turn of agy's.
   agy.answers["session/prompt"] = () => { throw new StandInError("bad prompt"); };
   await assert.rejects(acp.send(ID, { text: "Four", requestId: "r5" }, place()), RpcRefused);
   await turnEnded(ID);
-  assert.equal(acp.live(ID)?.lastTurnEndedAt, ended);
+  assert.equal(acp.live(ID)?.ownEndedAt, ended, "the process that refused it still runs");
   agy.answers["session/prompt"] = prompt;
   await agy.exit();
-  await until(() => !acp.live(ID)?.processRuns, "the process to end");
+  await until(() => runs.get(ID)?.processSince === undefined, "the process to end");
+  const exited = acp.live(ID)!.ownEndedAt!;
+  // The refused resume's process lingers after it is told to end, so no process end can hide a turn's end here.
+  agy.linger(WAITS.stop);
   agy.answers["session/resume"] = () => { throw new StandInError("no such conversation"); };
   await assert.rejects(acp.send(ID, { text: "Four", requestId: "r4" }, place()), RpcRefused);
-  assert.equal(acp.live(ID)?.lastTurnEndedAt, ended);
+  assert.notEqual(runs.get(ID)?.processSince, undefined, "the refused resume's process is still ending");
+  assert.equal(acp.live(ID)?.ownEndedAt, exited);
+  await until(() => runs.get(ID)?.processSince === undefined, "the refused resume's process to end");
+  // Only the processes' ends count since then, no turn's.
+  assert.equal(acp.live(ID)?.ownEndedAt, Math.max(ended, runs.get(ID)!.endedAt!));
 });
 
 test("Stop cancels the turn and answers the held requests cancelled; when agy ignores the cancel, the process ends", async (t) => {
@@ -435,7 +440,7 @@ test("Stop cancels the turn and answers the held requests cancelled; when agy ig
   assert.ok(Date.now() - before >= WAITS.stop);
   assert.ok(!agy.running(agy.spawns[0]));
   assert.equal(runs.get(ID)?.processSince, undefined);
-  assert.ok(acp.live(ID)!.endedAt! >= before);
+  assert.ok(acp.live(ID)!.ownEndedAt! >= before);
   assert.deepEqual(stops().at(-1), { event: "antigravity-stop", conversationId: ID, ended: "the process was ended" });
 });
 

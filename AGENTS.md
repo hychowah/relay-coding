@@ -171,10 +171,10 @@ surface.
   or that names only a permission profile, goes back no looser: a profile loads
   in the strictest sandbox it allows, else the user chooses a mode first), else
   its workspace's mode, else `default`. A new Antigravity conversation gets the
-  **+** form's choice, or for a draft its target's mode when agy has that mode
-  (Always proceed included), else `default`; a later send the mode this app
-  recorded for it, else its workspace's agy mode unless that is Always proceed,
-  else `default`.
+  **+** form's choice (**+** without one is refused), or for a draft its
+  target's mode when agy has that mode (Always proceed included), else
+  `default`; a later send the mode this app recorded for it, else its
+  workspace's agy mode unless that is Always proceed, else `default`.
 - Operations and their results carry no session data: no conversation id,
   title or folder. The view context carries only a workspace id, a draft id or
   an opened conversation's agent and id, never paths, titles or messages.

@@ -35,10 +35,13 @@ import * as codeBrowser from "./code-browser.ts";
 import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
 
-// This file tells the agents it starts, sends to, stops and answers apart with exhaustive switch statements, each of
-// which fails the type check for a new member of DrivenAgent, and with the MODES table below. The next line fails it
-// once as well: decide each of those places for the new agent, then name it here. The line does nothing at run time.
+// This file tells the agents it starts, sends to, stops and answers apart with switch statements over the agent, each
+// ending in `default: return noCase(agent)`, which fails the type check for a new member of DrivenAgent, and with the
+// MODES table below. The next line fails it once as well: decide each of those places for the new agent, then name it
+// here. The line does nothing at run time.
 (undefined as unknown as Exclude<DrivenAgent, "claude" | "codex" | "antigravity">) satisfies never;
+// The end of each agent switch: an agent the switch has no case for fails the type check here.
+function noCase(agent: never): never { throw new Error(`No case for agent ${String(agent)}.`); }
 
 const screen = readScreenFiles();
 // The fingerprint of this build: the screen's files and the server's own code. Open screens reload when it changes.
@@ -60,6 +63,7 @@ function attachmentLimits(agent: Agent) {
   switch (agent) {
     case "claude": case "codex": return { attachmentLimits: ATTACHMENT_LIMITS };
     case "antigravity": return {};
+    default: return noCase(agent);
   }
 }
 const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
@@ -192,6 +196,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "claude": outcome = await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode }); break;
       case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode }); break;
       case "antigravity": outcome = await antigravity.start(directory, text, permissionMode as AgyMode); break;
+      default: return noCase(agent);
     }
     if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}.` };
     if (outcome.kind === "unknown") return { kind: outcome.kind,
@@ -271,9 +276,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (choice.permissionMode !== undefined && !MODES[agent].is(choice.permissionMode))
       return c.json({ error: `Not one of ${agentNames[agent]}'s permission modes.` }, 400);
     switch (agent) {
-      case "claude": case "codex": break; // each takes the model and effort its own start checks
+      case "claude": case "codex": break; // each takes the model and effort its own start checks, and a default mode
       case "antigravity":
         if (choice.model !== undefined || choice.effort !== undefined) return c.json({ error: "Antigravity takes no model or effort here yet." }, 400);
+        // The screen always sends one; without it, the target's mode would apply, Always proceed included.
+        if (choice.permissionMode === undefined) return c.json({ error: "Choose an Antigravity permission mode." }, 400);
+        break;
+      default: return noCase(agent);
     }
     let places: string[];
     try { places = foldersOf(target, await treesOf(target)); }
@@ -471,6 +480,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices });
       }
       case "antigravity": return c.json({ models: [], efforts: [], permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default });
+      default: return noCase(agent);
     }
   });
 
@@ -654,25 +664,27 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json({ error: "Antigravity takes text only here." }, 400);
         if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
         return confirmed("antigravity", () => antigravityConversations.send(id, { text, requestId }));
-      case "claude": break;
+      case "claude": {
+        const answerTo = input.answerTo;
+        if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
+          return c.json({ error: "Invalid question." }, 400);
+        if (files.length && answerTo) return c.json({ error: "Send attachments as a follow-up to Claude Code." }, 400);
+        // Resume and send: only the user's send to a stopped conversation, never as a reply to a question.
+        const resume = input.resume;
+        if (resume !== undefined && (resume !== true || answerTo !== undefined)) return c.json({ error: "Resume only to send a new message." }, 400);
+        const clearStaleClaim = input.clearStaleClaim;
+        if (clearStaleClaim !== undefined && (clearStaleClaim !== true || resume !== true))
+          return c.json({ error: "Clear a stale record only to resume." }, 400);
+        // Claude Code takes commands only in a terminal; its daemon skips them.
+        if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
+        try {
+          const result = await claudeConversations.send(id, requestId, { text, files, answerTo, resume: resume === true, clearStaleClaim: clearStaleClaim === true });
+          if (result.kind === "accepted") return c.json(result.delivery);
+          return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
+        } catch (error) { return staleClaim(c, "The message was not sent", error) ?? c.json(failed("The message was not sent", error), 502); }
+      }
+      default: return noCase(agent);
     }
-    const answerTo = input.answerTo;
-    if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
-      return c.json({ error: "Invalid question." }, 400);
-    if (files.length && answerTo) return c.json({ error: "Send attachments as a follow-up to Claude Code." }, 400);
-    // Resume and send: only the user's send to a stopped conversation, never as a reply to a question.
-    const resume = input.resume;
-    if (resume !== undefined && (resume !== true || answerTo !== undefined)) return c.json({ error: "Resume only to send a new message." }, 400);
-    const clearStaleClaim = input.clearStaleClaim;
-    if (clearStaleClaim !== undefined && (clearStaleClaim !== true || resume !== true))
-      return c.json({ error: "Clear a stale record only to resume." }, 400);
-    // Claude Code takes commands only in a terminal; its daemon skips them.
-    if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
-    try {
-      const result = await claudeConversations.send(id, requestId, { text, files, answerTo, resume: resume === true, clearStaleClaim: clearStaleClaim === true });
-      if (result.kind === "accepted") return c.json(result.delivery);
-      return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
-    } catch (error) { return staleClaim(c, "The message was not sent", error) ?? c.json(failed("The message was not sent", error), 502); }
   });
   // Not waiting: the user says what a conversation asked, as the page showed it (`asked` from its
   // snapshot), no longer needs them. stillAsks (agent-shared.ts) compares it with what the conversation asks at each
@@ -719,11 +731,20 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (answered === "gone") return gone();
         return answered === "done" ? c.json({ ok: true }) : c.json({ error: `${answered.refused}.` }, 409);
       }
+      default: return noCase(agent);
     }
   });
   app.post(`${CONVERSATION}/approvals/:requestId`, async (c) => {
     const { decision } = await body(c), requestId = c.req.param("requestId"), id = c.req.param("id")!;
     const agent = c.req.param("agent") as DrivenAgent;
+    // Approve or Deny of a request this app holds for the agent, which `answer` finds by its id.
+    const held = (answer: (decision: "approve" | "deny") => "done" | "gone" | { unreadable: string }) => {
+      if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
+      const outcome = CONVERSATION_ID.test(requestId) ? answer(decision) : "gone";
+      if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
+      if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
+      return c.json({ ok: true });
+    };
     switch (agent) {
       // A tool permission request that a Claude Code background session holds for this screen.
       case "claude": {
@@ -735,15 +756,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return c.json({ ok: true });
       }
       // An approval Codex asked this app's connection, or agy asked this app's process.
-      case "codex":
-      case "antigravity": {
-        if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
-        const outcome = !CONVERSATION_ID.test(requestId) ? "gone"
-          : agent === "codex" ? codex.answer(id, requestId, decision) : antigravity.answer(id, requestId, decision);
-        if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
-        if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
-        return c.json({ ok: true });
-      }
+      case "codex": return held((decision) => codex.answer(id, requestId, decision));
+      case "antigravity": return held((decision) => antigravity.answer(id, requestId, decision));
+      default: return noCase(agent);
     }
   });
   // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
@@ -755,6 +770,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         case "claude": await claudeConversations.stop(id); break;
         case "codex": await codex.stop(id); break;
         case "antigravity": await antigravity.stop(id); break;
+        default: return noCase(agent);
       }
       return c.json({ ok: true });
     }
@@ -786,6 +802,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json({ ok: true });
         } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
       case "antigravity": return c.json({ error: "This app does not change an Antigravity conversation's settings yet." }, 400);
+      default: return noCase(agent);
     }
   });
 

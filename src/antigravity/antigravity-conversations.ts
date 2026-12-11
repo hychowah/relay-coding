@@ -30,14 +30,12 @@ const listWorking = (summary: agy.Summary, file: TranscriptFile) => summary.work
 
 /**
  * Whether another program runs the conversation: agy's list says it works, that status was written after this app's
- * last turn or process for it ended, and this app's process runs no turn. agy writes the row's last_modified_time when
- * a turn starts and marks it idle a few seconds after the turn ends, so a working status written at or before that end
- * is this app's own turn (or one a service restart cut). The one guard for the page's `cannotSend` and for `send`.
+ * own turn or process for it last ended (`ownEndedAt`; a working status written at or before it is this app's own
+ * turn, or one a service restart cut), and this app's process runs no turn. The one guard for the page's `cannotSend`
+ * and for `send`.
  */
-function otherProgram(summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined) {
-  const ownUntil = Math.max(live?.lastTurnEndedAt ?? -Infinity, live?.endedAt ?? -Infinity);
-  return listWorking(summary, file) && summary.modifiedAt > ownUntil && !live?.turnStartedAt;
-}
+const otherProgram = (summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined) => listWorking(summary, file)
+  && !(live?.ownEndedAt !== undefined && summary.modifiedAt <= live.ownEndedAt) && !live?.turnStartedAt;
 
 /**
  * The rule for what an Antigravity conversation is doing, the same for its row, the workspace counts and its page: a
@@ -76,8 +74,8 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
   }
 
   return {
-    // Every conversation in agy's list that has a transcript here. One may run while agy's list says it works, or while
-    // this app's process runs it, holds a request of it, or runs its turn.
+    // Every conversation in agy's list that has a transcript here. One may run while the activity rule says it is not
+    // idle.
     async candidates() {
       const { summaries, unreadable } = agy.summaries(root);
       const byId = new Map(summaries.map((summary) => [summary.id, summary]));
@@ -85,7 +83,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const described = listing();
       return { candidates: files.map((file) => {
         const summary = byId.get(file.id)!, live = acp.live(file.id);
-        const mayRun = listWorking(summary, file) || !!live?.processRuns || !!live?.turnStartedAt || !!live?.requests.size;
+        const mayRun = activityOf(summary, file, live).status !== "idle";
         return { id: file.id, lastWriteAt: file.mtime, mayRun, look: async (accept?: (folder: string) => boolean) => {
           const listed = !!accept?.(summary.folder);
           if (!listed && !mayRun) return;

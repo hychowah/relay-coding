@@ -77,15 +77,11 @@ export const MODES = { default: {label:"Default", modeId:"default"}, "accept-edi
   plan: {label:"Plan", modeId:"plan"}, "always-proceed": {label:"Always proceed", modeId:"default", skipsPermissions:true} };
 
 /** What this app knows of a conversation's run now: the open turn's start (from the prompt's write until agy answers
-    it or the process ends); the requests its process holds by this app's request id; whether a process of this app's
-    runs it (`processRuns`, also while this app is ending one); when this app's last turn for it ended
-    (`lastTurnEndedAt`: agy answered the prompt, Stop ended it, or the process ended; not a prompt agy refused, which
-    started no turn; in memory, so none after a service restart); and when this app's last process for it ended
-    (`endedAt`: a stop, an exit, or a service restart, which the run records outlive). agy marks the conversation idle
-    in its list a few seconds after it answers a prompt, which these times let the conversations module allow for. */
-export interface AntigravityLive {
-  turnStartedAt?: number; requests: Map<string, Request>; processRuns: boolean; lastTurnEndedAt?: number; endedAt?: number;
-}
+    it or the process ends); the requests its process holds by this app's request id; and when this app's own turn or
+    process for it last ended (`ownEndedAt`): a turn's end (agy answered the prompt, Stop, or the process ended; not
+    a prompt agy refused; in memory) or a process's end (a stop, an exit or a service restart, kept in the run
+    records), whichever is later. */
+export interface AntigravityLive { turnStartedAt?: number; requests: Map<string, Request>; ownEndedAt?: number }
 
 /** Where a conversation runs when a send must start its process: its folder, and its workspace's mode, unchecked. */
 export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
@@ -223,11 +219,11 @@ becomes that conversation's `endedAt`."
 - A held question: waiting, and asking.
 - A held approval: waiting.
 - An open turn of this app's process: running.
-- Otherwise phase 1's rule from agy's list. A "working" status agy last wrote at or before the later of
-  `live.lastTurnEndedAt` and `live.endedAt` counts as idle: that is a turn this app's process ran and that turn or
-  process ended, including at a restart, since the run marks outlive it. agy writes the row's `last_modified_time`
-  when a turn starts and marks the row idle a few seconds after it answers, so without `lastTurnEndedAt` those seconds
-  after this app's own turn would read as another program's. So no other-program notice shows after this app's own
+- Otherwise phase 1's rule from agy's list. A "working" status agy last wrote at or before `live.ownEndedAt` counts
+  as idle: that is a turn this app's process ran and that turn or process ended, including at a restart, since the
+  run marks outlive it. agy writes the row's `last_modified_time` when a turn starts and marks the row idle a few
+  seconds after it answers, so without the turn's end those seconds after this app's own turn would read as another
+  program's. So no other-program notice shows after this app's own
   turn. If that assumption is wrong (agy writes `last_modified_time` after the turn ends, not when it starts), the user
   sees the other-program notice for those seconds after this app's own turn, and Send is refused until agy marks the
   row idle. Round trip 2 checks it.
@@ -239,10 +235,10 @@ becomes that conversation's `endedAt`."
   - Stop is offered only for a turn this app's process runs.
 
   The decided restart case still holds: after a restart the next Send resumes even while agy's list says working,
-  because that status predates the recorded `endedAt`. The guard is one function in the conversations module, used by
+  because that status predates the recorded process end (`ownEndedAt`). The guard is one function in the conversations module, used by
   both the page and `send`.
-- `mayRun` is also true while this app's process holds an open turn or a request, or runs the conversation (S2's
-  question 2: not merely while `live(id)` answers, which it does after a process ended too, for `endedAt`).
+- `mayRun` is the activity rule's answer: true unless the conversation is idle (the orchestrator's review of S3: one
+  rule, so a row that would read idle costs no extra read).
 - `watch` is the driver's watch, then phase 1's watches, through `watchAll`.
 - **The mode in the snapshot (review point 4).** `page.permissionMode` is the mode the next send uses: the recorded
   mode, else the fallback below (both the driver's `nextMode`). `choices.permissionModes` are the four modes. `own: { settingsUnavailable: "This app
@@ -470,10 +466,13 @@ confirmed item moves from Assumed to Observed in `antigravity-acp.ts`'s header. 
    step is written promptly with the text unchanged. The page opens with no 404, so agy's list has the row by then. If
    it does not open, the follow-up is a named fallback that reads a conversation this app's process runs by its live
    folder. agy's list row gets its `last_modified_time` when the turn starts, before agy answers, and shows idle a few
-   seconds after the answer (the driver's `lastTurnEndedAt`). So no other-program notice shows after this app's own
+   seconds after the answer (the driver's `ownEndedAt`). So no other-program notice shows after this app's own
    turn: right after the reply, the page still offers Send. If the notice ("Antigravity is working on this
    conversation in another program") shows for a few seconds after this app's own turn, agy writes that time later
    than assumed, and the guard's rule (Activity rule) needs another signal.
+   Also watch for a turn agy starts on its own inside this app's process (a wakeup or a background task, outside any
+   prompt, round trip 6 included): the page would show the other-program notice with Stop hidden, since this app holds
+   no prompt for it.
 3. **The approval card (U2, review point 6).** A command's approval shows, as a command card with `Cwd` or as the whole
    input when `WaitMsBeforeAsync` is present, and Approve runs it.
 4. **Stop (U3).** Stop ends the turn within 10 s. The log line says whether agy answered the cancel or the process was
@@ -579,7 +578,7 @@ reason for it**, and anything on the Deletes list that you could not remove and 
 1. A refused `--dangerously-skip-permissions` keeps the fixed phrase "Antigravity did not start", with no stderr
    capture; the Modes bullet says so. It never runs without the flag.
 2. `mayRun` comes from an open turn, a held request or a running process of this app's, not from `live(id)` merely
-   existing (Activity rule).
+   existing (Activity rule). The orchestrator's review of S3 replaced it with the activity rule's own answer.
 3. The idle close stays as built: it waits for agy's list to show the conversation settled.
 4. A quick follow-up send is refused until agy answers the previous prompt ("Antigravity is still on this
    conversation's last message…"); the screen keeps the draft, and `docs/using.md` says so.

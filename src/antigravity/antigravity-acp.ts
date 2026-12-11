@@ -54,8 +54,12 @@
 //   beside a chosen option). The 1.5.3 question fixture. The optional question step.
 // - Ending the process drops the requests it held and stops its background work (unknown U4). Round trip 6.
 // - agy sets its list row's last_modified_time when a turn starts, not only when it ends, and marks the row idle a
-//   few seconds after it answers the prompt; so a working row last modified at or before `lastTurnEndedAt` (or
-//   `endedAt`) can be this app's own turn. Phase 1 read one last_modified_time, not when agy writes it. Round trip 2.
+//   few seconds after it answers the prompt; so a working row last modified at or before `ownEndedAt` can be this
+//   app's own turn. Phase 1 read one last_modified_time, not when agy writes it. If agy writes it when the turn ends,
+//   the page shows the other-program notice for those seconds after this app's own turn. Round trip 2.
+// - agy starts a turn only for a prompt: it starts none on its own (a wakeup or a background task finishing) inside
+//   this app's process. A turn it did start so would show on the page as another program's, with Stop hidden, since
+//   this app holds no prompt for it. Round trip 6 (watch the page while agy works in the background).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cardOf, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";
@@ -80,15 +84,13 @@ export const DEFAULT_MODE: Mode = "default";
 export const MODE_CHOICES = Object.entries(MODES).map(([id, { label }]) => ({ id, label }));
 
 /** What this app knows of a conversation's run now: the open turn's start (from the prompt's write until agy answers
-    it or the process ends); the requests its process holds by this app's request id; whether a process of this app's
-    runs it (`processRuns`, also while this app is ending one); when this app's last turn for it ended
-    (`lastTurnEndedAt`: agy answered the prompt, Stop ended it, or the process ended; not a prompt agy refused, which
-    started no turn; in memory, so none after a service restart); and when this app's last process for it ended
-    (`endedAt`: a stop, an exit, or a service restart, which the run records outlive). agy marks the conversation idle
-    in its list a few seconds after it answers a prompt, which these times let the conversations module allow for. */
-export interface AntigravityLive {
-  turnStartedAt?: number; requests: Map<string, Request>; processRuns: boolean; lastTurnEndedAt?: number; endedAt?: number;
-}
+    it or the process ends); the requests its process holds by this app's request id; and when this app's own turn or
+    process for it last ended (`ownEndedAt`). A turn ends when agy answers its prompt, Stop ends it or the process
+    ends, not for a prompt agy refused, which started no turn; that time is kept in memory. A process ends at a stop,
+    an exit or a service restart, which the run records outlive (a run mark left over at load becomes its end). agy
+    marks the conversation idle in its list a few seconds after it answers a prompt, which this time lets the
+    conversations module allow for (see the Assumed list above). */
+export interface AntigravityLive { turnStartedAt?: number; requests: Map<string, Request>; ownEndedAt?: number }
 
 /** Where a conversation runs when a send must start its process: its folder, and its workspace's mode, unchecked. */
 export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
@@ -573,13 +575,12 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
     nextMode,
 
     live(id) {
-      const known = conversations.get(id), endedAt = runs.get(id)?.endedAt, lastTurnEndedAt = known?.lastTurnEndedAt;
-      if (!known?.proc && !known?.turn && lastTurnEndedAt === undefined && endedAt === undefined) return;
+      const known = conversations.get(id);
+      const ends = [known?.lastTurnEndedAt, runs.get(id)?.endedAt].filter((at) => at !== undefined);
+      if (!known?.proc && !known?.turn && !ends.length) return;
       return { ...(known?.turn?.startedAt ? { turnStartedAt: known.turn.startedAt } : {}),
         requests: new Map([...known?.proc?.held.values() ?? []].map(({ request }) => [request.requestId, request])),
-        processRuns: known?.proc !== undefined,
-        ...(lastTurnEndedAt !== undefined ? { lastTurnEndedAt } : {}),
-        ...(endedAt !== undefined ? { endedAt } : {}) };
+        ...(ends.length ? { ownEndedAt: Math.max(...ends) } : {}) };
     },
 
     watch(id, onChange) {

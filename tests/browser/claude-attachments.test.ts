@@ -75,11 +75,11 @@ test('Claude Code composer selects several files, previews pasted screenshots an
   assert.deepEqual(submitted[2].files.map((file) => Buffer.from(file.content, 'base64').toString()), ['different bytes']);
 
   await selected.getByRole('button', { name: 'Remove test.txt' }).click();
+  // The draft's retry attempt is kept with it in this browser (src/view/drafts.js); removing the file cleared it.
   await page.addInitScript(() => {
-    const fields = history.state?.['coding-sessions:reload']?.fields;
-    if (!fields) return;
-    const retry = Object.entries(fields).find(([key]) => key.endsWith(':composer:attempt'))?.[1];
-    sessionStorage.setItem('test:attachment-retry-cleared', String(retry === null));
+    const key = Object.keys(localStorage).find((name) => name.startsWith('coding.draft:'));
+    const draft = key && JSON.parse(localStorage.getItem(key)!);
+    sessionStorage.setItem('test:attachment-retry-cleared', String(!!draft && draft.text === 'Review this.' && !draft.attempt));
   });
   await page.waitForTimeout(1100); // A version check waits for one second without input.
   await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });

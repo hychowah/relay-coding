@@ -1,17 +1,24 @@
-// Unsent composer drafts, one per conversation, kept in this browser so they survive opening another session, closing
-// the tab and reloads: the text, the question it answered, an unconfirmed send's retry attempt and the error of a send
-// that failed while the conversation was not shown, and whether a send was still out, so a page that comes back without
-// it warns before the text is sent again. Files stay in this tab's memory only, and a deployment reload waits
-// while a draft that is not shown holds them.
+// Unsent composer drafts, one per conversation, and the sends made from them. The one owner of a draft's record: the
+// text and question it answers, the retry attempt, the error of a failed send, whether a send is out, and the
+// conversation's status. The record is kept in this browser so it survives opening another session, closing the tab and
+// reloads; attached files stay in this tab's memory only and never hold a reload (the shown composer holds its own).
 //
-// A draft goes when it is sent or emptied, after a day untouched, or when its conversation is seen going from running
-// to stopped while no composer shows it. A composer that shows the conversation keeps its draft, so stopping the run
-// you are looking at keeps your text.
-import { holdReload } from './refresh.js';
-
+// A draft goes when it is sent or emptied, after a day untouched, or when a listing shows its Claude Code conversation
+// going from running to stopped, unless a composer shows it or a send from it is out. The composer calls the actions
+// below and draws what they return.
 const prefix = 'coding.draft:', DAY = 24 * 60 * 60 * 1000;
-// Where this browser refuses storage, drafts last as long as this tab.
-const memory = new Map(), files = new Map(), shown = new Set();
+// A stored send older than this is no longer out anywhere: the tab that made it closed or reloaded before it settled.
+const SEND_OUT = 10 * 60 * 1000;
+const unconfirmed = 'The send could not be confirmed. Check the conversation before trying again.';
+// Where this browser refuses storage, records last as long as this tab.
+const memory = new Map(), files = new Map();
+// The composer that shows a conversation now (its status and the callback a settled send reaches), and this tab's
+// sends that are still out. A composer opened while one is out waits for it, so this tab never sends a message twice.
+const shown = new Map(), out = new Set();
+
+// crypto.randomUUID needs a secure context, which a remote client over plain HTTP is not.
+export const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
+  (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 
 function read(path) {
   let record = memory.get(path);
@@ -23,7 +30,11 @@ function read(path) {
   return record ?? null;
 }
 
-function write(path, record) {
+// Writes the record, or drops it when nothing in it is worth keeping.
+function store(path, record) {
+  if (!record.text && !files.get(path)?.length && !record.attempt && !record.sending) { drop(path); return; }
+  record.at ??= Date.now();
+  record.status ??= shown.get(path)?.status;
   try { localStorage.setItem(prefix + path, JSON.stringify(record)); memory.delete(path); }
   catch { memory.set(path, record); }
 }
@@ -31,13 +42,7 @@ function write(path, record) {
 function drop(path) {
   try { localStorage.removeItem(prefix + path); } catch { /* memory only */ }
   memory.delete(path);
-  keepFiles(path, []);
-}
-
-function keepFiles(path, list) {
-  files.get(path)?.release();
-  if (list.length) files.set(path, { list, release: holdReload() });
-  else files.delete(path);
+  files.delete(path);
 }
 
 // Drafts left a day ago go, even for conversations this browser never shows again.
@@ -48,48 +53,110 @@ try {
   }
 } catch { /* memory only */ }
 
-// The draft a composer opens with, while it shows the conversation. Its files move to the composer, which holds the
-// reload itself. The conversation page cannot say when Claude Code's list failed, so its status drops nothing.
-export function openDraft(path) {
-  shown.add(path);
-  const record = read(path), list = files.get(path)?.list ?? [];
-  keepFiles(path, []);
-  return record || list.length ? { ...record, text: record?.text ?? '', files: list } : null;
-}
-
-// Called as the composer closes: it keeps the files for when the conversation is shown again.
-export function closeDraft(path, draft) {
-  shown.delete(path);
-  saveDraft(path, draft);
-}
-
-// `draft`: text, draftQuestion, attempt, files, sending, and `status`, the conversation's status as its page shows it,
-// which only a new draft takes: a page cannot tell when Claude Code's list failed, so later changes come from noteStatus.
-// Leave out what has not changed.
-export function saveDraft(path, draft) {
-  const record = read(path) ?? {};
-  const next = { ...record, ...draft, files: undefined, status: record.status ?? draft.status };
-  const list = draft.files ?? files.get(path)?.list ?? [];
-  if (!next.text && !list.length && !next.attempt) { drop(path); return; }
-  // A failed send's error stays with its text until the text changes or another send starts.
-  if (draft.text !== undefined && draft.text !== record.text) { next.at = Date.now(); delete next.error; }
-  if (draft.sending) delete next.error;
-  next.at ??= Date.now();
-  write(path, next);
-  if (!shown.has(path)) keepFiles(path, list);
-}
-
-// A draft's record as it is, for a send that settled while its conversation was not shown.
-export function keptDraft(path) {
+/**
+ * A composer starts showing the conversation at `path`. `status` is its page's status, which only a new record takes:
+ * the page cannot tell when Claude Code's list failed, so later changes come from `noteStatus`. `settled(outcome,
+ * error, text)` is called when a send from this conversation settles while this composer shows it. Answers the draft
+ * as {exists, text, draftQuestion, files, error, sending}. A send this tab did not see settle (from before a reload or
+ * in another tab) may have been delivered, so it becomes that error.
+ */
+export function openDraft(path, status, settled) {
+  shown.set(path, { status, settled });
   const record = read(path);
-  return record && { ...record, files: files.get(path)?.list ?? [] };
+  if (record?.sending && !out.has(path)) {
+    delete record.sending;
+    record.error = unconfirmed;
+    store(path, record);
+  }
+  const list = files.get(path) ?? [];
+  return { exists: !!record || !!list.length, text: record?.text ?? '', draftQuestion: record?.draftQuestion, files: list,
+    error: record?.error ?? '', sending: out.has(path) };
 }
 
-// The statuses a sidebar listing reports, only one that Claude Code's list answered. A Claude Code conversation seen
-// going from running to stopped drops its draft, unless a composer shows it.
+/** The page's status changed while a composer shows the conversation. */
+export function showStatus(path, status) {
+  const entry = shown.get(path);
+  if (entry) entry.status = status;
+}
+
+/**
+ * The composer that called `openDraft` with `settled` stops showing the conversation, with its text, question and
+ * files. Records live in storage every tab of this browser shares, so another tab may have dropped this draft while it
+ * was shown here; it is kept again.
+ */
+export function closeDraft(path, settled, draft) {
+  if (shown.get(path)?.settled !== settled) return;
+  editDraft(path, draft);
+  shown.delete(path);
+}
+
+/**
+ * The text, the question it answers or the files changed. A change of text or files ends a failed send's error and the
+ * retry attempt it does not match, so a retry of changed content gets a new request ID.
+ */
+export function editDraft(path, { text, draftQuestion, files: list }) {
+  const record = read(path) ?? {}, before = files.get(path) ?? [];
+  const filesChanged = list !== before && !!(list.length || before.length);
+  if (list.length) files.set(path, list); else files.delete(path);
+  if (text === record.text && draftQuestion === record.draftQuestion && !filesChanged) return;
+  const next = { ...record, text, draftQuestion };
+  if (text !== record.text || filesChanged) {
+    next.at = Date.now();
+    delete next.error;
+    if (filesChanged || next.attempt?.text !== text) next.attempt = null;
+  }
+  store(path, next);
+}
+
+/** A send of `text` starts. Answers its request ID: the last attempt's, while the text, files and question are the same. */
+export function startSend(path, { text, answerTo }) {
+  const record = read(path) ?? { text };
+  if (record.attempt?.text !== text || record.attempt?.answerTo !== answerTo)
+    record.attempt = { text, answerTo, requestId: uuid() };
+  record.sending = Date.now();
+  delete record.error;
+  out.add(path);
+  store(path, record);
+  return record.attempt.requestId;
+}
+
+/**
+ * A send settled. `outcome` is the API's answer, with `read` when the files could not be read; `sent` holds the text and
+ * files it sent. A confirmed send clears what it sent; a failed one keeps the draft with its error. Answers whether a
+ * shown composer took the outcome.
+ */
+export function settleSend(path, outcome, sent) {
+  out.delete(path);
+  const { ok, body, unanswered, read: unread } = outcome;
+  // A send that got no answer, for example cut off by a reload, may have been delivered.
+  const error = ok || unread || body.staleClaim ? '' : unanswered ? unconfirmed : body.error || unconfirmed;
+  // Another tab may have dropped the record meanwhile; a refused send keeps its draft all the same.
+  const record = read(path) ?? (error ? { text: sent.text } : null);
+  if (record) {
+    if (error && !files.has(path) && sent.files.length) files.set(path, sent.files);
+    delete record.sending;
+    if (ok) {
+      if (record.text === sent.text) record.text = '';
+      if (files.get(path) === sent.files) files.delete(path);
+      if (record.attempt?.text === sent.text) record.attempt = null;
+      delete record.error;
+    } else if (error) record.error = error;
+    store(path, record);
+  }
+  const entry = shown.get(path);
+  if (!entry) return false;
+  entry.settled(outcome, unread ? body.error : error, sent.text);
+  return true;
+}
+
+/**
+ * A status from a sidebar listing that Claude Code's list answered. A Claude Code conversation seen going from running
+ * to stopped drops its draft, unless a composer shows it or a send from it is out.
+ */
 export function noteStatus(path, status) {
   const record = read(path);
   if (!record || !status || record.status === status) return;
-  if (!shown.has(path) && status === 'stopped' && record.status && record.status !== 'stopped') { drop(path); return; }
-  write(path, { ...record, status });
+  const kept = shown.has(path) || out.has(path) || Date.now() - (record.sending || 0) < SEND_OUT;
+  if (!kept && status === 'stopped' && record.status && record.status !== 'stopped') { drop(path); return; }
+  store(path, { ...record, status });
 }

@@ -1,26 +1,7 @@
 // Replies and follow-ups for an existing session, with its draft kept in this browser (drafts.js).
 import { AgentMark, api, html, pathOf, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
-import { closeDraft, keptDraft, openDraft, saveDraft } from './drafts.js';
-
-// Sends still waiting for the server, and the composer that shows each conversation now. A send's outcome goes to the
-// composer shown when it settles, whichever one started it; a composer opened meanwhile waits for it, so a message is
-// never sent again while the first send is still out.
-const sendsOut = new Set(), shownComposers = new Map();
-
-// A send that settles while its conversation is not shown updates the kept draft: a confirmed one clears what it sent,
-// and a failed one leaves its error to show on return.
-function settleKept(path, { ok, body, unanswered }, text, files) {
-  const draft = keptDraft(path);
-  if (!draft) return;
-  if (!ok) { saveDraft(path, { error: sendError(body, unanswered), sending: undefined }); return; }
-  saveDraft(path, { text: draft.text === text ? '' : draft.text, files: draft.files === files ? [] : draft.files,
-    attempt: draft.attempt?.text === text ? null : draft.attempt, error: undefined, sending: undefined });
-}
-
-const unconfirmed = 'The send could not be confirmed. Check the conversation before trying again.';
-// A send that got no answer, for example cut off by a reload, may have been delivered.
-const sendError = (body, unanswered) => unanswered ? unconfirmed : body.error || unconfirmed;
+import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
 
 function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
@@ -36,10 +17,10 @@ function QuestionChoices({ question, selected, choose }) {
 }
 
 // Keep the original request ID when the user retries an unconfirmed Claude send after a refresh.
-function useClaudeAttempt(key, kept) {
+function useClaudeAttempt(key) {
   const attempt = useRef(null);
   useLayoutEffect(() => {
-    attempt.current = takeReloadValue(key, () => kept ?? null);
+    attempt.current = takeReloadValue(key, () => null);
     return keepForReload(key, () => attempt.current);
   }, [key]);
   return attempt;
@@ -125,10 +106,6 @@ export function FollowUp({ approval, session, app, dismissed }) {
   </form>`;
 }
 
-// crypto.randomUUID needs a secure context, which a remote client over plain HTTP is not.
-const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
-  (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
-
 // Encode only after Send. Choosing, pasting and removing files stay local to this composer.
 function readFiles(files) {
   return Promise.all(files.map((file) => new Promise((resolve, reject) => {
@@ -167,20 +144,15 @@ function AttachmentChip({ file, remove, disabled }) {
 
 export function Composer({ session, blocks, app, busy, stop, initial, initialFiles }) {
   const path = pathOf(session), key = `${path}:composer`;
-  // Text or files the page opened this conversation with replace a kept draft.
-  const [kept] = useState(() => {
-    const draft = openDraft(path);
-    // A send this page did not see settle, from before a reload or in another tab, may have been delivered.
-    if (draft?.sending && !sendsOut.has(path)) {
-      draft.error = unconfirmed;
-      saveDraft(path, { error: unconfirmed, sending: undefined });
-    }
-    return initial || initialFiles?.length ? undefined : draft;
-  });
+  // The kept draft (drafts.js), unless the page opened this conversation with text or files of its own. A send
+  // that settles while this composer shows the conversation reaches `settle`, whichever composer started it.
+  const settle = useRef(null), settled = useRef((...outcome) => settle.current(...outcome)).current;
+  const [opened] = useState(() => openDraft(path, session.status, settled));
+  const kept = initial || initialFiles?.length || !opened.exists ? undefined : opened;
   const [files, setFiles] = useState(() => initialFiles?.length ? initialFiles : kept?.files ?? []), picker = useRef(null);
-  const mounted = useRef(true), latest = useRef(null);
+  const mounted = useRef(true);
   const [error, setError] = useReloadState(`${key}:error`, () => kept?.error ?? '');
-  const [sending, setSending] = useState(() => sendsOut.has(path));
+  const [sending, setSending] = useState(opened.sending);
   // On a phone the composer folds behind a small button so the conversation has the screen (view.css); it opens with
   // text the page brought back, and folds again once a send is confirmed. Wider layouts always show it.
   const [open, setOpen] = useReloadState(`${key}:open`, () => !!initial || !!initialFiles?.length || !!kept?.text || !!kept?.files?.length), message = useRef(null);
@@ -194,29 +166,17 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       : blocks.some((block) => block.kind === 'user' && block.attachmentId === queued.attachmentId);
     if (shown) setQueued(null);
   }, [blocks, queued]);
-  // A retry uses the same request ID until the draft or delivery choice changes.
-  const attempt = useClaudeAttempt(`${key}:attempt`, kept?.attempt);
   const claude = session.conversation?.agent === 'claude';
   const blocked = claude && session.status === 'blocked';
   const question = blocked ? session.prompt?.question : null;
   const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => kept
     ? { text: kept.text, draftQuestion: kept.draftQuestion } : { text: initial ?? '', draftQuestion: question?.id });
-  // The draft is saved as it changes, and with its files when the conversation is left, for when it is shown again.
-  // A send in progress saves its retry attempt too.
-  latest.current = { text, draftQuestion, files, status: session.status };
-  useLayoutEffect(() => {
-    saveDraft(path, { text, draftQuestion, attempt: attempt.current, status: session.status, sending: sending || undefined });
-  }, [text, draftQuestion, session.status, sending]);
-  const settle = useRef(null);
-  useLayoutEffect(() => {
-    const shown = (...outcome) => settle.current(...outcome);
-    shownComposers.set(path, shown);
-    return () => {
-      mounted.current = false;
-      if (shownComposers.get(path) === shown) shownComposers.delete(path);
-      closeDraft(path, { ...latest.current, attempt: attempt.current });
-    };
-  }, []);
+  // A change of text or files gives the next send a new request ID (drafts.js).
+  useLayoutEffect(() => editDraft(path, { text, draftQuestion, files }), [text, draftQuestion, files]);
+  useLayoutEffect(() => showStatus(path, session.status), [session.status]);
+  const latest = useRef(null);
+  latest.current = { text, draftQuestion, files };
+  useLayoutEffect(() => () => { mounted.current = false; closeDraft(path, settled, latest.current); }, []);
   const replyTo = files.length ? undefined : question?.id;
   const promptChanged = !files.length && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
@@ -241,10 +201,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     offerText.current = `${reason} Choose ${button === 'send' ? 'Clear stale record, resume and send' : 'Clear stale record and resume'} to delete that record and resume.`;
     setError(offerText.current);
   };
-  const edit = (value) => {
-    setDraft({ text: value, draftQuestion: question?.id });
-    if (attempt.current?.text !== value) attempt.current = null;
-  };
+  const edit = (value) => setDraft({ text: value, draftQuestion: question?.id });
   // A screen-only insertion appends to the current draft. It never invokes send or chooses a session.
   useLayoutEffect(() => app.registerCodeDraft(pathOf(session), (selection) => {
     const reference = `Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`;
@@ -252,16 +209,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setOpen(true);
     requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
   }), [app, pathOf(session), text, question?.id]);
-  // Keep the files in composer state and the reload checkpoint limited to retry metadata.
-  const changeFiles = (next) => {
-    attempt.current = null;
-    setFiles(next);
-  };
   const selectFiles = (added) => {
     if (sending || !added.length) return;
     const result = addFiles(files, [...added], session.attachmentLimits);
     if (result.error) return setError(result.error);
-    changeFiles(result.files);
+    setFiles(result.files);
     setError('');
   };
   const canSend = !!files.length || !!text.trim();
@@ -283,15 +235,13 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const send = async (answerTo, clearStale = false) => {
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
-    sendsOut.add(path);
     setOffer(null);
-    if (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo)
-      attempt.current = { text, answerTo, requestId: uuid() };
+    // A retry uses the same request ID until the draft or delivery choice changes.
+    const requestId = startSend(path, { text, answerTo });
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text, sentFiles = files;
-    const payload = { text };
+    const payload = { text, requestId };
     if (answerTo) payload.answerTo = answerTo;
-    payload.requestId = attempt.current.requestId;
     if (claude && stopped) payload.resume = true;
     if (claude && stopped && clearStale) payload.clearStaleClaim = true;
     let outcome = null;
@@ -300,24 +250,20 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       catch (error) { outcome = { ok: false, body: { error: error.message }, read: true }; }
     }
     outcome ??= await api(`${path}/messages`, payload);
-    sendsOut.delete(path);
-    const shown = shownComposers.get(path);
-    if (shown) shown(outcome, sent, sentFiles);
-    else { settleKept(path, outcome, sent, sentFiles); app.reloadBar(); }
+    if (!settleSend(path, outcome, { text: sent, files: sentFiles })) app.reloadBar();
   };
-  settle.current = ({ ok, body, read, unanswered }, sent) => {
+  // `failure`: what to show for a send that failed; the draft keeps it until its text changes or another send starts.
+  settle.current = ({ ok, body, read }, failure, sent) => {
     setSending(false);
     // On a failure the error and the typed text stay.
-    if (read) return setError(body.error);
+    if (read) return setError(failure);
     if (!ok && body.staleClaim) { offerClear(stopped ? 'send' : 'resume', body.error); return app.refresh(); }
-    // The draft keeps the error until its text changes or another send starts.
-    if (!ok) { setError(sendError(body, unanswered)); saveDraft(path, { error: sendError(body, unanswered) }); return app.refresh(); }
+    if (!ok) { setError(failure); return app.refresh(); }
     setError('');
-    changeFiles([]);
+    setFiles([]);
     setOpen(false);
     app.sent();
     setQueued(body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
-    if (attempt.current?.text === sent) attempt.current = null;
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     app.refresh();
@@ -346,7 +292,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
       ${files.length ? html`<div class="attachment-tray">${files.map((file) => html`<${AttachmentChip} file=${file} disabled=${sending}
-        remove=${() => { changeFiles(files.filter((chosen) => chosen !== file)); setError(''); }} />`)}</div>` : ''}
+        remove=${() => { setFiles(files.filter((chosen) => chosen !== file)); setError(''); }} />`)}</div>` : ''}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!files.length}
         onPaste=${(event) => {

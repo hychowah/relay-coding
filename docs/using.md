@@ -46,10 +46,12 @@ composer opens or folds.
 Each conversation keeps its unsent draft while you look at another session, close
 the tab or reload it, and shows it again when you come back. The text is saved in
 this browser only, never on the server, so another browser or device does not see
-it. Attached files stay only while the tab is open; a deployment refresh waits for
-them. A draft goes when you send or empty it, when it has been left untouched for a
-day, or when its Claude Code conversation stops (goes from running to **Not
-running**) while you are not looking at it. A draft you type into a conversation
+it. Attached files stay only while the tab is open: a deployment refresh waits for
+the files of the draft on screen, but drops those of drafts you are not looking at,
+as closing the tab does. A draft goes when you send or empty it, when it has been
+left untouched for a day, or when its Claude Code conversation stops (goes from
+running to **Not running**) while you are not looking at it and no send from it is
+still out. A draft you type into a conversation
 that is already stopped, for **Resume and send**, stays. Codex conversations do not
 stop, so only the day's limit applies to them. A send still out when you come back
 shows **Sending…** until it settles. One confirmed after you left clears what it

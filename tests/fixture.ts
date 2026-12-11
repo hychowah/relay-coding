@@ -13,9 +13,11 @@ import type { FrameLocator, Page } from "playwright";
 import { parseTargets, type Target } from "../src/config.ts";
 import { createCodingApp } from "../src/server.ts";
 import { listenForClaudePermissions } from "../src/claude/claude-permissions.ts";
-import { ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
+import { AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
 import { createCodex } from "../src/codex/codex.ts";
+import { createAntigravityAcp } from "../src/antigravity/antigravity-acp.ts";
 import { standInCodex } from "./codex-stand-in.ts";
+import { standInAgy } from "./agy-stand-in.ts";
 
 export const base = "http://127.0.0.1:3263";
 export const parent = "https://relay.test";
@@ -200,9 +202,14 @@ export function shells(dir: string) {
   return { opened: pids.length, live: pids.filter(running).length };
 }
 
+/**
+ * The app over a temporary folder, with stand-ins for every agent. `extraTargets` runs before any store loads, so a test
+ * may also seed the data folder there.
+ */
 export async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => []) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "coding-sessions-")));
   t.after(() => rmSync(dir, { recursive: true }));
+  const extra = extraTargets(dir);
   const dataFile = join(dir, "data", "drafts.json");
   // Synthetic transcripts, in the tools' own folders.
   process.env.CLAUDE_CONFIG_DIR = join(dir, "claude");
@@ -221,10 +228,15 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const permissionSocket = join(dir, "data", "claude-permissions", "hook.sock");
   const claudePermissions = await listenForClaudePermissions(permissionSocket, claudeAgents.command);
   t.after(() => claudePermissions.close());
-  const app = createCodingApp({ claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extraTargets(dir)],
+  // agy acp, as the stand-in, typing each prompt into the synthetic store's transcript; it waits less than the product.
+  const antigravityRoot = join(dir, "antigravity"), agy = await standInAgy(t, dir, { typed: (id, text) => agyTyped(antigravityRoot, id, text) });
+  const antigravity = createAntigravityAcp({ command: agy.command, root: antigravityRoot, runs: new AntigravityRuns(join(dir, "data")),
+    waits: { confirm: 500, stop: 300, idle: 60_000 } });
+  t.after(async () => { antigravity.close(); await Promise.all(agy.spawns.map((spawn) => spawn.exited)); });
+  const app = createCodingApp({ claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extra],
     parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
     pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"), codex: codexClient,
-    antigravityRoot: join(dir, "antigravity"),
+    antigravityRoot, antigravity,
     terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
@@ -252,7 +264,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { app, codex, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
+  return { app, codex, agy, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
 }
 
 /**
@@ -363,12 +375,15 @@ export function antigravityStore(root: string) {
     if (mtime !== undefined) utimesSync(file, mtime / 1000, mtime / 1000);
     return file;
   };
-  const typed = (id: string, text: string) => {
-    const file = path(id), index = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0;
-    mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, JSON.stringify(agyStep(index, index + 1, "USER_INPUT", { content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })) + "\n");
-  };
-  return { conversation, steps, typed };
+  return { conversation, steps, typed: (id: string, text: string) => agyTyped(root, id, text) };
+}
+
+/** Appends a typed request to a conversation's transcript in the synthetic agy store at `root`, as agy writes a prompt. */
+export function agyTyped(root: string, id: string, text: string) {
+  const file = join(root, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+  const index = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0;
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify(agyStep(index, index + 1, "USER_INPUT", { content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })) + "\n");
 }
 
 /**

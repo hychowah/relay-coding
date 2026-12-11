@@ -6,8 +6,8 @@ import type { TerminalLaunch } from "./terminal.ts";
 export type Agent = "claude" | "codex" | "antigravity";
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 /** The agents this app starts, sends to and stops, the one list the targets file, the Relay draft operation, added
-    folders and the action routes take them from. It only reads Antigravity's conversations so far. */
-export const DRIVEN_AGENTS = ["claude", "codex"] as const satisfies readonly Agent[];
+    folders and the action routes take them from. */
+export const DRIVEN_AGENTS = ["claude", "codex", "antigravity"] as const satisfies readonly Agent[];
 export type DrivenAgent = typeof DRIVEN_AGENTS[number];
 export const isDriven = (agent: unknown): agent is DrivenAgent => (DRIVEN_AGENTS as readonly unknown[]).includes(agent);
 /** The agents' conversation ids, the only names of a transcript the screen may give. */
@@ -55,7 +55,7 @@ export function parseTargets(value: unknown): Target[] {
     if (typeof directory !== "string" || !isAbsolute(directory)) throw new Error(`${where} needs an absolute directory.`);
     if (!Array.isArray(agents) || agents.length === 0 || !agents.every(isDriven) ||
       new Set(agents).size !== agents.length)
-      throw new Error(`${where} needs agents chosen from ${DRIVEN_AGENTS.join(" and ")}.`);
+      throw new Error(`${where} needs agents chosen from ${new Intl.ListFormat("en", { type: "disjunction" }).format(DRIVEN_AGENTS)}.`);
     if (typeof permissionMode !== "string" || !permissionMode.trim()) throw new Error(`${where} has an empty permissionMode.`);
     return { id, name, description, directory, agents, permissionMode };
   });
@@ -69,7 +69,7 @@ export const agentEnvironment = () =>
 // The variables loadSettings reads: this app's own, so neither the user's terminal nor agy inherits them
 // (`userEnvironment`). A new setting outside the CODING_ prefix goes in this list too.
 const isAppSetting = (name: string) => name.startsWith("CODING_")
-  || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH"].includes(name);
+  || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH", "AGY_PATH"].includes(name);
 // Markers of whatever launched this server: an agent, a systemd service, a terminal multiplexer or `npm start`.
 // A person's shell, or agy and the commands it runs, must not inherit them: tools would take it for an agent's
 // shell, talk to this service's systemd, or use this app's Node options, npm settings and node_modules/.bin
@@ -108,6 +108,7 @@ export interface Settings {
   dataDir: string;
   claudePath: string;
   codexPath: string;
+  agyPath: string;
   terminal: TerminalLaunch;
 }
 
@@ -123,6 +124,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     dataDir: env.CODING_DATA_DIR ?? "data",
     codexPath: env.CODEX_PATH ?? "codex",
     claudePath: env.CLAUDE_PATH ?? "claude",
+    agyPath: env.AGY_PATH ?? "agy",
     terminal: {
       shell: env.SHELL || userInfo().shell || "/bin/sh",
       env: userEnvironment(env),

@@ -16,17 +16,18 @@ npm start
 | `CODING_BROWSER_URL` | This app's origin as reached from the user's device: the `browserUrl` in Relay's apps file. Requests must name `127.0.0.1:PORT`, `localhost:PORT` or this origin's host. Not needed when the client uses loopback. |
 | `RELAY_ALLOWED_ORIGINS` | Comma-separated Relay client origins that may show the screen. Defaults to localhost and 127.0.0.1 over HTTP on ports 3210 and 3250. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
-| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins, set-aside questions, dismissed Codex follow-up questions, Claude Code attachments and Codex attachments, and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
+| `CODING_DATA_DIR` | Folder for drafts, added folders, conversation names, conversation pins, set-aside questions, dismissed Codex follow-up questions, Claude Code attachments and Codex attachments, the mode of each Antigravity conversation this app runs (`antigravity-runs.json`), and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
 | `CODEX_PATH` | Codex CLI for Codex conversations, its model list and account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. Conversations go through Codex's shared app-server (`codex app-server daemon`), the one the Codex app and CLI use. When it is not running, the user's first Codex action on the screen starts it with `systemd-run --user --scope` so that it outlives this app's service; the app never stops, restarts or updates it. Its socket must belong to the service's user, in a folder no one else can write. |
+| `AGY_PATH` | The Antigravity command for Antigravity conversations. Defaults to `agy`, found on the service's `PATH`, then in `~/.local/bin`. The user's start or send on the screen runs `agy acp` (with `--dangerously-skip-permissions` only for a conversation in Always proceed) in the conversation's folder, one process per conversation, closed when idle. It gets the service's environment without the settings above, the launcher markers `src/config.ts` lists and npm's `PATH` entries, as the Terminal dock's shell does, with `~/.local/bin` on `PATH`; nothing is set or removed for agy's sign-in (no `GEMINI_FORCE_FILE_STORAGE`, no SSH variables dropped), so agy signs in as it does on its own. Needs agy 1.5.10 or later. |
 | `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
 | `SHELL` | The Terminal dock's login shell. Defaults to the user's shell from the system, else `/bin/sh`. The shell inherits this server's environment without the settings above and without the launcher markers `src/config.ts` lists: agent, systemd, terminal multiplexer, Node (`NODE_OPTIONS`) and npm variables, and npm's `PATH` entries. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. A stale Claude Code process record in `sessions/` is removed there only when the user confirms it on **Resume** (see [using](using.md)). |
 
 Antigravity's conversations are read from `~/.gemini/antigravity-cli`, agy's own data folder, which no setting
-moves: agy names no variable for it. Only its `conversation_summaries.db` (read only; SQLite keeps its `-wal` and `-shm` files beside it, as agy does) and
+moves: agy names no variable for it; agy writes there itself when this app drives it. Only its `conversation_summaries.db` (read only; SQLite keeps its `-wal` and `-shm` files beside it, as agy does) and
 each conversation's `brain/<id>/.system_generated/logs/transcript_full.jsonl` are opened and watched; its sign-in token
-there is never read. Nothing
-needs to be set up, and without that folder no Antigravity conversation is listed.
+there is never read. Reading needs no set-up, and without that folder no Antigravity conversation is listed.
+Driving one needs agy 1.5.10 or later (`AGY_PATH`), signed in as the service's user.
 
 
 **Rebuild.** `npm run build` (run before start, test and check) bundles the
@@ -61,13 +62,16 @@ request waits on the screen, in seconds.
 ## Targets
 
 A target is `{id, name, description, directory, agents, permissionMode?}`.
-`directory` is the repository's main worktree. `agents` lists `claude` and/or
-`codex`. `permissionMode` defaults to `default`. A Claude Code draft uses it
+`directory` is the repository's main worktree. `agents` lists one or more of
+`claude`, `codex` and `antigravity`. `permissionMode` defaults to `default`. A Claude Code draft uses it
 only when Claude Code has that mode, else `auto`. Codex uses it when it is one
 of this app's Codex modes, else `default`: `default` (asks before leaving the
 workspace sandbox), `read-only`, `autoReview` (Codex's own reviewer answers its
-approvals) or `yolo` (full access, no approvals). The folder is never shown to
-the agent.
+approvals) or `yolo` (full access, no approvals). Antigravity uses it when it
+is one of agy's modes, else `default`: `default`, `accept-edits`, `plan` or
+`always-proceed` (agy's own `--dangerously-skip-permissions`; a draft started on
+the screen gets it, but a conversation this app never ran never sends in it). The
+folder is never shown to the agent.
 
 ## Add the app to Relay
 

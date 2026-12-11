@@ -25,7 +25,7 @@ properties:
 - New `src/antigravity/antigravity-acp.ts` owns `agy acp`: spawn, protocol, process lifetime, the mode each
   conversation runs in, held requests and send confirmation. It is the Antigravity counterpart of `codex.ts`.
 - `antigravity-conversations.ts` folds the driver's live state into the existing contract (activity, page, watch). Like
-  `codex-conversations.ts`, it adds only `send`, because only `send` needs the conversation's folder and fallback mode.
+  `codex-conversations.ts`, it adds only `send`, because only `send` needs the conversation's folder and its workspace's mode.
 - `server.ts` checks input and picks the agent with exhaustive `switch` statements.
 - The JSON-RPC peer inside `codex-rpc.ts` moves to `src/json-rpc.ts`, so both agents share one definition of
   "unconfirmed".
@@ -63,7 +63,7 @@ its own module, and the only shared code added is the one piece that is truly sh
 | `src/codex/codex-rpc.ts` | Unchanged except that it builds on the peer: socket check, daemon start, `spawnCodex`, the `Method` allow-list, `initialize` | |
 | `src/antigravity/antigravity-acp.ts` (new) | Everything agy's ACP knows: the argument list and environment, `initialize` with the version gate (agy 1.5.10 or later), `session/new`, `session/resume`, `session/set_mode` before every prompt, `session/prompt`, `session/cancel`, the mode each conversation runs in (`MODES`, recorded through the store), send confirmation, held permission requests and questions (`asks`/`cardOf` and the question form, decided once, when held), the hard stop, the idle close, and the live state | Rendering, listing, workspace modes |
 | `src/antigravity/antigravity-transcript.ts` | Still the only opener of agy's files. Gains `typedSince(root, id, offset, text?)` (whether a typed `USER_INPUT` step, equal to `text` when given, starts at or after `offset`), the transcript's size, for confirmation, and `Summary.settled` (status idle and `not_fully_idle` 0), for the idle close | |
-| `src/antigravity/antigravity-conversations.ts` | Activity, page and watch now include `live(id)`. Gains `send`, which supplies the conversation's folder (from agy's list) and its fallback mode, and the other-program guard. `CANNOT_SEND` becomes the other-program `cannotSend` | Starting processes |
+| `src/antigravity/antigravity-conversations.ts` | Activity, page and watch now include `live(id)`. Gains `send`, which supplies the conversation's folder (from agy's list) and its workspace's mode (from which the driver's `nextMode` gives the fallback), and the other-program guard. `CANNOT_SEND` becomes the other-program `cannotSend` | Starting processes |
 | `src/store.ts` | Gains `AntigravityRuns` (`data/antigravity-runs.json`, written synchronously): each conversation's mode, the only record of Always proceed, which agy does not keep, and `processSince` while a process of this app's runs it | |
 | `src/server.ts` | Input checks. A `MODES` table (`Record<DrivenAgent, {is, default, choices}>`) replaces the binary mode tests. Start, send, stop, approvals, questions, settings and choices become exhaustive `switch` statements over `DrivenAgent`. The check line stays and names `antigravity` | |
 | `src/config.ts` | `DRIVEN_AGENTS` gains `antigravity`; `AGY_PATH` becomes a setting (`agyPath`, default `agy`); `agentEnvironment()`, moved from `codex-rpc.ts`'s `codexEnvironment`, serves Codex and agy | |
@@ -223,9 +223,14 @@ becomes that conversation's `endedAt`."
 - A held question: waiting, and asking.
 - A held approval: waiting.
 - An open turn of this app's process: running.
-- Otherwise phase 1's rule from agy's list. A "working" status agy last wrote at or before `live.endedAt` counts as
-  idle: that is a turn this app's process ran and that process ended, including at a restart, since the run marks
-  outlive it.
+- Otherwise phase 1's rule from agy's list. A "working" status agy last wrote at or before the later of
+  `live.lastTurnEndedAt` and `live.endedAt` counts as idle: that is a turn this app's process ran and that turn or
+  process ended, including at a restart, since the run marks outlive it. agy writes the row's `last_modified_time`
+  when a turn starts and marks the row idle a few seconds after it answers, so without `lastTurnEndedAt` those seconds
+  after this app's own turn would read as another program's. So no other-program notice shows after this app's own
+  turn. If that assumption is wrong (agy writes `last_modified_time` after the turn ends, not when it starts), the user
+  sees the other-program notice for those seconds after this app's own turn, and Send is refused until agy marks the
+  row idle. Round trip 2 checks it.
 - **Another program runs it (review point 3).** If agy's list says working (by phase 1's rule), the status is not stale
   by the rule above, and this app's process runs no turn, then:
   - the page sets `cannotSend: "Antigravity is working on this conversation in another program. Send to it or stop it
@@ -236,10 +241,11 @@ becomes that conversation's `endedAt`."
   The decided restart case still holds: after a restart the next Send resumes even while agy's list says working,
   because that status predates the recorded `endedAt`. The guard is one function in the conversations module, used by
   both the page and `send`.
-- `mayRun` is also true while `live(id)` exists.
+- `mayRun` is also true while this app's process holds an open turn or a request, or runs the conversation (S2's
+  question 2: not merely while `live(id)` answers, which it does after a process ended too, for `endedAt`).
 - `watch` is the driver's watch, then phase 1's watches, through `watchAll`.
 - **The mode in the snapshot (review point 4).** `page.permissionMode` is the mode the next send uses: the recorded
-  mode, else the fallback below. `choices.permissionModes` are the four modes. `own: { settingsUnavailable: "This app
+  mode, else the fallback below (both the driver's `nextMode`). `choices.permissionModes` are the four modes. `own: { settingsUnavailable: "This app
   does not change an Antigravity conversation's mode yet." }` keeps the header's select disabled with that note (the
   settings route refuses too).
 
@@ -252,7 +258,8 @@ becomes that conversation's `endedAt`."
   Always proceed, else Default. It is never Always proceed, so never looser than asking, as for Codex. It is recorded
   at the conversation's first send here.
 - **The flag:** `--dangerously-skip-permissions` is passed only for Always proceed. If agy refuses it, the start or
-  send is refused with agy's reason, never silently run without it.
+  send is refused with the fixed phrase "Antigravity did not start" (S2's question 1: no stderr is captured), never
+  silently run without it.
 - `set_mode` is sent before every prompt.
 - **For phase 3:** a change into or out of Always proceed becomes a record update plus ending the idle process; a
   change among the other three is a `set_mode`. That is one new driver method, and no caller changes.
@@ -445,6 +452,8 @@ S1, S2 and S3 all touch what is sent, so each gets a bug review.
     `cannotSend`, and Send is refused.
   - The same list status written before a recorded `endedAt` (a restart simulated by reloading `AntigravityRuns` with
     a mark left over): idle, and Send resumes.
+  - A turn of this app's ends while agy's list still says working, last modified before that end: no other-program
+    notice, and Send is allowed.
   - Settings refused; choices answered.
   - `npm test` and `npm run check` pass. The structure check notes that `server.ts` is over 800 lines; that note is no
     reason to split it.
@@ -461,7 +470,10 @@ confirmed item moves from Assumed to Observed in `antigravity-acp.ts`'s header. 
    step is written promptly with the text unchanged. The page opens with no 404, so agy's list has the row by then. If
    it does not open, the follow-up is a named fallback that reads a conversation this app's process runs by its live
    folder. agy's list row gets its `last_modified_time` when the turn starts, before agy answers, and shows idle a few
-   seconds after the answer (the driver's `lastTurnEndedAt`).
+   seconds after the answer (the driver's `lastTurnEndedAt`). So no other-program notice shows after this app's own
+   turn: right after the reply, the page still offers Send. If the notice ("Antigravity is working on this
+   conversation in another program") shows for a few seconds after this app's own turn, agy writes that time later
+   than assumed, and the guard's rule (Activity rule) needs another signal.
 3. **The approval card (U2, review point 6).** A command's approval shows, as a command card with `Cwd` or as the whole
    input when `WaitMsBeforeAsync` is present, and Approve runs it.
 4. **Stop (U3).** Stop ends the turn within 10 s. The log line says whether agy answered the cancel or the process was
@@ -561,6 +573,16 @@ account for.
 
 In the hand-back (deliver-change's format), list under the deviations **every addition that is not in the plan and the
 reason for it**, and anything on the Deletes list that you could not remove and why.
+
+## S2's questions (session antigravity-support-deliver, 2026-12-11), settled
+
+1. A refused `--dangerously-skip-permissions` keeps the fixed phrase "Antigravity did not start", with no stderr
+   capture; the Modes bullet says so. It never runs without the flag.
+2. `mayRun` comes from an open turn, a held request or a running process of this app's, not from `live(id)` merely
+   existing (Activity rule).
+3. The idle close stays as built: it waits for agy's list to show the conversation settled.
+4. A quick follow-up send is refused until agy answers the previous prompt ("Antigravity is still on this
+   conversation's last message…"); the screen keeps the draft, and `docs/using.md` says so.
 
 ## Review points (orchestrator, 2026-12-11), settled above
 

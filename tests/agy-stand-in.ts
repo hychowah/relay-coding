@@ -30,7 +30,7 @@ const RECORDED = ["PATH", "GEMINI_FORCE_FILE_STORAGE", "SSH_CONNECTION", "PORT",
 export interface Spawn { argv: string[]; cwd: string; env: Record<string, string | null>; socket: Socket; exited: Promise<void>; signalled?: boolean }
 type Answer = (params: any, spawn: Spawn) => unknown;
 
-export async function standInAgy(t: { after: (fn: () => unknown) => void }, dir: string, store: ReturnType<typeof antigravityStore>) {
+export async function standInAgy(t: { after: (fn: () => unknown) => void }, dir: string, store: Pick<ReturnType<typeof antigravityStore>, "typed">) {
   const socketPath = join(dir, "agy.sock"), command = join(dir, "agy-stand-in"), lingerFile = join(dir, "agy-linger");
   writeFileSync(command, `#!/usr/bin/env node
 const fs = require("node:fs");

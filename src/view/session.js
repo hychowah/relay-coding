@@ -1,5 +1,5 @@
 // The conversation pane: one session (conversation and composer), the new-session composer, or a draft.
-import { api, html, useEffect, useState } from './ui.js';
+import { AGENT_NAMES, api, html, useEffect, useState } from './ui.js';
 import { Conversation } from './conversation.js';
 import { Composer } from './composer.js';
 import { useHoldReload, useReloadState } from './refresh.js';
@@ -105,7 +105,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
       ${workspace.worktrees.length ? html`<label>Worktree <select value=${folder} onChange=${change('worktree')}>
         ${workspace.worktrees.map((tree) => html`<option value=${tree.folder}>${tree.branch || tree.folder.split('/').at(-1)}</option>`)}</select></label>` : ''}
       <label>Agent <select value=${chosenAgent} onChange=${(event) => setSettings({ worktree: folder, agent: event.target.value })}>
-        ${workspace.agents.map((name) => html`<option value=${name}>${name === 'codex' ? 'Codex' : 'Claude Code'}</option>`)}</select></label>
+        ${workspace.agents.map((name) => html`<option value=${name}>${AGENT_NAMES[name] ?? name}</option>`)}</select></label>
       ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
       ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'))}
       ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),

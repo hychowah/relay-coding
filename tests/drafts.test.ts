@@ -177,7 +177,7 @@ test("both start forms refuse bad input with their reasons, and start nothing", 
     [{ name: "orchestrator-a" }, "Only a Claude Code session takes a name here."],
     [{ agent: "claude", name: "two\nlines" }, "Enter a single-line name of up to 200 characters."],
     [{ model: " " }, "Not a model, effort or permission mode."], [{ effort: 1 }, "Not a model, effort or permission mode."],
-    [{ permissionMode: "auto" }, "Not a Codex permission mode."], [{ agent: "claude", permissionMode: "default" }, "Not a Claude Code permission mode."],
+    [{ permissionMode: "auto" }, "Not one of Codex's permission modes."], [{ agent: "claude", permissionMode: "default" }, "Not one of Claude Code's permission modes."],
     [{ worktree: "/srv/example/elsewhere" }, "Not a worktree of this workspace."],
     [{ trustDirectory: join(dir, "repo") }, "Invalid trust directory."], [{ agent: "claude", trustDirectory: "repo" }, "Invalid trust directory."],
   ] as const) {

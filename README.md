@@ -1,18 +1,18 @@
 # Relay coding sessions
 
-A Relay app for running coding agents — **Claude Code** and **Codex** — from
+A Relay app for running coding agents — **Claude Code**, **Codex** and **Antigravity** — from
 one screen, with a read-only code browser beside the conversation.
 
 Claude Code sessions run as Claude Code's own background sessions. Codex
 conversations go through Codex's own shared app-server. Antigravity (`agy`)
-conversations show too, read only for now.
+conversations go through `agy acp`, one process per conversation.
 
 ## What it does
 
 - **Drafts, then you start.** The Relay agent can list your repositories and
   save a draft request. Nothing runs until you read the draft on the screen and
   press **Start**.
-- **One place for your sessions.** See every Claude Code and Codex session,
+- **One place for your sessions.** See every Claude Code, Codex and Antigravity session,
   including ones started in a terminal, with live status: working, waiting for
   your reply, needs approval, idle or stopped.
 - **Talk to the agent.** Send messages and files, answer questions and
@@ -27,7 +27,7 @@ send, resume or stop anything.
 
 ## Quick start
 
-Needs Node 24 (24.9 or later), with Claude Code or Codex installed.
+Needs Node 24 (24.9 or later), with Claude Code, Codex or Antigravity (agy 1.5.10 or later) installed.
 
 ```sh
 npm install

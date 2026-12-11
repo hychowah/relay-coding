@@ -1,12 +1,14 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { DRIVEN_AGENTS, type DrivenAgent, type Target } from "./config.ts";
+import { agentNames, DRIVEN_AGENTS, type DrivenAgent, type Target } from "./config.ts";
 import type { Draft, DraftStore } from "./store.ts";
 
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
 
-const instructions = `Hands a written request to a Claude Code or Codex session in a configured repository.
+// The agents a draft may choose, by name: "Claude Code, Codex, or Antigravity".
+const agentList = new Intl.ListFormat("en", { type: "disjunction" }).format(DRIVEN_AGENTS.map((agent) => agentNames[agent]));
+const instructions = `Hands a written request to a ${agentList} session in a configured repository.
 1. Call sessions.targets to list the repositories and the agents each allows.
 2. Call sessions.draft with a self-contained request (include the links it needs) and a short title.
 3. Present the returned presentation with app_present. The user reads the request on this app's screen, may edit it, and presses Start or Discard.
@@ -58,7 +60,7 @@ export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pi
 
   app.get("/manifest", (c) => c.json({
     version: 2, id: "coding", name: "Coding sessions",
-    description: "Prepare a request for a Claude Code or Codex session in a configured repository; the user reviews and starts it.",
+    description: `Prepare a request for a ${agentList} session in a configured repository; the user reviews and starts it.`,
     instructions, view: { path: "/_relay/view" },
   }));
   app.get("/operations", (c) => c.json({ operations }));

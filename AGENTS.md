@@ -1,6 +1,6 @@
 # Coding sessions app instructions
 
-This project connects Relay to Claude Code and Codex, and reads Antigravity's conversations. Relay core holds no coding-specific code;
+This project connects Relay to Claude Code, Codex and Antigravity. Relay core holds no coding-specific code;
 keep all of it here. See `docs/` for settings, the screen and the protocol
 surface.
 
@@ -15,7 +15,7 @@ surface.
   that worktree is shown, and closes when its output stream closes. Its PTY lives
   in a host process of its own (`src/terminal-host.ts`) that starts nothing else,
   so this server and the commands it starts never hold it. It inherits neither
-  this app's own settings nor the launcher markers `src/terminal.ts` lists (agent,
+  this app's own settings nor the launcher markers `src/config.ts` lists (agent,
   systemd, terminal multiplexer, Node and npm variables). No Relay operation,
   result or view context reaches a terminal or its output.
 - Claude Code's model and effort picker holds the only other PTY.
@@ -71,13 +71,42 @@ surface.
   way, once per send. A worker in a turn or at a prompt keeps its run. A resume never
   carries the message; it is delivered only to the worker the resume confirmed. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
-- An Antigravity (`agy`) conversation is only read. `src/antigravity/antigravity-transcript.ts`
-  opens two names under agy's data folder, by fixed name and a checked conversation
-  id: `conversation_summaries.db`, read only (SQLite keeps its `-wal` and `-shm`
-  beside it, as agy does), and `brain/<id>/.system_generated/logs/transcript_full.jsonl`;
-  its conversation module watches those and the database's `-wal`. It never lists that
-  folder and never reads, lists or opens `antigravity-oauth-token`. Reading starts
-  and attaches nothing, and every action route refuses an Antigravity conversation.
+- An Antigravity (`agy`) conversation is read from agy's files and driven only
+  through `agy acp`, a child process of this server per conversation it acts on, in
+  `src/antigravity/antigravity-acp.ts` over `src/json-rpc.ts`.
+  - `src/antigravity/antigravity-transcript.ts` opens two names under agy's data
+    folder, by fixed name and a checked conversation id: `conversation_summaries.db`,
+    read only (SQLite keeps its `-wal` and `-shm` beside it, as agy does), and
+    `brain/<id>/.system_generated/logs/transcript_full.jsonl`; its conversation module
+    watches those and the database's `-wal`. It never lists that folder. Reading starts
+    and attaches nothing.
+  - `agy acp` is spawned with an argument list (`acp`, plus
+    `--dangerously-skip-permissions` only for a conversation in Always proceed), never
+    a shell. It runs in the conversation's folder, with the service's environment
+    without this app's own settings, the launcher markers `src/config.ts` lists and
+    npm's `PATH` entries, `~/.local/bin` on `PATH`, and nothing set or removed for
+    agy's sign-in.
+  - Only the user's start, send, stop or answer on the screen starts one. It closes
+    after 10 quiet minutes, once agy's list shows the conversation idle with nothing in
+    the background, and a service restart ends it.
+  - Every prompt follows the conversation's mode (`session/set_mode`). A conversation
+    this app did not start runs in its workspace's mode, never Always proceed, else
+    Default.
+  - One send at a time per conversation, from its start until agy answers its
+    prompt. A message counts as sent only once agy wrote it to its transcript with the
+    same text, or answered its prompt.
+  - A message is never written twice by this app: not by a resume, a restart or a
+    retry. A second press of the same send is written again only after that send's
+    process ended with nothing typed after it.
+  - No send is made while agy's list shows another program running the conversation.
+  - Hold only the permission requests and questions agy asks that process for its
+    conversation. Answer one only with the user's Approve (agy's one-time option,
+    never an always option), Deny, reply or decline. Cancel them all only on the
+    user's Stop, and drop them when the process ends. Any other request of agy's gets
+    a method-not-found error.
+  - An approval shows what it asks whole (`cardOf`), its folder included, or offers
+    only Deny.
+  - Never read, list or open `antigravity-oauth-token`; agy reads its own sign-in.
 - The composer's **Keep running when idle** writes Claude's native pin under its
   own pin-file lock, for the checked saved background job, only on a Claude Code
   version whose pin code was read and listed. Another version shows the setting
@@ -111,7 +140,10 @@ surface.
   only subfolder names), for adding a folder an existing directory, resolved,
   a conversation id that is a UUID, text that
   is not blank (the body limit bounds it) and, sent to a Claude Code
-  conversation, does not start with `/` or `!`, for **+** and **Review changes** a
+  conversation, does not start with `/` or `!`, sent to or starting an
+  Antigravity one, does not start with `/` (and a send comes without files, a
+  question to answer or a resume),
+  for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission
   mode from the chosen agent's list, and for a diff a file
@@ -127,7 +159,9 @@ surface.
 - A draft's Start and a new session from **+** share one start path, with its
   outcomes. Only a draft's Start updates the draft store. No await between its
   status check and the `starting` save, so a draft starts at most once. Return
-  a draft to `draft` only when Claude Code or Codex clearly started nothing.
+  a draft to `draft` only when Claude Code, Codex or Antigravity clearly started
+  nothing (for Antigravity: no process started, agy created no conversation, or agy
+  refused the first message, whose process then ends).
 - Always send a permission mode explicitly. A Claude Code session always gets
   one, `auto` by default: the **+** form's choice, or for a draft its target's
   mode when Claude Code has that mode. Codex's own configuration may skip
@@ -136,7 +170,11 @@ surface.
   its rollout last recorded, as recorded (one this app cannot pass on as it is,
   or that names only a permission profile, goes back no looser: a profile loads
   in the strictest sandbox it allows, else the user chooses a mode first), else
-  its workspace's mode, else `default`.
+  its workspace's mode, else `default`. A new Antigravity conversation gets the
+  **+** form's choice, or for a draft its target's mode when agy has that mode
+  (Always proceed included), else `default`; a later send the mode this app
+  recorded for it, else its workspace's agy mode unless that is Always proceed,
+  else `default`.
 - Operations and their results carry no session data: no conversation id,
   title or folder. The view context carries only a workspace id, a draft id or
   an opened conversation's agent and id, never paths, titles or messages.
@@ -146,13 +184,14 @@ surface.
   terminal output goes only to xterm. Send exactly the text the user saw.
 - The transcript formats stay in
   `src/claude/claude-transcript.ts`, `src/codex/codex-transcript.ts` and `src/antigravity/antigravity-transcript.ts`, Claude Code's command and daemon channel in
-  `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`; the page draws only the server's snapshots. Run commands with
+  `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`, agy's ACP in `src/antigravity/antigravity-acp.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
-  argument. The two exceptions are the PTY hosts, each spawned with an argument
+  argument. The exceptions are the PTY hosts, each spawned with an argument
   list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
   own interactive login shell, and `src/claude/claude-picker.ts` spawns
   `src/claude/claude-picker-host.ts`, which starts `claude attach`, each with an
-  argument list.
+  argument list; and `agy acp` (above), spawned with an argument list because a
+  long-lived stream cannot go through `execFile`, which buffers its output.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.
@@ -172,7 +211,7 @@ surface.
   fixes in one area. The check's note about a large file is a reason to look.
 - Build the smallest thing a current requirement needs.
 - Test with a stand-in `claude` command, a stand-in Codex daemon
-  (`tests/codex-stand-in.ts`) and a synthetic agy store (`antigravityStore` in `tests/fixture.ts`).
+  (`tests/codex-stand-in.ts`), a stand-in `agy acp` (`tests/agy-stand-in.ts`) and a synthetic agy store (`antigravityStore` in `tests/fixture.ts`).
   Never point tests at a real Claude Code, Codex, agy or session, and say which behaviour is verified only against
   the stand-ins.
 - Keep the README short: what the app does and a quick start, for people on

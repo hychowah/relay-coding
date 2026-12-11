@@ -1,32 +1,69 @@
-// Antigravity conversations as this app reads them: listing, snapshot, history and watch from agy's own files
-// (antigravity-transcript.ts). Starts, attaches and sends nothing. server.ts checks the screen's input; this module
-// trusts it.
-import type { AgentConversations, ConversationPage, Listed } from "../agent-conversations.ts";
+// Antigravity conversations as this app shows and acts on them: listing, snapshot, history and watch from agy's own
+// files (antigravity-transcript.ts) with what this app's `agy acp` process holds (antigravity-acp.ts), and the send,
+// which supplies the conversation's folder and its workspace's mode and refuses while another program runs it. server.ts
+// checks the screen's input and routes start, stop and answers to the driver; this module trusts that input.
+import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
 import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
+import { RpcUnavailable } from "../json-rpc.ts";
+import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive } from "./antigravity-acp.ts";
 import * as agy from "./antigravity-transcript.ts";
 import { listingCache, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
+
+export interface AntigravityConversations extends AgentConversations {
+  /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
+      failure means. */
+  send(id: string, message: { text: string; requestId: string }): Promise<void>;
+}
 
 // agy leaves a conversation's status as it was when it ends mid-turn, so a working status counts only this long after
 // agy or the conversation last wrote.
 const AGY_TURN = 15 * 60_000;
-const CANNOT_SEND = "This app reads Antigravity conversations but does not send to them yet.";
+const OTHER_PROGRAM = "Antigravity is working on this conversation in another program. Send to it or stop it there.";
+const SETTINGS_UNAVAILABLE = "This app does not change an Antigravity conversation's mode yet.";
 const UNREADABLE = "Antigravity's conversation list could not be read.";
 
 type About = Awaited<ReturnType<typeof agy.describe>>;
 
 // agy's status says it works, and agy or the transcript wrote within the bound.
-const runs = (summary: agy.Summary, file: TranscriptFile) => summary.working && Date.now() - Math.max(summary.modifiedAt, file.mtime) < AGY_TURN;
+const listWorking = (summary: agy.Summary, file: TranscriptFile) => summary.working && Date.now() - Math.max(summary.modifiedAt, file.mtime) < AGY_TURN;
 
-// Its row: agy's title, else its first prompt, bounded as every agent's title is; running while it runs, else idle.
-function rowOf(summary: agy.Summary, file: TranscriptFile, prompt: string, replyRevision: number): Listed {
-  const running = runs(summary, file);
-  return { id: summary.id, title: oneLine(summary.title || prompt || "Antigravity conversation", 200), folder: summary.folder,
-    lastWriteAt: file.mtime, replyRevision, activity: { status: running ? "running" : "idle", running } };
+/**
+ * Whether another program runs the conversation: agy's list says it works, that status was written after this app's
+ * last turn or process for it ended, and this app's process runs no turn. agy writes the row's last_modified_time when
+ * a turn starts and marks it idle a few seconds after the turn ends, so a working status written at or before that end
+ * is this app's own turn (or one a service restart cut). The one guard for the page's `cannotSend` and for `send`.
+ */
+function otherProgram(summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined) {
+  const ownUntil = Math.max(live?.lastTurnEndedAt ?? -Infinity, live?.endedAt ?? -Infinity);
+  return listWorking(summary, file) && summary.modifiedAt > ownUntil && !live?.turnStartedAt;
 }
 
-/** Antigravity conversations under agy's data folder `root`, for the agents table (agent-conversations.ts). */
-export function createAntigravityConversations(root: string): AgentConversations {
+/**
+ * The rule for what an Antigravity conversation is doing, the same for its row, the workspace counts and its page: a
+ * held question waits and asks; a held approval waits; a turn of this app's process runs; otherwise it runs while
+ * another program does (`otherProgram`), else it is idle.
+ */
+function activityOf(summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined): SessionActivity {
+  const requests = [...live?.requests.values() ?? []];
+  if (requests.some((request) => request.followUp)) return { status: "waiting", asking: true };
+  if (requests.length) return { status: "waiting" };
+  return { status: live?.turnStartedAt || otherProgram(summary, file, live) ? "running" : "idle" };
+}
+
+// Its row: agy's title, else its first prompt, bounded as every agent's title is.
+function rowOf(summary: agy.Summary, file: TranscriptFile, prompt: string, replyRevision: number, activity: SessionActivity): Listed {
+  return { id: summary.id, title: oneLine(summary.title || prompt || "Antigravity conversation", 200), folder: summary.folder,
+    lastWriteAt: file.mtime, replyRevision, activity: { ...activity, running: activity.status !== "idle" } };
+}
+
+/**
+ * Antigravity conversations under agy's data folder `root`, for the agents table (agent-conversations.ts), with `acp`'s
+ * live state. `workspaceMode` names the permission mode of the workspace a folder belongs to, if any, as the workspace
+ * records it; the driver's `nextMode` decides what a conversation with no recorded mode sends in.
+ */
+export function createAntigravityConversations(root: string, acp: AntigravityAcp,
+  workspaceMode: (folder: string) => Promise<string | undefined>): AntigravityConversations {
   const listing = listingCache<About>();
   // A conversation in agy's list with its transcript here, or nothing. A list that cannot be read is not taken for one
   // without the conversation.
@@ -39,32 +76,40 @@ export function createAntigravityConversations(root: string): AgentConversations
   }
 
   return {
-    // Every conversation in agy's list that has a transcript here.
+    // Every conversation in agy's list that has a transcript here. One may run while agy's list says it works, or while
+    // this app's process runs it, holds a request of it, or runs its turn.
     async candidates() {
       const { summaries, unreadable } = agy.summaries(root);
       const byId = new Map(summaries.map((summary) => [summary.id, summary]));
       const files = await present(summaries.map(({ id }) => ({ id, path: agy.transcriptPath(root, id) })));
       const described = listing();
       return { candidates: files.map((file) => {
-        const summary = byId.get(file.id)!, mayRun = runs(summary, file);
+        const summary = byId.get(file.id)!, live = acp.live(file.id);
+        const mayRun = listWorking(summary, file) || !!live?.processRuns || !!live?.turnStartedAt || !!live?.requests.size;
         return { id: file.id, lastWriteAt: file.mtime, mayRun, look: async (accept?: (folder: string) => boolean) => {
           const listed = !!accept?.(summary.folder);
           if (!listed && !mayRun) return;
           const entry = await described(file, () => agy.describe(file.path, file.size));
           if (!entry) return;
-          return { row: rowOf(summary, file, entry.about.prompt, listed ? await replyRevision(entry, file, agy.decoder) ?? 0 : 0), listed };
+          return { row: rowOf(summary, file, entry.about.prompt, listed ? await replyRevision(entry, file, agy.decoder) ?? 0 : 0,
+            activityOf(summary, file, acp.live(file.id))), listed };
         } };
       }), ...(unreadable ? { warning: UNREADABLE } : {}) };
     },
 
+    // The held requests show as steps of their own at the end of the page; the mode is the one the next send uses.
     async read(id) {
       const found = await find(id);
       if (!found) return;
-      const { summary, file } = found;
-      const [newest, about] = await Promise.all([page(file, agy.decoder), agy.describe(file.path, file.size)]);
-      const listed = rowOf(summary, file, about.prompt, newest.replyRevision);
-      const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder).blocks, cannotSend: CANNOT_SEND,
-        model: null, effort: null, permissionMode: null, choices: { models: [], efforts: [], permissionModes: [] } };
+      const { summary, file } = found, live = acp.live(id);
+      const [newest, about, workspace] = await Promise.all([page(file, agy.decoder), agy.describe(file.path, file.size),
+        workspaceMode(summary.folder)]);
+      const listed = rowOf(summary, file, about.prompt, newest.replyRevision, activityOf(summary, file, live));
+      const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks,
+        ...(live?.turnStartedAt ? { turnStartedAt: live.turnStartedAt } : {}),
+        ...(otherProgram(summary, file, live) ? { cannotSend: OTHER_PROGRAM } : {}),
+        model: null, effort: null, permissionMode: acp.nextMode(id, workspace), choices: { models: [], efforts: [], permissionModes: MODE_CHOICES },
+        own: { settingsUnavailable: SETTINGS_UNAVAILABLE } };
       return { listed, startedAt: about.startedAt, before: newest.before, page: shown };
     },
 
@@ -75,9 +120,19 @@ export function createAntigravityConversations(root: string): AgentConversations
       return { blocks: pageBlocks(entries, found.summary.folder).blocks, before: earlier };
     },
 
-    // agy writes the end of a turn only to its list, so the list's database and its log are watched as well, before the
-    // transcript, whose watch's first call also covers a change made meanwhile.
-    watch: (id, onChange) => watchAll([...agy.databaseFiles(root).map((path) => () => watchTranscript(async () => path, onChange)),
+    // What this app's process holds, then agy's list: agy writes the end of a turn only to its list, so the list's
+    // database and its log are watched as well, before the transcript, whose watch's first call also covers a change
+    // made meanwhile.
+    watch: (id, onChange) => watchAll([() => acp.watch(id, onChange),
+      ...agy.databaseFiles(root).map((path) => () => watchTranscript(async () => path, onChange)),
       () => watchTranscript(async () => agy.transcriptPath(root, id), onChange)]),
+
+    async send(id, message) {
+      const found = await find(id);
+      if (!found) throw new RpcUnavailable("This conversation has no transcript here");
+      const { summary, file } = found;
+      if (otherProgram(summary, file, acp.live(id))) throw new RpcUnavailable(OTHER_PROGRAM);
+      return acp.send(id, message, async () => ({ folder: summary.folder, workspaceMode: await workspaceMode(summary.folder) }));
+    },
   };
 }

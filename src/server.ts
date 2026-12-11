@@ -21,24 +21,24 @@ import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
+import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, type AntigravityAcp, type Mode as AgyMode } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
-import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type Target } from "./config.ts";
+import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";
 import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
 
-// This file tells the agents it starts, sends to and stops apart with tests whose else takes every other agent for one
-// of these two, and lists the two by hand in places (search for "claude" and "codex"). A new member of DrivenAgent
-// fails the type check on the next line: decide each of those tests and lists for it, then name it here. The line
-// does nothing at run time.
-(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex">) satisfies never;
+// This file tells the agents it starts, sends to, stops and answers apart with exhaustive switch statements, each of
+// which fails the type check for a new member of DrivenAgent, and with the MODES table below. The next line fails it
+// once as well: decide each of those places for the new agent, then name it here. The line does nothing at run time.
+(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex" | "antigravity">) satisfies never;
 
 const screen = readScreenFiles();
 // The fingerprint of this build: the screen's files and the server's own code. Open screens reload when it changes.
@@ -55,15 +55,24 @@ const version = (() => {
 const BODY_BYTES = 256 * 1024;
 // One message's files. `message()` is the check; the screen gets these in the snapshot only to avoid a wasted upload.
 const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
+// The snapshot's limits, which the screen's Attach and paste need: only for an agent that takes files.
+function attachmentLimits(agent: Agent) {
+  switch (agent) {
+    case "claude": case "codex": return { attachmentLimits: ATTACHMENT_LIMITS };
+    case "antigravity": return {};
+  }
+}
 const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
 const screenLimit = limit(BODY_BYTES),
   messageLimit = limit(BODY_BYTES + 4 * Math.ceil(ATTACHMENT_LIMITS.messageBytes / 3) + ATTACHMENT_LIMITS.files * 1024);
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
-const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message}.` });
-// Codex may have taken the message, and it keeps every copy, so the user checks before sending it again.
-const unconfirmed = (error: Error) => ({ error: `Codex did not confirm the message (${error.message}). Check the conversation before sending it again.` });
+const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message.replace(/\.$/, "")}.` });
+// The agent may have taken the message (Codex keeps every copy; agy may yet type it), so the user checks before
+// sending it again.
+const unconfirmed = (agent: DrivenAgent, error: Error) =>
+  ({ error: `${agentNames[agent]} did not confirm the message (${error.message}). Check the conversation before sending it again.` });
 // Nothing started: the screen offers to clear the stale Claude Code record, and only the user's next press does.
 const staleClaim = (c: Context, what: string, error: unknown) =>
   error instanceof StaleClaim ? c.json({ ...failed(what, error), staleClaim: true }, 409) : undefined;
@@ -81,12 +90,13 @@ export interface CodingAppOptions {
   claudePath: string; // the Claude Code command
   claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
+  antigravity: AntigravityAcp; // the `agy acp` processes that drive Antigravity conversations
   dataDir: string;
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot, dataDir,
-  terminal: terminalLaunch }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot,
+  antigravity, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = agentAttachmentRoot(dataDir, "claude");
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
@@ -150,10 +160,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   };
 
+  // Each agent's permission modes: which names are its own, its default, and the choices the screen offers.
+  const labelled = (table: Record<string, { label: string }>) => Object.entries(table).map(([id, { label }]) => ({ id, label }));
+  const MODES = {
+    claude: { is: claudeCode.isPermissionMode, default: claudeCode.DEFAULT_MODE, choices: labelled(claudeCode.PERMISSION_MODES) },
+    codex: { is: isCodexMode, default: CODEX_DEFAULT_MODE, choices: CODEX_MODE_CHOICES },
+    antigravity: { is: isAgyMode, default: AGY_DEFAULT_MODE, choices: AGY_MODE_CHOICES },
+  } satisfies Record<DrivenAgent, { is: (mode: unknown) => boolean; default: string; choices: { id: string; label: string }[] }>;
   // A session's mode from its target. Each agent always gets one of its own modes, else its default.
-  const modeOf = (target: Target, agent: DrivenAgent): string => agent === "codex"
-    ? (isCodexMode(target.permissionMode) ? target.permissionMode : CODEX_DEFAULT_MODE)
-    : claudeCode.isPermissionMode(target.permissionMode) ? target.permissionMode : claudeCode.DEFAULT_MODE;
+  const modeOf = (target: Target, agent: DrivenAgent): string => MODES[agent].is(target.permissionMode) ? target.permissionMode : MODES[agent].default;
   // What the screen shows the user.
   const view = (draft: Draft) => {
     const target = findTarget(draft.targetId);
@@ -168,12 +183,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
-  // in the chosen mode, then gets the text. Each reason is a sentence the screen shows.
+  // in the chosen mode, then gets the text; a new `agy acp` process creates one in the chosen mode, then gets the text.
+  // Each reason is a sentence the screen shows.
   async function start(target: Target, agent: DrivenAgent, directory: string, text: string, choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
-    const outcome = agent === "claude"
-      ? await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode })
-      : await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode });
+    let outcome: StartOutcome;
+    switch (agent) {
+      case "claude": outcome = await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode }); break;
+      case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode }); break;
+      case "antigravity": outcome = await antigravity.start(directory, text, permissionMode as AgyMode); break;
+    }
     if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}.` };
     if (outcome.kind === "unknown") return { kind: outcome.kind,
       reason: `${agentNames[agent]}'s answer was unclear (${outcome.reason}), so ${unknownOutcome}` };
@@ -181,6 +200,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   }
   // Text the user typed on the screen: the body limit bounds it, so only blank text is refused.
   const typed = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
+  // agy runs a message that starts with / as one of its commands, so no such text is sent to Antigravity.
+  const AGY_COMMAND = "Type Antigravity's commands in agy itself.";
+  const agyCommand = (agent: DrivenAgent, text: string) => agent === "antigravity" && text.trimStart().startsWith("/");
   // A name the user typed on the screen: this app's title for a session, or Claude Code's name for a new one, which
   // other Claude Code sessions use to reach it. One trimmed line of 1 to 200 characters without control characters.
   const singleLineName = (value: unknown) => {
@@ -211,6 +233,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     const request = typed(input.text);
     if (!request) return c.json({ error: "The request is empty.", draft: view(draft) }, 400);
+    if (agyCommand(draft.agent, request)) return c.json({ error: AGY_COMMAND, draft: view(draft) }, 400);
     const target = findTarget(draft.targetId);
     if (!target) return c.json({ error: "This repository is no longer configured.", draft: view(draft) }, 409);
     const accepted = input.trustDirectory;
@@ -238,14 +261,20 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
+    if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
     // Claude Code takes a name only at its start.
     const name = input.name === undefined ? undefined : singleLineName(input.name);
     if (input.name !== undefined && agent !== "claude") return c.json({ error: "Only a Claude Code session takes a name here." }, 400);
     if (input.name !== undefined && !name) return c.json({ error: nameRule }, 400);
     const choice = chosen(input, ["model", "effort", "permissionMode"]);
     if (!choice) return c.json({ error: "Not a model, effort or permission mode." }, 400);
-    if (choice.permissionMode !== undefined && !(agent === "claude" ? claudeCode.isPermissionMode(choice.permissionMode) : isCodexMode(choice.permissionMode)))
-      return c.json({ error: `Not a ${agentNames[agent]} permission mode.` }, 400);
+    if (choice.permissionMode !== undefined && !MODES[agent].is(choice.permissionMode))
+      return c.json({ error: `Not one of ${agentNames[agent]}'s permission modes.` }, 400);
+    switch (agent) {
+      case "claude": case "codex": break; // each takes the model and effort its own start checks
+      case "antigravity":
+        if (choice.model !== undefined || choice.effort !== undefined) return c.json({ error: "Antigravity takes no model or effort here yet." }, 400);
+    }
     let places: string[];
     try { places = foldersOf(target, await treesOf(target)); }
     catch (error) { return c.json(failed("The worktrees could not be listed", error), 502); }
@@ -265,9 +294,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const mode = (await placeOf(folder))?.target.permissionMode;
     return isCodexMode(mode) ? mode : undefined;
   });
+  // The workspace's own mode, as its target records it; the driver's `nextMode` decides what a conversation with no
+  // recorded mode sends in.
+  const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity,
+    async (folder) => (await placeOf(folder))?.target.permissionMode);
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
-    antigravity: createAntigravityConversations(antigravityRoot) } satisfies Record<Agent, AgentConversations>;
+    antigravity: antigravityConversations } satisfies Record<Agent, AgentConversations>;
   const sessions = createSessionList(agents, pins, names);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
@@ -424,15 +457,21 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
-  const labelled = (table: Record<string, { label: string }>) => Object.entries(table).map(([id, { label }]) => ({ id, label }));
-  app.get("/api/choices/:agent{claude|codex}", async (c) => {
-    if (c.req.param("agent") === "claude") return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS,
-      permissionModes: labelled(claudeCode.PERMISSION_MODES), permissionMode: claudeCode.DEFAULT_MODE });
-    let models: CodexModel[];
-    try { models = await codex.models(); }
-    catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
-    return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-      efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: CODEX_MODE_CHOICES });
+  // Antigravity offers only its modes here, Default first.
+  app.get("/api/choices/:agent{claude|codex|antigravity}", async (c) => {
+    const agent = c.req.param("agent") as DrivenAgent;
+    switch (agent) {
+      case "claude": return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS,
+        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default });
+      case "codex": {
+        let models: CodexModel[];
+        try { models = await codex.models(); }
+        catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
+        return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
+          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices });
+      }
+      case "antigravity": return c.json({ models: [], efforts: [], permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default });
+    }
   });
 
   const cursorNumber = (value = "") => /^(?:0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
@@ -470,7 +509,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
-      agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
+      agent, agentName: agentNames[agent], ...attachmentLimits(agent),
       folder: listed.folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       startedAt: opened.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
@@ -591,22 +630,31 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (parsed instanceof Response) return parsed;
     const { text, files } = parsed;
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
-    // Codex keeps every copy of a message, so a send is never repeated: an unclear one asks the user to check first.
-    if (c.req.param("agent") === "codex") {
-      return withSendLog(id, async (receipt) => {
-        try {
-          receipt.method = "codex";
-          receipt.resultingSessionId = id;
-          receipt.outcome = "unconfirmed";
-          await codexConversations.send(id, { text, files, requestId });
-          receipt.outcome = "sent";
-          return c.json({});
-        } catch (error) {
-          if (error instanceof RpcUnconfirmed) return c.json(unconfirmed(error), 502);
-          receipt.outcome = "refused";
-          return c.json(failed(files.length ? "Attachment send failed" : "The message was not sent", error), 502);
-        }
-      });
+    const agent = c.req.param("agent") as DrivenAgent;
+    // Codex and agy say whether they took a message, which is never sent twice: an unclear one asks the user to check
+    // first, and every failure keeps the draft.
+    const confirmed = (method: "codex" | "antigravity", deliver: () => Promise<void>) => withSendLog(id, async (receipt) => {
+      try {
+        receipt.method = method;
+        receipt.resultingSessionId = id;
+        receipt.outcome = "unconfirmed";
+        await deliver();
+        receipt.outcome = "sent";
+        return c.json({});
+      } catch (error) {
+        if (error instanceof RpcUnconfirmed) return c.json(unconfirmed(agent, error), 502);
+        receipt.outcome = "refused";
+        return c.json(failed(files.length ? "Attachment send failed" : "The message was not sent", error), 502);
+      }
+    });
+    switch (agent) {
+      case "codex": return confirmed("codex", () => codexConversations.send(id, { text, files, requestId }));
+      case "antigravity":
+        if (files.length || input.answerTo !== undefined || input.resume !== undefined || input.clearStaleClaim !== undefined)
+          return c.json({ error: "Antigravity takes text only here." }, 400);
+        if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
+        return confirmed("antigravity", () => antigravityConversations.send(id, { text, requestId }));
+      case "claude": break;
     }
     const answerTo = input.answerTo;
     if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
@@ -650,42 +698,64 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return c.json({ ok: true });
   });
   app.post(`${CONVERSATION}/questions/:requestId`, async (c) => {
-    if (c.req.param("agent") !== "codex") return c.json({ error: "Only a Codex conversation asks follow-up questions." }, 400);
+    const agent = c.req.param("agent") as DrivenAgent;
+    if (agent === "claude") return c.json({ error: "Only a Codex or Antigravity conversation asks follow-up questions." }, 400);
     const input = await body(c), text = typed(input.text);
     const dismiss = input.dismiss === true && input.text === undefined;
     if (!dismiss && (!text || input.dismiss !== undefined)) return c.json({ error: "Enter a reply or dismiss the question." }, 400);
-    try {
-      const id = c.req.param("id")!, requestId = c.req.param("requestId");
-      // A Codex follow-up question still open in its rollout. Dismissing it only sets it aside here; a reply is a
-      // message in Codex's own reply form, which never interrupts the turn.
-      const answered = await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! });
-      return answered === "done" ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
-    } catch (error) { return c.json(error instanceof RpcUnconfirmed ? unconfirmed(error) : failed("The question could not be updated", error), 502); }
+    const id = c.req.param("id")!, requestId = c.req.param("requestId");
+    const gone = () => c.json({ error: "This question is no longer available." }, 409);
+    switch (agent) {
+      case "codex":
+        try {
+          // A Codex follow-up question still open in its rollout. Dismissing it only sets it aside here; a reply is a
+          // message in Codex's own reply form, which never interrupts the turn.
+          const answered = await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! });
+          return answered === "done" ? c.json({ ok: true }) : gone();
+        } catch (error) { return c.json(error instanceof RpcUnconfirmed ? unconfirmed(agent, error) : failed("The question could not be updated", error), 502); }
+      case "antigravity": {
+        // A question agy asks this app's process: the user's reply, or Dismiss, which declines it.
+        const answered = CONVERSATION_ID.test(requestId) ? antigravity.reply(id, requestId, dismiss ? { decline: true } : { text: text! }) : "gone";
+        if (answered === "gone") return gone();
+        return answered === "done" ? c.json({ ok: true }) : c.json({ error: `${answered.refused}.` }, 409);
+      }
+    }
   });
   app.post(`${CONVERSATION}/approvals/:requestId`, async (c) => {
-    const { decision } = await body(c), requestId = c.req.param("requestId");
-    // A tool permission request that a Claude Code background session holds for this screen.
-    if (c.req.param("agent") === "claude") {
-      if (decision !== "approve" && decision !== "deny" && decision !== "always" || !CONVERSATION_ID.test(requestId))
-        return c.json({ error: "Expected approve, always or deny." }, 400);
-      const outcome = claudePermissions.answer(c.req.param("id")!, requestId, decision);
-      if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
-      if (outcome === "no-rule") return c.json({ error: "Claude Code offered no rule to always allow." }, 409);
-      return c.json({ ok: true });
+    const { decision } = await body(c), requestId = c.req.param("requestId"), id = c.req.param("id")!;
+    const agent = c.req.param("agent") as DrivenAgent;
+    switch (agent) {
+      // A tool permission request that a Claude Code background session holds for this screen.
+      case "claude": {
+        if (decision !== "approve" && decision !== "deny" && decision !== "always" || !CONVERSATION_ID.test(requestId))
+          return c.json({ error: "Expected approve, always or deny." }, 400);
+        const outcome = claudePermissions.answer(id, requestId, decision);
+        if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
+        if (outcome === "no-rule") return c.json({ error: "Claude Code offered no rule to always allow." }, 409);
+        return c.json({ ok: true });
+      }
+      // An approval Codex asked this app's connection, or agy asked this app's process.
+      case "codex":
+      case "antigravity": {
+        if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
+        const outcome = !CONVERSATION_ID.test(requestId) ? "gone"
+          : agent === "codex" ? codex.answer(id, requestId, decision) : antigravity.answer(id, requestId, decision);
+        if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
+        if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
+        return c.json({ ok: true });
+      }
     }
-    // An approval Codex asked this app's connection.
-    if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
-    const outcome = CONVERSATION_ID.test(requestId) ? codex.answer(c.req.param("id")!, requestId, decision) : "gone";
-    if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
-    if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
-    return c.json({ ok: true });
   });
-  // A conversation's run stops (a Claude Code background session, or Codex's turn) and the conversation stays.
+  // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
+  // runs) and the conversation stays.
   app.post(`${CONVERSATION}/stop`, async (c) => {
     try {
       const agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
-      if (agent === "claude") await claudeConversations.stop(id);
-      else await codex.stop(id);
+      switch (agent) {
+        case "claude": await claudeConversations.stop(id); break;
+        case "codex": await codex.stop(id); break;
+        case "antigravity": await antigravity.stop(id); break;
+      }
       return c.json({ ok: true });
     }
     catch (error) { return c.json(failed("The session was not stopped", error), 502); }
@@ -694,24 +764,29 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const input = await body(c);
     const settings = chosen(input, ["model", "effort", "permissionMode"]);
     if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
-    if (c.req.param("agent") === "claude") {
-      const { model, effort, permissionMode } = settings, id = c.req.param("id")!;
-      if (permissionMode !== undefined || (model === undefined) === (effort === undefined)
-        || model !== undefined && !PICKER_MODELS.some((option) => option.id === model)
-        || effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort))
-        return c.json({ error: "Choose a Claude Code model or effort level." }, 400);
-      try {
-        const result = await claudeConversations.setSetting(id, model !== undefined ? { model } : { effort: effort! });
-        if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
-        if (result.kind === "unavailable") return c.json({ error: result.reason }, 409);
-        return c.json({ ok: true });
-      } catch (error) { return staleClaim(c, "The setting was not changed", error) ?? c.json(failed("The setting was not changed", error), 502); }
+    const agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
+    switch (agent) {
+      case "claude": {
+        const { model, effort, permissionMode } = settings;
+        if (permissionMode !== undefined || (model === undefined) === (effort === undefined)
+          || model !== undefined && !PICKER_MODELS.some((option) => option.id === model)
+          || effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort))
+          return c.json({ error: "Choose a Claude Code model or effort level." }, 400);
+        try {
+          const result = await claudeConversations.setSetting(id, model !== undefined ? { model } : { effort: effort! });
+          if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
+          if (result.kind === "unavailable") return c.json({ error: result.reason }, 409);
+          return c.json({ ok: true });
+        } catch (error) { return staleClaim(c, "The setting was not changed", error) ?? c.json(failed("The setting was not changed", error), 502); }
+      }
+      case "codex":
+        if (settings.permissionMode !== undefined && !isCodexMode(settings.permissionMode)) return c.json({ error: "Not one of Codex's permission modes." }, 400);
+        try {
+          await codexConversations.setSettings(id, { ...settings, permissionMode: settings.permissionMode as CodexMode | undefined });
+          return c.json({ ok: true });
+        } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
+      case "antigravity": return c.json({ error: "This app does not change an Antigravity conversation's settings yet." }, 400);
     }
-    if (settings.permissionMode !== undefined && !isCodexMode(settings.permissionMode)) return c.json({ error: "Not a Codex permission mode." }, 400);
-    try {
-      await codexConversations.setSettings(c.req.param("id")!, { ...settings, permissionMode: settings.permissionMode as CodexMode | undefined });
-      return c.json({ ok: true });
-    } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
   });
 
   // The Terminal dock: the user's login shell in the worktree the code pane shows, for the user on this screen only.
@@ -772,7 +847,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
   // Antigravity keeps its conversations here and names no variable to move it.
   const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
-  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
+  // A process starts only on a user's start or send on the screen.
+  const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot, runs: new AntigravityRuns(settings.dataDir) });
+  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity,
+    store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));

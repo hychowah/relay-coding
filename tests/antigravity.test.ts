@@ -1,9 +1,12 @@
 // Antigravity conversations through the screen's routes, read from a synthetic agy store only (tests/fixture.ts
-// `antigravityStore`); no real agy runs.
+// `antigravityStore`) and driven through the stand-in `agy acp` (tests/agy-stand-in.ts); no real agy runs.
 import assert from "node:assert/strict";
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { MODE_CHOICES } from "../src/antigravity/antigravity-acp.ts";
+import { HOLD, StandInError } from "./agy-stand-in.ts";
 import { agyLines, agyStep, antigravityStore, at, claudeAgents, claudeLines, gitTarget, setup, transcript, updateStream } from "./fixture.ts";
 
 const ID = { working: "a9100001-0000-4000-8000-000000000001", quiet: "a9100002-0000-4000-8000-000000000002",
@@ -51,7 +54,7 @@ test("agy's conversations list in their workspace and in all projects, by agy's 
     [["repo", [ID.working, ID.longCommand, ID.untitled]], ["repo-fix-x", [ID.quiet]], ["other", [ID.elsewhere]]]);
 });
 
-test("a snapshot shows agy's steps as blocks and why it cannot send, and older steps page by the cursor", async (t) => {
+test("a snapshot shows agy's steps as blocks and the mode of its next send, and older steps page by the cursor", async (t) => {
   const { request, store, repo } = await setUp(t);
   store.conversation(ID.working, { title: "Agy's title", workspace: repo });
   store.steps(ID.working, agyLines());
@@ -63,12 +66,14 @@ test("a snapshot shows agy's steps as blocks and why it cannot send, and older s
     { kind: "step", id: "2", title: "Run", detail: "ls", state: "completed", durationMs: 1000, output: "a.ts\nb.ts" },
     { kind: "agent", id: "3", text: "Two **files**." },
   ]);
-  const { replyRevision, attachmentLimits: _, ...rest } = session;
+  const { replyRevision, ...rest } = session;
   assert.ok(replyRevision > 0);
+  // agy takes text only here, so the screen gets no file limits and shows no Attach.
+  assert.equal("attachmentLimits" in session, false);
   assert.deepEqual(rest, { conversation: { agent: "antigravity", id: ID.working }, title: "Agy's title", agent: "antigravity",
     agentName: "Antigravity", folder: repo, branch: "main", worktree: repo, targetId: "repo", startedAt: Date.parse(at(1)), status: "idle",
-    cannotSend: "This app reads Antigravity conversations but does not send to them yet.", model: null, effort: null, permissionMode: null,
-    choices: { models: [], efforts: [], permissionModes: [] } });
+    model: null, effort: null, permissionMode: "default", choices: { models: [], efforts: [], permissionModes: MODE_CHOICES },
+    settingsUnavailable: "This app does not change an Antigravity conversation's mode yet." });
 
   // 300 steps: the snapshot shows the last 200, and the cursor pages back to the first.
   const steps = Array.from({ length: 150 }, (_, n) => [agyStep(2 * n, n, "USER_INPUT", { content: `<USER_REQUEST>Step ${n}</USER_REQUEST>` }),
@@ -138,18 +143,318 @@ test("a followed agy conversation changes when its transcript grows and when agy
   assert.deepEqual(await quietThen(() => appendFileSync(log, "x")), changed);
 });
 
-test("every action on an agy conversation is refused; pin, rename and Not waiting are this app's own", async (t) => {
+/**
+ * A workspace that allows Antigravity, in Plan, over a git repository, with agy's store beside it. agy lists each
+ * conversation it creates in its workspace. `seed` runs before the app's stores load.
+ */
+async function driven(t: { after: (fn: () => void) => void }, seed: (data: string) => void = () => {}) {
+  const app = await setup(t, (dir) => {
+    mkdirSync(join(dir, "data"), { recursive: true });
+    seed(join(dir, "data"));
+    return [{ ...gitTarget(dir), agents: ["claude", "antigravity"], permissionMode: "plan" }];
+  });
+  const store = antigravityStore(join(app.dir, "antigravity")), repo = join(app.dir, "repo");
+  app.agy.answers["session/new"] = (params) => { const id = randomUUID(); store.conversation(id, { workspace: params.cwd }); return { sessionId: id }; };
+  const path = (id: string) => `/api/conversations/antigravity/${id}`;
+  const snapshot = async (id: string) => (await app.request(`http://127.0.0.1:3263${path(id)}`)).json();
+  // A new conversation from +, in `mode`.
+  const start = async (text = "List the files.", mode = "default") => {
+    const response = await app.post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo, text, permissionMode: mode });
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    return body.id as string;
+  };
+  const send = (id: string, text: string, requestId: string = randomUUID(), extra: object = {}) =>
+    app.post(`${path(id)}/messages`, { text, requestId, ...extra });
+  const methods = (spawn = app.agy.spawns.at(-1)!) => app.agy.calls.filter((call) => call.spawn === spawn).map((call) => call.method);
+  return { ...app, store, repo, path, snapshot, start, send, methods };
+}
+
+/** Waits until `ready()` holds, for at most two seconds. */
+async function until(ready: () => unknown, what = "the condition") {
+  for (const end = Date.now() + 2_000; !await ready();) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+
+test("+ starts an agy conversation in each mode: the flag only for Always proceed, the mode sent before the prompt and shown", async (t) => {
+  const { agy, start, snapshot, methods, repo, post } = await driven(t);
+  for (const mode of MODE_CHOICES.map((choice) => choice.id)) {
+    const id = await start(`Hello in ${mode}`, mode), spawn = agy.spawns.at(-1)!;
+    assert.deepEqual(spawn.argv, mode === "always-proceed" ? ["acp", "--dangerously-skip-permissions"] : ["acp"]);
+    assert.equal(spawn.cwd, repo);
+    assert.deepEqual(methods(spawn), ["initialize", "session/new", "session/set_mode", "session/prompt"]);
+    assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: mode === "always-proceed" ? "default" : mode });
+    assert.deepEqual(agy.sent("session/prompt").at(-1), { sessionId: id, prompt: [{ type: "text", text: `Hello in ${mode}` }] });
+    const { session, blocks } = await snapshot(id);
+    assert.deepEqual([session.permissionMode, session.status, session.cannotSend, blocks.at(-1).text], [mode, "idle", undefined, `Hello in ${mode}`]);
+  }
+  const before = agy.spawns.length;
+  for (const [body, error] of [[{ permissionMode: "auto" }, "Not one of Antigravity's permission modes."],
+    [{ model: "gemini" }, "Antigravity takes no model or effort here yet."], [{ effort: "high" }, "Antigravity takes no model or effort here yet."],
+    [{ name: "Mine" }, "Only a Claude Code session takes a name here."], [{ text: " /swarm go" }, "Type Antigravity's commands in agy itself."]] as const) {
+    const refused = await post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo, text: "Go", ...body });
+    assert.deepEqual([refused.status, await refused.json()], [400, { error }]);
+  }
+  assert.equal(agy.spawns.length, before);
+});
+
+test("a Relay draft may choose Antigravity and starts only on the screen's Start, in its target's mode; a refused start leaves it a draft", async (t) => {
+  const { agy, call, action, screen, status, snapshot } = await driven(t);
+  const draft = (await call("sessions.draft", { targetId: "repo", agent: "antigravity", request: "Add a test." })).result.data;
+  assert.equal(draft.agent, "antigravity");
+  assert.equal(agy.spawns.length, 0, "a Relay operation starts nothing");
+  assert.equal((await screen(draft.draftId)).permissionMode, "plan");
+
+  const command = await action(draft.draftId, "start", { text: "/swarm Add a test." });
+  assert.deepEqual([command.status, (await command.json()).error], [400, "Type Antigravity's commands in agy itself."]);
+  assert.equal((await status(draft.draftId)).status, "draft");
+  assert.equal(agy.spawns.length, 0);
+
+  const initialize = agy.answers.initialize;
+  agy.answers.initialize = () => { throw "exit"; };
+  const refused = await action(draft.draftId, "start", { text: "Add a test." });
+  assert.equal(refused.status, 502);
+  assert.equal((await refused.json()).error, "The session was not created: Antigravity did not start. You can press Start again.");
+  assert.equal((await status(draft.draftId)).status, "draft");
+
+  agy.answers.initialize = initialize;
+  const started = await (await action(draft.draftId, "start", { text: "Add a test, please." })).json();
+  assert.equal(started.draft.status, "started");
+  assert.equal(started.draft.conversation.agent, "antigravity");
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: started.draft.conversation.id, modeId: "plan" });
+  assert.deepEqual(agy.sent("session/prompt").at(-1).prompt, [{ type: "text", text: "Add a test, please." }]);
+  assert.equal((await snapshot(started.draft.conversation.id)).session.permissionMode, "plan");
+});
+
+test("a send is confirmed, refused or unconfirmed with the draft kept; files, commands and Claude Code's fields are refused; one send at a time", async (t) => {
+  const { agy, store, start, send, methods } = await driven(t);
+  const id = await start();
+  assert.equal(agy.spawns.length, 1);
+  const sent = await send(id, "Go on.");
+  assert.deepEqual([sent.status, await sent.json()], [200, {}]);
+  assert.equal(agy.spawns.length, 1, "the running process takes it");
+  assert.deepEqual(methods().slice(-2), ["session/set_mode", "session/prompt"]);
+
+  const prompts = () => agy.sent("session/prompt").length, before = prompts();
+  for (const [text, extra, error] of [
+    ["Look.", { files: [{ filename: "a.txt", mimeType: "text/plain", content: "YQ==" }] }, "Antigravity takes text only here."],
+    ["Yes", { answerTo: "a".repeat(64) }, "Antigravity takes text only here."], ["Go on.", { resume: true }, "Antigravity takes text only here."],
+    ["  /swarm go", {}, "Type Antigravity's commands in agy itself."]] as const) {
+    const refused = await send(id, text, randomUUID(), extra);
+    assert.deepEqual([refused.status, await refused.json()], [400, { error }]);
+  }
+  assert.equal(prompts(), before);
+
+  agy.answers["session/prompt"] = () => { throw new StandInError("agy refused it"); };
+  const refused = await send(id, "Refuse this.");
+  assert.deepEqual([refused.status, await refused.json()], [502, { error: "The message was not sent: agy refused it." }]);
+
+  // agy neither types nor answers it: unconfirmed, and the turn stays open, so another send is refused and writes nothing.
+  agy.answers["session/prompt"] = () => HOLD;
+  const unclear = await send(id, "Did this arrive?");
+  assert.deepEqual([unclear.status, await unclear.json()], [502, { error: "Antigravity did not confirm the message (Antigravity did not confirm it "
+    + "within 0.5 seconds). Check the conversation before sending it again." }]);
+  const busy = await send(id, "Another one.");
+  assert.equal(busy.status, 502);
+  assert.match((await busy.json()).error, /^The message was not sent: Antigravity is still on this conversation's last message/);
+  assert.equal(prompts(), before + 2);
+  store.typed(id, "Did this arrive?");
+  agy.finish();
+});
+
+test("Send resumes a conversation whose process ended, and Stop ends the turn this app's process runs", async (t) => {
+  const { agy, store, start, send, methods, snapshot, post, path, antigravity } = await driven(t);
+  const id = await start("One", "accept-edits");
+  await agy.exit();
+  await until(() => antigravity.live(id)?.processRuns === false, "the process's end");
+  assert.equal((await snapshot(id)).session.status, "idle");
+  assert.equal((await send(id, "Two")).status, 200);
+  assert.equal(agy.spawns.length, 2);
+  assert.deepEqual(methods(), ["initialize", "session/resume", "session/set_mode", "session/prompt"]);
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "accept-edits" });
+
+  // A turn that runs on: the page shows it, and Stop cancels it.
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  assert.equal((await send(id, "Three")).status, 200);
+  const running = (await snapshot(id)).session;
+  assert.equal(running.status, "running");
+  assert.ok(running.turnStartedAt);
+  const stopped = await post(`${path(id)}/stop`, {});
+  assert.deepEqual([stopped.status, await stopped.json()], [200, { ok: true }]);
+  assert.deepEqual(agy.sent("session/cancel"), [{ sessionId: id }]);
+  assert.equal((await snapshot(id)).session.status, "idle");
+  const again = await post(`${path(id)}/stop`, {});
+  assert.deepEqual([again.status, await again.json()], [502, { error: "The session was not stopped: No turn of this app's runs in this conversation." }]);
+});
+
+test("approvals and questions agy asks show on the page, waiting, and are answered only by the user's Approve, Deny, reply or Dismiss", async (t) => {
+  const { agy, store, repo, start, send, snapshot, post, path } = await driven(t);
+  const id = await start();
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  assert.equal((await send(id, "Run ls.")).status, 200);
+  const responses = () => agy.responses.length;
+  // What agy asks, once the page shows it held: its step and the snapshot's status.
+  const asked = async (method: string, params: object) => {
+    const before = (await snapshot(id)).blocks.filter((block: any) => block.approval).length;
+    agy.ask(method, { sessionId: id, ...params });
+    let shown: any;
+    await until(async () => { shown = await snapshot(id); return shown.blocks.filter((block: any) => block.approval).length > before; }, "the request on the page");
+    return { session: shown.session, step: shown.blocks.at(-1) };
+  };
+  const command = { toolCall: { toolCallId: "call-1", title: "ls", kind: "execute", rawInput: { CommandLine: "ls", Cwd: repo } },
+    options: [{ optionId: "once", name: "Allow", kind: "allow_once" }, { optionId: "always", name: "Always", kind: "allow_always" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" }] };
+
+  const first = await asked("session/request_permission", command);
+  assert.equal(first.session.status, "waiting");
+  assert.deepEqual(first.step.approval, { requestId: first.step.approval.requestId, state: "pending", asks: `ls\n\nin ${repo}` });
+  const refusedSend = await send(id, "Meanwhile.");
+  assert.equal(refusedSend.status, 502);
+  assert.equal(responses(), 0, "nothing answers it but the user");
+  const approve = (step: any, decision: string) => post(`${path(id)}/approvals/${step.approval.requestId}`, { decision });
+  assert.deepEqual([(await approve(first.step, "always")).status], [400]);
+  assert.equal((await approve(first.step, "approve")).status, 200);
+  await until(() => responses() === 1, "the answer");
+  assert.deepEqual(agy.responses[0].result, { outcome: { outcome: "selected", optionId: "once" } });
+  assert.equal((await approve(first.step, "approve")).status, 409);
+
+  const second = await asked("session/request_permission", command);
+  assert.equal((await approve(second.step, "deny")).status, 200);
+  await until(() => responses() === 2, "the answer");
+  assert.deepEqual(agy.responses[1].result, { outcome: { outcome: "selected", optionId: "reject" } });
+
+  const question = { mode: "form", message: "The agent has a question.", requestedSchema: { type: "object", properties: {
+    q1: { type: "string", title: "Do you prefer RED or BLUE?", oneOf: [{ const: "1", title: "RED" }, { const: "2", title: "BLUE" }] } } } };
+  const third = await asked("elicitation/create", question);
+  assert.deepEqual([third.session.status, third.session.asking], ["waiting", true]);
+  assert.deepEqual(third.step.approval.followUp, { id: third.step.approval.requestId, text: "Do you prefer RED or BLUE?", options: [{ label: "RED" }, { label: "BLUE" }] });
+  const reply = (step: any, body: object) => post(`${path(id)}/questions/${step.approval.requestId}`, body);
+  const notAnOption = await reply(third.step, { text: "GREEN" });
+  assert.deepEqual([notAnOption.status, await notAnOption.json()], [409, { error: "Choose one of the question's options: it takes no other answer." }]);
+  assert.equal((await reply(third.step, { text: "BLUE" })).status, 200);
+  await until(() => responses() === 3, "the answer");
+  assert.deepEqual(agy.responses[2].result, { action: "accept", content: { q1: "2" } });
+
+  const fourth = await asked("elicitation/create", question);
+  assert.equal((await reply(fourth.step, { dismiss: true })).status, 200);
+  await until(() => responses() === 4, "the answer");
+  assert.deepEqual(agy.responses[3].result, { action: "decline" });
+  assert.equal((await reply(fourth.step, { dismiss: true })).status, 409);
+
+  // A request still open when the process ends goes unanswered, and the page settles.
+  await asked("session/request_permission", command);
+  await agy.exit();
+  await until(async () => (await snapshot(id)).session.status === "idle", "the page to settle");
+  const { blocks } = await snapshot(id);
+  assert.equal(blocks.filter((block: any) => block.approval?.state === "pending").length, 0);
+  assert.equal(responses(), 4);
+});
+
+test("a conversation this app never ran shows and sends in its workspace's mode, never Always proceed; settings are refused; choices answer", async (t) => {
+  const conversation = "a9100008-0000-4000-8000-000000000008";
+  const { agy, store, repo, snapshot, send, post, path, request } = await driven(t);
+  store.conversation(conversation, { workspace: repo });
+  store.steps(conversation, agyLines());
+  assert.equal((await snapshot(conversation)).session.permissionMode, "plan");
+  assert.equal((await send(conversation, "Go on.")).status, 200);
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: conversation, modeId: "plan" });
+  assert.deepEqual(agy.spawns.at(-1)!.argv, ["acp"]);
+  assert.equal((await snapshot(conversation)).session.permissionMode, "plan");
+
+  const settings = await post(`${path(conversation)}/settings`, { permissionMode: "default" });
+  assert.deepEqual([settings.status, await settings.json()], [400, { error: "This app does not change an Antigravity conversation's settings yet." }]);
+  const choices = await (await request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.deepEqual(choices, { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default" });
+});
+
+test("a workspace in Always proceed gives a conversation this app never ran Default", async (t) => {
+  const conversation = "a9100009-0000-4000-8000-000000000009";
+  const app = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["antigravity"], permissionMode: "always-proceed" }]);
+  const store = antigravityStore(join(app.dir, "antigravity")), repo = join(app.dir, "repo");
+  store.conversation(conversation, { workspace: repo });
+  store.steps(conversation, agyLines());
+  const path = `/api/conversations/antigravity/${conversation}`;
+  assert.equal((await (await app.request(path)).json()).session.permissionMode, "default");
+  assert.equal((await app.post(`${path}/messages`, { text: "Go on.", requestId: randomUUID() })).status, 200);
+  assert.deepEqual(app.agy.spawns.at(-1)!.argv, ["acp"]);
+  assert.deepEqual(app.agy.sent("session/set_mode").at(-1), { sessionId: conversation, modeId: "default" });
+});
+
+test("while agy's list says another program works on a conversation, the page cannot send and Send is refused", async (t) => {
+  const conversation = "a9100010-0000-4000-8000-000000000010";
+  const { agy, store, repo, snapshot, send, path, post } = await driven(t);
+  store.conversation(conversation, { workspace: repo, working: true });
+  store.steps(conversation, agyLines());
+  const { session } = await snapshot(conversation);
+  const notice = "Antigravity is working on this conversation in another program. Send to it or stop it there.";
+  assert.deepEqual([session.status, session.cannotSend], ["running", notice]);
+  const refused = await send(conversation, "Go on.");
+  assert.deepEqual([refused.status, await refused.json()], [502, { error: `The message was not sent: ${notice}` }]);
+  assert.equal((await post(`${path(conversation)}/stop`, {})).status, 502);
+  assert.equal(agy.spawns.length, 0);
+});
+
+test("a working status agy wrote when this app's own turn started is not another program's once that turn ends", async (t) => {
+  const { agy, store, repo, start, snapshot, send, antigravity } = await driven(t);
+  const startedAt = Date.now();
+  const id = await start("One");
+  await until(() => antigravity.live(id)?.lastTurnEndedAt !== undefined, "the turn's end");
+  // agy wrote its row when the turn started and has not marked it idle yet; this app's process still runs.
+  store.conversation(id, { workspace: repo, working: true, modified: startedAt });
+  const { session } = await snapshot(id);
+  assert.deepEqual([session.status, session.cannotSend], ["idle", undefined]);
+  assert.equal((await send(id, "Two")).status, 200);
+  assert.equal(agy.spawns.length, 1);
+  // A working status written after that turn ended is another program's.
+  await until(() => !antigravity.live(id)?.turnStartedAt, "the second turn's end");
+  store.conversation(id, { workspace: repo, working: true, modified: Date.now() + 1_000 });
+  assert.equal((await snapshot(id)).session.cannotSend, "Antigravity is working on this conversation in another program. Send to it or stop it there.");
+});
+
+test("after a restart, a working status agy wrote before this app's process ended is idle, and Send resumes", async (t) => {
+  const conversation = "a9100011-0000-4000-8000-000000000011";
+  // A process of this app's ran it when the service stopped: its run mark is left over.
+  const { agy, store, repo, snapshot, send, methods } = await driven(t, (data) =>
+    writeFileSync(join(data, "antigravity-runs.json"), JSON.stringify({ [conversation]: { mode: "accept-edits", processSince: Date.now() - 120_000 } })));
+  store.conversation(conversation, { workspace: repo, working: true, modified: Date.now() - 60_000 });
+  store.steps(conversation, agyLines(), Date.now() - 60_000);
+  const { session } = await snapshot(conversation);
+  assert.deepEqual([session.status, session.cannotSend, session.permissionMode], ["idle", undefined, "accept-edits"]);
+  assert.equal((await send(conversation, "Go on.")).status, 200);
+  assert.deepEqual(methods(), ["initialize", "session/resume", "session/set_mode", "session/prompt"]);
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: conversation, modeId: "accept-edits" });
+});
+
+test("pin, rename and Not waiting act on an agy conversation as this app's own", async (t) => {
   const { post, store, repo } = await setUp(t);
   store.conversation(ID.working, { workspace: repo });
   store.steps(ID.working, agyLines());
   const path = `/api/conversations/antigravity/${ID.working}`;
-  const refused = { error: "This app does not act on Antigravity conversations yet." };
-  for (const [action, body] of [["messages", { text: "Go on.", requestId: "r1" }], ["stop", {}], ["settings", { model: "x" }],
-    ["approvals/a9100009-0000-4000-8000-000000000009", { decision: "approve" }], ["questions/q1", { text: "Yes" }], ["resume", {}],
-    ["keep-running", { enabled: true }], ["a-later-action", {}]] as const) {
-    const response = await post(`${path}/${action}`, body);
-    assert.deepEqual([action, response.status, await response.json()], [action, 400, refused]);
-  }
   for (const [action, body] of [["pin", { pinned: true }], ["rename", { title: "Mine" }], ["not-waiting", { asked: "x" }]] as const)
     assert.equal((await post(`${path}/${action}`, body)).status, 200, action);
+  assert.equal((await post(`${path}/keep-running`, { enabled: true })).status, 400);
+  assert.equal((await post(`${path}/resume`, {})).status, 400);
+});
+
+test("a followed agy conversation changes when this app's process holds a request or ends, with no file written", { timeout: 15_000 }, async (t) => {
+  const { app, agy, store, start, send } = await driven(t);
+  const id = await start();
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  assert.equal((await send(id, "Run ls.")).status, 200);
+  const updates = await updateStream(app, t);
+  assert.equal((await updates.follow({ agent: "antigravity", id })).status, 200);
+  const changed = { type: "conversation-changed" };
+  // Waits for the next change, after the watches' own starts.
+  const quietThen = async (change: () => void) => {
+    for (let next = updates.next(); ;) {
+      const event = await Promise.race([next, new Promise((done) => setTimeout(done, 300, "quiet"))]);
+      if (event === "quiet") { change(); return next; }
+      next = updates.next();
+    }
+  };
+  assert.deepEqual(await quietThen(() => agy.ask("session/request_permission", { sessionId: id, toolCall: { toolCallId: "call-1", title: "ls",
+    kind: "execute", rawInput: { CommandLine: "ls" } }, options: [{ optionId: "once", name: "Allow", kind: "allow_once" }] })), changed);
+  assert.deepEqual(await quietThen(() => { void agy.exit(); }), changed);
 });

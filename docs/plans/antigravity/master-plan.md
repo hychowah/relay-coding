@@ -1,6 +1,6 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2 being planned
+Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2: S1–S3 built; the user's round trip pending
 
 ## Outcome
 
@@ -119,10 +119,11 @@ and attachments.
 
 ## Open decisions
 
-- Whether a draft's Start may choose Antigravity (the Relay draft operation takes its agents from the same list):
-  decided in phase 2's design.
+None. Decided in phase 2's design (2026-12-11): a draft's Start may choose Antigravity, since the Relay draft operation
+takes its agents from the same list; a Relay operation only creates the draft, and only the user's Start on the screen
+starts it.
 
 ## Next
 
-Phase 2 (Drive), run with /finish-phase: its design from /strategic-design-plan goes to the orchestrator before the
-first slice builds.
+Phase 2's close: after S3 is deployed (once Claude Code background sessions are idle), the user's real round trip
+(`phase-2-design.md`, Phase close), with the user's approval.

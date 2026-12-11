@@ -64,12 +64,26 @@ watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch 
 Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
-blocks and paging, the watch, a missing or unreadable store, and the refused actions. The summaries table's schema was
+blocks and paging, the watch, and a missing or unreadable store. The summaries table's schema was
 read from the real store; the status agy writes while a turn runs was not read from it. On the running app, on
 2026-12-11 with agy 1.5.27, the user saw the probe conversation under All projects (its folder is not a workspace) and
 a second one under its workspace. That row showed Working while agy worked, the open page showed new steps on its own
 and settled to Idle at the turn's end, no listing warning appeared and the service logged no error. So a read-only
 open saw agy's rows while agy wrote, there and then; tests do not cover it.
+Driving an Antigravity conversation is verified only against the stand-in `agy acp` (`tests/agy-stand-in.ts`) and
+the synthetic store: the driver itself in `tests/antigravity-acp.test.ts`, and through the screen's routes in
+`tests/antigravity.test.ts` (**+** in each mode, a Relay draft started by Start and a refused one left a draft, a send
+confirmed, refused and unconfirmed, the input refused, resume through Send, Stop, Approve, Deny, a question answered and
+declined, the held requests on the page and gone when the process ends, the next send's mode, recorded and fallback, the
+other-program notice, a restart's leftover working status, settings refused and the choices). No test or run here
+has started the real agy. Every protocol shape the driver uses is assumed from hapi's recordings (agy 1.5.2 and 1.5.3
+fixtures) and hapi's code, as the header of `src/antigravity/antigravity-acp.ts` lists: the `initialize` version field,
+`session/new`, `session/resume` without a replay, `session/set_mode`'s mode ids, `session/prompt`'s answer, the typed
+step agy writes for a prompt and when, `session/cancel`'s answer, the permission request's options and a command's
+`rawInput` keys, the form question's schema and answers, whether agy accepts `--dangerously-skip-permissions` with
+`acp`, and what ending the process does to background work. The status agy's list shows while another program and this
+app both act on one conversation was not observed. The user's round trip after this phase's deploy
+(`docs/plans/antigravity/phase-2-design.md`, Phase close) confirms or corrects each; until then none is observed.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

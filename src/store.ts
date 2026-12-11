@@ -14,7 +14,7 @@ export interface Draft {
   status: Status;
   createdAt: string;
   startedAt?: string;
-  conversationId?: string; // the started conversation: Claude Code's session id or Codex's thread id
+  conversationId?: string; // the started conversation: Claude Code's session id, Codex's thread id or agy's session id
   reason?: string;
 }
 

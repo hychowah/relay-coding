@@ -335,9 +335,9 @@ test("an action that belongs to the other agent is refused with its reason, and 
   for (const [path, body, error] of [
     [`${other}/keep-running`, { enabled: true }, "This setting belongs to Claude Code."],
     [`${other}/resume`, {}, "Only a Claude Code conversation resumes here."],
-    [`${claude}/questions/ask-1`, { text: "Yes" }, "Only a Codex conversation asks follow-up questions."],
+    [`${claude}/questions/ask-1`, { text: "Yes" }, "Only a Codex or Antigravity conversation asks follow-up questions."],
     [`${other}/approvals/${randomUUID()}`, { decision: "always" }, "Expected approve or deny."],
-    [`${other}/settings`, { permissionMode: "plan" }, "Not a Codex permission mode."],
+    [`${other}/settings`, { permissionMode: "plan" }, "Not one of Codex's permission modes."],
     [`${claude}/settings`, { permissionMode: "default" }, "Choose a Claude Code model or effort level."],
   ] as const) {
     const refused = await post(path, body);

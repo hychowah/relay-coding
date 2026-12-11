@@ -1,5 +1,5 @@
 export interface SendReceipt {
-  method: "none" | "socket" | "codex";
+  method: "none" | "socket" | "codex" | "antigravity";
   resultingSessionId: string | null;
   outcome: "refused" | "unconfirmed" | "sent" | "queued";
 }

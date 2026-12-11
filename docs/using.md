@@ -4,8 +4,8 @@ How the coding sessions screen behaves. For setup see [setup.md](setup.md); for 
 HTTP surface see [api.md](api.md).
 
 A small Relay app that runs Claude Code sessions as Claude Code's own background
-sessions, and Codex sessions through Codex's own shared app-server, on its own screen
-in Relay. It also shows Antigravity (`agy`) conversations, read only for now. The Relay agent lists the configured repositories and saves a draft
+sessions, Codex sessions through Codex's own shared app-server, and Antigravity (`agy`)
+conversations through `agy acp`, on its own screen in Relay. The Relay agent lists the configured repositories and saves a draft
 request. The user reads the draft on the screen, edits it if needed and presses
 **Start**. Only then does the app start a session in the target's folder with
 the request as its first message.
@@ -111,7 +111,7 @@ Open files and their changes refresh every five seconds while visible; **↻** r
 the explorer. A changed file keeps its reading position where possible and clears its
 old selection. The terminal is your login shell in the code pane's worktree, opened
 only by clicking **Terminal** at the bottom of the code pane. It works the same for
-Claude Code and Codex conversations and a worktree browsed with no session. It stays open when
+Claude Code, Codex and Antigravity conversations and a worktree browsed with no session. It stays open when
 collapsed, in any layout, on **+**, a draft or the home view, and while sessions in
 the same worktree are shown, and closes when the code pane shows another worktree, when you leave the screen or when
 the shell exits. A folder outside every workspace has no terminal until you add it
@@ -126,7 +126,7 @@ them, with that warning, and the workspace stays available for browsing.
 ## Workspaces
 
 **+** starts a session in an existing worktree, or in an added folder outside Git.
-An added folder allows both agents, is kept in the data folder and is the screen's
+An added folder allows every agent, is kept in the data folder and is the screen's
 alone: Relay operations and drafts use only the targets file. Beside each workspace,
 the menu counts its sessions that are working and those waiting for you, and marks
 **Finished** a workspace where a session this browser saw working has since stopped
@@ -324,9 +324,9 @@ the page draws the server's snapshots.
   that mode: a managed permission profile names none, since Codex may let it
   write, and a disabled one is full access.
   One the Codex app has loaded keeps its own settings.
-- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, or none; lines from earlier builds may say hapi or hapi-resume), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
+- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, antigravity, or none; lines from earlier builds may say hapi or hapi-resume), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
 - **Conversations** (Claude Code or Codex, started here, in a terminal or in an
-  app) are listed and read
+  app; Antigravity's below) are listed and read
   from their own transcript files, with this app's own readers; reading starts and
   attaches nothing. A Codex reply shows once Codex has completed it; a rollout
   from before Codex recorded completed items shows only its tool steps. A Codex
@@ -359,15 +359,58 @@ the page draws the server's snapshots.
   Codex asks a new question, or when Claude Code's next reply asks again.
   Without that choice, a Claude Code conversation stops waiting once its
   background job exits.
-- **Antigravity conversations** (`agy`, run in a terminal on this machine) are
-  read only for now. The sidebar lists each one whose workspace matches, under
-  agy's own title (else its first request), and opening one shows its requests,
-  thinking, replies and tool steps. They come from agy's own conversation list
-  and transcripts, read without starting or attaching anything; agy's sign-in
-  token is never read. One counts as working while agy's list says its turn runs,
-  for at most 15 minutes after agy last wrote, since an agy that ended mid-turn
-  leaves that status. The composer says this app does not send to them yet, and
-  Stop, settings, approvals and questions do not act on them. Pin, Rename and
-  Not waiting work as for the other agents. When agy's list cannot be read, the
-  sidebar says so and still lists the other agents' sessions, and an open
-  Antigravity conversation shows that reason rather than saying it is gone.
+- **Antigravity conversations** (`agy`, started here or in a terminal on this
+  machine). The sidebar lists each one whose workspace matches, under agy's own
+  title (else its first request), and opening one shows its requests, thinking,
+  replies and tool steps. They come from agy's own conversation list and
+  transcripts, read without starting or attaching anything; agy's sign-in token is
+  never read. When agy's list cannot be read, the sidebar says so and still lists
+  the other agents' sessions, and an open Antigravity conversation shows that
+  reason rather than saying it is gone. Pin, Rename and Not waiting work as for
+  the other agents.
+  - **Starting and sending.** **+** (choose Antigravity) and a draft's **Start**
+    start one; a draft for Antigravity, like any draft, starts only when you press
+    **Start**. **Send** continues one. This app runs `agy acp` for it, one process
+    per conversation it acts on, in the conversation's folder; the process closes
+    about 10 minutes after the last turn, once agy's list shows nothing of the
+    conversation still running in the background. A message is text only: no
+    attachments (the composer shows no **Attach** for it), and text starting with `/` (agy's own commands) is refused.
+    Model and effort are agy's own defaults for now.
+  - **Modes.** **Default** (agy asks as its own settings say), **Accept edits**,
+    **Plan** and **Always proceed**, which is agy's own
+    `--dangerously-skip-permissions`: agy then skips its approvals itself, and this
+    app never answers one for you. A new conversation runs in the **+** form's
+    choice, or for a draft in its target's mode when agy has that mode, else
+    Default. A conversation this app never ran sends in its workspace's agy mode,
+    except Always proceed, else Default. The composer's menu shows the mode the
+    next send uses; this app does not change a conversation's mode yet.
+  - **One send at a time.** A send counts until agy answers it. A quick follow-up
+    is refused ("Antigravity is still on this conversation's last message…") until
+    agy answers the previous one, and while an approval or question waits; the
+    composer keeps your draft. A message counts as sent once agy writes it to its
+    transcript with the same text, or answers it. When agy confirms neither within
+    30 seconds, the composer says Antigravity did not confirm the message, keeps the
+    draft, and asks you to check the conversation before sending it again. Pressing
+    send again with the same draft never writes it again while the first send may
+    still reach agy: it answers sent once agy confirms the first, and writes the
+    message once more only when that send's process ended with nothing typed after
+    it. If agy did receive the first copy without writing it down, that resend can
+    show the message twice.
+  - **Another program.** While agy's list says another program (such as `agy` in a
+    terminal) is working on the conversation, the composer and Stop are hidden and
+    the screen says so: send to it or stop it there. A conversation that a crashed
+    agy terminal left as working shows this notice for up to 15 minutes. Two agy
+    programs on one conversation were not tried.
+  - **Approvals and questions.** A command agy asks to run shows a card with the
+    command and its folder, and any other request shows whole; one that cannot be
+    shown in full, or has no one-time approval, offers only **Deny**. **Approve**
+    allows it once, never always. A question shows its choices; **Send reply**
+    answers it, and **Dismiss** declines it. Nothing answers them but you; **Stop**
+    cancels them.
+  - **Stop** cancels the turn this app's process runs. If agy keeps working, the
+    process ends after 10 seconds, and the next **Send** resumes the conversation.
+  - **Restarts.** Restarting this app ends a running Antigravity turn. agy's list
+    may still say the conversation works; that status predates the end this app
+    recorded, so the conversation shows idle and the next **Send** resumes it. Sends
+    still waiting for agy's confirmation are forgotten at a restart, so after a
+    "did not confirm" message, check the conversation before sending it again.

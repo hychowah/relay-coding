@@ -110,7 +110,7 @@ test("an added folder joins the workspace menu until removed, and Relay operatio
   const add = (folder: unknown) => post("/api/workspaces", { folder });
   const { workspace } = await (await add(join(dir, "one", "site"))).json();
   assert.match(workspace.id, /^folder-[0-9a-f]{16}$/);
-  assert.deepEqual({ ...workspace, id: "" }, { id: "", name: "site", agents: ["claude", "codex"], added: true });
+  assert.deepEqual({ ...workspace, id: "" }, { id: "", name: "site", agents: ["claude", "codex", "antigravity"], added: true });
   // Another folder of the same name gets its own name; the same folder again, or through a link, is the same workspace.
   assert.equal((await (await add(join(dir, "two", "site"))).json()).workspace.name, "site (2)");
   symlinkSync(join(dir, "one", "site"), join(dir, "site-link"));

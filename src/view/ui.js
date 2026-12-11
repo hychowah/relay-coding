@@ -123,6 +123,8 @@ export async function api(path, body) {
 }
 
 const MARKS = { claude: '✱', codex: '>_', antigravity: '▲' };
+/** Each agent's name, as the screen shows it where the server gives none. */
+export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(MARKS, agent) ? agent : 'claude'}" aria-hidden="true">${MARKS[agent] ?? MARKS.claude}</span>`;
 
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',

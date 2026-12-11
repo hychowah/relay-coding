@@ -40,7 +40,7 @@ test("Relay's operations take exactly these inputs", async (t) => {
   assert.deepEqual((await (await request("/_relay/operations")).json()).operations.map(({ name, inputSchema }: any) => ({ name, inputSchema })), [
     { name: "sessions.targets", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     { name: "sessions.draft", inputSchema: { type: "object", properties: { targetId: text,
-      agent: { type: "string", enum: ["claude", "codex"], description: "Defaults to the target's first agent." },
+      agent: { type: "string", enum: ["claude", "codex", "antigravity"], description: "Defaults to the target's first agent." },
       request: { type: "string", minLength: 1, maxLength: 20_000 }, title: { type: "string", maxLength: 120 } },
     required: ["targetId", "request"], additionalProperties: false } },
     { name: "sessions.status", inputSchema: { type: "object", properties: { draftId: text }, required: ["draftId"], additionalProperties: false } },
@@ -50,7 +50,7 @@ test("Relay's operations take exactly these inputs", async (t) => {
 test("a targets file is refused with a reason that names the target and what it lacks", () => {
   // The targets file has no route: it is read at startup.
   const target = { id: "notes", name: "Notes", description: "", directory: "/srv/example/notes", agents: ["claude"] };
-  const agents = "Target 1 needs agents chosen from claude and codex.";
+  const agents = "Target 1 needs agents chosen from claude, codex, or antigravity.";
   for (const [value, error] of [
     [[], "The targets file must be a non-empty JSON array."], [{}, "The targets file must be a non-empty JSON array."],
     [[null], "Target 1 must be an object."], [[[target]], "Target 1 must be an object."],

@@ -1,0 +1,578 @@
+// Antigravity conversations driven through `agy acp`, agy's Agent Client Protocol server: one child process per
+// conversation this app acts on, over the shared JSON-RPC peer (json-rpc.ts). Only a user's start, send, stop, answer
+// or reply on the screen calls this module; reading a conversation reads agy's files (antigravity-transcript.ts) and
+// calls none of it. server.ts checks the screen's input; this module trusts the conversation id, folder and mode it is
+// given, and checks what agy sends.
+//
+// The process is started with `spawn` and an argument list, `shell: false`: the named exception to execFile, which
+// buffers a command's output and so cannot carry a long-lived stream. Its environment is the service's own with
+// `~/.local/bin` on PATH (`agentEnvironment`); nothing is set or removed for agy's sign-in.
+//
+// A message reaches agy at most once from here. A send counts as sent only once agy wrote a typed step with the same
+// text after the send's baseline, or answered its prompt; a send written and not confirmed is unconfirmed, and its draft
+// stays. Requests agy asks this process for its conversation are held until the user answers one, the user's Stop
+// cancels them, or the process ends, when they are dropped unanswered. Any other request of agy's gets method not
+// found, never an allow or accept.
+//
+// Nothing here has been observed against a real agy. Every shape and behaviour below is Assumed, from hapi's recordings
+// (agy 1.5.2 and 1.5.3 fixtures, agent/backends/acp/__fixtures__/agy-*.json) and hapi's code (AcpSdkBackend.ts,
+// AcpPermissionHandler.ts, agy/agyAcpRemoteLauncher.ts, agyQuestion.ts, agyToolCards.ts and their tests). Each names the
+// observation of the user's round trip after S3 (docs/plans/antigravity/phase-2-design.md, Phase close) that would
+// confirm it; until then none is Observed.
+// - `agy acp` speaks ACP on standard input and output, one JSON-RPC message a line, and exits when its input ends or on
+//   SIGTERM. hapi's code. Round trip 1 and 6.
+// - `agy acp --dangerously-skip-permissions` is accepted and skips agy's approvals; a refusal ends the process before
+//   it answers `initialize`. hapi passes the flag only to `agy -p`. The optional Always proceed start.
+// - `initialize` answers `agentInfo.version` as major.minor.patch. hapi's AcpSdkBackend and its test (1.5.13). Round
+//   trip 1.
+// - `session/new {cwd, mcpServers}` answers `{sessionId}`, the id agy's list and transcript use. hapi's code. Round
+//   trip 2 (the page opens).
+// - `session/resume {sessionId, cwd, mcpServers}` reopens a conversation without replaying it. hapi's launcher. Round
+//   trip 5.
+// - `session/set_mode {sessionId, modeId}` takes `default`, `accept-edits` and `plan`. hapi's launcher. Round trip 2
+//   and 3.
+// - `session/prompt {sessionId, prompt: [{type: "text", text}]}` answers `{stopReason}` when the turn ends; an error
+//   answer means agy took nothing. The 1.5.2 and 1.5.3 fixtures. Round trip 2.
+// - agy writes the prompt to transcript_full.jsonl as a USER_INPUT step, its text unchanged inside <USER_REQUEST>, within
+//   seconds of the prompt (unknown U1). Phase 1 saw that wrapping for a request typed into agy itself. Round trip 2.
+// - agy keeps no prompt it never wrote to its transcript, and a resume never replays one (unknown U8). Not observable
+//   without a crash.
+// - `session/cancel {sessionId}` makes agy answer the open prompt with stopReason `cancelled` (unknown U3). hapi's
+//   launcher. Round trip 4.
+// - `session/request_permission {sessionId, toolCall: {toolCallId, title, kind, rawInput}, options: [{optionId, name,
+//   kind}]}` with kinds `allow_once`, `allow_always`, `reject_once`, answered `{outcome: {outcome: "selected",
+//   optionId}}` or `{outcome: {outcome: "cancelled"}}`. A command is kind `execute` with rawInput `CommandLine`, `Cwd`,
+//   `WaitMsBeforeAsync` and `toolSummary`. hapi's code and tests. Round trip 3.
+// - `elicitation/create {sessionId, toolCallId, mode: "form", message, requestedSchema}` asks a question as one string
+//   property `qN` with `oneOf: [{const, title}]` and an optional free-text `qN_other`, answered `{action: "accept",
+//   content}`, `{action: "decline"}` or `{action: "cancel"}`; free text goes in `qN_other` alone (the fixture sent it
+//   beside a chosen option). The 1.5.3 question fixture. The optional question step.
+// - Ending the process drops the requests it held and stops its background work (unknown U4). Round trip 6.
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cardOf, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";
+import { agentEnvironment, CONVERSATION_ID, type StartOutcome } from "../config.ts";
+import { childLink, openPeer, RpcRefused, RpcUnavailable, RpcUnconfirmed, type Link, type Peer, type RequestId } from "../json-rpc.ts";
+import type { AntigravityRuns } from "../store.ts";
+import { watchTranscript } from "../transcripts.ts";
+import { summaries, transcriptPath, transcriptSize, typedSince } from "./antigravity-transcript.ts";
+
+/** The permission modes this app offers for Antigravity. Each is agy's session mode, sent before every prompt;
+    Always proceed is agy's own `--dangerously-skip-permissions`, given when the process starts. */
+export const MODES = {
+  default: { label: "Default", modeId: "default" },
+  "accept-edits": { label: "Accept edits", modeId: "accept-edits" },
+  plan: { label: "Plan", modeId: "plan" },
+  "always-proceed": { label: "Always proceed", modeId: "default", skipsPermissions: true },
+} as const satisfies Record<string, { label: string; modeId: string; skipsPermissions?: true }>;
+export type Mode = keyof typeof MODES;
+export const isMode = (mode: unknown): mode is Mode => typeof mode === "string" && Object.hasOwn(MODES, mode);
+export const DEFAULT_MODE: Mode = "default";
+/** The modes as the screen's choices, each with the name it shows. */
+export const MODE_CHOICES = Object.entries(MODES).map(([id, { label }]) => ({ id, label }));
+
+/** What this app knows of a conversation's run now: the open turn's start (from the prompt's write until agy answers
+    it or the process ends), the requests its process holds by this app's request id, and when this app's last
+    process for it ended (a stop, an exit, or a service restart, which the run records outlive). */
+export interface AntigravityLive { turnStartedAt?: number; requests: Map<string, Request>; endedAt?: number }
+
+/**
+ * Antigravity conversations driven through `agy acp`: one child process per conversation this app acts on. A process
+ * is spawned only by a user's start or send, with an argument list, in the conversation's folder. It closes once it
+ * has had no turn, no held request and nothing from agy for 10 minutes, and agy's list shows the conversation idle
+ * with nothing left running in the background. A process that fails to start or resume never serves a later send.
+ * Reading a conversation calls none of this.
+ */
+export interface AntigravityAcp {
+  /** A new conversation in `folder`, in `mode`, with the user's first message. Its id is agy's session id, and the
+      mode is recorded once agy names it. Refused: nothing was created, or agy refused the message. Unknown: the
+      message was written and is not confirmed. */
+  start(folder: string, text: string, mode: Mode): Promise<StartOutcome>;
+  /**
+   * The user's message. One send per conversation at a time, from its start until agy answers its prompt or the
+   * process ends. It starts and resumes a process when none runs, using `place()`: the folder, and the mode for a
+   * conversation with none recorded, which is then recorded. It is confirmed when agy writes a typed step whose text
+   * equals the text sent after the send's baseline, or when agy answers the prompt.
+   * A requestId seen before is never written again while that earlier send may still reach agy. It is checked
+   * again: confirmed means sent; a prompt still open or a process still running means unconfirmed. Only when the
+   * earlier send's process ended with no typed step after its baseline is the text written once more, as the
+   * user's own resend.
+   * Throws RpcUnavailable or RpcRefused when nothing reached agy (another send under way, a turn open, a request
+   * held, agy too old or unreadable, start or resume refused, the prompt refused). Throws RpcUnconfirmed when the
+   * message was written and is not confirmed.
+   */
+  send(id: string, message: { text: string; requestId: string }, place: () => Promise<{ folder: string; mode: Mode }>): Promise<void>;
+  /** Ends the turn this app's process runs: session/cancel, then the held requests answered as cancelled (the
+      user's Stop), then the process ended if agy has not answered the prompt within 10 s. RpcUnavailable when no
+      process of this app's runs a turn for the conversation. */
+  stop(id: string): Promise<void>;
+  /** The user's Approve (agy's one-time allow option, never an always option) or Deny (its reject option, else
+      cancelled). "gone" when not held; an unreadable card is never approved. Deny on a question declines it. */
+  answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone" | { unreadable: string };
+  /** The user's reply to a held question (one of its options, else free text where agy offers it), or decline. */
+  reply(id: string, requestId: string, answer: { text: string } | { decline: true }): "done" | "gone" | { refused: string };
+  mode(id: string): Mode | undefined;
+  live(id: string): AntigravityLive | undefined;
+  watch(id: string, onChange: () => void): () => void;
+  close(): void;
+}
+
+/**
+ * Every method this app calls on agy, and its one notification. Any other (session/load, which replays a conversation;
+ * session/set_model, phase 3's) is never sent.
+ */
+type Method = "initialize" | "session/new" | "session/resume" | "session/set_mode" | "session/prompt";
+/** agy's connection: the shared peer, with only `Method` and `session/cancel` ever sent. */
+interface AcpChannel extends Omit<Peer, "request" | "notify"> {
+  request<T = any>(method: Method, params: object, options?: { wait?: number | null }): Promise<T>;
+  notify(method: "session/cancel", params: object): void;
+}
+
+/** How long, in ms, a send waits for its confirmation, Stop for agy's answer to the cancel, and a process with nothing
+    to do before it may close. The defaults are the product's; the tests pass shorter ones. */
+export interface Waits { confirm: number; stop: number; idle: number }
+const WAITS: Waits = { confirm: 30_000, stop: 10_000, idle: 10 * 60_000 };
+const REPLY_WAIT = 60_000; // ms agy has to answer initialize, session/new, session/resume and session/set_mode
+const SENDS_KEPT = 64; // settled send records kept for a second press
+const SKIP_PERMISSIONS = "--dangerously-skip-permissions";
+const OLDEST_VERSION = [1, 5, 10];
+const METHOD_NOT_FOUND = -32601;
+// The keys of a command's rawInput that a command card shows whole: the command, its folder, and the summary agy shows
+// beside it. Any other key (such as WaitMsBeforeAsync, which sends the command to the background) shows the whole input.
+const COMMAND_KEYS = new Set(["CommandLine", "Cwd", "toolSummary"]);
+// The keys of a question's property this app can show and answer; any other (an enum, a pattern) shows Deny only.
+const QUESTION_KEYS = new Set(["type", "title", "description", "oneOf"]);
+
+const BUSY = "Antigravity is still on this conversation's last message. Wait for it, or stop it, before sending another";
+const HELD = "Antigravity is waiting for an answer in this conversation. Answer it before sending another message";
+const NO_TURN = "No turn of this app's runs in this conversation";
+const CLOSING = "Antigravity is closing";
+const NO_ONE_TIME = "Antigravity offers no one-time approval for this request, so it can only be denied here.";
+const NOT_A_QUESTION = "This request is not a question this app can answer. Deny it instead";
+const A_QUESTION = "This is a question. Answer it, or decline it";
+
+type Approval = { kind: "approval"; nativeId: RequestId; allowOnce?: string; rejectOnce?: string; request: Request };
+type Question = { kind: "question"; nativeId: RequestId; form?: Form; request: Request };
+// One question: its key, its free-text key when agy offers one, and its choices by the label shown.
+interface Form { key: string; otherKey?: string; choices: { label: string; value: string }[] }
+
+interface Proc {
+  peer: AcpChannel; link: Link; kill: (signal: NodeJS.Signals) => void;
+  id?: string; // the conversation, once agy named or resumed it
+  held: Map<string, Approval | Question>;
+  heard: number; // when agy last wrote to it, or this app last finished something with it
+  idle?: NodeJS.Timeout;
+  done: boolean;
+  closed: Promise<void>;
+}
+// A conversation's open turn: from a send's start until agy answers its prompt or the process ends. `startedAt` is the
+// prompt's write; `ended` settles when the turn ends.
+interface Turn { startedAt?: number; ended: Promise<void>; end: () => void }
+interface Conversation { proc?: Proc; turn?: Turn }
+// One send, under its key (conversation and request id; none for a start's first message): the text, its baseline and
+// process once written, a press of it under way, whether its prompt is still open, and whether it was confirmed.
+interface SendRecord { key?: string; text: string; pending?: Promise<void>; baseline?: number; proc?: Proc; promptOpen: boolean; confirmed: boolean }
+
+export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
+  { command: string; root: string; runs: AntigravityRuns; waits?: Waits }): AntigravityAcp {
+  const conversations = new Map<string, Conversation>(), procs = new Set<Proc>(), listeners = new Map<string, Set<() => void>>();
+  const records = new Map<string, SendRecord>(), settled = new Set<string>();
+  let closing = false;
+  const conversation = (id: string) => conversations.get(id) ?? conversations.set(id, {}).get(id)!;
+  const changed = (id: string | undefined) => { if (id) for (const listener of listeners.get(id) ?? []) listener(); };
+  const recorded = (id: string) => { const mode = runs.get(id)?.mode; return isMode(mode) ? mode : undefined; };
+
+  /** Starts `agy acp` in `folder` and initializes it; one agy too old or unreadable is ended and refused. */
+  async function launch(folder: string, mode: Mode): Promise<Proc> {
+    if (closing) throw new RpcUnavailable(CLOSING);
+    const child = spawn(command, ["acp", ...("skipsPermissions" in MODES[mode] ? [SKIP_PERMISSIONS] : [])],
+      { cwd: folder, env: agentEnvironment(), shell: false, stdio: ["pipe", "pipe", "ignore"] });
+    const link = childLink(child);
+    const proc = { link, held: new Map(), heard: Date.now(), done: false, kill: (signal) => { child.kill(signal); } } as Proc;
+    proc.peer = openPeer(link, {
+      onNotification() { heard(proc); },
+      onRequest(nativeId, method, params) { heard(proc); asked(proc, nativeId, method, params); },
+    }, { wait: REPLY_WAIT, name: "Antigravity" });
+    proc.closed = proc.peer.closed.then(() => ended(proc));
+    procs.add(proc);
+    let answer: any;
+    try {
+      answer = await proc.peer.request("initialize", { protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
+        clientInfo: { name: "relay_coding_sessions", title: "Coding sessions", version: "1" } });
+    } catch (error) {
+      proc.kill("SIGTERM");
+      throw error instanceof RpcRefused ? error : new RpcUnavailable("Antigravity did not start");
+    }
+    const version = answer?.agentInfo?.version;
+    if (!recent(version)) {
+      proc.kill("SIGTERM");
+      throw new RpcUnavailable(typeof version === "string"
+        ? `Antigravity ${version.slice(0, 40)} is older than 1.5.10, the first version this app drives` : "This app could not read Antigravity's version");
+    }
+    return proc;
+  }
+
+  // The process now runs `id`: its run mark is set until it ends.
+  function bind(proc: Proc, id: string) {
+    proc.id = id;
+    conversation(id).proc = proc;
+    runs.started(id, Date.now());
+    arm(proc);
+    changed(id);
+  }
+
+  function ended(proc: Proc) {
+    proc.done = true;
+    procs.delete(proc);
+    clearTimeout(proc.idle);
+    proc.held.clear();
+    const id = proc.id;
+    if (!id) return;
+    const known = conversations.get(id);
+    if (known?.proc === proc) known.proc = undefined;
+    // A mark that cannot be saved now stays set, and the next load takes it for this end.
+    try { runs.ended(id, Date.now()); } catch { /* kept as it was */ }
+    changed(id);
+  }
+
+  function heard(proc: Proc) { proc.heard = Date.now(); }
+
+  // The idle close: no turn, no held request, nothing from agy for `waits.idle`, and agy's list shows the conversation
+  // settled. Looked at again after another wait while any of these does not hold.
+  function arm(proc: Proc, wait = waits.idle) {
+    clearTimeout(proc.idle);
+    if (proc.done) return;
+    proc.idle = setTimeout(() => {
+      const id = proc.id!, quiet = Date.now() - proc.heard;
+      if (conversations.get(id)?.turn || proc.held.size) return arm(proc);
+      if (quiet < waits.idle) return arm(proc, waits.idle - quiet);
+      if (summaries(root).summaries.find((summary) => summary.id === id)?.settled) proc.kill("SIGTERM");
+      else arm(proc);
+    }, wait);
+    proc.idle.unref();
+  }
+
+  // A request of agy's: held when it is a permission request or a question for this process's conversation; anything
+  // else is refused as unknown.
+  function asked(proc: Proc, nativeId: RequestId, method: string, params: any) {
+    const id = proc.id;
+    if (!id || params?.sessionId !== id || method !== "session/request_permission" && method !== "elicitation/create")
+      return proc.peer.respondError(nativeId, METHOD_NOT_FOUND, "Method not found");
+    const requestId = randomUUID(), at = Date.now();
+    proc.held.set(requestId, method === "session/request_permission" ? approval(nativeId, requestId, at, params) : question(nativeId, requestId, at, params));
+    changed(id);
+  }
+
+  function respond(proc: Proc, held: Approval | Question, result: object) {
+    proc.held.delete(held.request.requestId);
+    proc.peer.respond(held.nativeId, result);
+    heard(proc);
+    arm(proc);
+    changed(proc.id);
+  }
+
+  // The held request `requestId` of the conversation's process.
+  function holding(id: string, requestId: string) {
+    const proc = conversations.get(id)?.proc, held = proc?.held.get(requestId);
+    return proc && held && { proc, held };
+  }
+
+  // Prepares a process to take the conversation's next prompt, resuming one when none runs; the caller holds its turn.
+  async function ready(id: string, place: () => Promise<{ folder: string; mode: Mode }>) {
+    let proc = conversations.get(id)?.proc;
+    if (!proc) {
+      const { folder, mode: fallback } = await place();
+      // A conversation this app never ran is never given Always proceed, so it is never looser than asking.
+      const mode = recorded(id) ?? (fallback === "always-proceed" ? DEFAULT_MODE : fallback);
+      const started = proc = await launch(folder, mode);
+      try {
+        await started.peer.request("session/resume", { sessionId: id, cwd: folder, mcpServers: [] });
+      } catch (error) {
+        started.kill("SIGTERM");
+        throw error instanceof RpcRefused ? error : new RpcUnavailable("Antigravity could not resume this conversation");
+      }
+      if (started.done) throw new RpcUnavailable("Antigravity ended before it resumed this conversation");
+      bind(started, id);
+      if (!recorded(id)) runs.setMode(id, mode);
+    }
+    await proc.peer.request("session/set_mode", { sessionId: id, modeId: MODES[recorded(id) ?? DEFAULT_MODE].modeId });
+    return proc;
+  }
+
+  /**
+   * Opens the conversation's turn and writes `record`'s text as its prompt, once ready. Settles when the send is
+   * confirmed (sent), refused before anything reached agy, or unconfirmed: written and not confirmed in time, or its
+   * process ended with no typed step of that text after the baseline. The turn stays open until agy answers the prompt.
+   */
+  async function write(id: string, record: SendRecord, prepare: () => Promise<Proc>): Promise<void> {
+    if (closing) throw new RpcUnavailable(CLOSING);
+    const known = conversation(id);
+    if (known.turn) throw new RpcUnavailable(BUSY);
+    if (known.proc?.held.size) throw new RpcUnavailable(HELD);
+    let end!: () => void;
+    const turn: Turn = { ended: new Promise<void>((done) => { end = done; }), end: () => end() };
+    known.turn = turn;
+    const close = () => {
+      if (known.turn !== turn) return;
+      known.turn = undefined;
+      turn.end();
+      changed(id);
+    };
+    let proc: Proc, baseline: number;
+    try {
+      proc = await prepare();
+      baseline = await transcriptSize(root, id);
+      if (!proc.link.open()) throw new RpcUnavailable("Antigravity's process ended before the message was written");
+    } catch (error) {
+      close();
+      throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error;
+    }
+    const answer = proc.peer.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: record.text }] }, { wait: null });
+    Object.assign(record, { baseline, proc, promptOpen: true, confirmed: false });
+    turn.startedAt = Date.now();
+    changed(id);
+    const typed = () => typedSince(root, id, baseline, record.text).catch(() => false);
+    void answer.then(() => { record.confirmed = true; }, async (error) => {
+      if (!(error instanceof RpcRefused) && await typed()) record.confirmed = true;
+    }).finally(() => {
+      record.promptOpen = false;
+      keep(record);
+      close();
+      heard(proc);
+      arm(proc);
+    });
+    return new Promise<void>((sent, failed) => {
+      let done = false, stopWatch: (() => void) | undefined;
+      const finish = (error?: Error) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        stopWatch?.();
+        if (error) return failed(error);
+        record.confirmed = true;
+        sent();
+      };
+      const timer = setTimeout(() => finish(new RpcUnconfirmed(`Antigravity did not confirm it within ${waits.confirm / 1000} seconds`)), waits.confirm);
+      void watchTranscript(async () => transcriptPath(root, id), () => { void typed().then((found) => { if (found) finish(); }); })
+        .then((stop) => { if (done) stop(); else stopWatch = stop; });
+      answer.then(() => finish(), async (error) => {
+        if (await typed()) return finish();
+        finish(error instanceof RpcRefused ? error : new RpcUnconfirmed("Antigravity's process ended before it confirmed the message"));
+      });
+    });
+  }
+
+  // A press of a send seen before: sent once confirmed; unconfirmed while its prompt is open or its process runs, or
+  // when agy typed something else after it; written once more only when its process ended with nothing typed after it.
+  async function again(id: string, record: SendRecord, place: () => Promise<{ folder: string; mode: Mode }>) {
+    const baseline = record.baseline ?? 0;
+    if (record.confirmed || await typedSince(root, id, baseline, record.text).catch(() => false)) { record.confirmed = true; return; }
+    const unconfirmed = new RpcUnconfirmed("Antigravity has not confirmed the earlier send of this message");
+    // Its process runs while its prompt is open.
+    if (!record.proc!.done) throw unconfirmed;
+    if (await typedSince(root, id, baseline).catch(() => true)) throw unconfirmed;
+    return write(id, record, () => ready(id, place));
+  }
+
+  // Keeps a send record whose prompt can no longer confirm among the settled ones, the oldest dropped past SENDS_KEPT.
+  function keep(record: SendRecord) {
+    const key = record.key;
+    if (key === undefined || records.get(key) !== record || record.pending || record.promptOpen) return;
+    settled.delete(key);
+    settled.add(key);
+    while (settled.size > SENDS_KEPT) {
+      const oldest = settled.values().next().value!;
+      settled.delete(oldest);
+      records.delete(oldest);
+    }
+  }
+
+  // A press's outcome on its record. A refused press drops the record: nothing of it reached agy, and a press is
+  // written again only after the earlier write's process ended with nothing typed after it.
+  function track(record: SendRecord, outcome: Promise<void>) {
+    const key = record.key!;
+    record.pending = outcome;
+    settled.delete(key);
+    outcome.then(() => {}, (error) => {
+      if (!(error instanceof RpcUnconfirmed) && records.get(key) === record) records.delete(key);
+    }).finally(() => {
+      if (record.pending !== outcome) return;
+      record.pending = undefined;
+      keep(record);
+    });
+    return outcome;
+  }
+
+  return {
+    async start(folder, text, mode) {
+      let proc: Proc, id: unknown;
+      try {
+        proc = await launch(folder, mode);
+      } catch (error) { return { kind: "refused", reason: (error as Error).message }; }
+      try {
+        id = (await proc.peer.request<any>("session/new", { cwd: folder, mcpServers: [] }))?.sessionId;
+      } catch (error) {
+        proc.kill("SIGTERM");
+        return error instanceof RpcUnconfirmed ? { kind: "unknown", reason: error.message } : { kind: "refused", reason: (error as Error).message };
+      }
+      if (typeof id !== "string" || !CONVERSATION_ID.test(id)) {
+        proc.kill("SIGTERM");
+        return { kind: "unknown", reason: "Antigravity did not name the new conversation" };
+      }
+      if (proc.done) return { kind: "unknown", reason: "Antigravity ended as it created the conversation" };
+      const conversationId = id;
+      runs.setMode(conversationId, mode);
+      bind(proc, conversationId);
+      const record: SendRecord = { text, promptOpen: false, confirmed: false };
+      try {
+        await write(conversationId, record, async () => {
+          await proc.peer.request("session/set_mode", { sessionId: conversationId, modeId: MODES[mode].modeId });
+          return proc;
+        });
+      } catch (error) {
+        if (error instanceof RpcUnconfirmed) return { kind: "unknown", reason: error.message };
+        // agy has the conversation but not the message: its process ends, and the draft may start again.
+        proc.kill("SIGTERM");
+        return { kind: "refused", reason: (error as Error).message };
+      }
+      return { kind: "started", conversationId };
+    },
+
+    send(id, { text, requestId }, place) {
+      const key = JSON.stringify([id, requestId]), known = records.get(key);
+      if (known) return known.pending ?? track(known, again(id, known, place));
+      const record: SendRecord = { key, text, promptOpen: false, confirmed: false };
+      records.set(key, record);
+      return track(record, write(id, record, () => ready(id, place)));
+    },
+
+    async stop(id) {
+      const known = conversations.get(id), proc = known?.proc, turn = known?.turn;
+      if (!proc || !turn?.startedAt) throw new RpcUnavailable(NO_TURN);
+      proc.peer.notify("session/cancel", { sessionId: id });
+      for (const held of [...proc.held.values()])
+        respond(proc, held, held.kind === "approval" ? { outcome: { outcome: "cancelled" } } : { action: "cancel" });
+      let timer: NodeJS.Timeout | undefined;
+      const answered = await Promise.race([turn.ended.then(() => true),
+        new Promise<false>((late) => { timer = setTimeout(() => late(false), waits.stop); })]);
+      clearTimeout(timer);
+      if (!answered) {
+        proc.kill("SIGKILL");
+        await proc.closed;
+      }
+      // Identifier only: whether agy answered the cancel, for the round trip's record.
+      console.info(JSON.stringify({ event: "antigravity-stop", at: new Date().toISOString(), conversationId: id,
+        ended: answered ? "agy answered the cancel" : "the process was ended" }));
+    },
+
+    answer(id, requestId, decision) {
+      const found = holding(id, requestId);
+      if (!found) return "gone";
+      const { proc, held } = found;
+      if (held.kind === "question") {
+        if (decision === "approve") return { unreadable: held.form ? A_QUESTION : unreadable(held.request) };
+        respond(proc, held, { action: "decline" });
+        return "done";
+      }
+      if (decision === "approve") {
+        const card = held.request.card;
+        if (!held.allowOnce || !card || "unreadable" in card) return { unreadable: unreadable(held.request) };
+        respond(proc, held, { outcome: { outcome: "selected", optionId: held.allowOnce } });
+      } else respond(proc, held, held.rejectOnce ? { outcome: { outcome: "selected", optionId: held.rejectOnce } } : { outcome: { outcome: "cancelled" } });
+      return "done";
+    },
+
+    reply(id, requestId, answer) {
+      const found = holding(id, requestId);
+      if (!found) return "gone";
+      const { proc, held } = found;
+      if (held.kind !== "question") return { refused: NOT_A_QUESTION };
+      if ("decline" in answer) { respond(proc, held, { action: "decline" }); return "done"; }
+      const form = held.form;
+      if (!form) return { refused: NOT_A_QUESTION };
+      const text = answer.text.trim(), choice = form.choices.find((option) => option.label.trim() === text);
+      const content = choice ? { [form.key]: choice.value } : form.otherKey ? { [form.otherKey]: text } : !form.choices.length ? { [form.key]: text } : undefined;
+      if (!content) return { refused: "Choose one of the question's options: it takes no other answer" };
+      respond(proc, held, { action: "accept", content });
+      return "done";
+    },
+
+    mode: (id) => recorded(id),
+
+    live(id) {
+      const known = conversations.get(id), endedAt = runs.get(id)?.endedAt;
+      if (!known?.proc && !known?.turn && endedAt === undefined) return;
+      return { ...(known?.turn?.startedAt ? { turnStartedAt: known.turn.startedAt } : {}),
+        requests: new Map([...known?.proc?.held.values() ?? []].map(({ request }) => [request.requestId, request])),
+        ...(endedAt !== undefined ? { endedAt } : {}) };
+    },
+
+    watch(id, onChange) {
+      const set = listeners.get(id) ?? listeners.set(id, new Set()).get(id)!;
+      set.add(onChange);
+      return () => { set.delete(onChange); if (!set.size) listeners.delete(id); };
+    },
+
+    close() {
+      closing = true;
+      for (const proc of procs) proc.kill("SIGTERM");
+    },
+  };
+}
+
+// agy's version, major.minor.patch with an optional pre-release (which sorts below its release), at least 1.5.10.
+function recent(version: unknown) {
+  const match = typeof version === "string" && /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(version);
+  if (!match) return false;
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const order = parts.map((part, index) => Math.sign(part - OLDEST_VERSION[index])).find((sign) => sign !== 0) ?? 0;
+  return order > 0 || order === 0 && !match[4];
+}
+
+const unreadable = (request: Request) => request.card && "unreadable" in request.card ? request.card.unreadable : NO_ONE_TIME;
+const isObject = (value: unknown): value is Record<string, any> => typeof value === "object" && value !== null && !Array.isArray(value);
+const optionOf = (options: unknown, kind: string) => (Array.isArray(options) ? options : [])
+  .find((option) => isObject(option) && option.kind === kind && typeof option.optionId === "string")?.optionId as string | undefined;
+
+/**
+ * A permission request as what it asks: a plain command, with the folder agy names, when its rawInput holds only
+ * COMMAND_KEYS; else the whole of its title, kind and rawInput. Decided once, here, with its card; one without a one-time
+ * allow option can only be denied.
+ */
+function approval(nativeId: RequestId, requestId: string, at: number, params: any): Approval {
+  const call = isObject(params.toolCall) ? params.toolCall : {}, raw = call.rawInput;
+  const command = call.kind === "execute" && isObject(raw) && typeof raw.CommandLine === "string"
+    && Object.keys(raw).every((key) => COMMAND_KEYS.has(key)) && (raw.Cwd === undefined || typeof raw.Cwd === "string");
+  const asks: Asks = command ? { command: raw.CommandLine, ...(raw.Cwd ? { folder: raw.Cwd } : {}) }
+    : { input: { title: call.title, kind: call.kind, rawInput: raw } };
+  const allowOnce = optionOf(params.options, "allow_once"), rejectOnce = optionOf(params.options, "reject_once");
+  return { kind: "approval", nativeId, allowOnce, rejectOnce,
+    request: { requestId, state: "pending", at, asks, card: allowOnce ? cardOf(asks) : { unreadable: NO_ONE_TIME } } };
+}
+
+/**
+ * A form question as a follow-up: one string property `qN`, with optional `oneOf` choices and an optional free-text
+ * `qN_other`, its texts bounded. Any other form (several questions, a multi-select one, another shape) is held to be
+ * declined only, its questions listed as text.
+ */
+function question(nativeId: RequestId, requestId: string, at: number, params: any): Question {
+  const properties = params.mode === "form" && isObject(params.requestedSchema?.properties) ? params.requestedSchema.properties : {};
+  const keys = Object.keys(properties), asked = keys.filter((key) => /^q\d+$/.test(key));
+  const [key] = asked, property = properties[key];
+  const choices = Array.isArray(property?.oneOf) ? property.oneOf : [];
+  const readable = asked.length === 1 && isObject(property) && property.type === "string" && typeof property.title === "string"
+    && property.title.trim() && Object.keys(property).every((name) => QUESTION_KEYS.has(name)) && keys.every((name) => name === key || name === `${key}_other` && properties[name]?.type === "string")
+    && choices.every((choice: unknown) => isObject(choice) && typeof choice.const === "string" && typeof choice.title === "string");
+  if (!readable) {
+    const titles = asked.map((name) => typeof properties[name]?.title === "string" ? `- ${properties[name].title}` : "").filter(Boolean);
+    const reason = (`Antigravity asks ${asked.length > 1 ? "several questions at once" : "a question"} that this app cannot answer here; it can only be declined.`
+      + (titles.length ? `\n\n${titles.join("\n")}` : "")).slice(0, REQUEST_SHOWN);
+    return { kind: "question", nativeId, request: { requestId, state: "pending", at, asks: { unknown: reason }, card: cardOf({ unknown: reason }) } };
+  }
+  const bound = (text: string) => text.slice(0, REQUEST_SHOWN);
+  const form: Form = { key, ...(`${key}_other` in properties ? { otherKey: `${key}_other` } : {}),
+    choices: choices.map((choice: any) => ({ label: bound(choice.title), value: choice.const })) };
+  return { kind: "question", nativeId, form, request: { requestId, state: "pending", at,
+    followUp: { id: requestId, text: bound(property.title), options: form.choices.map(({ label }) => ({ label })) } } };
+}

@@ -135,6 +135,49 @@ export class DismissedFollowUps {
   }
 }
 
+/** One Antigravity conversation's run record: its mode, when this app's process for it started, and when the last one ended (ms). */
+export interface AntigravityRun { mode?: string; processSince?: number; endedAt?: number }
+
+/**
+ * What this app records of each Antigravity conversation it runs: the mode it runs in (agy keeps no record of Always
+ * proceed), and since when a process of this app's runs it (`processSince`, cleared when that process ends). On load, a
+ * mark left by a process that a service restart ended becomes that conversation's `endedAt`. Writes are synchronous.
+ */
+export class AntigravityRuns {
+  private readonly file: string;
+  private runs: Record<string, AntigravityRun>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "antigravity-runs.json");
+    this.runs = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    const now = Date.now(), left = Object.entries(this.runs).filter(([, run]) => run.processSince !== undefined);
+    // The process ended at or before this load, so a status agy wrote while it ran predates `endedAt`.
+    if (left.length) this.save(Object.fromEntries(Object.entries(this.runs).map(([id, { processSince, ...run }]) =>
+      [id, processSince === undefined ? run : { ...run, endedAt: now }])));
+  }
+
+  get(id: string): AntigravityRun | undefined { return this.runs[id]; }
+
+  setMode(id: string, mode: string) { this.update(id, { mode }); }
+
+  /** A process of this app's runs the conversation from `at`. */
+  started(id: string, at: number) { this.update(id, { processSince: at }); }
+
+  /** This app's process for the conversation ended at `at`. */
+  ended(id: string, at: number) {
+    const { processSince, ...run } = this.runs[id] ?? {};
+    this.save({ ...this.runs, [id]: { ...run, endedAt: at } });
+  }
+
+  private update(id: string, fields: AntigravityRun) { this.save({ ...this.runs, [id]: { ...this.runs[id], ...fields } }); }
+
+  private save(runs: Record<string, AntigravityRun>) {
+    save(this.file, runs);
+    this.runs = runs;
+  }
+}
+
 /**
  * The folders the user added as workspaces on the screen, in one small JSON file. Each is a workspace like a target
  * that allows every agent this app drives (`DRIVEN_AGENTS`), in Codex's `default` mode (codex.ts); Claude Code gets the + form's mode.

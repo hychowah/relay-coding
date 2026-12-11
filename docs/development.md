@@ -11,9 +11,9 @@ never fails it. Run `python3 tools/check_structure.py` to check the working
 tree.
 
 `npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
-app server and a stand-in daemon socket; the terminal tests run a real `/bin/sh`
-in a temporary folder. `npm run check` runs the type check. Both
-build the screen first.
+app server and daemon socket, a stand-in `agy acp` (`tests/agy-stand-in.ts`) and
+a synthetic agy store; the terminal tests run a real `/bin/sh` in a temporary
+folder. `npm run check` runs the type check. Both build the screen first.
 
 `npm run test:browser` runs the browser regressions in headless Chromium
 against the same local stand-ins, with a stand-in shell that notes each process it starts. Install its

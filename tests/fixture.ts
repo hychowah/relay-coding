@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -334,7 +334,8 @@ export const agyLines = (prompt = "List the files.") => [
 /**
  * A synthetic Antigravity data folder at `root`, in agy's own layout: its conversation list (conversation_summaries.db
  * in WAL mode, with the columns the probe found, under the table and id names hapi's reader uses) and each conversation's full transcript. `conversation` writes a row;
- * `workspace` is a folder, or the raw `workspace_uris` text. `steps` writes a transcript, with its mtime when given.
+ * `workspace` is a folder, or the raw `workspace_uris` text; `background` keeps `not_fully_idle` at 1 (by default it
+ * follows `working`). `steps` writes a transcript, with its mtime when given; `typed` appends a typed request to one.
  */
 export function antigravityStore(root: string) {
   mkdirSync(root, { recursive: true });
@@ -345,23 +346,29 @@ export function antigravityStore(root: string) {
       parent_conversation_id TEXT, status TEXT, not_fully_idle INTEGER, killed INTEGER, last_modified_time TEXT, last_user_input_time TEXT);
     CREATE TABLE conversation_parents (conversation_id TEXT, parent_conversation_id TEXT);`);
   created.close();
-  const conversation = (id: string, { title = "", preview = "", workspace = "/srv/example/notes", parent = "", working = false, modified = Date.now() }:
-    { title?: string; preview?: string; workspace?: string; parent?: string; working?: boolean; modified?: number } = {}) => {
+  const conversation = (id: string, { title = "", preview = "", workspace = "/srv/example/notes", parent = "", working = false, background = working, modified = Date.now() }:
+    { title?: string; preview?: string; workspace?: string; parent?: string; working?: boolean; background?: boolean; modified?: number } = {}) => {
     const uris = workspace.startsWith("/") ? JSON.stringify([pathToFileURL(workspace).href]) : workspace;
     const time = new Date(modified).toISOString().replace("T", " ").replace("Z", "123456+00:00");
     const write = database();
     write.prepare("INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)").run(id, title, preview, uris, parent,
-      working ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE", working ? 1 : 0, time, time);
+      working ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE", background ? 1 : 0, time, time);
     write.close();
   };
+  const path = (id: string) => join(root, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
   const steps = (id: string, lines: object[], mtime?: number) => {
-    const file = join(root, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+    const file = path(id);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, lines.map((line) => JSON.stringify(line) + "\n").join(""));
     if (mtime !== undefined) utimesSync(file, mtime / 1000, mtime / 1000);
     return file;
   };
-  return { conversation, steps };
+  const typed = (id: string, text: string) => {
+    const file = path(id), index = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0;
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, JSON.stringify(agyStep(index, index + 1, "USER_INPUT", { content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })) + "\n");
+  };
+  return { conversation, steps, typed };
 }
 
 /**

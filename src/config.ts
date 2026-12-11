@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { userInfo } from "node:os";
-import { isAbsolute } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { TerminalLaunch } from "./terminal.ts";
 
 export type Agent = "claude" | "codex" | "antigravity";
@@ -60,6 +60,11 @@ export function parseTargets(value: unknown): Target[] {
     return { id, name, description, directory, agents, permissionMode };
   });
 }
+
+/** The environment Codex's and agy's commands run with: the service's own, with the standalone installers' folder
+    (`~/.local/bin`) added to PATH, which a service can leave off it. Nothing else is set or removed. */
+export const agentEnvironment = () =>
+  ({ ...process.env, PATH: [process.env.PATH ?? "/usr/bin:/bin", join(homedir(), ".local", "bin")].join(delimiter) });
 
 export function httpOrigin(value: string) {
   const url = new URL(value);

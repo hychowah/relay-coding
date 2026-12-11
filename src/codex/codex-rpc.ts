@@ -9,9 +9,10 @@
 import { execFile } from "node:child_process";
 import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import WebSocket from "ws";
+import { agentEnvironment } from "../config.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, type Handlers, type Link, type RequestId } from "../json-rpc.ts";
 
 const run = promisify(execFile);
@@ -32,10 +33,6 @@ export interface CodexChannel {
   closed: Promise<void>;
 }
 
-/** The environment Codex commands run with: a service can leave the standalone installer's folder off PATH. */
-export const codexEnvironment = () =>
-  ({ ...process.env, PATH: [process.env.PATH ?? "/usr/bin:/bin", join(homedir(), ".local", "bin")].join(delimiter) });
-
 const REPLY_WAIT = 60_000; // ms; loading a long conversation takes Codex a few seconds
 const COMMAND_WAIT = 30_000;
 const PRIVATE_WAIT = 15_000; // ms a short-lived app-server has for its whole exchange
@@ -44,7 +41,7 @@ const PRIVATE_OUTPUT = 16 * 1024 * 1024; // bytes it may write on each of stdout
 /** The running daemon's socket, or nothing when Codex reports none running. */
 async function daemonSocket(codexPath: string) {
   try {
-    const { stdout } = await run(codexPath, ["app-server", "daemon", "version"], { env: codexEnvironment(), timeout: COMMAND_WAIT, maxBuffer: 64 * 1024 });
+    const { stdout } = await run(codexPath, ["app-server", "daemon", "version"], { env: agentEnvironment(), timeout: COMMAND_WAIT, maxBuffer: 64 * 1024 });
     const answer = JSON.parse(stdout);
     return answer?.status === "running" && typeof answer.socketPath === "string" ? answer.socketPath as string : undefined;
   } catch { return undefined; }
@@ -54,7 +51,7 @@ async function daemonSocket(codexPath: string) {
 // service stops. In a scope of its own it outlives the service, as the Codex app and CLI expect of their daemon.
 async function startDaemon(codexPath: string) {
   await run("systemd-run", ["--user", "--scope", "--quiet", "--collect", `--unit=coding-sessions-codex-daemon-${Date.now()}`, "--",
-    codexPath, "app-server", "daemon", "start"], { env: codexEnvironment(), timeout: COMMAND_WAIT, maxBuffer: 1024 * 1024 });
+    codexPath, "app-server", "daemon", "start"], { env: agentEnvironment(), timeout: COMMAND_WAIT, maxBuffer: 1024 * 1024 });
 }
 
 /** The socket behind `path` (following links), when it and its folder are this user's alone. */
@@ -108,7 +105,7 @@ export async function connectCodex(codexPath: string, handlers: Handlers, { star
  */
 export async function spawnCodex(codexPath: string): Promise<CodexChannel> {
   // execFile with an argument list, as every command this app runs; its timeout is the kill after PRIVATE_WAIT.
-  const child = execFile(codexPath, ["app-server"], { cwd: homedir(), env: codexEnvironment(), timeout: PRIVATE_WAIT, killSignal: "SIGKILL",
+  const child = execFile(codexPath, ["app-server"], { cwd: homedir(), env: agentEnvironment(), timeout: PRIVATE_WAIT, killSignal: "SIGKILL",
     maxBuffer: PRIVATE_OUTPUT });
   // Closing the channel ends Codex's input, and Codex exits; PRIVATE_WAIT bounds one that does not.
   return initialize(childLink(child), { onNotification() {}, onRequest() {} }, PRIVATE_WAIT, "Codex's app-server did not start");

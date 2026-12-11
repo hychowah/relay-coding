@@ -7,9 +7,10 @@
 // conversation run by hand (a command, a file read, a command sent to the background, an interrupt).
 // Observed there:
 // - The table conversation_summaries, keyed by conversation_id, with title, preview, workspace_uris (a JSON array of
-//   file:// URIs), parent_conversation_id ('' for a top-level conversation), status and last_modified_time
-//   (2026-12-11 02:22:35.153072982+00:00). After the interrupt the status was CASCADE_RUN_STATUS_IDLE while
-//   not_fully_idle stayed 1 (the background command never finished), so not_fully_idle is not a working signal.
+//   file:// URIs), parent_conversation_id ('' for a top-level conversation), status, not_fully_idle and
+//   last_modified_time (2026-12-11 02:22:35.153072982+00:00). After the interrupt the status was
+//   CASCADE_RUN_STATUS_IDLE while not_fully_idle stayed 1 (the background command never finished), so not_fully_idle
+//   is not a working signal; it only keeps a settled conversation's process open (`Summary.settled`).
 // - Steps with step_index 0, 1, 2… without gaps; types USER_INPUT, PLANNER_RESPONSE and GENERIC; statuses DONE and
 //   RUNNING; created_at in ISO 8601 UTC. USER_INPUT wraps the typed text in <USER_REQUEST> beside blocks of agy's own.
 //   A PLANNER_RESPONSE holds thinking, content and tool_calls [{name, args}] with plain JSON args, and never held more
@@ -27,8 +28,9 @@
 // - Any status but CASCADE_RUN_STATUS_IDLE means a turn runs: the raw value during a turn was never read.
 // - transcript_full.jsonl stays complete once a second chunk exists; should it not, older steps go missing.
 // - transcript_full.jsonl is only appended to, so a byte offset from an earlier read still marks the same step; should
-//   agy rewrite it, older pages skip or repeat steps.
+//   agy rewrite it, older pages skip or repeat steps, and a send's baseline (`typedSince`) may miss a typed step.
 import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -43,10 +45,11 @@ const IDLE = "CASCADE_RUN_STATUS_IDLE";
 
 /**
  * One top-level conversation in agy's list. `title`: agy's own title, else its preview, untrusted and unbounded.
- * `working`: agy's status says it is not idle, which an agy that ended mid-turn leaves as it was. `modifiedAt`: when agy
- * last wrote its row (ms), or 0.
+ * `working`: agy's status says it is not idle, which an agy that ended mid-turn leaves as it was. `settled`: its status
+ * is idle and nothing of it runs in the background (`not_fully_idle` 0). `modifiedAt`: when agy last wrote its row (ms),
+ * or 0.
  */
-export interface Summary { id: string; title: string; folder: string; working: boolean; modifiedAt: number }
+export interface Summary { id: string; title: string; folder: string; working: boolean; settled: boolean; modifiedAt: number }
 
 /** The database files agy writes the list to: the database and its write-ahead log. */
 export const databaseFiles = (root: string) => [join(root, DATABASE), join(root, `${DATABASE}-wal`)];
@@ -61,14 +64,14 @@ export function summaries(root: string): { summaries: Summary[]; unreadable?: tr
   let database: DatabaseSync | undefined;
   try {
     database = new DatabaseSync(path, { readOnly: true, timeout: BUSY_MS });
-    const rows = database.prepare("SELECT conversation_id, title, preview, workspace_uris, parent_conversation_id, status, last_modified_time"
-      + " FROM conversation_summaries").all();
+    const rows = database.prepare("SELECT conversation_id, title, preview, workspace_uris, parent_conversation_id, status, not_fully_idle,"
+      + " last_modified_time FROM conversation_summaries").all();
     return { summaries: rows.flatMap((row) => {
       const id = row.conversation_id, folder = folderOf(row.workspace_uris);
       if (typeof id !== "string" || !CONVERSATION_ID.test(id) || !folder || (typeof row.parent_conversation_id === "string" && row.parent_conversation_id))
         return [];
       return [{ id, folder, title: text(row.title) || text(row.preview), working: typeof row.status === "string" && row.status !== IDLE,
-        modifiedAt: timeOf(row.last_modified_time) }];
+        settled: row.status === IDLE && row.not_fully_idle === 0, modifiedAt: timeOf(row.last_modified_time) }];
     }) };
   } catch {
     return { summaries: [], unreadable: true };
@@ -94,6 +97,26 @@ function timeOf(value: unknown) {
 
 /** The complete transcript of a conversation whose id the caller has checked. */
 export const transcriptPath = (root: string, id: string) => join(root, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+
+/** The size of a conversation's transcript in bytes, 0 while it has none: where a step agy writes next starts. */
+export const transcriptSize = (root: string, id: string) => stat(transcriptPath(root, id)).then(({ size }) => size, () => 0);
+
+/**
+ * Whether a USER_INPUT step starts at or after byte `offset` of the conversation's transcript; with `text`, one whose
+ * typed request is that text, trimmed. Without `text` any USER_INPUT step counts, typed or not, so a step agy wrapped
+ * otherwise is never taken for nothing written.
+ */
+export async function typedSince(root: string, id: string, offset: number, text?: string) {
+  const path = transcriptPath(root, id), size = await transcriptSize(root, id);
+  if (size <= offset) return false;
+  // A read from a nonzero start drops the line it starts in, so it starts on the newline that ends the line before.
+  for (const line of await lines(path, Math.max(0, offset - 1), size)) {
+    if (line.at < offset) continue;
+    const step = parse(line.text);
+    if (step?.type === "USER_INPUT" && (text === undefined || typed(step.content) === text.trim())) return true;
+  }
+  return false;
+}
 
 /** A conversation's start and first prompt, from the first window of its transcript. */
 export async function describe(path: string, size: number) {

@@ -1,11 +1,11 @@
 // Antigravity's files, read from a synthetic store only (tests/fixture.ts `antigravityStore`).
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pageBlocks } from "../src/blocks.ts";
-import { decoder, describe, summaries, transcriptPath } from "../src/antigravity/antigravity-transcript.ts";
+import { decoder, describe, summaries, transcriptPath, transcriptSize, typedSince } from "../src/antigravity/antigravity-transcript.ts";
 import { agyLines, agyStep, antigravityStore, at } from "./fixture.ts";
 
 const ID = "a9000001-0000-4000-8000-000000000001";
@@ -62,7 +62,7 @@ test("a transcript gives its start and the first typed request", async (t) => {
   assert.deepEqual(await describe(file, statSync(file).size), { startedAt: Date.parse(at(1)), prompt: "Fix the login check." });
 });
 
-test("the list gives top-level conversations with a file: workspace, their title or preview, and whether agy says they work", (t) => {
+test("the list gives top-level conversations with a file: workspace, their title or preview, whether agy says they work, and whether they settled", (t) => {
   const root = folder(t), store = antigravityStore(root);
   const modified = Date.UTC(2026, 11, 11, 2, 22, 35, 153);
   store.conversation(ID, { title: "Agy's title", preview: "A preview", workspace: "/srv/example/notes/", working: true, modified });
@@ -72,12 +72,33 @@ test("the list gives top-level conversations with a file: workspace, their title
   store.conversation("a9000004-0000-4000-8000-000000000004", { title: "Remote", workspace: JSON.stringify(["vscode-remote://host/srv"]) });
   store.conversation("a9000005-0000-4000-8000-000000000005", { title: "Not a list", workspace: "file:///srv" });
   store.conversation("not-a-uuid", { title: "Odd id" });
+  store.conversation("a9000006-0000-4000-8000-000000000006", { title: "Background", background: true, modified });
   const { summaries: found, unreadable } = summaries(root);
   assert.equal(unreadable, undefined);
   assert.deepEqual(found.sort((a, b) => a.id.localeCompare(b.id)), [
-    { id: ID, title: "Agy's title", folder: "/srv/example/notes", working: true, modifiedAt: modified },
-    { id: "a9000002-0000-4000-8000-000000000002", title: "Only a preview", folder: "/srv/example/planner", working: false, modifiedAt: Date.UTC(2026, 11, 11, 3) },
+    { id: ID, title: "Agy's title", folder: "/srv/example/notes", working: true, settled: false, modifiedAt: modified },
+    { id: "a9000002-0000-4000-8000-000000000002", title: "Only a preview", folder: "/srv/example/planner", working: false, settled: true, modifiedAt: Date.UTC(2026, 11, 11, 3) },
+    { id: "a9000006-0000-4000-8000-000000000006", title: "Background", folder: "/srv/example/notes", working: false, settled: false, modifiedAt: modified },
   ]);
+});
+
+test("a transcript's size marks where agy writes next, and a typed step after it is found by its text, or any", async (t) => {
+  const root = folder(t), store = antigravityStore(root);
+  assert.equal(await transcriptSize(root, ID), 0);
+  assert.equal(await typedSince(root, ID, 0), false);
+  store.steps(ID, agyLines("Earlier."));
+  const baseline = await transcriptSize(root, ID);
+  assert.equal(baseline, statSync(transcriptPath(root, ID)).size);
+  assert.equal(await typedSince(root, ID, 0, "Earlier."), true);
+  assert.equal(await typedSince(root, ID, baseline), false);
+  store.typed(ID, "  Next one.  ");
+  assert.equal(await typedSince(root, ID, baseline, "Next one."), true);
+  assert.equal(await typedSince(root, ID, baseline, "Earlier."), false);
+  assert.equal(await typedSince(root, ID, baseline + 1), false);
+  // Any USER_INPUT step counts when no text is given, even one without a typed request.
+  const after = await transcriptSize(root, ID);
+  appendFileSync(transcriptPath(root, ID), JSON.stringify(agyStep(5, 6, "USER_INPUT", { content: "<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>" })) + "\n");
+  assert.equal(await typedSince(root, ID, after), true);
 });
 
 test("a missing store lists nothing, and one that cannot be read lists nothing and says so", (t) => {

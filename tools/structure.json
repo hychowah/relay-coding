@@ -112,6 +112,16 @@
       "why": "Each agent's folder holds that agent's own code, and what the agents share lives at the top of src/, so no agent folder reaches into another.",
       "fix": "Import the shared module at the top of src/ (such as ../config.ts, ../blocks.ts or ../agent-conversations.ts), or move what the agents need there.",
       "allow": []
+    },
+    {
+      "name": "The JSON-RPC peer imports no agent folder",
+      "files": [
+        "src/json-rpc.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?(?:claude|codex|antigravity)/",
+      "why": "The peer is shared by every agent that speaks JSON-RPC and knows no method, handshake or agent, so it stays below the agent folders.",
+      "fix": "Keep the agent's methods, handshake and outcomes' meaning in its own folder (such as codex/codex-rpc.ts), and pass the peer only a link, handlers and a name.",
+      "allow": []
     }
   ]
 }

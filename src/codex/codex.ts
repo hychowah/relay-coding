@@ -10,10 +10,11 @@ import { randomUUID } from "node:crypto";
 import { discardAttachments, stageAttachments } from "../attachments.ts";
 import { ASKS_UNSTATED, cardOf, CHANGES_UNSHOWN, type Asks, type Request } from "../blocks.ts";
 import type { CodexModel, MessageFile, StartOutcome } from "../config.ts";
-import { CodexRefused, CodexUnavailable, CodexUnconfirmed, connectCodex, spawnCodex, type CodexChannel, type RequestId } from "./codex-rpc.ts";
+import { connectCodex, spawnCodex, type CodexChannel } from "./codex-rpc.ts";
 import type { RecordedPolicy } from "./codex-transcript.ts";
 import { fromPatch, fromStrings, type Diff } from "../diff.ts";
 import type { SessionActivity } from "../agent-conversations.ts";
+import { RpcRefused, RpcUnavailable, RpcUnconfirmed, type RequestId } from "../json-rpc.ts";
 
 /** Codex's own approval policy, sandbox and approvals reviewer for a conversation, in the values Codex takes. */
 export interface Policy {
@@ -77,7 +78,7 @@ const unset = (value: unknown) => value === undefined || value === null || value
 /** What this connection knows of a conversation now: its activity, its turn's start, and the approvals it holds by call id. */
 export interface CodexLive extends SessionActivity { turnStartedAt?: number; requests: Map<string, Request> }
 
-/** The policy a conversation loads in, asked for only when Codex has to load it; it may throw CodexUnavailable. */
+/** The policy a conversation loads in, asked for only when Codex has to load it; it may throw RpcUnavailable. */
 export type LoadPolicy = () => Promise<Policy>;
 
 export interface Codex {
@@ -91,12 +92,12 @@ export interface Codex {
   start(folder: string, text: string, settings: { model?: string; effort?: string; permissionMode: PermissionMode }): Promise<StartOutcome>;
   /**
    * The user's message, once: Codex keeps every copy it gets, so nothing here sends it again. A conversation no Codex
-   * program has loaded loads in `policy()`; a loaded one keeps its own settings. Throws CodexUnconfirmed only when
+   * program has loaded loads in `policy()`; a loaded one keeps its own settings. Throws RpcUnconfirmed only when
    * Codex gave no answer to the message itself, which it may have taken; any other failure means nothing was sent.
    */
   send(id: string, message: { text: string; files: MessageFile[]; requestId: string }, policy: LoadPolicy): Promise<void>;
   /**
-   * Interrupts the conversation's turn in progress, if it has one. Throws CodexUnavailable when Codex's shared server
+   * Interrupts the conversation's turn in progress, if it has one. Throws RpcUnavailable when Codex's shared server
    * does not have it loaded: then any turn it runs is in a Codex program of its own, which only that program stops.
    */
   stop(id: string): Promise<void>;
@@ -116,8 +117,6 @@ export interface Codex {
   watch(id: string, onChange: () => void): () => void;
   close(): void;
 }
-
-export { CodexUnavailable, CodexUnconfirmed };
 
 // A conversation open in a Codex program that does not use the shared app-server, such as `codex` started on its own.
 const ACTIVE_WRITER = "Codex has this conversation open in another Codex program. Use it there, or close it there first";
@@ -177,7 +176,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
 
   /** The shared connection, opened with the daemon started when `start` and it is not running. */
   function channel(start: boolean) {
-    if (closing) return Promise.reject(new CodexUnavailable("Codex is closing"));
+    if (closing) return Promise.reject(new RpcUnavailable("Codex is closing"));
     const opening = connection ??= connectCodex(codexPath, { onNotification, onRequest }, { start }).then((opened) => {
       void opened.closed.then(() => {
         if (connection !== opening) return;
@@ -193,7 +192,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
   }
 
   const refusedAs = (error: unknown) =>
-    error instanceof CodexRefused && /active writer/i.test(error.message) ? new CodexRefused(ACTIVE_WRITER, error.code) : error;
+    error instanceof RpcRefused && /active writer/i.test(error.message) ? new RpcRefused(ACTIVE_WRITER, error.code) : error;
 
   async function loaded(rpc: CodexChannel, id: string) {
     let cursor: string | null = null;
@@ -218,7 +217,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
   // One message's input: its staged files' paths before the text, and each image also as an image.
   async function input(text: string, files: MessageFile[]) {
     if (!files.length) return { parts: [{ type: "text", text, text_elements: [] }] };
-    const staged = await stageAttachments(attachmentRoot, files).catch((error) => { throw new CodexUnavailable(error.message); });
+    const staged = await stageAttachments(attachmentRoot, files).catch((error) => { throw new RpcUnavailable(error.message); });
     const lines = staged.files.map(({ filename, path }) => `Attached file ${JSON.stringify(filename)} at ${JSON.stringify(path)}`);
     const images = staged.files.filter((file) => file.mimeType.startsWith("image/")).map(({ path }) => ({ type: "localImage", path }));
     return { directory: staged.directory, parts: [{ type: "text", text: lines.join("\n") + (text ? `\n\n${text}` : ""), text_elements: [] }, ...images] };
@@ -233,7 +232,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       let cursor: string | null = null;
       do {
         const page: any = await rpc.request("model/list", { cursor, limit: 100 });
-        if (!Array.isArray(page?.data)) throw new CodexUnavailable("Codex did not list its models");
+        if (!Array.isArray(page?.data)) throw new RpcUnavailable("Codex did not list its models");
         for (const model of page.data) {
           if (model?.hidden || typeof model?.model !== "string") continue;
           const efforts = Array.isArray(model.supportedReasoningEfforts) ? model.supportedReasoningEfforts.map((effort: any) => effort?.reasoningEffort).filter((effort: unknown) => typeof effort === "string") : [];
@@ -262,14 +261,14 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
         if (typeof answer?.thread?.id !== "string") return { kind: "unknown", reason: "Codex did not name the new conversation" };
         id = answer.thread.id;
       } catch (error) {
-        return error instanceof CodexUnconfirmed ? { kind: "unknown", reason: error.message } : { kind: "refused", reason: (error as Error).message };
+        return error instanceof RpcUnconfirmed ? { kind: "unknown", reason: error.message } : { kind: "refused", reason: (error as Error).message };
       }
       // Codex writes nothing of a conversation until its first turn, so a refused first message leaves nothing behind.
       joined.add(id);
       try {
         await rpc.request("turn/start", { threadId: id, input: [{ type: "text", text, text_elements: [] }], ...(effort ? { effort } : {}) });
       } catch (error) {
-        return error instanceof CodexRefused ? { kind: "refused", reason: error.message } : { kind: "unknown", reason: (error as Error).message };
+        return error instanceof RpcRefused ? { kind: "refused", reason: error.message } : { kind: "unknown", reason: (error as Error).message };
       }
       return { kind: "started", conversationId: id };
     },
@@ -282,19 +281,19 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
         message = await input(text, files);
       } catch (error) {
         // Nothing of the message has been written yet, however the step before it ended.
-        throw error instanceof CodexUnconfirmed ? new CodexUnavailable(error.message) : error;
+        throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error;
       }
       try {
         await rpc.request("turn/start", { threadId: id, clientUserMessageId: requestId, input: message.parts });
       } catch (error) {
-        if (message.directory && !(error instanceof CodexUnconfirmed)) await discardAttachments(message.directory);
+        if (message.directory && !(error instanceof RpcUnconfirmed)) await discardAttachments(message.directory);
         throw refusedAs(error);
       }
     },
 
     async stop(id) {
       const rpc = await channel(false);
-      if (!await loaded(rpc, id)) throw new CodexUnavailable(ACTIVE_WRITER);
+      if (!await loaded(rpc, id)) throw new RpcUnavailable(ACTIVE_WRITER);
       const turns: any = await rpc.request("thread/turns/list", { threadId: id, limit: 1, sortDirection: "desc" });
       const turn = turns?.data?.[0];
       if (turn?.status === "inProgress" && typeof turn.id === "string") await rpc.request("turn/interrupt", { threadId: id, turnId: turn.id });

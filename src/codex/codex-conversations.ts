@@ -7,8 +7,9 @@ import type { AgentConversations, Listed, SessionActivity } from "../agent-conve
 import { oneLine, stillAsks, watchAll } from "../agent-shared.ts";
 import { pageBlocks, type Entry, type Request } from "../blocks.ts";
 import type { MessageFile } from "../config.ts";
-import { CodexUnavailable, DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
+import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import * as codexTranscript from "./codex-transcript.ts";
+import { RpcUnavailable } from "../json-rpc.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
 import { listingCache, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
 
@@ -90,7 +91,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   const loadPolicy = (id: string): LoadPolicy => async () => {
     const latest = await codexLatest(id);
     const recorded = latest?.policy && fromRecord(latest.policy);
-    if (recorded && "refused" in recorded) throw new CodexUnavailable(recorded.refused);
+    if (recorded && "refused" in recorded) throw new RpcUnavailable(recorded.refused);
     if (recorded) return recorded.load;
     return PERMISSION_MODES[(latest && await workspaceMode(latest.folder)) ?? DEFAULT_MODE].policy;
   };

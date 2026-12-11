@@ -19,11 +19,12 @@ import { StaleClaim } from "./claude/claude-claims.ts";
 import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
 import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
-import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
+import { createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
+import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
@@ -601,7 +602,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           receipt.outcome = "sent";
           return c.json({});
         } catch (error) {
-          if (error instanceof CodexUnconfirmed) return c.json(unconfirmed(error), 502);
+          if (error instanceof RpcUnconfirmed) return c.json(unconfirmed(error), 502);
           receipt.outcome = "refused";
           return c.json(failed(files.length ? "Attachment send failed" : "The message was not sent", error), 502);
         }
@@ -659,7 +660,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // message in Codex's own reply form, which never interrupts the turn.
       const answered = await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! });
       return answered === "done" ? c.json({ ok: true }) : c.json({ error: "This question is no longer available." }, 409);
-    } catch (error) { return c.json(error instanceof CodexUnconfirmed ? unconfirmed(error) : failed("The question could not be updated", error), 502); }
+    } catch (error) { return c.json(error instanceof RpcUnconfirmed ? unconfirmed(error) : failed("The question could not be updated", error), 502); }
   });
   app.post(`${CONVERSATION}/approvals/:requestId`, async (c) => {
     const { decision } = await body(c), requestId = c.req.param("requestId");

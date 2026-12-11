@@ -7,11 +7,12 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CodexUnavailable, CodexUnconfirmed, createCodex, fromRecord, PERMISSION_MODES, type Codex, type PermissionMode } from "../src/codex/codex.ts";
+import { createCodex, fromRecord, PERMISSION_MODES, type Codex, type PermissionMode } from "../src/codex/codex.ts";
 import { createCodexConversations } from "../src/codex/codex-conversations.ts";
 import type { RecordedPolicy } from "../src/codex/codex-transcript.ts";
 import { createConversationFollow } from "../src/conversation-follow.ts";
 import { fromPatch } from "../src/diff.ts";
+import { RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
 import { DismissedFollowUps, DismissedQuestions } from "../src/store.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
 import { codexLines, setup, transcript } from "./fixture.ts";
@@ -158,12 +159,12 @@ test("a settings change sends Codex the chosen model, effort or mode", async (t)
 test("a send is unconfirmed only when Codex took no answer to the message itself; any earlier failure sent nothing", async (t) => {
   const { daemon, codex, sent } = await setUp(t);
   daemon.answers["thread/resume"] = () => { throw "close"; };
-  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r1" }, policy("default")), (error) => error instanceof CodexUnavailable);
+  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r1" }, policy("default")), (error) => error instanceof RpcUnavailable);
   daemon.answers["thread/resume"] = (params) => ({ thread: { id: params.threadId, status: { type: "idle" } } });
-  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r2" }, async () => { throw new CodexUnavailable("cannot load"); }), { message: "cannot load" });
+  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r2" }, async () => { throw new RpcUnavailable("cannot load"); }), { message: "cannot load" });
   assert.equal(sent("turn/start").length, 0);
   daemon.answers["turn/start"] = () => { throw "close"; };
-  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r3" }, policy("default")), (error) => error instanceof CodexUnconfirmed);
+  await assert.rejects(codex.send(ID, { text: "One", files: [], requestId: "r3" }, policy("default")), (error) => error instanceof RpcUnconfirmed);
   assert.equal(sent("turn/start").length, 1);
 });
 

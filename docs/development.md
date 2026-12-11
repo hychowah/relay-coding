@@ -66,7 +66,9 @@ watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch 
 Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
 That a sidebar refresh opens only the transcripts that changed, after another workspace's listing too, is tested by
 counting opened files over synthetic Codex rollouts in `tests/workspaces.test.ts`; the subagent rollout there
-(`codexSubagentLines`) is shaped after what `codex-transcript.ts` checks, not copied from a real one.
+(`codexSubagentLines`) is shaped after what `codex-transcript.ts` checks, not copied from a real one. A refresh
+still lists and stats every transcript: with 1,520 synthetic Codex rollouts and nothing changed, a workspace's
+listing took about 70 ms, against about 14 ms with only its own 8.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
 blocks and paging, the watch, and a missing or unreadable store. The summaries table's schema was

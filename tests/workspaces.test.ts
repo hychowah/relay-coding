@@ -362,6 +362,26 @@ test("a sidebar refresh reads only the transcripts that changed, whichever works
   assert.deepEqual(await listing(repo), { ids: own, opened: [changing] });
 });
 
+test("a transcript whose read failed is read again at the next listing, though it has not changed", async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = randomUUID();
+  const path = transcript(dir, "codex", id, codexIn(id, join(dir, "repo")), Date.now() - 5 * 24 * 60 * 60_000);
+  // Its first open fails, as a file busy or briefly unreadable would.
+  let failed = false;
+  const open = fs.promises.open;
+  const failing = t.mock.method(fs.promises, "open", ((file: unknown, ...rest: unknown[]) => {
+    if (file === path && !failed) { failed = true; return Promise.reject(Object.assign(new Error("EBUSY"), { code: "EBUSY" })); }
+    return (open as Function)(file, ...rest);
+  }) as typeof open);
+  // The app imports open by name, so the built-in module's exports are synced both ways.
+  syncBuiltinESMExports();
+  t.after(() => { failing.mock.restore(); syncBuiltinESMExports(); });
+  const ids = async () => (await (await request("/api/workspaces/repo?sessions=only")).json()).sessions.map((row: any) => row.conversation.id);
+  assert.deepEqual(await ids(), []);
+  assert.ok(failed);
+  assert.deepEqual(await ids(), [id]);
+});
+
 test("a Codex conversation this app's connection follows has one key in every workspace's listing", async (t) => {
   const { request, post, dir, codex } = await setup(t, (dir) => [gitTarget(dir)]);
   const other = join(dir, "other");

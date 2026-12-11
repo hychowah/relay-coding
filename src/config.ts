@@ -62,9 +62,36 @@ export function parseTargets(value: unknown): Target[] {
 }
 
 /** The environment Codex's and agy's commands run with: the service's own, with the standalone installers' folder
-    (`~/.local/bin`) added to PATH, which a service can leave off it. Nothing else is set or removed. */
+    (`~/.local/bin`) added to PATH, which a service can leave off it. agy's goes through `userEnvironment` too. */
 export const agentEnvironment = () =>
   ({ ...process.env, PATH: [process.env.PATH ?? "/usr/bin:/bin", join(homedir(), ".local", "bin")].join(delimiter) });
+
+// The variables loadSettings reads: this app's own, so neither the user's terminal nor agy inherits them
+// (`userEnvironment`). A new setting outside the CODING_ prefix goes in this list too.
+const isAppSetting = (name: string) => name.startsWith("CODING_")
+  || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH"].includes(name);
+// Markers of whatever launched this server: an agent, a systemd service, a terminal multiplexer or `npm start`.
+// A person's shell, or agy and the commands it runs, must not inherit them: tools would take it for an agent's
+// shell, talk to this service's systemd, or use this app's Node options, npm settings and node_modules/.bin
+// commands. CODEX_HOME is the user's Codex folder, not a marker.
+const LAUNCHER_MARKERS = ["CLAUDECODE", "INVOCATION_ID", "JOURNAL_STREAM", "MANAGERPID", "MANAGERPIDFDID", "MEMORY_PRESSURE_WATCH",
+  "MEMORY_PRESSURE_WRITE", "SYSTEMD_EXEC_PID", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES", "WATCHDOG_USEC",
+  "WATCHDOG_PID", "TMUX", "TMUX_PANE", "STY", "NODE_OPTIONS", "INIT_CWD", "NODE", "COLOR"];
+const isLauncherMarker = (name: string) => LAUNCHER_MARKERS.includes(name) || name.startsWith("npm_")
+  || name.startsWith("CLAUDE_CODE_") || (name.startsWith("CODEX_") && name !== "CODEX_HOME");
+// npm puts each node_modules/.bin above the app, and its own node-gyp folder, before the user's PATH.
+const npmPath = (folder: string) => folder.endsWith("/node_modules/.bin") || folder.includes("/@npmcli/run-script/");
+
+/**
+ * `env` for a program that does the user's work, the user's shell or agy: without this app's own settings, the
+ * markers of whatever launched this server, and npm's folders on PATH. Nothing else is set or removed.
+ */
+export function userEnvironment(env: Record<string, string | undefined>): Record<string, string> {
+  const kept = Object.fromEntries(Object.entries(env).flatMap(([name, value]) =>
+    value === undefined || isAppSetting(name) || isLauncherMarker(name) ? [] : [[name, value]]));
+  if (kept.PATH) kept.PATH = kept.PATH.split(":").filter((folder) => !npmPath(folder)).join(":");
+  return kept;
+}
 
 export function httpOrigin(value: string) {
   const url = new URL(value);
@@ -84,11 +111,6 @@ export interface Settings {
   terminal: TerminalLaunch;
 }
 
-// The variables loadSettings reads: this app's own, so the user's terminal does not inherit them. A new setting
-// outside the CODING_ prefix goes in this list too.
-const isAppSetting = (name: string) => name.startsWith("CODING_")
-  || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH"].includes(name);
-
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   const port = Number(env.PORT ?? 3263);
   return {
@@ -103,7 +125,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     claudePath: env.CLAUDE_PATH ?? "claude",
     terminal: {
       shell: env.SHELL || userInfo().shell || "/bin/sh",
-      env: Object.fromEntries(Object.entries(env).flatMap(([name, value]) => value === undefined || isAppSetting(name) ? [] : [[name, value]])),
+      env: userEnvironment(env),
     },
   };
 }

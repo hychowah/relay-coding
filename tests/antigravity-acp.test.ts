@@ -30,7 +30,7 @@ async function setUp(t: { after: (fn: () => unknown) => void }, waits = WAITS) {
   });
   // A conversation agy already has, in its list and with a transcript.
   const existing = (id: string) => { store.conversation(id, { workspace: folder }); store.steps(id, agyLines()); };
-  const place = (mode: Mode = "default") => async () => ({ folder, mode });
+  const place = (workspaceMode?: string) => async () => ({ folder, workspaceMode });
   const prompts = () => agy.sent("session/prompt").length;
   // A send is confirmed by its typed step before agy answers its prompt, and its turn runs until then.
   const turnEnded = (id: string) => until(() => !acp.live(id)?.turnStartedAt, "the turn to end");
@@ -46,8 +46,12 @@ async function until(ready: () => unknown, what = "the condition") {
 }
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-test("a start runs agy acp in its folder and mode: the flag only for Always proceed, set_mode before the prompt, the mode recorded", async (t) => {
+test("a start runs agy acp in its folder and mode, without this app's settings: the flag only for Always proceed, set_mode before the prompt, the mode recorded", async (t) => {
   const { agy, acp, runs, folder } = await setUp(t);
+  const settings = { PORT: "4000", CODING_DATA_DIR: "/srv/app-data", INVOCATION_ID: "unit", SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22", KEPT: "yes" };
+  const saved = Object.fromEntries(Object.keys(settings).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, settings);
+  t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
   for (const mode of Object.keys(MODES) as Mode[]) {
     const outcome = await acp.start(folder, `Hello in ${mode}`, mode);
     assert.equal(outcome.kind, "started");
@@ -55,14 +59,16 @@ test("a start runs agy acp in its folder and mode: the flag only for Always proc
     assert.deepEqual(spawn.argv, mode === "always-proceed" ? ["acp", "--dangerously-skip-permissions"] : ["acp"]);
     assert.equal(spawn.cwd, folder);
     assert.ok(spawn.env.PATH!.endsWith(`:${join(homedir(), ".local", "bin")}`));
-    assert.equal(spawn.env.GEMINI_FORCE_FILE_STORAGE, null);
+    // This app's own settings and its launcher's markers stay out; agy's sign-in sees the service's environment as it is.
+    assert.deepEqual([spawn.env.PORT, spawn.env.CODING_DATA_DIR, spawn.env.INVOCATION_ID], [null, null, null]);
+    assert.deepEqual([spawn.env.SSH_CONNECTION, spawn.env.KEPT, spawn.env.GEMINI_FORCE_FILE_STORAGE], [settings.SSH_CONNECTION, "yes", null]);
     const calls = agy.calls.filter((call) => call.spawn === spawn);
     assert.deepEqual(calls.map((call) => call.method), ["initialize", "session/new", "session/set_mode", "session/prompt"]);
     assert.deepEqual(calls[0].params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } });
     assert.deepEqual(calls[1].params, { cwd: folder, mcpServers: [] });
     assert.deepEqual(calls[2].params, { sessionId: id, modeId: MODES[mode].modeId });
     assert.deepEqual(calls[3].params, { sessionId: id, prompt: [{ type: "text", text: `Hello in ${mode}` }] });
-    assert.equal(acp.mode(id), mode);
+    assert.equal(acp.nextMode(id, "plan"), mode);
     assert.equal(runs.get(id)?.mode, mode);
   }
 });
@@ -91,18 +97,46 @@ test("a start is refused when agy refuses the flag, is too old or refuses the me
   await until(() => agy.spawns.every((spawn) => !agy.running(spawn)), "every process to end");
 });
 
+test("a start or send whose run record cannot be saved is refused and ends its process", async (t) => {
+  const { agy, acp, runs, folder, existing, place } = await setUp(t);
+  const unsaved = "This app could not save its record of this conversation's run";
+  const setMode = runs.setMode;
+  runs.setMode = () => { throw new Error("the disk is full"); };
+  assert.deepEqual(await acp.start(folder, "Go", "default"), { kind: "refused", reason: unsaved });
+  await until(() => !agy.running(agy.spawns[0]), "the process to end");
+  runs.setMode = setMode;
+
+  existing(ID);
+  runs.started = () => { throw new Error("the disk is full"); };
+  await assert.rejects(acp.send(ID, { text: "Go", requestId: "r1" }, place()), (error) => error instanceof RpcUnavailable && error.message === unsaved);
+  await until(() => !agy.running(agy.spawns[1]), "the process to end");
+  assert.equal(agy.sent("session/resume").length, 0);
+  assert.equal(agy.sent("session/prompt").length, 0);
+});
+
+test("the next send's mode is the recorded one, else the workspace's agy mode other than Always proceed, else Default", async (t) => {
+  const { acp, runs } = await setUp(t);
+  assert.equal(acp.nextMode(ID, "plan"), "plan");
+  assert.equal(acp.nextMode(ID, "accept-edits"), "accept-edits");
+  assert.equal(acp.nextMode(ID, "always-proceed"), "default");
+  assert.equal(acp.nextMode(ID, "acceptEdits"), "default");
+  assert.equal(acp.nextMode(ID), "default");
+  runs.setMode(ID, "always-proceed");
+  assert.equal(acp.nextMode(ID, "plan"), "always-proceed");
+});
+
 test("a send uses the running process, resumes one that ended in the recorded mode, and a first send never runs in Always proceed", async (t) => {
   const { agy, acp, folder, existing, place, runs, turnEnded } = await setUp(t);
   const started = await acp.start(folder, "One", "plan") as { conversationId: string };
   const id = started.conversationId;
   await turnEnded(id);
-  await acp.send(id, { text: "Two", requestId: "r1" }, place("default"));
+  await acp.send(id, { text: "Two", requestId: "r1" }, place());
   assert.equal(agy.spawns.length, 1);
   assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "plan" });
 
   await agy.exit();
   await until(() => runs.get(id)?.processSince === undefined, "the run mark to clear");
-  await acp.send(id, { text: "Three", requestId: "r2" }, place("default"));
+  await acp.send(id, { text: "Three", requestId: "r2" }, place());
   assert.equal(agy.spawns.length, 2);
   assert.deepEqual(agy.calls.filter((call) => call.spawn === agy.spawns[1]).map((call) => call.method),
     ["initialize", "session/resume", "session/set_mode", "session/prompt"]);
@@ -113,14 +147,22 @@ test("a send uses the running process, resumes one that ended in the recorded mo
   const proceeding = (await acp.start(folder, "Four", "always-proceed") as { conversationId: string }).conversationId;
   await agy.exit();
   await until(() => runs.get(proceeding)?.processSince === undefined, "the run mark to clear");
-  await acp.send(proceeding, { text: "Five", requestId: "r3" }, place("default"));
+  await acp.send(proceeding, { text: "Five", requestId: "r3" }, place());
   assert.deepEqual(agy.spawns.at(-1)!.argv, ["acp", "--dangerously-skip-permissions"]);
 
   existing(OTHER);
   await acp.send(OTHER, { text: "Six", requestId: "r4" }, place("always-proceed"));
   assert.deepEqual(agy.spawns.at(-1)!.argv, ["acp"]);
   assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: OTHER, modeId: "default" });
-  assert.equal(acp.mode(OTHER), "default");
+  assert.equal(runs.get(OTHER)?.mode, "default");
+
+  // A workspace's agy mode is a first send's mode.
+  const third = "a9200003-0000-4000-8000-000000000003";
+  existing(third);
+  await turnEnded(OTHER);
+  await acp.send(third, { text: "Seven", requestId: "r5" }, place("plan"));
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: third, modeId: "plan" });
+  assert.equal(acp.nextMode(third), "plan");
 });
 
 test("a send is confirmed by a typed step with its text or by the prompt's answer, and not by a step of other text", async (t) => {
@@ -207,6 +249,80 @@ test("a second press of a send answers sent once confirmed, unconfirmed while it
   await ended();
   await assert.rejects(press("r3"), RpcUnconfirmed);
   assert.equal(prompts(), 4);
+});
+
+test("a prompt agy refuses after the confirmation wait ran out is written again at the next press", async (t) => {
+  const { agy, acp, existing, place, prompts, turnEnded } = await setUp(t);
+  existing(ID);
+  const prompt = agy.answers["session/prompt"];
+  agy.answers["session/prompt"] = () => HOLD;
+  const press = () => acp.send(ID, { text: "Late", requestId: "r1" }, place());
+  await assert.rejects(press(), RpcUnconfirmed);
+  await assert.rejects(press(), RpcUnconfirmed);
+  assert.equal(prompts(), 1);
+  // agy took nothing of it.
+  agy.finish(new StandInError("too late"));
+  await turnEnded(ID);
+  agy.answers["session/prompt"] = prompt;
+  await press();
+  assert.equal(prompts(), 2);
+  await turnEnded(ID);
+  await press();
+  assert.equal(prompts(), 2);
+});
+
+test("a request agy asks with no turn open, or while a send resumes, holds the send back before its prompt", async (t) => {
+  const { agy, acp, existing, folder, place, prompts, turnEnded } = await setUp(t);
+  const id = (await acp.start(folder, "One", "default") as { conversationId: string }).conversationId;
+  await turnEnded(id);
+  agy.ask("session/request_permission", permission(id));
+  await until(() => acp.live(id)?.requests.size === 1, "the request to be held");
+  const calls = agy.calls.length;
+  await assert.rejects(acp.send(id, { text: "Two", requestId: "r1" }, place()),
+    (error) => error instanceof RpcUnavailable && /waiting for an answer/.test(error.message));
+  assert.equal(agy.calls.length, calls, "nothing is written to agy");
+
+  // Bound before its resume, so a request agy asks then is held, not refused as unknown.
+  existing(ID);
+  agy.answers["session/resume"] = (_, spawn) => { agy.ask("session/request_permission", permission(ID), spawn); return {}; };
+  await assert.rejects(acp.send(ID, { text: "Three", requestId: "r2" }, place()),
+    (error) => error instanceof RpcUnavailable && /waiting for an answer/.test(error.message));
+  assert.equal(acp.live(ID)?.requests.size, 1);
+  assert.equal(prompts(), 1);
+  assert.ok(agy.responses.every((response) => response.error === undefined));
+});
+
+test("a send while this app's idle close is ending the process waits for its end, or ends it, and starts a fresh one", async (t) => {
+  const { agy, acp, store, folder, place, turnEnded } = await setUp(t);
+  agy.linger(WAITS.stop / 2);
+  const id = (await acp.start(folder, "One", "default") as { conversationId: string }).conversationId;
+  store.conversation(id, { workspace: folder });
+  await turnEnded(id);
+  const first = agy.spawns[0];
+  await until(() => first.signalled, "the idle close");
+  assert.ok(agy.running(first), "it is still ending");
+  await acp.send(id, { text: "Two", requestId: "r1" }, place());
+  assert.ok(!agy.running(first));
+  assert.equal(agy.spawns.length, 2);
+  assert.deepEqual(agy.calls.filter((call) => call.spawn === first).map((call) => call.method),
+    ["initialize", "session/new", "session/set_mode", "session/prompt"]);
+  assert.deepEqual(agy.calls.filter((call) => call.spawn === agy.spawns[1]).map((call) => call.method),
+    ["initialize", "session/resume", "session/set_mode", "session/prompt"]);
+
+  // One that ignores SIGTERM is ended after the Stop wait.
+  agy.linger(60_000);
+  await agy.exit(agy.spawns[1]);
+  const other = (await acp.start(folder, "Three", "default") as { conversationId: string }).conversationId;
+  store.conversation(other, { workspace: folder });
+  await turnEnded(other);
+  const stuck = agy.spawns.at(-1)!;
+  await until(() => stuck.signalled, "the idle close");
+  const before = Date.now();
+  await acp.send(other, { text: "Four", requestId: "r2" }, place());
+  assert.ok(Date.now() - before >= WAITS.stop / 2);
+  assert.ok(!agy.running(stuck));
+  assert.equal(agy.spawns.at(-1)!.argv[0], "acp");
+  assert.notEqual(agy.spawns.at(-1), stuck);
 });
 
 test("send records are bounded, and one whose prompt can still confirm is kept", async (t) => {

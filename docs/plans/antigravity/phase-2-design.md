@@ -81,6 +81,9 @@ export const MODES = { default: {label:"Default", modeId:"default"}, "accept-edi
     process for it ended (a stop, an exit, or a service restart, which the run records outlive). */
 export interface AntigravityLive { turnStartedAt?: number; requests: Map<string, Request>; endedAt?: number }
 
+/** Where a conversation runs when a send must start its process: its folder, and its workspace's mode, unchecked. */
+export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
+
 /**
  * Antigravity conversations driven through `agy acp`: one child process per conversation this app acts on. A process
  * is spawned only by a user's start or send, with an argument list, in the conversation's folder. It closes once it
@@ -95,18 +98,19 @@ export interface AntigravityAcp {
   start(folder: string, text: string, mode: Mode): Promise<StartOutcome>;
   /**
    * The user's message. One send per conversation at a time, from its start until agy answers its prompt or the
-   * process ends. It starts and resumes a process when none runs, using `place()`: the folder, and the mode for a
-   * conversation with none recorded, which is then recorded. It is confirmed when agy writes a typed step whose text
-   * equals the text sent after the send's baseline, or when agy answers the prompt.
+   * process ends. It starts and resumes a process when none runs, using `place()`: the folder, and the workspace's
+   * mode, from which `nextMode` gives the mode of a conversation with none recorded, which is then recorded. It is
+   * confirmed when agy writes a typed step whose text equals the text sent after the send's baseline, or when agy
+   * answers the prompt.
    * A requestId seen before is never written again while that earlier send may still reach agy. It is checked
-   * again: confirmed means sent; a prompt still open or a process still running means unconfirmed. Only when the
-   * earlier send's process ended with no typed step after its baseline is the text written once more, as the
-   * user's own resend.
+   * again: confirmed means sent; a prompt still open, or a process that ended after agy typed something else, means
+   * unconfirmed. Only when nothing of it reached agy (agy refused its prompt, or its process ended with no typed step
+   * after its baseline) is the text written once more, as the user's own resend.
    * Throws RpcUnavailable or RpcRefused when nothing reached agy (another send under way, a turn open, a request
    * held, agy too old or unreadable, start or resume refused, the prompt refused). Throws RpcUnconfirmed when the
    * message was written and is not confirmed.
    */
-  send(id: string, message: { text: string; requestId: string }, place: () => Promise<{ folder: string; mode: Mode }>): Promise<void>;
+  send(id: string, message: { text: string; requestId: string }, place: Place): Promise<void>;
   /** Ends the turn this app's process runs: session/cancel, then the held requests answered as cancelled (the
       user's Stop), then the process ended if agy has not answered the prompt within 10 s. RpcUnavailable when no
       process of this app's runs a turn for the conversation. */
@@ -116,7 +120,9 @@ export interface AntigravityAcp {
   answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone" | { unreadable: string };
   /** The user's reply to a held question (one of its options, else free text where agy offers it), or decline. */
   reply(id: string, requestId: string, answer: { text: string } | { decline: true }): "done" | "gone" | { refused: string };
-  mode(id: string): Mode | undefined;
+  /** The mode the conversation's next send runs in, the one rule for the page and for a send: its recorded mode, else
+      `workspaceMode` when that is an agy mode other than Always proceed, else Default. */
+  nextMode(id: string, workspaceMode?: string): Mode;
   live(id: string): AntigravityLive | undefined;
   watch(id: string, onChange: () => void): () => void;
   close(): void;
@@ -134,7 +140,8 @@ becomes that conversation's `endedAt`."
   shell: false, stdio: ["pipe","pipe","ignore"]})`. A long-lived stream cannot use `execFile`, which buffers output,
   so the AGENTS.md bullet names this exception.
 - **Environment (review points 5 and 7):** `agentEnvironment()` in `config.ts`, moved from `codex-rpc.ts`'s
-  `codexEnvironment`, used by Codex and agy alike.
+  `codexEnvironment`, used by Codex and agy alike. agy's then goes through `userEnvironment()` in `config.ts`, as the
+  user's terminal does: without this app's own settings and the launcher markers (the merge review of S2).
   - It gives `process.env` with `~/.local/bin` appended to `PATH`, so agy is found under the service with no change to
     the unit file. `AGY_PATH` overrides the command, as `CODEX_PATH` does for Codex.
   - It sets no `GEMINI_FORCE_FILE_STORAGE` and drops no SSH variables. Only hapi's note about its own launch suggests
@@ -409,8 +416,9 @@ S1, S2 and S3 all touch what is sent, so each gets a bug review.
     "permission mode" (the Antigravity mode rule) and "start path" (Antigravity's refused cases) bullets.
   - Docs:
     - `docs/api.md`: routes, snapshot fields, errors.
-    - `docs/setup.md`: `AGY_PATH`; agy found through `PATH` plus `~/.local/bin`; the environment is the service's own,
-      with no `GEMINI_FORCE_FILE_STORAGE` and no SSH variables dropped; the agy modes a target may name.
+    - `docs/setup.md`: `AGY_PATH`; agy found through `PATH` plus `~/.local/bin`; the environment is the service's own
+      without this app's settings and the launcher markers (`userEnvironment`), with no `GEMINI_FORCE_FILE_STORAGE` and
+      no SSH variables dropped; the agy modes a target may name.
     - `docs/using.md`: the modes and the fallback; one send at a time; what a second press does, and that if agy did
       receive the first copy the resend can show the message twice; the other-program notice, and that a conversation
       a crashed agy terminal left as working shows it for up to 15 minutes; Dismiss declines a question; Stop ends the
@@ -465,7 +473,8 @@ stand-in verifies questions otherwise).
 it acts on, in `src/antigravity/antigravity-acp.ts` over `src/json-rpc.ts`.
 - It is spawned with an argument list (`acp`, plus `--dangerously-skip-permissions` only for a conversation in Always
   proceed), never a shell. It runs in the conversation's folder, with the service's own environment and
-  `~/.local/bin` on `PATH` (`agentEnvironment`), and nothing set or removed for agy's sign-in.
+  `~/.local/bin` on `PATH` (`agentEnvironment`), without this app's settings and the launcher markers `src/config.ts`
+  lists (`userEnvironment`), and nothing set or removed for agy's sign-in.
 - Only the user's start, send, stop or answer on the screen starts one. It closes after 10 quiet minutes, once agy's
   list shows the conversation idle with nothing in the background, and a service restart ends it.
 - Every prompt follows the conversation's mode (`session/set_mode`). A conversation this app did not start runs in its
@@ -521,7 +530,7 @@ No probe runs: the user chose not to run one by hand. The rules above are safe w
 | U3 | Whether agy answers `session/cancel` | The process ends after 10 s; held requests cancelled by the user's Stop | Round trip 4 |
 | U4 | What ending `agy acp` does to background work | Close only after 10 quiet minutes with agy's list settled; a stuck flag keeps one idle process until a restart | Round trip 6 |
 | U5 | Two agy programs on one conversation | Refuse sends while agy's list shows another program working, except a status that predates this app's own recorded end; Stop only for this app's turn | Not observed in phase 2; `docs/using.md` says so |
-| U6 | Sign-in under the service | The service's own environment, unchanged | Round trip 1 |
+| U6 | Sign-in under the service | The service's own environment, its sign-in variables unchanged | Round trip 1 |
 | U7 | Whether `agy acp` accepts the flag, and the version field | A refused flag refuses the start; an unreadable version refuses | Round trip 1 and the optional Always proceed start |
 | U8 | Whether agy keeps a prompt it never typed into its transcript, and replays it on resume | A second press resends only when nothing at all was typed after the baseline | Not observable without a crash; assumed in the header |
 

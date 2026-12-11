@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { userEnvironment } from "./config.ts";
 
-/** How the user's terminal starts: their login shell and the environment this server was started with, minus this app's own settings. */
+/** How the user's terminal starts: their login shell and the environment this server was started with, minus this
+    app's own settings and its launcher's markers (`userEnvironment` in config.ts, applied again when it opens). */
 export interface TerminalLaunch { shell: string; env: Record<string, string> }
 export interface TerminalSize { cols: number; rows: number }
 /**
@@ -17,22 +19,9 @@ const HOST = fileURLToPath(new URL("./terminal-host.ts", import.meta.url));
 const UNREAD_LIMIT = 1_000_000; // characters of unread output before the shell is paused
 const UNSENT_LIMIT = 1_000_000; // bytes of keys waiting for the shell before more are refused
 const HOST_LIMIT = 5_000; // ms a closed terminal's host has to end before it is killed, which hangs up its PTY
-// Markers of whatever launched this server: an agent, a systemd service, a terminal multiplexer or `npm start`.
-// A person's shell must not inherit them: tools would take it for an agent's shell, talk to this service's
-// systemd, or use this app's Node options, npm settings and node_modules/.bin commands. CODEX_HOME is the
-// user's Codex folder, not a marker.
-const LAUNCHER_MARKERS = ["CLAUDECODE", "INVOCATION_ID", "JOURNAL_STREAM", "MANAGERPID", "MANAGERPIDFDID", "MEMORY_PRESSURE_WATCH",
-  "MEMORY_PRESSURE_WRITE", "SYSTEMD_EXEC_PID", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES", "WATCHDOG_USEC",
-  "WATCHDOG_PID", "TMUX", "TMUX_PANE", "STY", "NODE_OPTIONS", "INIT_CWD", "NODE", "COLOR"];
-const isLauncherMarker = (name: string) => LAUNCHER_MARKERS.includes(name) || name.startsWith("npm_")
-  || name.startsWith("CLAUDE_CODE_") || (name.startsWith("CODEX_") && name !== "CODEX_HOME");
-// npm puts each node_modules/.bin above the app, and its own node-gyp folder, before the user's PATH.
-const npmPath = (folder: string) => folder.endsWith("/node_modules/.bin") || folder.includes("/@npmcli/run-script/");
-
 /** Starts the shell, in a PTY host process of its own (terminal-host.ts) so that this server never holds the PTY. */
 export function openTerminal(launch: TerminalLaunch, folder: string, size: TerminalSize): Terminal {
-  const env = Object.fromEntries(Object.entries(launch.env).filter(([name]) => !isLauncherMarker(name)));
-  if (env.PATH) env.PATH = env.PATH.split(":").filter((folder) => !npmPath(folder)).join(":");
+  const env = userEnvironment(launch.env);
   // The page draws with xterm.js, which speaks xterm-256color in true colour.
   Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor", LANG: env.LANG || "C.UTF-8" });
   const host = spawn(process.execPath, [HOST, launch.shell, folder, String(size.cols), String(size.rows)], { cwd: folder, env });

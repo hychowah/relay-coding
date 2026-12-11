@@ -7,9 +7,10 @@
 // By default: `initialize` answers version 1.5.27; `session/new` names a fresh UUID; `session/resume` and
 // `session/set_mode` answer `{}`; `session/prompt` types the text into the synthetic store (`antigravityStore`'s
 // `typed`), then answers `end_turn`; `session/cancel` answers a held prompt `cancelled`. An answer may return HOLD,
-// which leaves the request open until `finish()`, or throw "exit", which ends that process.
+// which leaves the request open until `finish()`, or throw "exit", which ends that process. After `linger(ms)`, a
+// process started from then on reports SIGTERM (`signalled`) and exits only `ms` later, as an agy slow to end.
 import { randomUUID } from "node:crypto";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -23,17 +24,24 @@ export class StandInError {
   constructor(message: string, code = -32603) { this.message = message; this.code = code; }
 }
 
-/** One `agy acp` process: its arguments, folder and environment, and the socket to it. */
-export interface Spawn { argv: string[]; cwd: string; env: Record<string, string | null>; socket: Socket; exited: Promise<void> }
+/** The environment variables a process records: agy's sign-in ones, and some this app or its launcher sets. */
+const RECORDED = ["PATH", "GEMINI_FORCE_FILE_STORAGE", "SSH_CONNECTION", "PORT", "CODING_DATA_DIR", "INVOCATION_ID", "KEPT"];
+/** One `agy acp` process: its arguments, folder and environment, the socket to it, and whether it reported SIGTERM. */
+export interface Spawn { argv: string[]; cwd: string; env: Record<string, string | null>; socket: Socket; exited: Promise<void>; signalled?: boolean }
 type Answer = (params: any, spawn: Spawn) => unknown;
 
 export async function standInAgy(t: { after: (fn: () => unknown) => void }, dir: string, store: ReturnType<typeof antigravityStore>) {
-  const socketPath = join(dir, "agy.sock"), command = join(dir, "agy-stand-in");
+  const socketPath = join(dir, "agy.sock"), command = join(dir, "agy-stand-in"), lingerFile = join(dir, "agy-linger");
   writeFileSync(command, `#!/usr/bin/env node
+const fs = require("node:fs");
 const socket = require("node:net").connect(${JSON.stringify(socketPath)});
 const env = {};
-for (const name of ["PATH", "GEMINI_FORCE_FILE_STORAGE", "SSH_CONNECTION"]) env[name] = process.env[name] ?? null;
+for (const name of ${JSON.stringify(RECORDED)}) env[name] = process.env[name] ?? null;
 socket.write(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env }) + "\\n");
+if (fs.existsSync(${JSON.stringify(lingerFile)})) {
+  const linger = Number(fs.readFileSync(${JSON.stringify(lingerFile)}, "utf8"));
+  process.on("SIGTERM", () => { socket.write(JSON.stringify({ signal: "SIGTERM" }) + "\\n"); setTimeout(() => process.exit(0), linger); });
+}
 process.stdin.pipe(socket);
 socket.pipe(process.stdout);
 socket.on("close", () => process.exit(0));
@@ -56,11 +64,12 @@ socket.on("error", () => process.exit(1));
   const notified: Record<string, (params: any, spawn: Spawn) => void> = {
     "session/cancel": (_, spawn) => finish("cancelled", spawn),
   };
-  /** Answers the prompts held open (of one process, or all) with `stopReason`. */
-  function finish(stopReason = "end_turn", spawn?: Spawn) {
+  /** Answers the prompts held open (of one process, or all) with `stopReason`, or with an error. */
+  function finish(stopReason: string | StandInError = "end_turn", spawn?: Spawn) {
     for (const prompt of held.filter((entry) => entry.method === "session/prompt" && (!spawn || entry.spawn === spawn))) {
       held.splice(held.indexOf(prompt), 1);
-      send(prompt.spawn, { id: prompt.id, result: { stopReason } });
+      send(prompt.spawn, typeof stopReason === "string" ? { id: prompt.id, result: { stopReason } }
+        : { id: prompt.id, error: { code: stopReason.code, message: stopReason.message } });
     }
   }
 
@@ -73,6 +82,7 @@ socket.on("error", () => process.exit(1));
       const message = JSON.parse(line);
       if (!spawn) { spawn = { ...message, socket, exited }; spawns.push(spawn!); return; }
       const self = spawn!;
+      if (message.signal) { self.signalled = true; return; }
       if (message.method === undefined) { responses.push({ id: message.id, result: message.result, error: message.error }); return; }
       calls.push({ method: message.method, params: message.params, spawn: self });
       if (message.id === undefined) { notified[message.method]?.(message.params, self); return; }
@@ -104,5 +114,7 @@ socket.on("error", () => process.exit(1));
     exit: (spawn = latest()) => { spawn.socket.destroy(); return spawn.exited; },
     /** Whether a process still runs. */
     running: (spawn: Spawn) => !spawn.socket.destroyed,
+    /** Processes started from now on exit `ms` after SIGTERM; none to start them as before. */
+    linger: (ms?: number) => { if (ms === undefined) rmSync(lingerFile, { force: true }); else writeFileSync(lingerFile, String(ms)); },
   };
 }

@@ -411,8 +411,10 @@ S1, S2 and S3 all touch what is sent, so each gets a bug review.
     - `docs/api.md`: routes, snapshot fields, errors.
     - `docs/setup.md`: `AGY_PATH`; agy found through `PATH` plus `~/.local/bin`; the environment is the service's own,
       with no `GEMINI_FORCE_FILE_STORAGE` and no SSH variables dropped; the agy modes a target may name.
-    - `docs/using.md`: the modes and the fallback; one send at a time; what a second press does; the other-program
-      notice; Dismiss declines a question; Stop ends the process after 10 s if agy keeps working; the restart caveat.
+    - `docs/using.md`: the modes and the fallback; one send at a time; what a second press does, and that if agy did
+      receive the first copy the resend can show the message twice; the other-program notice, and that a conversation
+      a crashed agy terminal left as working shows it for up to 15 minutes; Dismiss declines a question; Stop ends the
+      process after 10 s if agy keeps working; the restart caveat.
     - `docs/development.md`: what is verified only against the stand-in, and the hapi-recorded shapes still assumed.
     - The master plan's open decision, closed.
 - **Exit:** route tests through the stand-in for each of these.
@@ -545,6 +547,8 @@ In the hand-back (deliver-change's format), list under the deviations **every ad
 reason for it**, and anything on the Deletes list that you could not remove and why.
 
 ## Review points (orchestrator, 2026-12-11), settled above
+
+The orchestrator accepted the revision on 2026-12-11, point 1's resend included (U8 stays assumed in the header).
 
 Design A is accepted and S1 may start. These change S2 and S3 only; the planner's revision settles each in the
 sections above, without a probe.

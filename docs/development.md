@@ -64,8 +64,8 @@ watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch 
 Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
-blocks and paging, the watch, a missing or unreadable store, and the refused actions. The summaries table and its id
-column are named as hapi's reader names them, and the status agy writes while a turn runs was not observed. A real
+blocks and paging, the watch, a missing or unreadable store, and the refused actions. The summaries table's schema was
+read from the real store; the status agy writes while a turn runs was not observed. A real
 agy store, also whether a read-only open sees agy's rows while agy writes, is not yet verified.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and

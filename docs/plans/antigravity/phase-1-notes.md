@@ -46,7 +46,8 @@ values only; no conversation text.
 
 ## Summaries database (`conversation_summaries.db`)
 
-- One row per conversation. `workspace_uris` is a JSON array of `file://` URIs (one here). `parent_conversation_id` is
+- Table `conversation_summaries`, primary key `conversation_id` (schema read from the real database on 2026-12-11,
+  with every column the design names). One row per conversation. `workspace_uris` is a JSON array of `file://` URIs (one here). `parent_conversation_id` is
   `''` for a top-level conversation, and `conversation_parents` was empty.
 - `title` and `preview` are both set.
 - `last_modified_time` and `last_user_input_time` look like `2026-12-11 02:22:35.153072982+00:00`.
@@ -59,8 +60,6 @@ values only; no conversation text.
 
 ## Still open
 
-- The table name `conversation_summaries` and its id column `conversation_id` come from hapi's reader, not from the
-  probe; checked at the exit evidence (a wrong name shows the listing warning).
 - U4 (part): the `status` value while a turn runs. Design: `working` = `status` is not `CASCADE_RUN_STATUS_IDLE`,
   bounded by 15 minutes since `last_modified_time`.
 - U5: whether a read-only `node:sqlite` open sees agy's current rows while agy writes (checked at the exit evidence).

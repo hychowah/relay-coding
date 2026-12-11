@@ -164,3 +164,29 @@ test("after a failed read no new read starts for the retry time, and kept answer
   assert.deepEqual(await list.list(), LISTED);
   assert.equal(agy.spawns.length, 2);
 });
+
+test("each read logs one identifier-only line: how many models it read, or why it failed, never agy's output", async (t) => {
+  const { dir, agy, models, prints } = await setUp(t);
+  const info = t.mock.method(console, "info", () => {});
+  const lines = () => info.mock.calls.map((call) => JSON.parse(call.arguments[0] as string)).filter((line) => line.event === "antigravity-models");
+  const read = async (list = models({ timeout: 300, fresh: 60_000, retry: 60_000 })) => { await list.list().catch(() => {}); };
+  await read();
+  prints(["gemini-3.7-flash-high\tGemini 3.7 Flash (High)"]);
+  await read();
+  prints([MODELS_LISTING], 3);
+  await read();
+  agy.commands[COMMAND] = () => HOLD;
+  await read();
+  await read(createAntigravityModels({ command: join(dir, "missing") }));
+  await read(createAntigravityModels({ command: "" }));
+  assert.deepEqual(lines().map(({ at, ...line }) => { assert.ok(!Number.isNaN(Date.parse(at))); return line; }), [
+    { event: "antigravity-models", models: 3 },
+    { event: "antigravity-models", failed: "no envelope" },
+    { event: "antigravity-models", failed: "exit code 3" },
+    { event: "antigravity-models", failed: "timeout" },
+    { event: "antigravity-models", failed: "spawn error" },
+    { event: "antigravity-models", failed: "spawn error" },
+  ]);
+  const logged = info.mock.calls.map((call) => String(call.arguments[0])).join("\n");
+  for (const { id, label } of LISTED) assert.ok(!logged.includes(id) && !logged.includes(label));
+});

@@ -53,7 +53,7 @@ test("a start runs agy acp in its folder and mode, without this app's settings: 
   Object.assign(process.env, settings);
   t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
   for (const mode of Object.keys(MODES) as Mode[]) {
-    const outcome = await acp.start(folder, `Hello in ${mode}`, mode);
+    const outcome = await acp.start(folder, `Hello in ${mode}`, { mode });
     assert.equal(outcome.kind, "started");
     const id = (outcome as { conversationId: string }).conversationId, spawn = agy.spawns.at(-1)!;
     assert.deepEqual(spawn.argv, mode === "always-proceed" ? ["acp", "--dangerously-skip-permissions"] : ["acp"]);
@@ -68,7 +68,7 @@ test("a start runs agy acp in its folder and mode, without this app's settings: 
     assert.deepEqual(calls[1].params, { cwd: folder, mcpServers: [] });
     assert.deepEqual(calls[2].params, { sessionId: id, modeId: MODES[mode].modeId });
     assert.deepEqual(calls[3].params, { sessionId: id, prompt: [{ type: "text", text: `Hello in ${mode}` }] });
-    assert.equal(acp.nextMode(id, "plan"), mode);
+    assert.equal(acp.next(id, "plan").mode, mode);
     assert.equal(runs.get(id)?.mode, mode);
   }
 });
@@ -77,22 +77,22 @@ test("a start is refused when agy refuses the flag, is too old or refuses the me
   const { agy, acp, folder } = await setUp(t);
   const initialize = agy.answers.initialize;
   agy.answers.initialize = (params, spawn) => { if (spawn.argv.includes("--dangerously-skip-permissions")) throw "exit"; return initialize(params, spawn); };
-  assert.deepEqual(await acp.start(folder, "Go", "always-proceed"), { kind: "refused", reason: "Antigravity did not start" });
+  assert.deepEqual(await acp.start(folder, "Go", { mode: "always-proceed" }), { kind: "refused", reason: "Antigravity did not start" });
   assert.equal(agy.sent("session/new").length, 0);
 
   agy.answers.initialize = () => ({ protocolVersion: 1, agentInfo: { version: "1.5.10-beta" } });
-  assert.deepEqual(await acp.start(folder, "Go", "default"),
+  assert.deepEqual(await acp.start(folder, "Go", { mode: "default" }),
     { kind: "refused", reason: "Antigravity 1.5.10-beta is older than 1.5.10, the first version this app drives" });
   agy.answers.initialize = () => ({ protocolVersion: 1 });
-  assert.deepEqual(await acp.start(folder, "Go", "default"), { kind: "refused", reason: "This app could not read Antigravity's version" });
+  assert.deepEqual(await acp.start(folder, "Go", { mode: "default" }), { kind: "refused", reason: "This app could not read Antigravity's version" });
   agy.answers.initialize = initialize;
 
   agy.answers["session/new"] = () => ({ sessionId: "agy-conv-1" });
-  assert.deepEqual(await acp.start(folder, "Go", "default"), { kind: "unknown", reason: "Antigravity did not name the new conversation" });
+  assert.deepEqual(await acp.start(folder, "Go", { mode: "default" }), { kind: "unknown", reason: "Antigravity did not name the new conversation" });
   delete agy.answers["session/new"];
   agy.answers["session/new"] = () => ({ sessionId: ID });
   agy.answers["session/prompt"] = () => { throw new StandInError("bad prompt"); };
-  assert.deepEqual(await acp.start(folder, "Go", "default"), { kind: "refused", reason: "bad prompt" });
+  assert.deepEqual(await acp.start(folder, "Go", { mode: "default" }), { kind: "refused", reason: "bad prompt" });
   // agy has the conversation but not the message: its process ends.
   await until(() => agy.spawns.every((spawn) => !agy.running(spawn)), "every process to end");
 });
@@ -102,7 +102,7 @@ test("a start or send whose run record cannot be saved is refused and ends its p
   const unsaved = "This app could not save its record of this conversation's run";
   const setMode = runs.setMode;
   runs.setMode = () => { throw new Error("the disk is full"); };
-  assert.deepEqual(await acp.start(folder, "Go", "default"), { kind: "refused", reason: unsaved });
+  assert.deepEqual(await acp.start(folder, "Go", { mode: "default" }), { kind: "refused", reason: unsaved });
   await until(() => !agy.running(agy.spawns[0]), "the process to end");
   runs.setMode = setMode;
 
@@ -114,20 +114,22 @@ test("a start or send whose run record cannot be saved is refused and ends its p
   assert.equal(agy.sent("session/prompt").length, 0);
 });
 
-test("the next send's mode is the recorded one, else the workspace's agy mode other than Always proceed, else Default", async (t) => {
+test("the next send's mode is the recorded one, else the workspace's agy mode other than Always proceed, else Default; its model the recorded one, else none", async (t) => {
   const { acp, runs } = await setUp(t);
-  assert.equal(acp.nextMode(ID, "plan"), "plan");
-  assert.equal(acp.nextMode(ID, "accept-edits"), "accept-edits");
-  assert.equal(acp.nextMode(ID, "always-proceed"), "default");
-  assert.equal(acp.nextMode(ID, "acceptEdits"), "default");
-  assert.equal(acp.nextMode(ID), "default");
+  assert.equal(acp.next(ID, "plan").mode, "plan");
+  assert.equal(acp.next(ID, "accept-edits").mode, "accept-edits");
+  assert.equal(acp.next(ID, "always-proceed").mode, "default");
+  assert.equal(acp.next(ID, "acceptEdits").mode, "default");
+  assert.equal(acp.next(ID).mode, "default");
   runs.setMode(ID, "always-proceed");
-  assert.equal(acp.nextMode(ID, "plan"), "always-proceed");
+  assert.deepEqual(acp.next(ID, "plan"), { mode: "always-proceed" });
+  runs.setModel(ID, "gemini-3.7-flash-high");
+  assert.deepEqual(acp.next(ID, "plan"), { mode: "always-proceed", model: "gemini-3.7-flash-high" });
 });
 
 test("a send uses the running process, resumes one that ended in the recorded mode, and a first send never runs in Always proceed", async (t) => {
   const { agy, acp, folder, existing, place, runs, turnEnded } = await setUp(t);
-  const started = await acp.start(folder, "One", "plan") as { conversationId: string };
+  const started = await acp.start(folder, "One", { mode: "plan" }) as { conversationId: string };
   const id = started.conversationId;
   await turnEnded(id);
   await acp.send(id, { text: "Two", requestId: "r1" }, place());
@@ -144,7 +146,7 @@ test("a send uses the running process, resumes one that ended in the recorded mo
   assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "plan" });
 
   // The recorded Always proceed is the flag again on a resume.
-  const proceeding = (await acp.start(folder, "Four", "always-proceed") as { conversationId: string }).conversationId;
+  const proceeding = (await acp.start(folder, "Four", { mode: "always-proceed" }) as { conversationId: string }).conversationId;
   await agy.exit();
   await until(() => runs.get(proceeding)?.processSince === undefined, "the run mark to clear");
   await acp.send(proceeding, { text: "Five", requestId: "r3" }, place());
@@ -162,7 +164,7 @@ test("a send uses the running process, resumes one that ended in the recorded mo
   await turnEnded(OTHER);
   await acp.send(third, { text: "Seven", requestId: "r5" }, place("plan"));
   assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: third, modeId: "plan" });
-  assert.equal(acp.nextMode(third), "plan");
+  assert.equal(acp.next(third).mode, "plan");
 });
 
 test("a send is confirmed by a typed step with its text or by the prompt's answer, and not by a step of other text", async (t) => {
@@ -273,7 +275,7 @@ test("a prompt agy refuses after the confirmation wait ran out is written again 
 
 test("a request agy asks with no turn open, or while a send resumes, holds the send back before its prompt", async (t) => {
   const { agy, acp, existing, folder, place, prompts, turnEnded } = await setUp(t);
-  const id = (await acp.start(folder, "One", "default") as { conversationId: string }).conversationId;
+  const id = (await acp.start(folder, "One", { mode: "default" }) as { conversationId: string }).conversationId;
   await turnEnded(id);
   agy.ask("session/request_permission", permission(id));
   await until(() => acp.live(id)?.requests.size === 1, "the request to be held");
@@ -295,7 +297,7 @@ test("a request agy asks with no turn open, or while a send resumes, holds the s
 test("a send while this app's idle close is ending the process waits for its end, or ends it, and starts a fresh one", async (t) => {
   const { agy, acp, store, folder, place, turnEnded } = await setUp(t);
   agy.linger(WAITS.stop / 2);
-  const id = (await acp.start(folder, "One", "default") as { conversationId: string }).conversationId;
+  const id = (await acp.start(folder, "One", { mode: "default" }) as { conversationId: string }).conversationId;
   store.conversation(id, { workspace: folder });
   await turnEnded(id);
   const first = agy.spawns[0];
@@ -312,7 +314,7 @@ test("a send while this app's idle close is ending the process waits for its end
   // One that ignores SIGTERM is ended after the Stop wait.
   agy.linger(60_000);
   await agy.exit(agy.spawns[1]);
-  const other = (await acp.start(folder, "Three", "default") as { conversationId: string }).conversationId;
+  const other = (await acp.start(folder, "Three", { mode: "default" }) as { conversationId: string }).conversationId;
   store.conversation(other, { workspace: folder });
   await turnEnded(other);
   const stuck = agy.spawns.at(-1)!;
@@ -348,7 +350,7 @@ test("send records are bounded, and one whose prompt can still confirm is kept",
 
 test("a run mark is set while this app's process runs and cleared at its end, and one left over at load becomes the end", async (t) => {
   const { agy, acp, runs, data, folder } = await setUp(t);
-  const id = (await acp.start(folder, "One", "default") as { conversationId: string }).conversationId;
+  const id = (await acp.start(folder, "One", { mode: "default" }) as { conversationId: string }).conversationId;
   assert.ok(runs.get(id)?.processSince);
   assert.equal(runs.get(id)?.endedAt, undefined);
   const before = Date.now();
@@ -573,7 +575,7 @@ test("a request still held when the process ends is dropped unanswered, and any 
 
 test("an idle process closes only after a quiet wait with nothing from agy, once agy's list shows the conversation settled", async (t) => {
   const { acp, agy, store, folder, turnEnded } = await setUp(t);
-  const id = (await acp.start(folder, "One", "default") as { conversationId: string }).conversationId;
+  const id = (await acp.start(folder, "One", { mode: "default" }) as { conversationId: string }).conversationId;
   store.conversation(id, { workspace: folder });
   await turnEnded(id);
   // Something from agy just before the quiet wait ends starts it again.
@@ -586,4 +588,186 @@ test("an idle process closes only after a quiet wait with nothing from agy, once
   assert.ok(agy.running(agy.spawns[0]), "not while something runs in the background");
   store.conversation(id, { workspace: folder });
   await until(() => !agy.running(agy.spawns[0]), "the idle process to end");
+});
+
+const MODEL = "gemini-3.7-flash-high", OTHER_MODEL = "gpt-oss-120b-medium";
+const FLIP_WORKING = "Antigravity is working on this conversation. Change to or from Always proceed once its turn ends, or stop it first.";
+const FLIP_ASKING = "Antigravity is waiting for an answer in this conversation. Answer it before changing to or from Always proceed.";
+const started = async (acp: { start: (...args: any[]) => Promise<any> }, folder: string, settings: { mode: Mode; model?: string } = { mode: "default" }) =>
+  (await acp.start(folder, "One", settings) as { conversationId: string }).conversationId;
+
+test("a start with a model sends set_mode, then set_model, before the prompt and records both; one without sends none; a refused set_model refuses the start and ends its process", async (t) => {
+  const { agy, acp, runs, folder } = await setUp(t);
+  const id = await started(acp, folder, { mode: "plan", model: MODEL });
+  assert.deepEqual(agy.calls.filter((call) => call.spawn === agy.spawns[0]).map((call) => call.method),
+    ["initialize", "session/new", "session/set_mode", "session/set_model", "session/prompt"]);
+  assert.deepEqual(agy.sent("session/set_model"), [{ sessionId: id, modelId: MODEL }]);
+  assert.deepEqual(acp.next(id), { mode: "plan", model: MODEL });
+  assert.equal(runs.get(id)?.model, MODEL);
+
+  const plain = await started(acp, folder);
+  assert.equal(agy.sent("session/set_model").length, 1);
+  assert.deepEqual(acp.next(plain), { mode: "default" });
+
+  agy.answers["session/set_model"] = () => { throw new StandInError("unknown model"); };
+  assert.deepEqual(await acp.start(folder, "Three", { mode: "default", model: OTHER_MODEL }), { kind: "refused", reason: "unknown model" });
+  await until(() => !agy.running(agy.spawns[2]), "the refused start's process to end");
+  assert.equal(agy.sent("session/prompt").length, 2);
+});
+
+test("a model change is recorded with no request, then sent before the next prompt and every later one; a turn running then sees no request and still confirms", async (t) => {
+  const { agy, acp, store, folder, place, prompts, turnEnded } = await setUp(t);
+  const id = await started(acp, folder);
+  await turnEnded(id);
+  const calls = agy.calls.length;
+  acp.setSettings(id, { model: MODEL });
+  assert.deepEqual(acp.next(id), { mode: "default", model: MODEL });
+  assert.equal(agy.calls.length, calls, "nothing is sent at once");
+  await acp.send(id, { text: "Two", requestId: "r1" }, place());
+  assert.deepEqual(agy.calls.slice(calls).map((call) => call.method), ["session/set_mode", "session/set_model", "session/prompt"]);
+  assert.deepEqual(agy.sent("session/set_model"), [{ sessionId: id, modelId: MODEL }]);
+  await turnEnded(id);
+  await acp.send(id, { text: "Three", requestId: "r2" }, place());
+  assert.equal(agy.sent("session/set_model").length, 2);
+  await turnEnded(id);
+
+  agy.answers["session/prompt"] = (params) => { setTimeout(() => store.typed(id, params.prompt[0].text), 100); return HOLD; };
+  const open = acp.send(id, { text: "Four", requestId: "r3" }, place());
+  await until(() => prompts() === 4, "the prompt");
+  const during = agy.calls.length;
+  acp.setSettings(id, { model: OTHER_MODEL });
+  await open;
+  assert.equal(agy.calls.length, during, "the running turn sees no request");
+  agy.finish();
+  await turnEnded(id);
+  await acp.send(id, { text: "Five", requestId: "r4" }, place());
+  assert.deepEqual(agy.sent("session/set_model").at(-1), { sessionId: id, modelId: OTHER_MODEL });
+  assert.equal(agy.spawns.length, 1, "a model change ends no process");
+});
+
+test("a set_model agy refuses at a send writes nothing, and a second press after a new model choice sends once", async (t) => {
+  const { agy, acp, folder, place, prompts, turnEnded } = await setUp(t);
+  const id = await started(acp, folder);
+  await turnEnded(id);
+  acp.setSettings(id, { model: "gemini-retired" });
+  agy.answers["session/set_model"] = (params) => { if (params.modelId === "gemini-retired") throw new StandInError("unknown model"); return {}; };
+  await assert.rejects(acp.send(id, { text: "Two", requestId: "r1" }, place()), (error) => error instanceof RpcRefused && error.message === "unknown model");
+  assert.equal(prompts(), 1);
+  await turnEnded(id);
+  acp.setSettings(id, { model: MODEL });
+  await acp.send(id, { text: "Two", requestId: "r1" }, place());
+  await acp.send(id, { text: "Two", requestId: "r1" }, place());
+  assert.equal(prompts(), 2);
+  assert.deepEqual(agy.sent("session/set_model").at(-1), { sessionId: id, modelId: MODEL });
+});
+
+test("a mode change among Default, Accept edits and Plan is recorded only, and the next prompt's set_mode carries it, also when made during a turn", async (t) => {
+  const { agy, acp, store, folder, place, prompts, turnEnded } = await setUp(t);
+  const id = await started(acp, folder);
+  await turnEnded(id);
+  const calls = agy.calls.length;
+  acp.setSettings(id, { mode: "plan" });
+  assert.equal(agy.calls.length, calls);
+  assert.ok(!agy.spawns[0].signalled && agy.running(agy.spawns[0]));
+  await acp.send(id, { text: "Two", requestId: "r1" }, place());
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "plan" });
+  await turnEnded(id);
+
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  await acp.send(id, { text: "Three", requestId: "r2" }, place());
+  const during = agy.calls.length;
+  acp.setSettings(id, { mode: "accept-edits" });
+  assert.equal(agy.calls.length, during, "the running turn sees no request");
+  agy.finish();
+  await turnEnded(id);
+  await acp.send(id, { text: "Four", requestId: "r3" }, place());
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "accept-edits" });
+  assert.deepEqual([agy.spawns.length, prompts()], [1, 4]);
+});
+
+test("a change into Always proceed ends the idle process, and a send right after waits for it to exit, never writes to it and runs with the flag; out of it, the next has none", async (t) => {
+  const { agy, acp, runs, folder, place, turnEnded } = await setUp(t);
+  // The old process is slow to exit after SIGTERM, as agy was seen to linger (K4).
+  agy.linger(WAITS.stop / 2);
+  const id = await started(acp, folder);
+  await turnEnded(id);
+  const [first] = agy.spawns, written = () => agy.calls.filter((call) => call.spawn === first).length, before = written();
+  let firstRan: boolean | undefined;
+  const initialize = agy.answers.initialize;
+  agy.answers.initialize = (params, spawn) => { if (spawn !== first) firstRan ??= agy.running(first); return initialize(params, spawn); };
+  acp.setSettings(id, { mode: "always-proceed" });
+  assert.equal(runs.get(id)?.mode, "always-proceed");
+  const sending = acp.send(id, { text: "Two", requestId: "r1" }, place());
+  await until(() => first.signalled, "SIGTERM");
+  await sending;
+  assert.equal(firstRan, false, "the new process starts once the old one has exited");
+  assert.equal(written(), before, "nothing is written to the old process");
+  const second = agy.spawns[1];
+  assert.deepEqual(second.argv, ["acp", "--dangerously-skip-permissions"]);
+  assert.deepEqual(agy.calls.filter((call) => call.spawn === second).map((call) => call.method),
+    ["initialize", "session/resume", "session/set_mode", "session/prompt"]);
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "default" });
+  await turnEnded(id);
+
+  acp.setSettings(id, { mode: "plan" });
+  await until(() => second.signalled, "SIGTERM");
+  await acp.send(id, { text: "Three", requestId: "r2" }, place());
+  assert.deepEqual(agy.spawns.at(-1)!.argv, ["acp"]);
+  assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "plan" });
+});
+
+test("a change to or from Always proceed is refused while a turn runs, a send starts or resumes, or a request is held, and with no process it is recorded only", async (t) => {
+  const { agy, acp, runs, store, folder, place, turnEnded, existing } = await setUp(t);
+  const id = await started(acp, folder);
+  await turnEnded(id);
+  const [proc] = agy.spawns;
+  const refused = (conversation: string, phrase: string) =>
+    assert.throws(() => acp.setSettings(conversation, { mode: "always-proceed" }), (error) => error instanceof RpcUnavailable && error.message === phrase);
+  const lives = () => assert.ok(agy.running(proc) && !proc.signalled, "the process lives");
+
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  await acp.send(id, { text: "Two", requestId: "r1" }, place());
+  refused(id, FLIP_WORKING);
+  assert.equal(runs.get(id)?.mode, "default");
+  lives();
+  agy.finish();
+  await turnEnded(id);
+
+  agy.ask("session/request_permission", permission(id));
+  await until(() => acp.live(id)?.requests.size === 1, "the request to be held");
+  refused(id, FLIP_ASKING);
+  assert.equal(runs.get(id)?.mode, "default");
+  lives();
+  // A record that cannot be saved ends nothing.
+  assert.equal(acp.answer(id, [...acp.live(id)!.requests.keys()][0], "deny"), "done");
+  const setMode = runs.setMode;
+  runs.setMode = () => { throw new Error("the disk is full"); };
+  assert.throws(() => acp.setSettings(id, { mode: "always-proceed" }),
+    (error) => error instanceof RpcUnavailable && error.message === "This app could not save its record of this conversation's run");
+  runs.setMode = setMode;
+  lives();
+
+  // A send that starts a process: refused while agy initializes it, before it is bound, and while it resumes.
+  existing(ID);
+  for (const method of ["initialize", "session/resume"]) {
+    const answer = agy.answers[method];
+    agy.answers[method] = () => HOLD;
+    const resuming = acp.send(ID, { text: "Three", requestId: `r-${method}` }, place());
+    await until(() => agy.calls.at(-1)?.method === method && agy.calls.at(-1)!.spawn !== proc, method);
+    refused(ID, FLIP_WORKING);
+    assert.equal(runs.get(ID)?.mode, undefined);
+    const resumer = agy.spawns.at(-1)!;
+    assert.ok(agy.running(resumer) && !resumer.signalled);
+    agy.answers[method] = answer;
+    await agy.exit(resumer);
+    await assert.rejects(resuming, RpcUnavailable);
+  }
+
+  // No process of this app's runs it: recorded only, and nothing starts.
+  await until(() => runs.get(ID)?.processSince === undefined, "the process to end");
+  const spawns = agy.spawns.length;
+  acp.setSettings(ID, { mode: "always-proceed" });
+  assert.equal(runs.get(ID)?.mode, "always-proceed");
+  await pause(50);
+  assert.equal(agy.spawns.length, spawns);
 });

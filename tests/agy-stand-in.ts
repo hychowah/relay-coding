@@ -7,8 +7,8 @@
 // spaces, and exits with its code; an answer of HOLD never answers, as an agy that hangs, and a command without an
 // answer exits 2 with nothing printed. By default `--output-format=json models` prints `MODELS_LISTING`.
 //
-// By default: `initialize` answers version 1.5.27; `session/new` names a fresh UUID; `session/resume` and
-// `session/set_mode` answer `{}`; `session/prompt` types the text into the synthetic store (`antigravityStore`'s
+// By default: `initialize` answers version 1.5.27; `session/new` names a fresh UUID; `session/resume`,
+// `session/set_mode` and `session/set_model` answer `{}`; `session/prompt` types the text into the synthetic store (`antigravityStore`'s
 // `typed`), then answers `end_turn`; `session/cancel` answers a held prompt `cancelled`. An answer may return HOLD,
 // which leaves the request open until `finish()`, or throw "exit", which ends that process. After `linger(ms)`, a
 // process started from then on reports SIGTERM (`signalled`) and exits only `ms` later, as an agy slow to end.
@@ -81,6 +81,7 @@ socket.on("error", () => process.exit(1));
     "session/new": () => ({ sessionId: randomUUID() }),
     "session/resume": () => ({}),
     "session/set_mode": () => ({}),
+    "session/set_model": () => ({}),
     "session/prompt": (params) => { store.typed(params.sessionId, params.prompt[0].text); return { stopReason: "end_turn" }; },
   };
   const commands: Record<string, CommandAnswer> = {

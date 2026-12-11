@@ -135,13 +135,15 @@ export class DismissedFollowUps {
   }
 }
 
-/** One Antigravity conversation's run record: its mode, when this app's process for it started, and when the last one ended (ms). */
-export interface AntigravityRun { mode?: string; processSince?: number; endedAt?: number }
+/** One Antigravity conversation's run record: its mode and model, when this app's process for it started, and when the
+    last one ended (ms). */
+export interface AntigravityRun { mode?: string; model?: string; processSince?: number; endedAt?: number }
 
 /**
- * What this app records of each Antigravity conversation it runs: the mode it runs in (agy keeps no record of Always
- * proceed), and since when a process of this app's runs it (`processSince`, cleared when that process ends). On load, a
- * mark left by a process that a service restart ended becomes that conversation's `endedAt`. Writes are synchronous.
+ * What this app records of each Antigravity conversation it runs: the mode and the model it runs in (agy keeps no
+ * record of Always proceed; the model is the one the user chose on this screen), and since when a process of this
+ * app's runs it (`processSince`, cleared when that process ends). On load, a mark left by a process that a service
+ * restart ended becomes that conversation's `endedAt`. Writes are synchronous.
  */
 export class AntigravityRuns {
   private readonly file: string;
@@ -160,6 +162,8 @@ export class AntigravityRuns {
   get(id: string): AntigravityRun | undefined { return this.runs[id]; }
 
   setMode(id: string, mode: string) { this.update(id, { mode }); }
+
+  setModel(id: string, model: string) { this.update(id, { model }); }
 
   /** A process of this app's runs the conversation from `at`. */
   started(id: string, at: number) { this.update(id, { processSince: at }); }

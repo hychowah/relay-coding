@@ -1,8 +1,8 @@
 // Antigravity conversations driven through `agy acp`, agy's Agent Client Protocol server: one child process per
 // conversation this app acts on, over the shared JSON-RPC peer (json-rpc.ts). Only a user's start, send, stop, answer
 // or reply on the screen calls this module; reading a conversation reads agy's files (antigravity-transcript.ts) and
-// calls none of it. server.ts checks the screen's input; this module trusts the conversation id, folder and mode it is
-// given, and checks what agy sends.
+// calls none of it. server.ts checks the screen's input; this module trusts the conversation id, folder, mode and model
+// it is given, and checks what agy sends.
 //
 // The process is started with `spawn` and an argument list, `shell: false`: the named exception to execFile, which
 // buffers a command's output and so cannot carry a long-lived stream. Its environment is the service's own with
@@ -35,6 +35,18 @@
 //   A send after the process ended would confirm it.
 // - Observed: `session/set_mode {sessionId, modeId}` took `default`. `accept-edits` and `plan` are Assumed (hapi's
 //   launcher); a start or a send in each would confirm them.
+// - Assumed: `session/set_model {sessionId, modelId}`, with an id from `agy models`, answers `{}` and sets the
+//   conversation's model for its next prompts; an error answer leaves the model unchanged. hapi's code only
+//   (AcpSdkBackend.setModel, and the agy launcher's applyTurnConfig, which sends it before a turn) and hapi's mocks; no
+//   recording shows it. A send after a model change on the screen, running in that model as agy itself shows the
+//   conversation, would confirm it.
+// - Assumed: sending `set_mode` and `set_model` before every prompt writes no step that a send's confirmation could
+//   take for the prompt: agy puts its settings blocks inside the next USER_INPUT, beside <USER_REQUEST> (phase 1's
+//   observation of a request typed into agy itself). A send confirmed after a setting changed would confirm it.
+// - Assumed: a process this app ended for a change into or out of Always proceed leaves nothing that refuses the next
+//   process's `session/resume`, even while an `agy acp` of the old one is still listed for minutes (seen 2026-12-12
+//   after an idle close; unknown K4). The next send waits only for this app's own child to exit. A send right after
+//   such a change would confirm it.
 // - Observed: `session/prompt {sessionId, prompt: [{type: "text", text}]}` was taken for the first prompt; a later send
 //   was confirmed. That it answers `{stopReason}` when the turn ends, and that an error answer means agy took nothing, are Assumed
 //   (the 1.5.2 and 1.5.3 fixtures); a refused prompt would confirm the second.
@@ -111,14 +123,15 @@ export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
  * Reading a conversation calls none of this.
  */
 export interface AntigravityAcp {
-  /** A new conversation in `folder`, in `mode`, with the user's first message. Its id is agy's session id, and the
-      mode is recorded once agy names it. Refused: nothing was created, or agy refused the message. Unknown: the
-      message was written and is not confirmed. */
-  start(folder: string, text: string, mode: Mode): Promise<StartOutcome>;
+  /** A new conversation in `folder`, in `settings.mode`, and in `settings.model` when given (agy's own default
+      otherwise), with the user's first message. Its id is agy's session id, and the mode and model are recorded once
+      agy names it. Refused: nothing was created, or agy refused the mode, the model or the message (its process then
+      ends). Unknown: the message was written and is not confirmed. */
+  start(folder: string, text: string, settings: { mode: Mode; model?: string }): Promise<StartOutcome>;
   /**
    * The user's message. One send per conversation at a time, from its start until agy answers its prompt or the
    * process ends. It starts and resumes a process when none runs, using `place()`: the folder, and the workspace's
-   * mode, from which `nextMode` gives the mode of a conversation with none recorded, which is then recorded. It is
+   * mode, from which `next` gives the mode of a conversation with none recorded, which is then recorded. It is
    * confirmed when agy writes a typed step whose text equals the text sent after the send's baseline, or when agy
    * answers the prompt.
    * A requestId seen before is never written again while that earlier send may still reach agy. It is checked
@@ -126,8 +139,8 @@ export interface AntigravityAcp {
    * unconfirmed. Only when nothing of it reached agy (agy refused its prompt, or its process ended with no typed step
    * after its baseline) is the text written once more, as the user's own resend.
    * Throws RpcUnavailable or RpcRefused when nothing reached agy (another send under way, a turn open, a request
-   * held, agy too old or unreadable, start or resume refused, the prompt refused). Throws RpcUnconfirmed when the
-   * message was written and is not confirmed.
+   * held, agy too old or unreadable, start or resume refused, the mode, the model or the prompt refused). Throws
+   * RpcUnconfirmed when the message was written and is not confirmed.
    */
   send(id: string, message: { text: string; requestId: string }, place: Place): Promise<void>;
   /** Ends the turn this app's process runs: session/cancel, then the held requests answered as cancelled (the
@@ -139,19 +152,30 @@ export interface AntigravityAcp {
   answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone" | { unreadable: string };
   /** The user's reply to a held question (one of its options, else free text where agy offers it), or decline. */
   reply(id: string, requestId: string, answer: { text: string } | { decline: true }): "done" | "gone" | { refused: string };
-  /** The mode the conversation's next send runs in, the one rule for the page and for a send: its recorded mode, else
-      `workspaceMode` when that is an agy mode other than Always proceed (so never looser than asking), else Default. */
-  nextMode(id: string, workspaceMode?: string): Mode;
+  /** The mode and model the conversation's next prompt runs with, the one rule for the page and for a send: the
+      recorded mode, else `workspaceMode` when that is an agy mode other than Always proceed, else Default; and the
+      recorded model, else none (agy's own model for the conversation, which this app does not read). */
+  next(id: string, workspaceMode?: string): { mode: Mode; model?: string };
+  /**
+   * The user's choice of mode or model, recorded for the conversation's next prompts. The turn running now keeps what
+   * it started with. Before every prompt the mode is sent (`session/set_mode`), and then, once one is recorded, the model
+   * (`session/set_model`); agy refusing either refuses that send, with nothing written. A change into or out of Always
+   * proceed changes the flag a process starts with. So, while this app's process for the conversation runs, it is
+   * refused when a turn is open (from a send's start) or a request is held; otherwise it is recorded and that process is
+   * ended, and the next send starts one with the new flag. A running process's flag therefore always matches the
+   * recorded mode. Throws RpcUnavailable when refused, or when the record cannot be saved.
+   */
+  setSettings(id: string, change: { mode: Mode } | { model: string }): void;
   live(id: string): AntigravityLive | undefined;
   watch(id: string, onChange: () => void): () => void;
   close(): void;
 }
 
 /**
- * Every method this app calls on agy, and its one notification. Any other (session/load, which replays a conversation;
- * session/set_model, phase 3's) is never sent.
+ * Every method this app calls on agy, and its one notification. Any other (such as session/load, which replays a
+ * conversation) is never sent.
  */
-type Method = "initialize" | "session/new" | "session/resume" | "session/set_mode" | "session/prompt";
+type Method = "initialize" | "session/new" | "session/resume" | "session/set_mode" | "session/set_model" | "session/prompt";
 /** agy's connection: the shared peer, with only `Method` and `session/cancel` ever sent. */
 interface AcpChannel extends Omit<Peer, "request" | "notify"> {
   request<T = any>(method: Method, params: object, options?: { wait?: number | null }): Promise<T>;
@@ -162,7 +186,7 @@ interface AcpChannel extends Omit<Peer, "request" | "notify"> {
     to do before it may close. The defaults are the product's; the tests pass shorter ones. */
 export interface Waits { confirm: number; stop: number; idle: number }
 const WAITS: Waits = { confirm: 30_000, stop: 10_000, idle: 10 * 60_000 };
-const REPLY_WAIT = 60_000; // ms agy has to answer initialize, session/new, session/resume and session/set_mode
+const REPLY_WAIT = 60_000; // ms agy has to answer initialize, session/new, session/resume, session/set_mode and session/set_model
 const SENDS_KEPT = 64; // settled send records kept for a second press
 const SKIP_PERMISSIONS = "--dangerously-skip-permissions";
 const OLDEST_VERSION = [1, 5, 10];
@@ -178,6 +202,8 @@ const UNSAVED = "This app could not save its record of this conversation's run";
 const HELD = "Antigravity is waiting for an answer in this conversation. Answer it before sending another message";
 const NO_TURN = "No turn of this app's runs in this conversation";
 const CLOSING = "Antigravity is closing";
+const FLIP_WORKING = "Antigravity is working on this conversation. Change to or from Always proceed once its turn ends, or stop it first.";
+const FLIP_ASKING = "Antigravity is waiting for an answer in this conversation. Answer it before changing to or from Always proceed.";
 const NO_ONE_TIME = "Antigravity offers no one-time approval for this request, so it can only be denied here.";
 const NOT_A_QUESTION = "This request is not a question this app can answer. Deny it instead";
 const A_QUESTION = "This is a question. Answer it, or decline it";
@@ -192,6 +218,7 @@ interface Form { key: string; otherKey?: string; choices: { label: string; value
 interface Proc {
   peer: AcpChannel; link: Link; kill: (signal: NodeJS.Signals) => void;
   id?: string; // the conversation, once bound
+  skips: boolean; // started with --dangerously-skip-permissions (Always proceed)
   state: "running" | "retiring" | "ended";
   held: Map<string, Approval | Question>;
   heard: number; // when agy last wrote to it, or this app last finished something with it
@@ -216,20 +243,21 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
   const conversation = (id: string) => conversations.get(id) ?? conversations.set(id, {}).get(id)!;
   const changed = (id: string | undefined) => { if (id) for (const listener of listeners.get(id) ?? []) listener(); };
 
-  // The one rule for the mode a conversation's next send runs in (see `nextMode` on the interface).
-  function nextMode(id: string, workspaceMode?: string): Mode {
-    const recorded = runs.get(id)?.mode;
-    if (isMode(recorded)) return recorded;
-    return isMode(workspaceMode) && workspaceMode !== "always-proceed" ? workspaceMode : DEFAULT_MODE;
+  // The one rule for the mode and model a conversation's next prompt runs with (see `next` on the interface).
+  function next(id: string, workspaceMode?: string): { mode: Mode; model?: string } {
+    const { mode, model } = runs.get(id) ?? {};
+    return { mode: isMode(mode) ? mode : isMode(workspaceMode) && workspaceMode !== "always-proceed" ? workspaceMode : DEFAULT_MODE,
+      ...(typeof model === "string" ? { model } : {}) };
   }
 
   /** Starts `agy acp` in `folder` and initializes it; one agy too old or unreadable is ended and refused. */
   async function launch(folder: string, mode: Mode): Promise<Proc> {
     if (closing) throw new RpcUnavailable(CLOSING);
-    const child = spawn(command, ["acp", ...("skipsPermissions" in MODES[mode] ? [SKIP_PERMISSIONS] : [])],
+    const skips = "skipsPermissions" in MODES[mode];
+    const child = spawn(command, ["acp", ...(skips ? [SKIP_PERMISSIONS] : [])],
       { cwd: folder, env: userEnvironment(agentEnvironment()), shell: false, stdio: ["pipe", "pipe", "ignore"] });
     const link = childLink(child);
-    const proc = { link, state: "running", held: new Map(), heard: Date.now(), kill: (signal) => { child.kill(signal); } } as Proc;
+    const proc = { link, skips, state: "running", held: new Map(), heard: Date.now(), kill: (signal) => { child.kill(signal); } } as Proc;
     proc.peer = openPeer(link, {
       onNotification() { heard(proc); },
       onRequest(nativeId, method, params) { heard(proc); asked(proc, nativeId, method, params); },
@@ -349,7 +377,7 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
     }
     if (!proc) {
       const { folder, workspaceMode } = await place();
-      const mode = nextMode(id, workspaceMode);
+      const { mode } = next(id, workspaceMode);
       const started = proc = await launch(folder, mode);
       bind(started, id);
       try {
@@ -363,8 +391,16 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
         try { saved(() => runs.setMode(id, mode)); } catch (error) { retire(started); throw error; }
       }
     }
-    await proc.peer.request("session/set_mode", { sessionId: id, modeId: MODES[nextMode(id)].modeId });
+    await configure(proc, id);
     return proc;
+  }
+
+  // The one place a prompt's settings are sent, before every prompt: the recorded mode, then the recorded model once
+  // the user chose one. A refusal of either is agy's own error, and the prompt is not written.
+  async function configure(proc: Proc, id: string) {
+    const { mode, model } = next(id);
+    await proc.peer.request("session/set_mode", { sessionId: id, modeId: MODES[mode].modeId });
+    if (model !== undefined) await proc.peer.request("session/set_model", { sessionId: id, modelId: model });
   }
 
   /**
@@ -485,7 +521,7 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
   }
 
   return {
-    async start(folder, text, mode) {
+    async start(folder, text, { mode, model }) {
       let proc: Proc, id: unknown;
       try {
         proc = await launch(folder, mode);
@@ -504,6 +540,7 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
       const conversationId = id;
       try {
         saved(() => runs.setMode(conversationId, mode));
+        if (model !== undefined) saved(() => runs.setModel(conversationId, model));
         bind(proc, conversationId);
       } catch (error) {
         // agy has the conversation but not the message: its process ends, and the draft may start again.
@@ -513,7 +550,7 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
       const record: SendRecord = { text };
       try {
         await write(conversationId, record, async () => {
-          await proc.peer.request("session/set_mode", { sessionId: conversationId, modeId: MODES[mode].modeId });
+          await configure(proc, conversationId);
           return proc;
         });
       } catch (error) {
@@ -580,7 +617,23 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
       return "done";
     },
 
-    nextMode,
+    next,
+
+    setSettings(id, change) {
+      if ("model" in change) return saved(() => runs.setModel(id, change.model));
+      // The flip check, the save and the end of the process run with no await between them, and a send opens its turn
+      // before its first await, so no send slips in between; a send still starting or resuming its process holds the
+      // turn too, so it refuses a flip before its process is bound. A conversation with no recorded mode never runs in
+      // Always proceed (`next`), so it flips only into it.
+      const known = conversations.get(id), skips = "skipsPermissions" in MODES[change.mode];
+      const flips = (runs.get(id)?.mode === "always-proceed") !== skips;
+      if (flips && known?.turn) throw new RpcUnavailable(FLIP_WORKING);
+      if (flips && known?.proc?.held.size) throw new RpcUnavailable(FLIP_ASKING);
+      saved(() => runs.setMode(id, change.mode));
+      const proc = known?.proc;
+      // The next send waits for it to exit (`ready`), then starts one with the new flag.
+      if (proc?.state === "running" && proc.skips !== skips) retire(proc);
+    },
 
     live(id) {
       const known = conversations.get(id);

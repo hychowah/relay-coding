@@ -1,12 +1,14 @@
 // Antigravity conversations as this app shows and acts on them: listing, snapshot, history and watch from agy's own
-// files (antigravity-transcript.ts) with what this app's `agy acp` process holds (antigravity-acp.ts), and the send,
-// which supplies the conversation's folder and its workspace's mode and refuses while another program runs it. server.ts
-// checks the screen's input and routes start, stop and answers to the driver; this module trusts that input.
+// files (antigravity-transcript.ts) with what this app's `agy acp` process holds (antigravity-acp.ts) and the model
+// list agy last gave (antigravity-models.ts, never waited for), the send, which supplies the conversation's folder and
+// its workspace's mode and refuses while another program runs it, and a settings change for a conversation agy lists.
+// server.ts checks the screen's input and routes start, stop and answers to the driver; this module trusts that input.
 import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
 import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
-import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive } from "./antigravity-acp.ts";
+import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type Mode } from "./antigravity-acp.ts";
+import type { AntigravityModels } from "./antigravity-models.ts";
 import * as agy from "./antigravity-transcript.ts";
 import { listingCache, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
 
@@ -14,13 +16,17 @@ export interface AntigravityConversations extends AgentConversations {
   /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
       failure means. */
   send(id: string, message: { text: string; requestId: string }): Promise<void>;
+  /** The user's mode or model for a conversation agy lists with a transcript here, from its next prompt; "missing"
+      otherwise. See AntigravityAcp.setSettings for when it is refused. */
+  setSettings(id: string, change: { mode: Mode } | { model: string }): Promise<"done" | "missing">;
 }
 
 // agy leaves a conversation's status as it was when it ends mid-turn, so a working status counts only this long after
 // agy or the conversation last wrote.
 const AGY_TURN = 15 * 60_000;
 const OTHER_PROGRAM = "Antigravity is working on this conversation in another program. Send to it or stop it there.";
-const SETTINGS_UNAVAILABLE = "This app does not change an Antigravity conversation's mode yet.";
+const SETTINGS_NOTE = "A change applies from your next message. Changing to or from Always proceed restarts Antigravity for this "
+  + "conversation, which ends anything it still runs in the background.";
 const UNREADABLE = "Antigravity's conversation list could not be read.";
 
 type About = Awaited<ReturnType<typeof agy.describe>>;
@@ -57,10 +63,11 @@ function rowOf(summary: agy.Summary, file: TranscriptFile, prompt: string, reply
 
 /**
  * Antigravity conversations under agy's data folder `root`, for the agents table (agent-conversations.ts), with `acp`'s
- * live state. `workspaceMode` names the permission mode of the workspace a folder belongs to, if any, as the workspace
- * records it; the driver's `nextMode` decides what a conversation with no recorded mode sends in.
+ * live state and the model list `models` keeps. `workspaceMode` names the permission mode of the workspace a folder
+ * belongs to, if any, as the workspace records it; the driver's `next` decides what a conversation with no recorded
+ * mode sends in.
  */
-export function createAntigravityConversations(root: string, acp: AntigravityAcp,
+export function createAntigravityConversations(root: string, acp: AntigravityAcp, models: AntigravityModels,
   workspaceMode: (folder: string) => Promise<string | undefined>): AntigravityConversations {
   const listing = listingCache<About>();
   // A conversation in agy's list with its transcript here, or nothing. A list that cannot be read is not taken for one
@@ -95,7 +102,8 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       }), ...(unreadable ? { warning: UNREADABLE } : {}) };
     },
 
-    // The held requests show as steps of their own at the end of the page; the mode is the one the next send uses.
+    // The held requests show as steps of their own at the end of the page; the mode and model are the ones the next
+    // send uses. The model choices are the list agy last gave, never waited for.
     async read(id) {
       const found = await find(id);
       if (!found) return;
@@ -103,11 +111,12 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const [newest, about, workspace] = await Promise.all([page(file, agy.decoder), agy.describe(file.path, file.size),
         workspaceMode(summary.folder)]);
       const listed = rowOf(summary, file, about.prompt, newest.replyRevision, activityOf(summary, file, live));
+      const next = acp.next(id, workspace);
       const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks,
         ...(live?.turnStartedAt ? { turnStartedAt: live.turnStartedAt } : {}),
         ...(otherProgram(summary, file, live) ? { cannotSend: OTHER_PROGRAM } : {}),
-        model: null, effort: null, permissionMode: acp.nextMode(id, workspace), choices: { models: [], efforts: [], permissionModes: MODE_CHOICES },
-        own: { settingsUnavailable: SETTINGS_UNAVAILABLE } };
+        model: next.model ?? null, effort: null, permissionMode: next.mode,
+        choices: { models: models.kept(), efforts: [], permissionModes: MODE_CHOICES }, own: { settingsNote: SETTINGS_NOTE } };
       return { listed, startedAt: about.startedAt, before: newest.before, page: shown };
     },
 
@@ -131,6 +140,12 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const { summary, file } = found;
       if (otherProgram(summary, file, acp.live(id))) throw new RpcUnavailable(OTHER_PROGRAM);
       return acp.send(id, message, async () => ({ folder: summary.folder, workspaceMode: await workspaceMode(summary.folder) }));
+    },
+
+    async setSettings(id, change) {
+      if (!await find(id)) return "missing";
+      acp.setSettings(id, change);
+      return "done";
     },
   };
 }

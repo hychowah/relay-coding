@@ -363,7 +363,7 @@ function SettingsMenu({ session, app, onStaleClaim }) {
     </select></label>` : '';
   const mode = permissionModes.find((option) => option.id === session.permissionMode)?.label ?? session.permissionMode;
   const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : '')].filter(Boolean).join(' · ');
-  const note = saving ? 'Applying setting…' : session.settingsUnavailable
+  const note = saving ? 'Applying setting…' : session.settingsUnavailable || session.settingsNote
     || (resumes ? 'Changing model or effort resumes Claude Code without sending a message.' : '');
   return html`<div class="settings">
     <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>

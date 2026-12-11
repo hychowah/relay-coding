@@ -89,9 +89,21 @@ surface.
   - Only the user's start, send, stop or answer on the screen starts one. It closes
     after 10 quiet minutes, once agy's list shows the conversation idle with nothing in
     the background, and a service restart ends it.
-  - Every prompt follows the conversation's mode (`session/set_mode`). A conversation
-    this app did not start runs in its workspace's mode, never Always proceed, else
-    Default.
+  - agy's model list comes from `agy --output-format=json models`, run by this
+    server with execFile and an argument list in the home folder, with `agy acp`'s
+    environment, at most once every ten minutes (a minute after a failed read), for
+    the + form, the settings route and a page's choices. It is never asked anything
+    else and touches no conversation.
+  - Every prompt follows the conversation's recorded mode (`session/set_mode`) and,
+    once the user chose one, its recorded model (`session/set_model`, an id from
+    agy's list); a refused one refuses that send, with nothing written. A
+    conversation this app did not start runs in its workspace's mode, never Always
+    proceed, else Default, and in the model agy keeps for it. Only the user's
+    change on the screen sets a conversation's mode or model, from its next prompt.
+    A change into or out of Always proceed also ends this app's process for the
+    conversation, and with it anything that process still runs in the background;
+    it is refused while that process runs a turn (a send under way included) or
+    holds a request.
   - One send at a time per conversation, from its start until agy answers its
     prompt. A message counts as sent only once agy wrote it to its transcript with the
     same text, or answered its prompt.
@@ -143,6 +155,8 @@ surface.
   conversation, does not start with `/` or `!`, sent to or starting an
   Antigravity one, does not start with `/` (and a send comes without files, a
   question to answer or a resume),
+  for **+** and settings to an Antigravity conversation, a model from agy's list
+  and no effort; for settings, one change at a time,
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission
@@ -161,7 +175,7 @@ surface.
   status check and the `starting` save, so a draft starts at most once. Return
   a draft to `draft` only when Claude Code, Codex or Antigravity clearly started
   nothing (for Antigravity: no process started, agy created no conversation, or agy
-  refused the first message, whose process then ends).
+  refused the first message, its mode or its model, whose process then ends).
 - Always send a permission mode explicitly. A Claude Code session always gets
   one, `auto` by default: the **+** form's choice, or for a draft its target's
   mode when Claude Code has that mode. Codex's own configuration may skip
@@ -173,8 +187,9 @@ surface.
   its workspace's mode, else `default`. A new Antigravity conversation gets the
   **+** form's choice (**+** without one is refused), or for a draft its
   target's mode when agy has that mode (Always proceed included), else
-  `default`; a later send the mode this app recorded for it, else its
-  workspace's agy mode unless that is Always proceed, else `default`.
+  `default`; a later send the mode this app recorded for it, the user's change
+  on the screen included, else its workspace's agy mode unless that is Always
+  proceed, else `default`.
 - Operations and their results carry no session data: no conversation id,
   title or folder. The view context carries only a workspace id, a draft id or
   an opened conversation's agent and id, never paths, titles or messages.

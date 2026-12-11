@@ -16,6 +16,7 @@ import { listenForClaudePermissions } from "../src/claude/claude-permissions.ts"
 import { AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
 import { createCodex } from "../src/codex/codex.ts";
 import { createAntigravityAcp } from "../src/antigravity/antigravity-acp.ts";
+import { createAntigravityModels } from "../src/antigravity/antigravity-models.ts";
 import { standInCodex } from "./codex-stand-in.ts";
 import { standInAgy } from "./agy-stand-in.ts";
 
@@ -233,10 +234,14 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const antigravity = createAntigravityAcp({ command: agy.command, root: antigravityRoot, runs: new AntigravityRuns(join(dir, "data")),
     waits: { confirm: 500, stop: 300, idle: 60_000 } });
   t.after(async () => { antigravity.close(); await Promise.all(agy.spawns.map((spawn) => spawn.exited)); });
+  // `agy models`, as a stand-in of its own, so its runs stay apart from the `agy acp` processes a test counts.
+  mkdirSync(join(dir, "agy-models"));
+  const agyModels = await standInAgy(t, join(dir, "agy-models"), { typed: () => {} });
+  const antigravityModels = createAntigravityModels({ command: agyModels.command });
   const app = createCodingApp({ claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extra],
     parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
     pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"), codex: codexClient,
-    antigravityRoot, antigravity,
+    antigravityRoot, antigravity, antigravityModels,
     terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
@@ -264,7 +269,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { app, codex, agy, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
+  return { app, codex, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
 }
 
 /**

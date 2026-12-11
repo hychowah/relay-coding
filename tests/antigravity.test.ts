@@ -6,13 +6,18 @@ import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "no
 import { join } from "node:path";
 import { test } from "node:test";
 import { MODE_CHOICES } from "../src/antigravity/antigravity-acp.ts";
-import { HOLD, StandInError } from "./agy-stand-in.ts";
+import { HOLD, MODELS_LISTING, StandInError } from "./agy-stand-in.ts";
 import { agyLines, agyStep, antigravityStore, at, claudeAgents, claudeLines, gitTarget, setup, transcript, updateStream } from "./fixture.ts";
 
 const ID = { working: "a9100001-0000-4000-8000-000000000001", quiet: "a9100002-0000-4000-8000-000000000002",
   untitled: "a9100003-0000-4000-8000-000000000003", listedOnly: "a9100004-0000-4000-8000-000000000004",
   elsewhere: "a9100005-0000-4000-8000-000000000005", longCommand: "a9100007-0000-4000-8000-000000000007" };
 const LONG_AGO = Date.now() - 20 * 60_000;
+const SETTINGS_NOTE = "A change applies from your next message. Changing to or from Always proceed restarts Antigravity for this "
+  + "conversation, which ends anything it still runs in the background.";
+const LISTED = JSON.parse(MODELS_LISTING).command.data.models as { id: string; label: string }[];
+const MODELS_COMMAND = "--output-format=json models";
+const AGY_EFFORT = "Antigravity's effort is part of its model.";
 
 /** A workspace over a git repository, with agy's store beside it. */
 async function setUp(t: { after: (fn: () => void) => void }) {
@@ -73,7 +78,7 @@ test("a snapshot shows agy's steps as blocks and the mode of its next send, and 
   assert.deepEqual(rest, { conversation: { agent: "antigravity", id: ID.working }, title: "Agy's title", agent: "antigravity",
     agentName: "Antigravity", folder: repo, branch: "main", worktree: repo, targetId: "repo", startedAt: Date.parse(at(1)), status: "idle",
     model: null, effort: null, permissionMode: "default", choices: { models: [], efforts: [], permissionModes: MODE_CHOICES },
-    settingsUnavailable: "This app does not change an Antigravity conversation's mode yet." });
+    settingsNote: SETTINGS_NOTE });
 
   // 300 steps: the snapshot shows the last 200, and the cursor pages back to the first.
   const steps = Array.from({ length: 150 }, (_, n) => [agyStep(2 * n, n, "USER_INPUT", { content: `<USER_REQUEST>Step ${n}</USER_REQUEST>` }),
@@ -192,7 +197,8 @@ test("+ starts an agy conversation in each mode: the flag only for Always procee
   }
   const before = agy.spawns.length;
   for (const [body, error] of [[{ permissionMode: "auto" }, "Not one of Antigravity's permission modes."],
-    [{ model: "gemini" }, "Antigravity takes no model or effort here yet."], [{ effort: "high" }, "Antigravity takes no model or effort here yet."],
+    [{ model: "gemini", permissionMode: "default" }, "Not one of Antigravity's models."], [{ effort: "high" }, AGY_EFFORT],
+    [{ model: LISTED[0].id, effort: "high" }, AGY_EFFORT],
     [{ name: "Mine" }, "Only a Claude Code session takes a name here."], [{ text: " /swarm go" }, "Type Antigravity's commands in agy itself."],
     // + always names a mode; the target's mode (which may be Always proceed) is for a draft's Start only.
     [{}, "Choose an Antigravity permission mode."]] as const) {
@@ -357,9 +363,9 @@ test("approvals and questions agy asks show on the page, waiting, and are answer
   assert.equal(responses(), 4);
 });
 
-test("a conversation this app never ran shows and sends in its workspace's mode, never Always proceed; settings are refused; choices answer", async (t) => {
+test("a conversation this app never ran shows and sends in its workspace's mode, never Always proceed, and in agy's own model until the user chooses one", async (t) => {
   const conversation = "a9100008-0000-4000-8000-000000000008";
-  const { agy, store, repo, snapshot, send, post, path, request } = await driven(t);
+  const { agy, store, repo, snapshot, send } = await driven(t);
   store.conversation(conversation, { workspace: repo });
   store.steps(conversation, agyLines());
   assert.equal((await snapshot(conversation)).session.permissionMode, "plan");
@@ -368,10 +374,130 @@ test("a conversation this app never ran shows and sends in its workspace's mode,
   assert.deepEqual(agy.spawns.at(-1)!.argv, ["acp"]);
   assert.equal((await snapshot(conversation)).session.permissionMode, "plan");
 
-  const settings = await post(`${path(conversation)}/settings`, { permissionMode: "default" });
-  assert.deepEqual([settings.status, await settings.json()], [400, { error: "This app does not change an Antigravity conversation's settings yet." }]);
-  const choices = await (await request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
-  assert.deepEqual(choices, { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default" });
+  assert.equal((await snapshot(conversation)).session.model, null);
+  assert.equal(agy.sent("session/set_model").length, 0);
+});
+
+test("+ takes a model from agy's list: set_mode, then set_model, before the prompt, recorded and shown; without one none is sent; a refused set_model refuses the start", async (t) => {
+  const { agy, repo, post, snapshot, methods, start } = await driven(t);
+  const plus = (body: object) => post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo, text: "Go", permissionMode: "plan", ...body });
+  const response = await plus({ model: LISTED[1].id }), { id } = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(methods(), ["initialize", "session/new", "session/set_mode", "session/set_model", "session/prompt"]);
+  assert.deepEqual(agy.sent("session/set_model"), [{ sessionId: id, modelId: LISTED[1].id }]);
+  const { session } = await snapshot(id);
+  assert.deepEqual([session.model, session.permissionMode], [LISTED[1].id, "plan"]);
+
+  const plain = await start();
+  assert.deepEqual(methods(), ["initialize", "session/new", "session/set_mode", "session/prompt"]);
+  assert.equal((await snapshot(plain)).session.model, null);
+
+  agy.answers["session/set_model"] = () => { throw new StandInError("unknown model"); };
+  const refused = await plus({ model: LISTED[2].id });
+  assert.deepEqual([refused.status, await refused.json()], [502, { error: "The session was not created: unknown model." }]);
+  await until(() => !agy.running(agy.spawns.at(-1)!), "the refused start's process to end");
+  assert.equal(agy.sent("session/prompt").length, 2);
+});
+
+test("choices answer agy's models, each with its effort in its label; when agy cannot list them, choices answer none, + naming a model or a model change is refused, and + without one starts", async (t) => {
+  const listed = await driven(t);
+  const choices = async (app: typeof listed) => (await app.request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.deepEqual(await choices(listed), { models: LISTED.map(({ id, label }) => ({ id, label, efforts: [] })), efforts: [],
+    permissionModes: MODE_CHOICES, permissionMode: "default" });
+
+  const failing = await driven(t);
+  failing.agyModels.commands[MODELS_COMMAND] = () => ({ stdout: "", code: 1 });
+  assert.deepEqual(await choices(failing), { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default" });
+  const plus = await failing.post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: failing.repo, text: "Go",
+    permissionMode: "default", model: LISTED[0].id });
+  const unlisted = { error: "Antigravity's models could not be listed." };
+  assert.deepEqual([plus.status, await plus.json()], [502, unlisted]);
+  assert.equal(failing.agy.spawns.length, 0);
+  const id = await failing.start();
+  const change = await failing.post(`${failing.path(id)}/settings`, { model: LISTED[0].id });
+  assert.deepEqual([change.status, await change.json()], [502, unlisted]);
+});
+
+test("the page shows the recorded model, agy's list as kept (none before its first read, which no page waits for) and the settings note", async (t) => {
+  const conversation = "a9100011-0000-4000-8000-000000000011";
+  const { agyModels, store, repo, snapshot } = await driven(t);
+  store.conversation(conversation, { workspace: repo });
+  store.steps(conversation, agyLines());
+  agyModels.commands[MODELS_COMMAND] = () => HOLD;
+  const first = (await snapshot(conversation)).session;
+  assert.deepEqual([first.model, first.effort, first.choices.models, first.choices.efforts, first.settingsNote, "settingsUnavailable" in first],
+    [null, null, [], [], SETTINGS_NOTE, false]);
+  assert.deepEqual((await snapshot(conversation)).session.choices.models, []);
+  await until(() => agyModels.spawns.length === 1, "the one read");
+
+  const kept = await driven(t);
+  kept.store.conversation(conversation, { workspace: kept.repo });
+  kept.store.steps(conversation, agyLines());
+  assert.deepEqual((await kept.snapshot(conversation)).session.choices.models, []);
+  await until(async () => (await kept.snapshot(conversation)).session.choices.models.length === LISTED.length, "the kept list");
+  assert.deepEqual((await kept.snapshot(conversation)).session.choices.models, LISTED);
+  assert.equal((await kept.post(`${kept.path(conversation)}/settings`, { model: LISTED[2].id })).status, 200);
+  assert.equal((await kept.snapshot(conversation)).session.model, LISTED[2].id);
+  assert.equal(kept.agyModels.spawns.length, 1);
+});
+
+test("settings change an agy conversation's model or mode, one at a time, from its next message; Always proceed restarts it, refused while a turn runs", async (t) => {
+  const { agy, store, dir, start, send, snapshot, post, path, methods } = await driven(t);
+  const id = await start();
+  const set = (body: object, conversation = id) => post(`${path(conversation)}/settings`, body);
+  for (const [body, error] of [
+    [{ model: LISTED[0].id, permissionMode: "plan" }, "Choose an Antigravity model or permission mode."],
+    [{}, "Choose an Antigravity model or permission mode."], [{ effort: "high" }, AGY_EFFORT],
+    [{ permissionMode: "auto" }, "Not one of Antigravity's permission modes."], [{ model: "gemini-9" }, "Not one of Antigravity's models."]] as const) {
+    const refused = await set(body);
+    assert.deepEqual([refused.status, await refused.json()], [400, { error }], JSON.stringify(body));
+  }
+  const missing = await set({ permissionMode: "plan" }, "a9100012-0000-4000-8000-000000000012");
+  assert.deepEqual([missing.status, await missing.json()], [404, { error: "This conversation has no transcript here." }]);
+
+  // A model change sends nothing at once; the next send sends it before its prompt.
+  const calls = agy.calls.length;
+  assert.deepEqual(await (await set({ model: LISTED[2].id })).json(), { ok: true });
+  assert.equal(agy.calls.length, calls);
+  assert.equal((await snapshot(id)).session.model, LISTED[2].id);
+  assert.equal((await send(id, "Two")).status, 200);
+  assert.deepEqual(methods().slice(-3), ["session/set_mode", "session/set_model", "session/prompt"]);
+  assert.deepEqual(agy.sent("session/set_model").at(-1), { sessionId: id, modelId: LISTED[2].id });
+
+  // agy refuses the model: nothing is written, and the composer keeps the draft.
+  const prompts = () => agy.sent("session/prompt").length, before = prompts();
+  agy.answers["session/set_model"] = () => { throw new StandInError("unknown model"); };
+  const refused = await send(id, "Three");
+  assert.deepEqual([refused.status, await refused.json()], [502, { error: "The message was not sent: unknown model." }]);
+  assert.equal(prompts(), before);
+  agy.answers["session/set_model"] = () => ({});
+
+  // A change into Always proceed while a turn runs is refused, and one among the other modes is not.
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  assert.equal((await send(id, "Four")).status, 200);
+  const working = await set({ permissionMode: "always-proceed" });
+  assert.deepEqual([working.status, await working.json()], [409, { error: "The setting was not changed: Antigravity is working on this conversation. "
+    + "Change to or from Always proceed once its turn ends, or stop it first." }]);
+  assert.equal((await set({ permissionMode: "accept-edits" })).status, 200);
+  agy.finish();
+  await until(async () => (await snapshot(id)).session.status === "idle", "the turn to end");
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return { stopReason: "end_turn" }; };
+
+  // Once it is idle, the change is recorded and the process ends; the next send runs with the flag.
+  const [first] = agy.spawns;
+  assert.equal((await set({ permissionMode: "always-proceed" })).status, 200);
+  assert.equal((await snapshot(id)).session.permissionMode, "always-proceed");
+  assert.equal((await send(id, "Five")).status, 200);
+  assert.ok(!agy.running(first));
+  assert.deepEqual(agy.spawns.at(-1)!.argv, ["acp", "--dangerously-skip-permissions"]);
+  assert.deepEqual(methods(), ["initialize", "session/resume", "session/set_mode", "session/set_model", "session/prompt"]);
+
+  // A record that cannot be saved.
+  mkdirSync(join(dir, "data", "antigravity-runs.json.tmp"));
+  const unsaved = await set({ permissionMode: "plan" });
+  assert.deepEqual([unsaved.status, await unsaved.json()], [409, { error: "The setting was not changed: This app could not save its record of this conversation's run." }]);
+  rmSync(join(dir, "data", "antigravity-runs.json.tmp"), { recursive: true });
+  assert.equal((await snapshot(id)).session.permissionMode, "always-proceed");
 });
 
 test("a workspace in Always proceed gives a conversation this app never ran Default", async (t) => {

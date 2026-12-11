@@ -22,6 +22,8 @@ selection-to-draft, search navigation, read-only input, resize, deployment resto
 terminal lifetime, composer attachments, an unsent draft kept per conversation in this browser, across another session, a send still out (also cut off by a reload), a reload, a day's expiry, a failed Claude Code list and its conversation stopping (`tests/browser/composer-drafts.test.ts`; the record's rules, with a stand-in `localStorage`, in `tests/composer-drafts.test.ts` in the default suite), resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
 transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
+an Antigravity conversation's **Model** menu of agy's entries with no **Effort** menu, in the **+** form and the
+composer, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
@@ -75,11 +77,13 @@ the synthetic store: the driver itself in `tests/antigravity-acp.test.ts`, and t
 `tests/antigravity.test.ts` (**+** in each mode, a Relay draft started by Start and a refused one left a draft, a send
 confirmed, refused and unconfirmed, the input refused, resume through Send, Stop, Approve, Deny, a question answered and
 declined, the held requests on the page and gone when the process ends, the next send's mode, recorded and fallback, the
-other-program notice, a restart's leftover working status, activity beyond the sidebar's recent rows, settings refused and
-the choices).
+other-program notice, a restart's leftover working status, activity beyond the sidebar's recent rows, and the model and
+mode settings: **+** with a model, `set_model` after `set_mode` before every prompt and its refusal, a model change, a
+mode change among Default, Accept edits and Plan, the Always proceed change with its restart, a send right after it
+while the old process is slow to exit, its refusals, and the choices with agy's models and without them).
 agy's model list (`src/antigravity/antigravity-models.ts`) is verified only against the stand-in `agy models`, in
-`tests/antigravity-models.test.ts`: its command line and environment, reading and bounding the output, and keeping
-the list.
+`tests/antigravity-models.test.ts`: its command line and environment, reading and bounding the output, keeping
+the list, and its log line per read.
 
 Observed on the running app on 2026-12-12 (deployed at 03:52:19 HKT, main b95683d; the installed agy), by the orchestrator, who read only the service journal's identifier-only lines, this app's run
 records and row statuses, and no conversation text:

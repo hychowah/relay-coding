@@ -9,6 +9,9 @@
 // to choose rather than an error. At most one read runs at a time, a kept list is read again only after ten minutes,
 // and a failed read is not retried for a minute, however often a page or the + form asks.
 //
+// Each read logs one line with identifiers only: how many models it read, or why it failed; never agy's output, ids or
+// labels.
+//
 // This app supports agy 1.5.10 and later only, so there is no fallback to the text table older agy prints: a table is
 // a failed read, and no model choice is offered.
 //
@@ -25,7 +28,7 @@
 // - agy 1.5.10 and later print the JSON envelope for `--output-format=json`, a global flag placed before the subcommand
 //   in its `=` form (hapi's code, cli/src/modules/common/agyModels.ts, and its test). Confirmed by the same + showing
 //   agy's models.
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { homedir } from "node:os";
 import { agentEnvironment, userEnvironment } from "../config.ts";
 import { oneLine } from "../agent-shared.ts";
@@ -91,13 +94,32 @@ export function createAntigravityModels({ command, waits = WAITS }: { command: s
   /** One run of the command: agy's list, or undefined for any failure, also one execFile throws (an empty command). */
   function read() {
     return new Promise<AgyModel[] | undefined>((done) => {
+      const settle = (listed: AgyModel[] | undefined, failed?: string) => {
+        // Identifiers only: the count, or the cause, for the round trip's record.
+        console.info(JSON.stringify({ event: "antigravity-models", at: new Date().toISOString(),
+          ...(listed ? { models: listed.length } : { failed }) }));
+        done(listed);
+      };
       try {
         const child = execFile(command, ARGS, { cwd: homedir(), env: userEnvironment(agentEnvironment()), timeout: waits.timeout,
-          killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (error, stdout) => done(error ? undefined : parse(stdout)));
+          killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (error, stdout) => {
+          if (error) return settle(undefined, cause(error));
+          const listed = parse(stdout);
+          settle(listed, listed ? undefined : "no envelope");
+        });
         child.stdin?.end();
-      } catch { done(undefined); }
+      } catch { settle(undefined, "spawn error"); }
     });
   }
+}
+
+/** Why a run failed, in fixed words: its exit code, a spawn error, the timeout, too much output, or the signal that
+    ended it. */
+function cause(error: ExecFileException) {
+  if (typeof error.code === "number") return `exit code ${error.code}`;
+  if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "output too large";
+  if (typeof error.code === "string") return "spawn error";
+  return error.killed ? "timeout" : `signal ${error.signal}`;
 }
 
 /** The first standard output line that is agy's models envelope with at least one valid entry: its entries in agy's

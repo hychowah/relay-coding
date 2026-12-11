@@ -107,7 +107,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
       <label>Agent <select value=${chosenAgent} onChange=${(event) => setSettings({ worktree: folder, agent: event.target.value })}>
         ${workspace.agents.map((name) => html`<option value=${name}>${AGENT_NAMES[name] ?? name}</option>`)}</select></label>
       ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
-      ${select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'))}
+      ${efforts.length ? select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort')) : ''}
       ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),
         chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
       ${chosenAgent === 'claude' ? html`<label title="Other Claude Code sessions reach it by this name">Name <input value=${name}

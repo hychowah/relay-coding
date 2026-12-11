@@ -23,9 +23,10 @@ import { createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as is
 import { createCodexConversations } from "./codex/codex-conversations.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, type AntigravityAcp, type Mode as AgyMode } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
+import { createAntigravityModels, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
-import { RpcUnconfirmed } from "./json-rpc.ts";
+import { RpcUnavailable, RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
@@ -95,12 +96,13 @@ export interface CodingAppOptions {
   claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
   antigravity: AntigravityAcp; // the `agy acp` processes that drive Antigravity conversations
+  antigravityModels: AntigravityModels; // agy's model list, from `agy models`
   dataDir: string;
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
 
 export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot,
-  antigravity, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
+  antigravity, antigravityModels, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = agentAttachmentRoot(dataDir, "claude");
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
@@ -195,7 +197,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     switch (agent) {
       case "claude": outcome = await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode }); break;
       case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode }); break;
-      case "antigravity": outcome = await antigravity.start(directory, text, permissionMode as AgyMode); break;
+      case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model }); break;
       default: return noCase(agent);
     }
     if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}.` };
@@ -208,6 +210,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // agy runs a message that starts with / as one of its commands, so no such text is sent to Antigravity.
   const AGY_COMMAND = "Type Antigravity's commands in agy itself.";
   const agyCommand = (agent: DrivenAgent, text: string) => agent === "antigravity" && text.trimStart().startsWith("/");
+  // agy's effort is chosen within its model entries, and a model is one agy lists now.
+  const AGY_EFFORT = "Antigravity's effort is part of its model.";
+  async function agyModelRefused(c: Context, model: string) {
+    let listed;
+    try { listed = await antigravityModels.list(); }
+    catch { return c.json({ error: "Antigravity's models could not be listed." }, 502); }
+    if (!listed.some((entry) => entry.id === model)) return c.json({ error: "Not one of Antigravity's models." }, 400);
+  }
   // A name the user typed on the screen: this app's title for a session, or Claude Code's name for a new one, which
   // other Claude Code sessions use to reach it. One trimmed line of 1 to 200 characters without control characters.
   const singleLineName = (value: unknown) => {
@@ -277,11 +287,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json({ error: `Not one of ${agentNames[agent]}'s permission modes.` }, 400);
     switch (agent) {
       case "claude": case "codex": break; // each takes the model and effort its own start checks, and a default mode
-      case "antigravity":
-        if (choice.model !== undefined || choice.effort !== undefined) return c.json({ error: "Antigravity takes no model or effort here yet." }, 400);
+      case "antigravity": {
+        if (choice.effort !== undefined) return c.json({ error: AGY_EFFORT }, 400);
         // The screen always sends one; without it, the target's mode would apply, Always proceed included.
         if (choice.permissionMode === undefined) return c.json({ error: "Choose an Antigravity permission mode." }, 400);
+        const refused = choice.model !== undefined && await agyModelRefused(c, choice.model);
+        if (refused) return refused;
         break;
+      }
       default: return noCase(agent);
     }
     let places: string[];
@@ -303,9 +316,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const mode = (await placeOf(folder))?.target.permissionMode;
     return isCodexMode(mode) ? mode : undefined;
   });
-  // The workspace's own mode, as its target records it; the driver's `nextMode` decides what a conversation with no
+  // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
-  const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity,
+  const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels,
     async (folder) => (await placeOf(folder))?.target.permissionMode);
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
@@ -466,7 +479,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
-  // Antigravity offers only its modes here, Default first.
+  // Antigravity's models are agy's own entries, each with its effort in its label; none when agy cannot list them, so
+  // + still starts in agy's own model.
   app.get("/api/choices/:agent{claude|codex|antigravity}", async (c) => {
     const agent = c.req.param("agent") as DrivenAgent;
     switch (agent) {
@@ -479,7 +493,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
           efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices });
       }
-      case "antigravity": return c.json({ models: [], efforts: [], permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default });
+      case "antigravity": {
+        const models = await antigravityModels.list().catch(() => []);
+        return c.json({ models: models.map(({ id, label }) => ({ id, label, efforts: [] })), efforts: [],
+          permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default });
+      }
       default: return noCase(agent);
     }
   });
@@ -801,7 +819,23 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           await codexConversations.setSettings(id, { ...settings, permissionMode: settings.permissionMode as CodexMode | undefined });
           return c.json({ ok: true });
         } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
-      case "antigravity": return c.json({ error: "This app does not change an Antigravity conversation's settings yet." }, 400);
+      case "antigravity": {
+        // One change at a time: a model from agy's list, or one of agy's modes.
+        const { model, effort, permissionMode } = settings;
+        if (effort !== undefined) return c.json({ error: AGY_EFFORT }, 400);
+        if ((model === undefined) === (permissionMode === undefined)) return c.json({ error: "Choose an Antigravity model or permission mode." }, 400);
+        if (permissionMode !== undefined && !isAgyMode(permissionMode)) return c.json({ error: "Not one of Antigravity's permission modes." }, 400);
+        const refused = model !== undefined && await agyModelRefused(c, model);
+        if (refused) return refused;
+        try {
+          const result = await antigravityConversations.setSettings(id, model !== undefined ? { model } : { mode: permissionMode as AgyMode });
+          if (result === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
+          return c.json({ ok: true });
+        } catch (error) {
+          // The driver's refusal (a turn open or a request held, for a change to or from Always proceed) or an unsaved record.
+          return c.json(failed("The setting was not changed", error), error instanceof RpcUnavailable ? 409 : 502);
+        }
+      }
       default: return noCase(agent);
     }
   });
@@ -866,7 +900,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
   // A process starts only on a user's start or send on the screen.
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot, runs: new AntigravityRuns(settings.dataDir) });
-  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity,
+  // Runs `agy models` only for the + form, a settings change and a page's choices, at most once every ten minutes.
+  const antigravityModels = createAntigravityModels({ command: settings.agyPath });
+  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity, antigravityModels,
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },

@@ -1,26 +1,7 @@
-// Replies and follow-ups for an existing session, including drafts kept while another one is shown and restored after a reload.
+// Replies and follow-ups for an existing session, with its draft kept in this browser (drafts.js).
 import { AgentMark, api, html, pathOf, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
-import { holdReload, keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
-
-// The unsent drafts of conversations that are not shown, in this tab only: the text, the question it answered, its
-// files, an unconfirmed send's retry attempt and the error of a send that failed meanwhile. A version reload keeps the text and attempt, and waits while a kept
-// draft holds files, which the checkpoint cannot carry.
-const DRAFTS = 'composer:drafts';
-const drafts = new Map(takeReloadValue(DRAFTS, () => []));
-keepForReload(DRAFTS, () => [...drafts].map(([path, { files, release, ...kept }]) => [path, kept]));
-
-function keepDraft(path, draft) {
-  drafts.get(path)?.release?.();
-  if (!draft.text && !draft.files?.length && !draft.attempt) { drafts.delete(path); return; }
-  drafts.set(path, { ...draft, files: draft.files ?? [], release: draft.files?.length ? holdReload() : null });
-}
-
-function takeDraft(path) {
-  const draft = drafts.get(path);
-  draft?.release?.();
-  drafts.delete(path);
-  return draft;
-}
+import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
+import { closeDraft, keptDraft, openDraft, saveDraft } from './drafts.js';
 
 // Sends still waiting for the server, and the composer that shows each conversation now. A send's outcome goes to the
 // composer shown when it settles, whichever one started it; a composer opened meanwhile waits for it, so a message is
@@ -29,15 +10,17 @@ const sendsOut = new Set(), shownComposers = new Map();
 
 // A send that settles while its conversation is not shown updates the kept draft: a confirmed one clears what it sent,
 // and a failed one leaves its error to show on return.
-function settleKept(path, { ok, body }, text, files) {
-  const draft = drafts.get(path);
+function settleKept(path, { ok, body, unanswered }, text, files) {
+  const draft = keptDraft(path);
   if (!draft) return;
-  if (!ok) { drafts.set(path, { ...draft, error: body.error || unconfirmed }); return; }
-  keepDraft(path, { ...draft, text: draft.text === text ? '' : draft.text, files: draft.files === files ? [] : draft.files,
-    attempt: draft.attempt?.text === text ? null : draft.attempt, error: '' });
+  if (!ok) { saveDraft(path, { error: sendError(body, unanswered), sending: undefined }); return; }
+  saveDraft(path, { text: draft.text === text ? '' : draft.text, files: draft.files === files ? [] : draft.files,
+    attempt: draft.attempt?.text === text ? null : draft.attempt, error: undefined, sending: undefined });
 }
 
 const unconfirmed = 'The send could not be confirmed. Check the conversation before trying again.';
+// A send that got no answer, for example cut off by a reload, may have been delivered.
+const sendError = (body, unanswered) => unanswered ? unconfirmed : body.error || unconfirmed;
 
 function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
@@ -186,7 +169,12 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const path = pathOf(session), key = `${path}:composer`;
   // Text or files the page opened this conversation with replace a kept draft.
   const [kept] = useState(() => {
-    const draft = takeDraft(path);
+    const draft = openDraft(path);
+    // A send this page did not see settle, from before a reload or in another tab, may have been delivered.
+    if (draft?.sending && !sendsOut.has(path)) {
+      draft.error = unconfirmed;
+      saveDraft(path, { error: unconfirmed, sending: undefined });
+    }
     return initial || initialFiles?.length ? undefined : draft;
   });
   const [files, setFiles] = useState(() => initialFiles?.length ? initialFiles : kept?.files ?? []), picker = useRef(null);
@@ -213,8 +201,12 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const question = blocked ? session.prompt?.question : null;
   const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => kept
     ? { text: kept.text, draftQuestion: kept.draftQuestion } : { text: initial ?? '', draftQuestion: question?.id });
-  // Leaving the conversation keeps its draft for when it is shown again.
-  latest.current = { text, draftQuestion, files };
+  // The draft is saved as it changes, and with its files when the conversation is left, for when it is shown again.
+  // A send in progress saves its retry attempt too.
+  latest.current = { text, draftQuestion, files, status: session.status };
+  useLayoutEffect(() => {
+    saveDraft(path, { text, draftQuestion, attempt: attempt.current, status: session.status, sending: sending || undefined });
+  }, [text, draftQuestion, session.status, sending]);
   const settle = useRef(null);
   useLayoutEffect(() => {
     const shown = (...outcome) => settle.current(...outcome);
@@ -222,7 +214,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     return () => {
       mounted.current = false;
       if (shownComposers.get(path) === shown) shownComposers.delete(path);
-      keepDraft(path, { ...latest.current, attempt: attempt.current });
+      closeDraft(path, { ...latest.current, attempt: attempt.current });
     };
   }, []);
   const replyTo = files.length ? undefined : question?.id;
@@ -313,12 +305,13 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (shown) shown(outcome, sent, sentFiles);
     else { settleKept(path, outcome, sent, sentFiles); app.reloadBar(); }
   };
-  settle.current = ({ ok, body, read }, sent) => {
+  settle.current = ({ ok, body, read, unanswered }, sent) => {
     setSending(false);
     // On a failure the error and the typed text stay.
     if (read) return setError(body.error);
     if (!ok && body.staleClaim) { offerClear(stopped ? 'send' : 'resume', body.error); return app.refresh(); }
-    if (!ok) { setError(body.error || unconfirmed); return app.refresh(); }
+    // The draft keeps the error until its text changes or another send starts.
+    if (!ok) { setError(sendError(body, unanswered)); saveDraft(path, { error: sendError(body, unanswered) }); return app.refresh(); }
     setError('');
     changeFiles([]);
     setOpen(false);

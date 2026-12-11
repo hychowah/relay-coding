@@ -107,14 +107,15 @@ export function oneAtATime(load) {
 /** The API path of a conversation ({conversation: {agent, id}}), as a bar row, a snapshot's session and a started draft carry it. */
 export const pathOf = ({ conversation }) => `/api/conversations/${conversation.agent}/${encodeURIComponent(conversation.id)}`;
 
-/** A call to this app's own API. Answers {ok, body}; a failed call carries the app's reason in body.error. */
+/** A call to this app's own API. Answers {ok, body}; a failed call carries the app's reason in body.error, and
+ * `unanswered` when no answer came, so a write may or may not have happened. */
 export async function api(path, body) {
   const release = body === undefined ? null : holdReload();
   try {
     const response = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return { ok: response.ok, body: await response.json().catch(() => ({})) };
   } catch {
-    return { ok: false, body: { error: 'The coding app did not answer.' } };
+    return { ok: false, unanswered: true, body: { error: 'The coding app did not answer.' } };
   } finally {
     // Let the caller apply the outcome to the screen before a reload can save it.
     if (release) setTimeout(release, 0);

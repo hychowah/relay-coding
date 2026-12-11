@@ -43,12 +43,18 @@ it again with the draft kept, and a confirmed send folds it too. Code sent from 
 code view opens it. A reader at the end of the conversation stays there when the
 composer opens or folds.
 
-Each conversation keeps its unsent draft, files included, while you look at another
-session or open **+**, and shows it again when you come back to it. The drafts live
-in this browser tab only: a deployment refresh keeps their text (and waits while one
-holds files), but closing or reloading the tab yourself drops them. A send still out
-when you come back shows **Sending…** until it settles. One confirmed after you left
-clears what it sent; one that failed keeps the draft and shows why.
+Each conversation keeps its unsent draft while you look at another session, close
+the tab or reload it, and shows it again when you come back. The text is saved in
+this browser only, never on the server, so another browser or device does not see
+it. Attached files stay only while the tab is open; a deployment refresh waits for
+them. A draft goes when you send or empty it, when it has been left untouched for a
+day, or when its Claude Code conversation stops (goes from running to **Not
+running**) while you are not looking at it. A draft you type into a conversation
+that is already stopped, for **Resume and send**, stays. Codex conversations do not
+stop, so only the day's limit applies to them. A send still out when you come back
+shows **Sending…** until it settles. One confirmed after you left clears what it
+sent; one that failed, or that a reload or another tab cut off before it settled,
+keeps the draft and shows why until you edit it or send again.
 
 ## Conversations
 

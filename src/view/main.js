@@ -8,6 +8,7 @@ import { ResizeHandle, Workbench } from './workbench.js';
 import { useReloadState } from './refresh.js';
 import { Bar } from './bar.js';
 import { observe } from './workspace-activity.js';
+import { noteStatus } from './drafts.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { SessionHeading, useSessionStop } from './session-controls.js';
 import { FolderPicker } from './folders.js';
@@ -125,6 +126,8 @@ const readBar = oneAtATime(async () => {
   if (space !== state.space || (rowsOnly && !state.bar)) return;
   if (!ok) return update({ barError: body.error || 'The sessions could not be listed.' });
   observe(body, space);
+  // A listing with a warning could not tell which Claude Code conversations run, so it shows them stopped.
+  if (!body.warning) for (const session of barSessions(body)) noteStatus(pathOf(session), session.status);
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();

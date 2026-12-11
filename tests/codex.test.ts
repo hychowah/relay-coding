@@ -1,13 +1,20 @@
 // Codex conversations through the shared app-server, against a stand-in daemon only (tests/codex-stand-in.ts).
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CodexUnavailable, CodexUnconfirmed, createCodex, fromRecord, PERMISSION_MODES, type PermissionMode } from "../src/codex/codex.ts";
+import { CodexUnavailable, CodexUnconfirmed, createCodex, fromRecord, PERMISSION_MODES, type Codex, type PermissionMode } from "../src/codex/codex.ts";
+import { createCodexConversations } from "../src/codex/codex-conversations.ts";
 import type { RecordedPolicy } from "../src/codex/codex-transcript.ts";
+import { createConversationFollow } from "../src/conversation-follow.ts";
 import { fromPatch } from "../src/diff.ts";
+import { DismissedFollowUps, DismissedQuestions } from "../src/store.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
+import { codexLines, setup, transcript } from "./fixture.ts";
 
 const ID = "019f0000-0000-7000-8000-000000000001";
 const policy = (mode: PermissionMode) => async () => PERMISSION_MODES[mode].policy;
@@ -234,6 +241,55 @@ test("only the first model listing is waited for; a list ten minutes old is answ
   await waitFor(() => daemon.commands().filter((command) => command === "app-server").length === 2);
   for (let tries = 0; tries < 300 && (await codex.models())[0].id !== "gpt-b"; tries++) await new Promise((done) => setTimeout(done, 10));
   assert.deepEqual((await codex.models()).map((listed) => listed.id), ["gpt-b"]);
+});
+
+test("a followed Codex conversation's watches start in order, report its changes and stop when another is followed", async (t) => {
+  const { dir, codex: daemon } = await setup(t);
+  const a = randomUUID(), b = randomUUID();
+  const named = new Map([[transcript(dir, "codex", a, codexLines(a)), "codex a"], [transcript(dir, "codex", b, codexLines(b)), "codex b"]]);
+  // Each watch notes its start, and its stop takes it away. A rollout watch's change is a write of its file.
+  const started: string[] = [], watching = new Set<string>(), writes: (() => void)[] = [];
+  const watchFile = fs.watch;
+  const watched = t.mock.method(fs, "watch", ((path: string, listener: (event: string, file: string) => void) => {
+    const name = named.get(path);
+    if (!name) return (watchFile as Function)(path, listener);
+    started.push(name);
+    watching.add(name);
+    writes.push(() => listener("change", path));
+    return { on() { return this; }, close() { watching.delete(name); } };
+  }) as unknown as typeof fs.watch);
+  // The app imports watch by name, so the built-in module's exports are synced both ways.
+  syncBuiltinESMExports();
+  t.after(() => { watched.mock.restore(); syncBuiltinESMExports(); });
+  // This app's connection, its watch of a conversation's status and approvals noted as it starts.
+  const client = createCodex(daemon.command, join(dir, "data", "codex-attachments"));
+  t.after(() => client.close());
+  const connection: Codex = { ...client, watch: (id, onChange) => {
+    const name = `live codex ${id === a ? "a" : "b"}`, stop = client.watch(id, onChange);
+    started.push(name);
+    watching.add(name);
+    return () => { watching.delete(name); stop(); };
+  } };
+  await client.send(a, { text: "Go on.", files: [], requestId: randomUUID() }, policy("default"));
+  const conversations = createCodexConversations(connection, new DismissedFollowUps(join(dir, "data")), new DismissedQuestions(join(dir, "data")),
+    async () => undefined);
+  let changed = 0;
+  const following = createConversationFollow(({ id }, onChange) => conversations.watch(id, onChange), () => { changed++; });
+  await following.follow({ agent: "codex", id: a });
+  // Codex's status and approvals on this connection are watched before the rollout, whose watch reports once as it starts.
+  assert.deepEqual(started, ["live codex a", "codex a"]);
+  assert.deepEqual([...watching], ["live codex a", "codex a"]);
+  assert.equal(changed, 1);
+  changed = 0;
+  daemon.notify("thread/status/changed", { threadId: a, status: { type: "active", activeFlags: [] } });
+  for (const write of writes) write();
+  await waitFor(() => changed === 2);
+  // Following another conversation stops these watches and starts its own.
+  await following.follow({ agent: "codex", id: b });
+  assert.deepEqual(started.slice(2), ["live codex b", "codex b"]);
+  assert.deepEqual([...watching], ["live codex b", "codex b"]);
+  await following.follow();
+  assert.deepEqual([...watching], []);
 });
 
 async function waitFor(check: () => boolean) {

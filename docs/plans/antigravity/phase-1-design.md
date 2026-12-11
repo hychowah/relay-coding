@@ -73,14 +73,16 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
 
 - **`src/session-list.ts`** owns the sidebar rule once: merge all agents' candidates newest first; a candidate is
   listable while fewer than `LISTED_SESSIONS` rows are taken or when pinned; skip one neither listable nor `mayRun`
-  before any transcript is read; else `look(listable ? accept : undefined)`; apply this app's names and pins, bound
-  titles with one helper, join warnings.
+  before any transcript is read; else `look(listable ? accept : undefined)`; apply this app's names and pins, join
+  warnings. Titles are bounded inside each agent with the one `oneLine` helper, where the old code bounded them, so the
+  snapshot's title is bounded too and a name this app saved is not cut again.
 - **`src/transcripts.ts`** (neutral, imports no agent): `TranscriptFile`, `present(places)`,
   `page(file, decoder, {before, bodies})` unchanged, `watchTranscript(find, onChange)` (the existing
   retry-until-it-appears watch, given a path finder), `stillAsks`, `oneLine`, `SessionActivity`. Its two-agent check
   line is deleted.
 - **`src/conversation-follow.ts`** takes `watch(conversation, onChange)` and keeps one follow at a time and none left
-  after close. It exports `watchAll(starts)`: start watches in order; if one fails, stop the ones started and rethrow.
+  after close. It exports `watchAll(starts)`: start watches in order; if one fails, start no more and give the stop of
+  the ones already started (pinned by the follow tests).
   Claude Code's order (saved settings, then live, then transcript) and its comment move to Claude's `watch`.
 - **Claude and Codex.** `claude-conversations.ts` and `codex-conversations.ts` take what `transcripts.ts` held for each
   (Claude: roster, `claudeAsk`, prompt, `listedName`, the attachment decoder, `claudeSendContext`; Codex: `codexRuns`
@@ -153,7 +155,8 @@ when the 1-minute load average is below about 8.
    screen (composer, session-controls, workbench) and the snapshot field: the only visible change, the same text now
    from Claude's page. Tests: HTTP suites unchanged except `canSend` → `cannotSend`; `transcripts.test.ts` imports
    `watchTranscript`; the three-watch ordering test moves from `conversation-follow.test.ts` to
-   `claude-conversations.test.ts`, and the follow tests run against `watchAll`. `npm test`, `npm run check`, one
+   `claude-conversations.test.ts`, with a Codex counterpart in `codex.test.ts` over Codex's real `watch`, and the
+   follow tests run against `watchAll`. `npm test`, `npm run check`, one
    browser-suite run.
 2. **agy's format reader.** `src/antigravity/antigravity-transcript.ts` from the probe's findings, importing only
    `../blocks.ts`, `../jsonl.ts`, `../config.ts` and `node:sqlite`. `tools/structure.json`: each agent folder forbids

@@ -59,7 +59,9 @@ an Android device or inside Relay's Android client.
 The update stream's connection budget is verified only in headless Chromium, with hidden screens emulated by
 overriding `document.hidden`. The Relay macOS client, and how it hides an inactive frame, are not verified.
 That a closed update stream's follow leaves no watch, also one still starting, is tested with stand-in
-watches in `tests/conversation-follow.test.ts`.
+watches in `tests/conversation-follow.test.ts`. Each agent's watch order is tested with its real `watch` and a
+recorded `fs.watch`, against the stand-ins only: Claude Code's in `tests/claude-conversations.test.ts`, Codex's in
+`tests/codex.test.ts`.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

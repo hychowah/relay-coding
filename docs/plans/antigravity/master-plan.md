@@ -1,12 +1,12 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2 done 2026-12-12 (main b95683d, deployed 03:52:19 HKT)
+Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2 done 2026-12-12 (main b95683d, deployed 03:52:19 HKT); phase 3 done 2026-12-12 (S1 f48996b, S2 4e2e963 and 1f70535, then this close-out; not deployed; account usage not built)
 
 ## Outcome
 
 Google Antigravity conversations (the `agy` CLI) work on this screen as Claude Code and Codex ones do. You
 can see them in the sidebar, open their history, start one with **+** or from a draft, send, stop, answer
-approvals and questions, and choose a model, an effort and a permission mode.
+approvals and questions, and choose a model (with its effort) and a permission mode.
 
 Scenarios:
 
@@ -109,6 +109,40 @@ Start, send, stop, approvals and questions.
   account usage in the usage bar.
 - Exit conditions and evidence: tests against the stand-in; on a real conversation, the user changes the
   model and the mode, and sees usage.
+- Result (2026-12-12): built in two slices, against the stand-in `agy` only.
+  - **Model:** one Model menu of agy's own entries, read from `agy --output-format=json models`, with the effort inside
+    each entry's label ("Gemini 3.8 Flash (Low)"). This is the orchestrator's decision D1 (one Model menu of agy's
+    entries instead of a model menu plus an Effort select), made while the user asked not to be waited for, and
+    recorded for the user's review. A separate Effort select can be added inside `src/antigravity/antigravity-models.ts`
+    if the user wants one.
+    - That means splitting each id into a model and an effort by suffix: hapi's family regex `gemini-|claude-|gpt-oss-`
+      and the suffixes `-low|medium|high|xhigh|max`, with a model adjustable only when it has two or more variants.
+    - The split is hapi's inference from id names; agy's list does not state it.
+    - It also needs a rule for which effort a model change takes. agy's list order is arbitrary (hapi's capture and
+      its mirror disagree), so any such rule is invented.
+    - The routes would then accept `effort` for agy (`AGY_EFFORT` in `src/server.ts` refuses it now), and the Effort
+      select in `src/view/session.js` would show again.
+  - **Applying settings:** the model is chosen at **+** or in the composer, and "Keep Antigravity’s current model" stops
+    this app choosing one. The chosen mode and model are sent before every prompt (`session/set_mode`, then
+    `session/set_model`) and apply from the next message.
+  - **Mode change during a conversation:** among Default, Accept edits and Plan it is recorded only. Into or out of
+    Always proceed it also ends this app's idle process, and it is refused while a turn runs or a request is held.
+  - **Account usage: not built.** No source this app may use was observed. ACP has no account usage. hapi's
+    `agy -p /usage` has no recording, and whether it starts a conversation or a model turn is unknown. The token and
+    Google's services are excluded by the terms. What would unlock it: one run of `agy --output-format json -p /usage` by
+    hand in a scratch folder, with the user's approval, showing its output, whether agy's list gained a conversation,
+    and whether a model turn ran (and optionally `agy --help`, for a `usage` subcommand).
+    - Why the source is unsafe to guess: hapi's payload is hand-written, with `session_id` where the real envelope has
+      `conversation_id`, and ACP's `usage_update` is per-conversation context, not the account.
+    - What running it could cost: a headless `/usage` might create a conversation, listed under All projects at every
+      read and leaving a `brain/` folder, or send "/usage" to the model as a turn that costs quota.
+    - Until it is observed, never run it, and never guess another agy command.
+    - A later slice would add `usage()` beside `list()` in `antigravity-models.ts`, extracting the shared one-shot
+      runner then. It would add `antigravity` to `AccountUsage` and `/api/usage` as windows per model group (5h and
+      weekly), and make `src/view/bar.js`'s hard-coded `['claude', 'codex']` follow the reading's own entries.
+  - **Not verified on the real install:** the model list, `set_model`, and both kinds of mode change. The user reviews
+    all phases together later. See `docs/development.md` and the Assumed lists in `src/antigravity/antigravity-acp.ts`
+    and `src/antigravity/antigravity-models.ts`.
 
 ## Requirement-to-phase map
 
@@ -119,9 +153,9 @@ Start, send, stop, approvals and questions.
 | Start (**+**, draft), send, stop | 2 | Stand-in tests; real round trip |
 | Approvals and questions | 2 | Stand-in tests; real approval |
 | Permission modes | 2 | Start tests in each mode |
-| Model and effort | 3 | Stand-in tests; real change |
-| Mode change mid-conversation | 3 | Stand-in tests; real change |
-| Account usage | 3 | Stand-in test; usage bar |
+| Model and effort (effort in agy's model entries) | 3 | Stand-in tests; real change not run |
+| Mode change mid-conversation | 3 | Stand-in tests; real change not run |
+| Account usage | 3 | Not built: needs an observation (see phase 3's Result) |
 
 ## Excluded
 
@@ -130,8 +164,11 @@ and attachments.
 
 ## Open decisions
 
-None.
+- D1 (one Model menu of agy's entries, with the effort inside each label) was decided by the orchestrator while the user
+  asked not to be waited for. The user confirms it, or asks for a separate Effort select, at the review.
 
 ## Next
 
-Phase 3 (Settings and extras), not started.
+Deploy phase 3 when the user gives the word (the restart ends running Claude Code background sessions), then the
+user's review of all three phases together: what to try is in `docs/development.md` under "What a real round trip
+should still show". After that, the usage observation, if the user wants usage.

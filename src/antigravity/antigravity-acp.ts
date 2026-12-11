@@ -45,12 +45,12 @@
 //   observation of a request typed into agy itself). A send confirmed after a setting changed would confirm it.
 // - Assumed: a process this app ended for a change into or out of Always proceed leaves nothing that refuses the next
 //   process's `session/resume`, even while an `agy acp` of the old one is still listed for minutes (seen 2026-12-12
-//   after an idle close; unknown K4). The next send waits only for this app's own child to exit. A send right after
+//   after an idle close). The next send waits only for this app's own child to exit. A send right after
 //   such a change would confirm it.
 // - Assumed: a model set once with `set_model` stays the conversation's model across a resume, and with it after this
-//   app stops choosing one (a null model sends no `set_model`, so agy keeps the conversation's current model; unknown
-//   K2). If agy instead went back to its own default on a resume, a conversation whose model this app chose would run
-//   in it only until its process ended, while the page still showed the chosen model; and one this app stopped choosing
+//   app stops choosing one (a null model sends no `set_model`, so agy keeps the conversation's current model). If agy
+//   instead went back to its own default on a resume, a conversation whose model this app chose would run in it only
+//   until its process ended, while the page still showed the chosen model; and one this app stopped choosing
 //   for would run in agy's default rather than the model last set. A send after a resume, with agy itself showing the
 //   conversation's model, would confirm it.
 // - Observed: `session/prompt {sessionId, prompt: [{type: "text", text}]}` was taken for the first prompt; a later send

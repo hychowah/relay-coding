@@ -57,6 +57,10 @@ tell the agents apart in `src/server.ts`, so a new agent needs a decision at eac
 agent ending in `default: return noCase(agent)`, which fails the type check when `DRIVEN_AGENTS` gains a member, as do
 the `MODES` table and the agents table; the few tests left (`agent === "claude"` for Claude Code's own fields, such as
 a name, a trust folder or Resume) take no new agent for an old one.
+A table of what each agent accepts, beside `MODES`, was considered and not built. The facts differ in kind: Claude
+Code checks a model against a static picker list, one field at a time; Codex passes it to Codex unchecked; agy checks
+it against a catalog it reads. A table would hold three different functions under one name, and every route would
+still switch on the agent.
 
 The `/api/*` middleware's body limit decides which agents take files with its own regex (`(?:claude|codex)` in
 `acceptsFile` in `src/server.ts`), apart from the snapshot's `attachmentLimits` switch, so the type check does not stop

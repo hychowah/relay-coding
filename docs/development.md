@@ -134,6 +134,14 @@ driver's header):
    nothing typed, and another program running the conversation while this app sends: each is stand-in only.
 7. Optional: a short start in Always proceed (the flag accepted), and a question (only the stand-in verifies questions
    otherwise).
+8. **+** for Antigravity lists agy's own models, and the service journal shows one `"event":"antigravity-models"` line
+   per read, with a count. A `failed` line names why `agy models` could not list them under the service.
+9. A model chosen at **+** or in the composer is the one agy itself shows for the conversation's next turn, and still
+   after a resume. "Keep Antigravity’s current model" leaves agy on the model it last had.
+10. A change to or from Always proceed ends this app's `agy acp` for the conversation when one runs (the next one has
+    the flag, or not), and a send right after it is confirmed. It is refused while a turn runs or a request is held;
+    with no process running it is only recorded.
+11. Account usage is not built. It needs the observation named in the master plan's phase 3 Result first.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

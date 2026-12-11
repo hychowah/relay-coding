@@ -707,7 +707,7 @@ test("a mode change among Default, Accept edits and Plan is recorded only, and t
 
 test("a change into Always proceed ends the idle process, and a send right after waits for it to exit, never writes to it and runs with the flag; out of it, the next has none", async (t) => {
   const { agy, acp, runs, folder, place, turnEnded } = await setUp(t);
-  // The old process is slow to exit after SIGTERM, as agy was seen to linger (K4).
+  // The old process is slow to exit after SIGTERM, as an `agy acp` was seen listed for minutes after an idle close (2026-12-12).
   agy.linger(WAITS.stop / 2);
   const id = await started(acp, folder);
   await turnEnded(id);

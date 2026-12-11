@@ -90,28 +90,31 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
   (Claude: roster, `claudeAsk`, prompt, `listedName`, the attachment decoder, `claudeSendContext`; Codex: `codexRuns`
   and its constants, turn and follow-ups, the title index, `codexLatest`, "followed"), each with its own description
   cache. File formats stay in `*-transcript.ts`. `QUESTION_LENGTH` moves to `config.ts`.
-- **`src/antigravity/antigravity-transcript.ts`** (agy's format):
+- **`src/antigravity/antigravity-transcript.ts`** (agy's format, as built in increment 2 after the probe's notes):
 
   ```ts
   // Antigravity's own files, for agy 1.5.10 and later: the conversation list in conversation_summaries.db, read only,
-  // and each conversation's steps in brain/<id>/.system_generated/logs/transcript.jsonl, decoded into blocks.ts entries.
-  // Opens only these names under agy's data folder, by fixed name and a checked id. It never lists that folder, so
-  // agy's OAuth token beside them is never opened.
-  export interface Summary { id: string; title: string; folder: string; working: boolean }
+  // and each conversation's steps in brain/<id>/.system_generated/logs/transcript_full.jsonl, decoded into blocks.ts
+  // entries. Opens only these names under agy's data folder, by fixed name and a checked id. It never lists that
+  // folder, so agy's OAuth token beside them is never opened.
+  export interface Summary { id: string; title: string; folder: string; working: boolean; modifiedAt: number }
   /** agy's top-level conversations that have a file: workspace. With no store: none. With a store it cannot read:
       none, plus `unreadable`. */
-  export function summaries(): { summaries: Summary[]; unreadable?: true };
-  export function transcriptPath(id: string): string;           // from a checked id only
+  export function summaries(root: string): { summaries: Summary[]; unreadable?: true };
+  export const databaseFiles: (root: string) => string[];          // the database and its -wal, for the watch
+  export const transcriptPath: (root: string, id: string) => string; // from a checked id only
   export async function describe(path: string, size: number): Promise<{ startedAt: number; prompt: string }>;
-  export function decoder(): (line: Line) => Entry | undefined;  // one entry per step
+  export function decoder(): (line: Line) => Entry | undefined;      // one entry per step
   ```
 
-  Decoding: `USER_INPUT` → a user part; `PLANNER_RESPONSE` → thinking, text (`unread`), then one call per
-  `tool_calls[k]` with args decoded from their JSON strings; the action step that follows → its result (error when
-  `status === "ERROR"`, leading "Created At:" lines stripped); `SYSTEM_MESSAGE` → an event note. Call/result ids from
-  step indexes (call k of planner step n is `n+1+k`), stable on every page. Known agy tools map onto the neutral names
-  `blocks.ts` already titles (`bash` {command}, `read` {file_path}, `write`, `edit`, `grep`, `list`); others keep their
-  name. `blocks.ts` unchanged. All of this is subject to the probe's findings.
+  `root` is the injected data root (agy has no data-root variable). `working`: agy's status is not
+  `CASCADE_RUN_STATUS_IDLE`; `modifiedAt`: the row's `last_modified_time`, for the 15-minute bound. Decoding:
+  `USER_INPUT` → a user part, only the text inside `<USER_REQUEST>`; `PLANNER_RESPONSE` → thinking, text (`unread`),
+  then one call per `tool_calls[k]` with its plain JSON args; the `GENERIC` step that follows → its result (error when
+  `status === "ERROR"`, a `RUNNING` one shown as its content, leading "Created At:"/"Completed At:" lines stripped);
+  `SYSTEM_MESSAGE` → an event note. Call/result ids from step indexes (call k of planner step n is `n+1+k`), stable on
+  every page. `run_command` {CommandLine} maps onto `bash` {command} and `read_file` {Path} onto `read` {file_path};
+  others keep their name. `blocks.ts` unchanged.
 - **`src/antigravity/antigravity-conversations.ts`** behind the contract: `candidates()` = one `summaries()` read plus
   `present()` on each transcript, `lastWriteAt` the transcript's mtime, `mayRun` = `working` and written within 15
   minutes; `look` rows from the summary, title agy's else preview else first prompt else "Antigravity conversation",

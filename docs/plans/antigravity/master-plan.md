@@ -1,6 +1,6 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 in progress (increment 1 in merge review)
+Status: agreed 2026-12-11; phase 1 in progress (increments 1 and 2 done; increment 3 next)
 
 ## Outcome
 
@@ -116,9 +116,9 @@ and attachments.
   process per active conversation, closed when idle. A service restart then ends a running Antigravity
   turn, as it already ends Claude Code background sessions, and the next Send resumes the conversation.
   The alternative is a host process that outlives the server, which is a daemon of this app's own.
-- How agy reports a conversation as working, for one run in a terminal (phase 1 probe: the summaries'
-  `status` and `not_fully_idle`, or the transcript's last step).
+- The summaries' `status` value while a turn runs (phase-1-notes.md, U4): the reader takes any status but
+  `CASCADE_RUN_STATUS_IDLE` as working.
 
 ## Next
 
-Phase 1. Before it starts, the user runs one short agy conversation in a scratch folder.
+Phase 1, increment 3 (see phase-1-design.md).

@@ -59,6 +59,8 @@ values only; no conversation text.
 
 ## Still open
 
+- The table name `conversation_summaries` and its id column `conversation_id` come from hapi's reader, not from the
+  probe; checked at the exit evidence (a wrong name shows the listing warning).
 - U4 (part): the `status` value while a turn runs. Design: `working` = `status` is not `CASCADE_RUN_STATUS_IDLE`,
   bounded by 15 minutes since `last_modified_time`.
 - U5: whether a read-only `node:sqlite` open sees agy's current rows while agy writes (checked at the exit evidence).

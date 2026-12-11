@@ -5,8 +5,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Hono } from "hono";
 import type { FrameLocator, Page } from "playwright";
 import { parseTargets, type Target } from "../src/config.ts";
@@ -316,6 +317,51 @@ export const codexLines = (id: string): Record<string, any>[] => [
   { timestamp: at(3), type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Added it." }] } },
   codexItem(3, "AgentMessage", "Added it."),
 ];
+
+/** One step of an Antigravity transcript, as agy 1.5.27 writes `transcript_full.jsonl` (src/antigravity/antigravity-transcript.ts). */
+export const agyStep = (index: number, second: number, type: string, fields: object = {}) =>
+  ({ step_index: index, source: type === "USER_INPUT" ? "USER_EXPLICIT" : "MODEL", type, status: "DONE", created_at: at(second).replace(/\.000Z$/, "Z"), ...fields });
+/** A conversation's steps: a typed request in agy's wrapping, a command, its result and the reply. */
+export const agyLines = (prompt = "List the files.") => [
+  agyStep(0, 1, "USER_INPUT", { content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe time is now.\n</ADDITIONAL_METADATA>` }),
+  agyStep(1, 2, "PLANNER_RESPONSE", { model: "gemini-model", thinking: "Look first.", tool_calls: [{ name: "run_command",
+    args: { CommandLine: "ls", WaitMsBeforeAsync: 5000, toolSummary: "List" } }] }),
+  agyStep(2, 3, "GENERIC", { content: "Created At: 2026-01-01 08:00:03\nCompleted At: 2026-01-01 08:00:03\na.ts\nb.ts" }),
+  agyStep(3, 4, "PLANNER_RESPONSE", { model: "gemini-model", content: "Two **files**." }),
+];
+
+/**
+ * A synthetic Antigravity data folder at `root`, in agy's own layout: its conversation list (conversation_summaries.db
+ * in WAL mode, with the columns the probe found, under the table and id names hapi's reader uses) and each conversation's full transcript. `conversation` writes a row;
+ * `workspace` is a folder, or the raw `workspace_uris` text. `steps` writes a transcript, with its mtime when given.
+ */
+export function antigravityStore(root: string) {
+  mkdirSync(root, { recursive: true });
+  const database = () => new DatabaseSync(join(root, "conversation_summaries.db"));
+  const created = database();
+  created.exec(`PRAGMA journal_mode = WAL;
+    CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, workspace_uris TEXT,
+      parent_conversation_id TEXT, status TEXT, not_fully_idle INTEGER, killed INTEGER, last_modified_time TEXT, last_user_input_time TEXT);
+    CREATE TABLE conversation_parents (conversation_id TEXT, parent_conversation_id TEXT);`);
+  created.close();
+  const conversation = (id: string, { title = "", preview = "", workspace = "/srv/example/notes", parent = "", working = false, modified = Date.now() }:
+    { title?: string; preview?: string; workspace?: string; parent?: string; working?: boolean; modified?: number } = {}) => {
+    const uris = workspace.startsWith("/") ? JSON.stringify([pathToFileURL(workspace).href]) : workspace;
+    const time = new Date(modified).toISOString().replace("T", " ").replace("Z", "123456+00:00");
+    const write = database();
+    write.prepare("INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)").run(id, title, preview, uris, parent,
+      working ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE", working ? 1 : 0, time, time);
+    write.close();
+  };
+  const steps = (id: string, lines: object[], mtime?: number) => {
+    const file = join(root, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+    if (mtime !== undefined) utimesSync(file, mtime / 1000, mtime / 1000);
+    return file;
+  };
+  return { conversation, steps };
+}
 
 /**
  * The screen's update stream, read as the page reads it: `next()` answers its next event. It has already given

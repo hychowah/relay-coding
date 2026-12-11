@@ -24,8 +24,9 @@
 // (docs/development.md, "what a real round trip should still show"). The phase closed on the user's word ("Send
 // fine"), not on the full round trip.
 // - Observed in part: `agy acp` speaks ACP on standard input and output, one JSON-RPC message a line (inferred: a start
-//   and a send worked under the service). That it exits when its input ends or on SIGTERM is Assumed (hapi's code); the idle close would
-//   confirm it.
+//   and a send worked under the service). On SIGTERM it exits: the idle close ended this app's process ten minutes after
+//   the conversation's last write (2026-12-12), though a process named `agy acp` was still listed some two minutes later
+//   and gone a minute after that. That it exits when its input ends is Assumed (hapi's code).
 // - Assumed: `agy acp --dangerously-skip-permissions` is accepted and skips agy's approvals; a refusal ends the process
 //   before it answers `initialize`. hapi passes the flag only to `agy -p`. A short start in Always proceed would confirm it.
 // - Observed: `initialize` answers `agentInfo.version` as major.minor.patch, and the version was accepted.
@@ -43,9 +44,10 @@
 //   into agy itself. The log line for a send saying which confirmation fired would confirm it.
 // - Assumed: agy keeps no prompt it never wrote to its transcript, and a resume never replays one (unknown U8). Not
 //   observable without a crash.
-// - Assumed: `session/cancel {sessionId}` makes agy answer the open prompt with stopReason `cancelled` (unknown U3).
-//   hapi's launcher. Stop on a running turn would confirm it (the log line says whether agy answered or the process
-//   was ended).
+// - Observed in part: `session/cancel {sessionId}` makes agy answer the open prompt (unknown U3). One Stop on a running
+//   turn (2026-12-12) logged "agy answered the cancel" three seconds after that turn's send, and the next send was
+//   confirmed. The stopReason it answered with was not recorded (`cancelled` is Assumed, hapi's launcher), and the hard
+//   stop for an agy that ignores the cancel was not needed.
 // - Assumed: `session/request_permission {sessionId, toolCall: {toolCallId, title, kind, rawInput}, options: [{optionId,
 //   name, kind}]}` with kinds `allow_once`, `allow_always`, `reject_once`, answered `{outcome: {outcome: "selected",
 //   optionId}}` or `{outcome: {outcome: "cancelled"}}`. A command is kind `execute` with rawInput `CommandLine`, `Cwd`,

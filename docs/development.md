@@ -89,15 +89,21 @@ records and row statuses, and no conversation text:
   Which confirmation fired (the typed step with equal text, or the prompt's answer) was not recorded.
 - At 04:01:15, about 40 seconds after the conversation's last write (04:00:35), its row showed idle and not active:
   no other-program state after this app's own turn at that moment. The first seconds after the turn were not looked at.
-- The service journal had no error or warning line after the restart, and no warning about agy's list.
-- The idle close: (the orchestrator adds what it saw here.)
+- Two more sends to it, at 04:01:57 and 04:02:22, are logged as sent, and between them one Stop, at 04:02:00, is
+  logged `"event":"antigravity-stop"` with "agy answered the cancel": the cancel ended the running turn three seconds
+  after its send, with no hard stop, and the follow-up after it was confirmed.
+- The idle close: this app's run record for the conversation ends at 04:12:51, ten minutes after the conversation's
+  last write (04:02:51), so the process was ended once agy's list showed it settled. One process named `agy acp` was
+  still listed at 04:15:14 and none about a minute later; whether that was a child of agy's that ends later than the
+  process this app signals was not looked into.
+- The service journal had no error or warning line from the restart to 04:15, and no warning about agy's list.
 
 The user's own words: "Send fine", and "I think just fine. I don't want to be a tester". Phase 2 closed on that word, not
 on the plan's full round trip. Everything else the driver does is verified only against the stand-in, and its shapes are
 assumed from hapi's recordings (agy 1.5.2 and 1.5.3) and code, as the header of
 `src/antigravity/antigravity-acp.ts` lists under Assumed: an approval (the request's shape, the card, Approve with the
-one-time option, Deny), a question, Stop (cancel, and the 10-second hard stop; the journal has no `antigravity-stop`
-line), a resume after the process ended, the second-press rule, the other-program guard with a real second program,
+one-time option, Deny), a question, Stop's 10-second hard stop and its cancelling of held requests (the one Stop seen
+was answered by agy with nothing held), a resume after the process ended, the second-press rule, the other-program guard with a real second program,
 Always proceed (whether `acp` accepts the flag), a turn agy starts on its own, and what ending the process does to
 background work. The status agy's list shows while another program and this app both act on one conversation was not
 observed either.
@@ -106,14 +112,16 @@ What a real round trip should still show, if one is ever run (each confirmed ite
 driver's header):
 1. A command's approval shows as a command card with `Cwd`, or as the whole input when `WaitMsBeforeAsync` is present,
    and Approve runs it; Deny refuses it.
-2. Stop ends the turn within 10 seconds. The log line says whether agy answered the cancel or the process was ended,
-   and the row settles to Idle.
-3. A follow-up after Stop resumes or continues and confirms; no message appears twice in the transcript.
+2. Stop with an approval or a question held cancels it, and Stop on an agy that ignores the cancel ends the process
+   after 10 seconds (the log line says which; a plain Stop answered by agy was seen on 2026-12-12).
+3. No message appears twice in the transcript after a Stop and a follow-up (the follow-up was seen confirmed; the
+   transcript was not read).
 4. Right after a turn's reply, the page still offers Send. If the other-program notice shows for a few seconds, agy
    writes its list row's time later than assumed and the activity rule needs another signal. Also watch the page for a
    turn agy starts on its own inside the process (a wakeup or a background task): it would show that notice with Stop
    hidden.
-5. About 10 minutes after the last turn, with nothing in the background, the `agy` process is gone.
+5. With work left in the background, the `agy` process stays past the 10 quiet minutes until agy's list shows the
+   conversation settled (the plain idle close was seen on 2026-12-12), and nothing named `agy acp` outlives it for long.
 6. A start or send in Accept edits and in Plan (only Default was seen), a second press of a send whose process ended with
    nothing typed, and another program running the conversation while this app sends: each is stand-in only.
 7. Optional: a short start in Always proceed (the flag accepted), and a question (only the stand-in verifies questions

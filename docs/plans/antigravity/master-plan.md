@@ -95,10 +95,12 @@ Start, send, stop, approvals and questions.
   - One real round trip, approved by the user: start, an approval, Stop and a follow-up message.
 - Result (2026-12-12): the stand-in tests and checks passed at merge, and AGENTS.md states the agy rules. The last exit was
   met in part and closed on the user's word ("Send fine"; "I think just fine. I don't want to be a tester"). On the
-  running app one conversation was started from the screen in Default, and one later send was confirmed; `agy acp`
-  ran under the service and its row settled to idle. An approval, a question, Stop, a resume after the process ended,
-  the second-press rule, the other-program guard with a real second program, Always proceed, a turn agy starts on its
-  own and the idle close were not exercised, or not observed, and stay verified only against the stand-in. See
+  running app one conversation was started from the screen in Default, three later sends were confirmed, one Stop
+  ended a running turn (agy answered the cancel) with a confirmed follow-up after it, `agy acp` ran under the service,
+  its row settled to idle, and the idle close ended the process ten minutes after its last write. An approval, a
+  question, Stop's hard stop, a resume after the process ended, the second-press rule, the other-program guard with a
+  real second program, Always proceed and a turn agy starts on its own were not exercised, or not observed, and stay
+  verified only against the stand-in. See
   `docs/development.md` and the Assumed list in `src/antigravity/antigravity-acp.ts`.
 
 ### 3. Settings and extras

@@ -1,6 +1,6 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 in progress (increments 1 to 3 built; exit evidence next)
+Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2 being planned
 
 ## Outcome
 
@@ -29,7 +29,9 @@ command that you never approved because this app answered for you.
   **Always proceed**. Always proceed is agy's own `agy acp --dangerously-skip-permissions`: agy skips its
   prompts itself, and this app never answers an approval for the user. hapi answers approvals itself; this
   plan does not.
-- Who owns the `agy acp` process is decided at the start of phase 2 (see Open decisions).
+- This app's server owns `agy acp` (decided 2026-12-11): one process per active conversation, closed when idle.
+  A service restart ends a running Antigravity turn, and the next Send resumes the conversation. No separate
+  host process.
 - The format probe uses a conversation the user runs with `agy` by hand. The agent reads the result's
   layout read-only and copies no conversation text into the repository. Test data is synthetic.
 - Terms, checked 2026-12-11 on Antigravity's Terms (clause 6) and FAQ: wrapping the unmodified harness
@@ -42,10 +44,10 @@ command that you never approved because this app answered for you.
 - agy (1.5.27 on this machine) has no shared daemon to attach to. Its control channel is `agy acp`,
   JSON-RPC over the standard input and output of a child process. The ACP session id is the conversation
   id, a UUID, and `session/resume` continues a conversation without replaying it.
-- Each conversation has a folder, `~/.gemini/antigravity-cli/brain/<id>/`, with
-  `.system_generated/logs/transcript.jsonl` (one step per line). `conversation_summaries.db` (SQLite) lists
-  conversations with their title, `workspace_uris`, status and times. On this machine both were empty when
-  the plan was made, so the line format is known only from hapi's recorded tests.
+- Each conversation has a folder, `~/.gemini/antigravity-cli/brain/<id>/`, whose
+  `.system_generated/logs/transcript_full.jsonl` holds its steps, one per line. `conversation_summaries.db` (SQLite)
+  lists conversations with their title, `workspace_uris`, status and times. What was observed of that format on agy
+  1.5.27, and what is assumed, is in the header of `src/antigravity/antigravity-transcript.ts`.
 - hapi supports agy in about 18k lines, much of it working around agy bugs: turns agy wakes on its own,
   history replayed twice after a resume, and a Stop that agy ignores (hapi restarts the process). agy
   1.5.10 streams its own wakeups, which removes the largest workaround. This plan supports agy 1.5.10 and
@@ -69,12 +71,16 @@ sends nothing.
     showing the sidebar's warning and answering an opened conversation and its history with that reason.
   - `npm test` and `npm run check` pass.
   - The user sees the probe conversation in the sidebar of its workspace on the running app and opens it.
+- Result (2026-12-11): the tests and checks passed at merge. On the running app the user found the probe
+  conversation under All projects, since its folder is not a workspace, so the workspace part of the last exit was met
+  with a second agy conversation the user ran in a workspace: it was listed there, showed Working while agy worked,
+  updated its open page on its own and settled to Idle. See `docs/development.md`.
 
 ### 2. Drive
 
 Start, send, stop, approvals and questions.
 
-- Prerequisite: the process decision below, settled at this phase's start.
+- Prerequisite: the process decision (settled 2026-12-11, under Decided with the user).
 - Outcome: **+** and a draft's Start start an Antigravity conversation in the chosen mode, always sent
   explicitly. Send continues one and Stop ends its turn. Approval and question cards show what agy asks
   and are answered only by the user's choice. A message is never sent twice, and a send that fails keeps
@@ -113,14 +119,10 @@ and attachments.
 
 ## Open decisions
 
-- **Who owns `agy acp`** (due at the start of phase 2). The recommendation is this app's server: one
-  process per active conversation, closed when idle. A service restart then ends a running Antigravity
-  turn, as it already ends Claude Code background sessions, and the next Send resumes the conversation.
-  The alternative is a host process that outlives the server, which is a daemon of this app's own.
-- The summaries' `status` value while a turn runs (phase-1-notes.md, U4): the reader takes any status but
-  `CASCADE_RUN_STATUS_IDLE` as working.
+- Whether a draft's Start may choose Antigravity (the Relay draft operation takes its agents from the same list):
+  decided in phase 2's design.
 
 ## Next
 
-Phase 1's exit evidence (phase-1-design.md, step 4): the user sees the probe conversation in its workspace's sidebar on
-the running app and opens it, after a restart the user allows.
+Phase 2 (Drive), run with /finish-phase: its design from /strategic-design-plan goes to the orchestrator before the
+first slice builds.

@@ -65,8 +65,11 @@ Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the cha
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
 blocks and paging, the watch, a missing or unreadable store, and the refused actions. The summaries table's schema was
-read from the real store; the status agy writes while a turn runs was not observed. A real
-agy store, also whether a read-only open sees agy's rows while agy writes, is not yet verified.
+read from the real store; the status agy writes while a turn runs was not read from it. On the running app, on
+2026-12-11 with agy 1.5.27, the user saw the probe conversation under All projects (its folder is not a workspace) and
+a second one under its workspace. That row showed Working while agy worked, the open page showed new steps on its own
+and settled to Idle at the turn's end, no listing warning appeared and the service logged no error. So a read-only
+open saw agy's rows while agy wrote, there and then; tests do not cover it.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

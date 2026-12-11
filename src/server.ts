@@ -24,7 +24,7 @@ import { createCodexConversations } from "./codex/codex-conversations.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
-import { agentNames, CONVERSATION_ID, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type Target } from "./config.ts";
+import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { withSendLog } from "./send-log.ts";
@@ -447,11 +447,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // Every action on a conversation is for the agents this app drives, except pin, rename and Not waiting, which only
   // this app keeps; inside the action routes the agent is a DrivenAgent. A new action route is refused here by default.
-  const driven = (agent: Agent): agent is DrivenAgent => agent === "claude" || agent === "codex";
   const ownActions = ["pin", "rename", "not-waiting"];
   app.post(`${CONVERSATION}/:action/*`, async (c, next) => {
     const agent = c.req.param("agent") as Agent;
-    if (!driven(agent) && !ownActions.includes(c.req.param("action")))
+    if (!isDriven(agent) && !ownActions.includes(c.req.param("action")))
       return c.json({ error: `This app does not act on ${agentNames[agent]} conversations yet.` }, 400);
     await next();
   });

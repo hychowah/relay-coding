@@ -1,11 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { DrivenAgent, Target } from "./config.ts";
+import { DRIVEN_AGENTS, type DrivenAgent, type Target } from "./config.ts";
 import type { Draft, DraftStore } from "./store.ts";
-
-// This file lists the agents a draft may start by hand (the draft operation's `enum`). A new member of DrivenAgent
-// fails the type check on the next line: decide that list for it, then name it here. The line does nothing at run time.
-(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex">) satisfies never;
 
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
@@ -25,7 +21,7 @@ const operations = [
   { name: "sessions.draft", description: "Save a request for the user to review. It starts nothing. Present the returned intent so the user can press Start.",
     inputSchema: { type: "object", properties: {
       targetId: text,
-      agent: { type: "string", enum: ["claude", "codex"], description: "Defaults to the target's first agent." },
+      agent: { type: "string", enum: [...DRIVEN_AGENTS], description: "Defaults to the target's first agent." },
       request: { type: "string", minLength: 1, maxLength: MAX_REQUEST },
       title: { type: "string", maxLength: MAX_TITLE },
     }, required: ["targetId", "request"], additionalProperties: false } },

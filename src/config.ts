@@ -5,8 +5,11 @@ import type { TerminalLaunch } from "./terminal.ts";
 
 export type Agent = "claude" | "codex" | "antigravity";
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
-/** The agents this app starts, sends to and stops. It only reads Antigravity's conversations so far. */
-export type DrivenAgent = Exclude<Agent, "antigravity">;
+/** The agents this app starts, sends to and stops, the one list the targets file, the Relay draft operation, added
+    folders and the action routes take them from. It only reads Antigravity's conversations so far. */
+export const DRIVEN_AGENTS = ["claude", "codex"] as const satisfies readonly Agent[];
+export type DrivenAgent = typeof DRIVEN_AGENTS[number];
+export const isDriven = (agent: unknown): agent is DrivenAgent => (DRIVEN_AGENTS as readonly unknown[]).includes(agent);
 /** The agents' conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The longest question id a turn names, and so the longest question Not waiting takes. */
@@ -50,9 +53,9 @@ export function parseTargets(value: unknown): Target[] {
     if (typeof name !== "string" || !name.trim() || typeof description !== "string")
       throw new Error(`${where} needs a name and a description.`);
     if (typeof directory !== "string" || !isAbsolute(directory)) throw new Error(`${where} needs an absolute directory.`);
-    if (!Array.isArray(agents) || agents.length === 0 || agents.some((agent) => agent !== "claude" && agent !== "codex") ||
+    if (!Array.isArray(agents) || agents.length === 0 || !agents.every(isDriven) ||
       new Set(agents).size !== agents.length)
-      throw new Error(`${where} needs agents chosen from claude and codex.`);
+      throw new Error(`${where} needs agents chosen from ${DRIVEN_AGENTS.join(" and ")}.`);
     if (typeof permissionMode !== "string" || !permissionMode.trim()) throw new Error(`${where} has an empty permissionMode.`);
     return { id, name, description, directory, agents, permissionMode };
   });

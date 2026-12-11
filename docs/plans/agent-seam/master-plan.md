@@ -61,7 +61,7 @@ Odd behavior that the tests pin as it is. A refactor changes no behavior, so the
 
 Limits to know:
 
-- The two-agent check line sees a new member of `Agent`. It stays silent when a member is removed.
+- The check line in `src/server.ts` sees a new member of `DRIVEN_AGENTS` (`src/config.ts`), not of `Agent`. It stays silent when a member is removed. The targets check, the Relay draft operation, added folders and the action-route guard derive from that list and need no check line.
 - The build version's walk of the agent folders has no test of its own. It was checked by hand in slice 3.
 - A merge that moves a file the server starts by path needs a restart of the server with it. See [development](../../development.md).
 

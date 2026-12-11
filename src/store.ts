@@ -1,11 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Agent, DrivenAgent, Target } from "./config.ts";
-
-// This file lists the agents an added folder allows by hand (`FolderStore.list`). A new member of DrivenAgent fails the
-// type check on the next line: decide that list for it, then name it here. The line does nothing at run time.
-(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex">) satisfies never;
+import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
@@ -141,7 +137,7 @@ export class DismissedFollowUps {
 
 /**
  * The folders the user added as workspaces on the screen, in one small JSON file. Each is a workspace like a target
- * that allows both agents, in Codex's `default` mode (codex.ts); Claude Code gets the + form's mode.
+ * that allows every agent this app drives (`DRIVEN_AGENTS`), in Codex's `default` mode (codex.ts); Claude Code gets the + form's mode.
  */
 export class FolderStore {
   private readonly file: string;
@@ -154,7 +150,7 @@ export class FolderStore {
   }
 
   list(): Target[] {
-    return this.folders.map((folder) => ({ ...folder, description: "", agents: ["claude", "codex"], permissionMode: "default" }));
+    return this.folders.map((folder) => ({ ...folder, description: "", agents: [...DRIVEN_AGENTS], permissionMode: "default" }));
   }
 
   /** Adds a resolved folder, named by its last segment and made unique among `names`, or answers it if already added. */

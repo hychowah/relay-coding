@@ -132,7 +132,7 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
   `DrivenAgent = Exclude<Agent, "antigravity">` in `config.ts`, commented as the agents this app starts, sends to and
   stops; `Target.agents`, `Draft.agent`, `start`, `modeOf`, `/api/choices` and the action routes are typed
   `DrivenAgent`. The check lines in `server.ts`, `relay.ts`, `store.ts` become `Exclude<DrivenAgent, "claude" | "codex">`;
-  phase 2 deletes the `Exclude` and the compiler points at every start/send/stop place.
+  phase 2 deletes the `Exclude` and the compiler points at every start/send/stop place. (Later replaced: the agents this app drives are one list, `DRIVEN_AGENTS` in `config.ts`, from which `DrivenAgent` and `isDriven` derive; only `server.ts` keeps a check line.)
 
 #### Error model
 

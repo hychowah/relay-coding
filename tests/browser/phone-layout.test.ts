@@ -17,6 +17,13 @@ writeFileSync(claudeAgents.list, JSON.stringify([
 
 // A phone-sized touch page that has opened the session titled `title` from the sidebar.
 async function openOnPhone(t: { after: (fn: () => unknown) => void }, app: Hono, title: string) {
+  // The page passes every request through route.fetch(), and still reads (its workspace listing, say) as the test ends.
+  // Closing the browser disposes of the request context such a read is waiting on, and a closed server refuses it, so
+  // the routes are let go first, ignoring reads still in flight, then the browser closes, then the server. Hooks run
+  // in the order they are added.
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
     const url = new URL(request.url);
     return app.fetch(new Request(base + url.pathname + url.search, request));
@@ -25,9 +32,6 @@ async function openOnPhone(t: { after: (fn: () => unknown) => void }, app: Hono,
   await new Promise<void>((done) => server.once('listening', done));
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const local = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   page.setDefaultTimeout(5_000);
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));

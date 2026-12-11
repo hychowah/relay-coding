@@ -135,6 +135,11 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Focus', exact: true }).getAttribute('aria-pressed'), 'true');
   });
+  // A plain unroute while a canned conversation's handler still awaits route.fetch() lets that read through to the
+  // server at once, and the handler's own fulfill then fails with "Route is already handled!". This stops new reads
+  // reaching the handler, waits for those it is answering, and only then lets reads through. Where it is called, the
+  // conversation's route is the only one: each one-time version route is spent by its reload.
+  const unrouteWhenDone = () => page.unrouteAll({ behavior: 'wait' });
   await t.test('an approval card shows what it asks whole, its changes open, or only Deny when it cannot show it', async () => {
     const endpoint = `**/api/conversations/codex/${conversationId}`;
     const hunk = { lines: Array.from({ length: 40 }, (_, i) => ({ kind: 'add', text: `line ${i}` })) };
@@ -159,7 +164,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.equal(await cards.nth(1).getByRole('button', { name: 'Approve', exact: true }).count(), 1);
     assert.match(await cards.nth(2).textContent() ?? '', /cannot be shown here in full/);
     assert.deepEqual(await cards.nth(2).getByRole('button').allTextContents(), ['Deny']);
-    await page.unroute(endpoint);
+    await unrouteWhenDone();
   });
   await t.test('long conversations follow the tail, reveal history in place and restore the reading position', async () => {
     const endpoint = `**/api/conversations/codex/${conversationId}`;
@@ -278,7 +283,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.equal(await rows.count(), 21);
     assert.equal(await rowOffset(conversation.locator('[data-id="179"]')), readOffset);
     await regular.click();
-    await page.unroute(endpoint);
+    await unrouteWhenDone();
   });
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
   await page.locator('.session-id code').waitFor();

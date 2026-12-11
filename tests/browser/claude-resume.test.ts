@@ -199,7 +199,11 @@ test('A stale record turns the pressed button into a confirmation, and only a cl
   leave();
   await open();
   const resumes = `${origin}/api/conversations/claude/${id}/resume`;
-  const [resumeOffered] = await Promise.all([page.waitForResponse(resumes), frame.getByRole('button', { name: 'Resume', exact: true }).click()]);
+  // Wait for the Resume button first. Otherwise the click's own wait for the reopened conversation's composer counts
+  // against the response wait's 5 seconds. Every other press here comes after a step that waited for the composer.
+  const resume = frame.getByRole('button', { name: 'Resume', exact: true });
+  await resume.waitFor();
+  const [resumeOffered] = await Promise.all([page.waitForResponse(resumes), resume.click()]);
   assert.equal(resumeOffered.status(), 409);
   const [resumed] = await Promise.all([page.waitForResponse(resumes),
     frame.getByRole('button', { name: 'Clear stale record and resume', exact: true }).click()]);

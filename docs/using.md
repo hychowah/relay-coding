@@ -50,8 +50,9 @@ it. Attached files stay only while the tab is open: a deployment refresh waits f
 the files of the draft on screen, but drops those of drafts you are not looking at,
 as closing the tab does. A draft goes when you send or empty it, when it has been
 left untouched for a day, or when its Claude Code conversation stops (goes from
-running to **Not running**) while you are not looking at it and no send from it is
-still out. A draft you type into a conversation
+running to **Not running**) while you are not looking at it, no send from it is
+still out and it holds no failed send's error (that one stays until you edit or
+resend it, or a day passes). A draft you type into a conversation
 that is already stopped, for **Resume and send**, stays. Codex conversations do not
 stop, so only the day's limit applies to them. A send still out when you come back
 shows **Sending…** until it settles. One confirmed after you left clears what it

@@ -4,7 +4,7 @@
 // reloads; attached files stay in this tab's memory only and never hold a reload (the shown composer holds its own).
 //
 // A draft goes when it is sent or emptied, after a day untouched, or when a listing shows its Claude Code conversation
-// going from running to stopped, unless a composer shows it or a send from it is out. The composer calls the actions
+// going from running to stopped, unless a composer shows it, a send from it is out or it holds a failed send's error. The composer calls the actions
 // below and draws what they return.
 const prefix = 'coding.draft:', DAY = 24 * 60 * 60 * 1000;
 // A stored send older than this is no longer out anywhere: the tab that made it closed or reloaded before it settled.
@@ -151,12 +151,14 @@ export function settleSend(path, outcome, sent) {
 
 /**
  * A status from a sidebar listing that Claude Code's list answered. A Claude Code conversation seen going from running
- * to stopped drops its draft, unless a composer shows it or a send from it is out.
+ * to stopped drops its draft, unless a composer shows it, a send from it is out or a failed send left its error.
  */
 export function noteStatus(path, status) {
   const record = read(path);
   if (!record || !status || record.status === status) return;
-  const kept = shown.has(path) || out.has(path) || Date.now() - (record.sending || 0) < SEND_OUT;
+  // A failed send's draft stays too, until it is edited, sent again or a day old: a send refused because the worker
+  // is gone is answered before the listing sees the stop.
+  const kept = shown.has(path) || out.has(path) || Date.now() - (record.sending || 0) < SEND_OUT || !!record.error;
   if (!kept && status === 'stopped' && record.status && record.status !== 'stopped') { drop(path); return; }
   store(path, { ...record, status });
 }

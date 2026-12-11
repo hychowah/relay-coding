@@ -34,7 +34,23 @@ test('a draft whose send is out survives its conversation stopping, and a failur
   assert.equal(stored(path).text, 'Still going out.');
   assert.equal(drafts.settleSend(path, { ok: false, body: { error: 'The worker stopped.' } }, { text: 'Still going out.', files: [] }), false);
   assert.deepEqual([stored(path).text, stored(path).error, stored(path).sending], ['Still going out.', 'The worker stopped.', undefined]);
-  // Once no send is out, the next stop the sidebar sees drops it.
+  // Its error keeps it through the next stop too, until it is edited or sent again.
+  drafts.noteStatus(path, 'idle');
+  drafts.noteStatus(path, 'stopped');
+  assert.equal(stored(path).text, 'Still going out.');
+});
+
+test('a refusal answered before the listing sees the stop keeps the draft until it is edited', () => {
+  const path = '/refused-first', settled = () => assert.fail('no composer shows it');
+  drafts.openDraft(path, 'running', settled);
+  drafts.editDraft(path, { text: 'The worker is gone.', files: [] });
+  drafts.startSend(path, { text: 'The worker is gone.' });
+  drafts.closeDraft(path, settled, { text: 'The worker is gone.', files: [] });
+  drafts.settleSend(path, { ok: false, body: { error: 'No worker.' } }, { text: 'The worker is gone.', files: [] });
+  drafts.noteStatus(path, 'stopped');
+  assert.deepEqual([stored(path).text, stored(path).error], ['The worker is gone.', 'No worker.']);
+  // Edited, it is an ordinary draft again, and the next stop seen from running drops it.
+  drafts.editDraft(path, { text: 'The worker is gone, edited.', files: [] });
   drafts.noteStatus(path, 'idle');
   drafts.noteStatus(path, 'stopped');
   assert.equal(stored(path), null);

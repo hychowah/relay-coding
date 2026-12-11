@@ -3,9 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chromium } from 'playwright';
-import { serve } from '@hono/node-server';
-import { at, base, chooseWorkspace, claudeAgents, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
+import { at, chooseWorkspace, claudeAgents, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 // Optional real-browser suite: npm run test:browser. Every session and shell is a local stand-in.
 test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 45_000 }, async (t) => {
@@ -40,15 +39,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   };
   browserSession(root, true);
   // The fixture app keeps its checked origin while the browser uses an ephemeral local listener.
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
+  const { browser, page, local } = await servedPage(t, app, { viewport: { width: 1500, height: 950 } });
   page.setDefaultTimeout(5_000);
   // The stand-in shells the screen opened, and how many still run, once both settle.
   const shellsAre = async (expected: { opened: number; live: number }) => {
@@ -69,8 +60,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     const part = /\/view\/(code-view|terminal)-[A-Z0-9]+\.js$/.exec(new URL(request.url()).pathname)?.[1];
     if (part && !lazyParts.includes(part)) lazyParts.push(part);
   });
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  await page.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');
   await t.test('Markdown preview formats README safely and keeps source navigation and scroll', async () => {
     await page.getByRole('button', { name: /README.md/ }).first().click();
@@ -601,7 +591,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     const late = await browser.newPage({ viewport: { width: 1500, height: 950 } });
     late.setDefaultTimeout(5_000);
     await late.route(/\/view\/code-view-[A-Z0-9]+\.js$/, (route) => route.fulfill({ status: 404 }));
-    await late.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+    await late.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
     await chooseWorkspace(late, 'Repo');
     await late.getByRole('button', { name: /README.md/ }).first().click();
     await late.getByRole('button', { name: 'Source', exact: true }).click();

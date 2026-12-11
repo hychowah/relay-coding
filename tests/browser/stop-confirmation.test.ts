@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chromium } from 'playwright';
-import { serve } from '@hono/node-server';
-import { base, chooseWorkspace, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 test('embedded Stop confirmation expires with its run and submits only once', { timeout: 30_000 }, async (t) => {
   const { app, codex, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -25,17 +24,7 @@ test('embedded Stop confirmation expires with its run and submits only once', { 
   const turn = () => codex.notify('turn/started', { threadId: running, turn: { id: `turn-${turnStartedAt}`, startedAt: turnStartedAt } });
   turn();
   status([]);
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(5_000);
   const failures: string[] = [], stops: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));
@@ -151,17 +140,7 @@ test('another session under a Claude Code conversation\'s name stops only after 
   writeFileSync(claudeAgents.list, JSON.stringify([running(id), running(copy)]));
   t.after(() => writeFileSync(claudeAgents.list, '[]'));
   claudeAgents.ran();
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-  t.after(() => browser.close());
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(5_000);
   const failures: string[] = [], stops: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));

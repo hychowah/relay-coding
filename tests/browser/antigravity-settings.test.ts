@@ -4,10 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import { MODELS_LISTING } from '../agy-stand-in.ts';
-import { agyLines, antigravityStore, base, chooseWorkspace, gitTarget, parent, setup } from '../fixture.ts';
+import { agyLines, antigravityStore, chooseWorkspace, gitTarget, parent, setup } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 const LISTED = JSON.parse(MODELS_LISTING).command.data.models as { id: string; label: string }[];
 
@@ -20,20 +19,10 @@ async function opened(t: { after: (fn: () => unknown) => void }, seed: (data: st
   });
   const store = antigravityStore(join(fixture.dir, 'antigravity'));
   fixture.agy.answers['session/new'] = (params) => { const id = randomUUID(); store.conversation(id, { workspace: params.cwd }); return { sessionId: id }; };
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return fixture.app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  const { page, local } = await servedPage(t, fixture.app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(7_000);
   const show = async () => {
-    await page.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+    await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
     await chooseWorkspace(page, 'Repo');
   };
   return { ...fixture, store, page, show };

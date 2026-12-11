@@ -3,9 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Hono } from 'hono';
-import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
-import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 // The server keeps Claude Code's agent list for 5 seconds per process (src/claude/claude.ts), so one list, written before any
 // screen in this file reads it, names every test's worker. Each test's sidebar shows only its own transcripts.
@@ -17,21 +16,7 @@ writeFileSync(claudeAgents.list, JSON.stringify([
 
 // A phone-sized touch page that has opened the session titled `title` from the sidebar.
 async function openOnPhone(t: { after: (fn: () => unknown) => void }, app: Hono, title: string) {
-  // The page passes every request through route.fetch(), and still reads (its workspace listing, say) as the test ends.
-  // Closing the browser disposes of the request context such a read is waiting on, and a closed server refuses it, so
-  // the routes are let go first, ignoring reads still in flight, then the browser closes, then the server. Hooks run
-  // in the order they are added.
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
-  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const local = `http://127.0.0.1:${address.port}`;
+  const { page, local } = await servedPage(t, app, { viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   page.setDefaultTimeout(5_000);
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));

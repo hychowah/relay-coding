@@ -1,21 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chromium } from 'playwright';
-import { serve } from '@hono/node-server';
-import { base, parent, setup } from '../fixture.ts';
+import { parent, setup } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 test('Weekly usage keeps its last reading on screen and takes the one the server was updating', { timeout: 20_000 }, async (t) => {
   const { app } = await setup(t);
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const { page, local } = await servedPage(t, app);
   page.setDefaultTimeout(5_000);
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));
@@ -30,7 +20,7 @@ test('Weekly usage keeps its last reading on screen and takes the one the server
     if (index === 1) await held;
     await route.fulfill(index < answers.length ? { json: answers[index] } : { status: 503, json: { error: 'The server is restarting.' } });
   });
-  await page.goto(`http://127.0.0.1:${address.port}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   const panel = page.getByRole('button', { name: /Weekly usage/ });
   const claude = page.locator('.usage-row').filter({ hasText: 'Claude Code' });
   await panel.click();

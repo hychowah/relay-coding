@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
-import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 test('Resume and send runs a stopped Claude conversation again, then sends the draft', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -19,17 +18,8 @@ test('Resume and send runs a stopped Claude conversation again, then sends the d
   daemon.answer({ ok: true, op: 'reply' });
   claudeAgents.ran();
 
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const local = `http://127.0.0.1:${address.port}`, origin = 'https://coding.example.test';
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 900 } });
+  const origin = 'https://coding.example.test';
   page.setDefaultTimeout(5_000);
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
@@ -74,17 +64,8 @@ test('Resume runs a stopped Claude conversation again without sending, and keeps
   t.after(() => rmSync(version, { force: true }));
   claudeAgents.ran();
 
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const local = `http://127.0.0.1:${address.port}`, origin = 'https://coding.example.test';
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 900 } });
+  const origin = 'https://coding.example.test';
   page.setDefaultTimeout(5_000);
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
@@ -141,17 +122,8 @@ test('A stale record turns the pressed button into a confirmation, and only a cl
   leave();
   claudeAgents.ran();
 
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const local = `http://127.0.0.1:${address.port}`, origin = 'https://coding.example.test';
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 900 } });
+  const origin = 'https://coding.example.test';
   page.setDefaultTimeout(5_000);
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());

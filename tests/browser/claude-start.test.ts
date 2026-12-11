@@ -1,24 +1,12 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
-import { base, chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 test('a new Claude Code conversation opens when its transcript arrives after the session starts', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(7_000);
 
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
@@ -48,18 +36,7 @@ test('a new Claude Code conversation opens when its transcript arrives after the
 
 test('the + form keeps its unstarted request while the user visits another view, until Start', { timeout: 20_000 }, async (t) => {
   const { app } = await setup(t, (dir) => [gitTarget(dir)]);
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(7_000);
 
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);

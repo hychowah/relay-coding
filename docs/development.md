@@ -41,12 +41,11 @@ workspace that was never opened.
 
 A route handler that answers with `route.fetch()` may still be waiting when its route goes. A plain `page.unroute`
 then lets that request through at once, and the handler's own `route.fulfill` fails with "Route is already
-handled!". A test whose page passes requests through `route.fetch()` should remove such a route with
-`page.unrouteAll({ behavior: 'wait' })`, as `tests/browser/code-browser.test.ts` does. A closing browser disposes of
-the request context the handler waits on, so such a test should let its routes go with `behavior: 'ignoreErrors'`
-before the browser closes, and close the browser before its server, which would refuse the request, as
-`tests/browser/phone-layout.test.ts` does. `claude-settings`, `composer-drafts` and `claude-attachments` in
-`tests/browser/` do not do this yet. Both failures came only under load.
+handled!". So a test that removes such a route mid-test uses `page.unrouteAll({ behavior: 'wait' })`, as
+`tests/browser/code-browser.test.ts` does. A closing browser disposes of the request context such a handler waits on,
+and a closed server refuses its request. So every browser test whose page passes requests through `route.fetch()`
+gets its page and server from `servedPage` (`tests/browser/served-page.ts`), which at the end lets the page's routes
+go, ignoring those in flight, then closes the browser, then the server. Both failures came only under load.
 
 A merge that moves or renames a file the server starts by path, the two PTY hosts `src/terminal-host.ts` and
 `src/claude/claude-picker-host.ts`, needs a restart of the server with it. `src/terminal.ts` and

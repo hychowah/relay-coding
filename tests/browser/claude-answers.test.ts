@@ -2,23 +2,13 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
-import { base, chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, recentConversation, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, recentConversation, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 // The screen in a sandboxed Relay frame, served by `app`, with the Repo workspace's "Login fix" conversation open.
 async function openLoginFix(t: { after: (fn: () => unknown) => void }, app: { fetch: (request: Request) => Response | Promise<Response> }) {
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const local = `http://127.0.0.1:${address.port}`, origin = 'https://coding.example.test';
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 900 } });
+  const origin = 'https://coding.example.test';
   page.setDefaultTimeout(5_000);
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());

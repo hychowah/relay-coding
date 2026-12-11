@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chromium, type Route } from 'playwright';
-import { serve } from '@hono/node-server';
-import { at, base, chooseWorkspace, claudeAgents, claudeLines, codexLines, gitTarget, openWorkspaceMenu, parent, setup, transcript } from '../fixture.ts';
+import type { Route } from 'playwright';
+import { at, chooseWorkspace, claudeAgents, claudeLines, codexLines, gitTarget, openWorkspaceMenu, parent, setup, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 // A Codex conversation in `folder` whose rollout was just written: working on a turn until it finishes or asks.
 function working(dir: string, folder: string) {
@@ -29,17 +29,7 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
     mkdirSync(folder);
     added[name] = { ...(await (await post('/api/workspaces', { folder })).json()).workspace, folder };
   }
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-  t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); });
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(5_000);
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));

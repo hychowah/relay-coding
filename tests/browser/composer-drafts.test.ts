@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
-import { base, chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
 
 const first = '66666666-6666-4666-8666-666666666666', second = '77777777-7777-4777-8777-777777777777';
 
@@ -21,17 +20,7 @@ test('an unsent draft stays with its conversation across other sessions, sends s
   writeFileSync(join(config, 'daemon', 'control.key'), 'synthetic-control-key');
   const daemon = await standInDaemon(t, config);
   daemon.answer({ ok: true, op: 'reply' });
-  const server = serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
-    const url = new URL(request.url);
-    return app.fetch(new Request(base + url.pathname + url.search, request));
-  } });
-  t.after(() => server.close());
-  await new Promise<void>((done) => server.once('listening', done));
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const local = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(5_000);
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));

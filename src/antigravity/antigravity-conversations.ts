@@ -87,7 +87,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const { summaries, unreadable } = agy.summaries(root);
       const byId = new Map(summaries.map((summary) => [summary.id, summary]));
       const files = await present(summaries.map(({ id }) => ({ id, path: agy.transcriptPath(root, id) })));
-      const described = listing();
+      const described = listing(files);
       return { candidates: files.map((file) => {
         const summary = byId.get(file.id)!, live = acp.live(file.id);
         const mayRun = activityOf(summary, file, live).status !== "idle";

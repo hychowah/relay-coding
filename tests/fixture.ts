@@ -335,6 +335,9 @@ export const codexLines = (id: string): Record<string, any>[] => [
   { timestamp: at(3), type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Added it." }] } },
   codexItem(3, "AgentMessage", "Added it."),
 ];
+/** A subagent's rollout, which Codex writes beside its parent's and the sidebar never shows. */
+export const codexSubagentLines = (id: string, parent: string) => codexLines(id).map((line) => line.type === "session_meta"
+  ? { ...line, payload: { ...line.payload, source: { subagent: "review" }, parent_thread_id: parent } } : line);
 
 /** One step of an Antigravity transcript, as agy 1.5.27 writes `transcript_full.jsonl` (src/antigravity/antigravity-transcript.ts). */
 export const agyStep = (index: number, second: number, type: string, fields: object = {}) =>

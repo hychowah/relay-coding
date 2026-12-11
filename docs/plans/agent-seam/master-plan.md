@@ -47,7 +47,6 @@ Start, send and stop still tell the agents apart. The map's Known debt entry des
 
 Not done on purpose:
 
-- The sidebar reads Codex subagent rollouts again at every listing. Changing that changes behavior.
 - Folders for the other files in `src/`.
 - How the browser screen works out "working" and "waiting" from a snapshot.
 

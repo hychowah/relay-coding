@@ -127,13 +127,15 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     const { about } = entry;
     const listed = !!accept?.(about.folder);
     if (!listed && !mayRun) return;
+    // A failed read is kept as nothing, so the next look reads it again.
     entry.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
-    entry.followUps ??= (await codexTranscript.followUps(file.path, file.size).catch(() => [])).map((question) => question.id);
+    entry.followUps ??= await codexTranscript.followUps(file.path, file.size).then((questions) => questions.map((question) => question.id), () => undefined);
+    const followUps = entry.followUps ?? [];
     if (!listed) {
-      return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || entry.followUps.length
-        ? { row: rowOf(conversation(file, about, 0, entry.turn, entry.followUps)), listed } : undefined;
+      return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || followUps.length
+        ? { row: rowOf(conversation(file, about, 0, entry.turn, followUps)), listed } : undefined;
     }
-    return { row: rowOf(conversation(file, about, await replyRevision(entry, file, codexTranscript.decoder) ?? 0, entry.turn, entry.followUps)), listed };
+    return { row: rowOf(conversation(file, about, await replyRevision(entry, file, codexTranscript.decoder) ?? 0, entry.turn, followUps)), listed };
   }
 
   // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
@@ -158,7 +160,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     // this app's connection follows may run however long it has been quiet.
     async candidates() {
       const [files, titles] = await Promise.all([rollouts(), codexTranscript.titles()]);
-      const described = listing();
+      const described = listing(files);
       return { candidates: files.map((file) => {
         const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING;
         return { id: file.id, lastWriteAt: file.mtime, mayRun,

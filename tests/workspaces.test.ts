@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fromStrings } from "../src/diff.ts";
 import { DismissedQuestions, FolderStore } from "../src/store.ts";
-import { claudeAgents, claudeLines, codexLines, gitTarget, setup, transcript } from "./fixture.ts";
+import { claudeAgents, claudeLines, codexItem, codexLines, codexSubagentLines, gitTarget, setup, transcript } from "./fixture.ts";
 
 const counts = (body: any) => Object.fromEntries(body.activity.map(({ id, working, waiting }: any) =>
   [id, { id, working: working.length, waiting: waiting.length }]));
@@ -317,6 +318,48 @@ test("an old Codex question counts where the sidebar shows it, and not where new
   }
   const repo = await (await request("/api/workspaces/repo?sessions=only")).json();
   assert.deepEqual([shownQuestion(repo), counts(repo)], [true, { repo: { id: "repo", working: 0, waiting: 1 } }]);
+});
+
+test("a sidebar refresh reads only the transcripts that changed, whichever workspace's listing read the rest", async (t) => {
+  const { request, post, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const other = join(dir, "other");
+  mkdirSync(other);
+  const { workspace } = await (await post("/api/workspaces", { folder: other })).json();
+  // Repo's few conversations and a subagent's rollout, behind 30 newer ones in the other folder, all long quiet.
+  const old = Date.now() - 5 * 24 * 60 * 60_000, own = [randomUUID(), randomUUID()], subagent = randomUUID();
+  const changing = transcript(dir, "codex", own[0], codexIn(own[0], join(dir, "repo")), old);
+  transcript(dir, "codex", own[1], codexIn(own[1], join(dir, "repo-fix-x")), old - 1_000);
+  transcript(dir, "codex", subagent, codexSubagentLines(subagent, own[0]), old - 2_000);
+  for (let i = 0; i < 30; i++) {
+    const id = randomUUID();
+    transcript(dir, "codex", id, codexIn(id, other), old + 60_000 + i * 1_000);
+  }
+  const opened = new Set<string>(), open = fs.promises.open;
+  const counted = t.mock.method(fs.promises, "open", ((path: unknown, ...rest: unknown[]) => {
+    if (typeof path === "string" && path.startsWith(dir)) opened.add(path);
+    return (open as Function)(path, ...rest);
+  }) as typeof open);
+  // The app imports open by name, so the built-in module's exports are synced both ways.
+  syncBuiltinESMExports();
+  t.after(() => { counted.mock.restore(); syncBuiltinESMExports(); });
+  const listing = async (path: string) => {
+    opened.clear();
+    const body = await (await request(path)).json();
+    return { ids: body.sessions.map((row: any) => row.conversation.id), opened: [...opened] };
+  };
+  const repo = "/api/workspaces/repo?sessions=only", elsewhere = `/api/workspaces/${workspace.id}?sessions=only`;
+  const first = await listing(repo);
+  assert.deepEqual(first.ids, own);
+  assert.ok(first.opened.length > 0);
+  // Nothing changed: the refresh opens no transcript, not even the subagent's, which it never shows.
+  assert.deepEqual(await listing(repo), { ids: own, opened: [] });
+  // The other workspace's listing stops at its 30 rows, and Repo's next listing still has what its own listing read.
+  assert.equal((await listing(elsewhere)).ids.length, 30);
+  assert.deepEqual(await listing(repo), { ids: own, opened: [] });
+  // A rollout written since is read again, and only that one.
+  appendFileSync(changing, JSON.stringify(codexItem(4, "AgentMessage", "Done.")) + "\n");
+  utimesSync(changing, old / 1000, old / 1000);
+  assert.deepEqual(await listing(repo), { ids: own, opened: [changing] });
 });
 
 test("a Codex conversation this app's connection follows has one key in every workspace's listing", async (t) => {

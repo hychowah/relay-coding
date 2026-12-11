@@ -56,26 +56,31 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
 /** What a sidebar listing keeps of one transcript: its size and mtime when its agent described it, the key it was
     described with, the description, and its reply revision once read. Its agent may keep more of the same reads on it. */
 interface Described<About> { size: number; mtime: number; key?: string; about: About; replyRevision?: number }
+const unreadable = Symbol("unreadable");
 
 /**
- * An agent's display metadata between sidebar listings, so a listing that passes many older transcripts reads only
- * those that changed. Each call starts a listing and answers its `describe`: what the previous listing kept of a file
- * while its size, mtime and `key` are the same, else what `read` answers now. A file `read` describes as nothing, or
- * fails to read, is left out and read again next time; what a listing does not look at is dropped at the next.
+ * An agent's display metadata between sidebar listings, so a listing reads only the transcripts that changed, whichever
+ * listing (another workspace's, or all of them) looked at the rest. Each call starts a listing of `files`, every
+ * transcript that exists now, and answers its `describe`: what was kept of a file while its size, mtime and `key` are
+ * the same, else what `read` answers now. A file `read` describes as nothing (one the sidebar never shows) is kept as
+ * nothing; one that fails to read is read again next time. What is kept of a file goes once a listing no longer has it.
  */
 export function listingCache<About, Kept extends object = {}>() {
   type Entry = Described<About> & Partial<Kept>;
-  let kept = new Map<string, Entry>();
-  return () => {
-    const known = kept, scanned = new Map<string, Entry>();
-    kept = scanned;
+  const kept = new Map<string, Entry | Described<undefined>>();
+  return (files: TranscriptFile[]) => {
+    const listed = new Set(files.map((file) => file.path));
+    for (const path of kept.keys()) if (!listed.has(path)) kept.delete(path);
     return async function describe(file: TranscriptFile, read: () => Promise<About | undefined>, key?: string): Promise<Entry | undefined> {
-      const cached = known.get(file.path);
-      const entry = cached && cached.size === file.size && cached.mtime === file.mtime && cached.key === key ? cached
-        : { size: file.size, mtime: file.mtime, key, about: await read().catch(() => undefined) } as Entry;
-      if (entry.about === undefined) return;
-      scanned.set(file.path, entry);
-      return entry;
+      const cached = kept.get(file.path);
+      let entry = cached && cached.size === file.size && cached.mtime === file.mtime && cached.key === key ? cached : undefined;
+      if (!entry) {
+        const about = await read().catch(() => unreadable);
+        if (about === unreadable) { kept.delete(file.path); return; }
+        entry = { size: file.size, mtime: file.mtime, key, about } as Entry | Described<undefined>;
+        kept.set(file.path, entry);
+      }
+      return entry.about === undefined ? undefined : entry as Entry;
     };
   };
 }

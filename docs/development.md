@@ -64,6 +64,9 @@ That a closed update stream's follow leaves no watch, also one still starting, i
 watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch order is tested with their real
 `watch` and a recorded `fs.watch`, against the stand-ins only: Claude Code's in `tests/claude-conversations.test.ts`,
 Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
+That a sidebar refresh opens only the transcripts that changed, after another workspace's listing too, is tested by
+counting opened files over synthetic Codex rollouts in `tests/workspaces.test.ts`; the subagent rollout there
+(`codexSubagentLines`) is shaped after what `codex-transcript.ts` checks, not copied from a real one.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
 blocks and paging, the watch, and a missing or unreadable store. The summaries table's schema was

@@ -264,7 +264,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     async candidates() {
       const [files, running] = await Promise.all([transcriptFiles(),
         claudeCode.roster(claudePath).then((map) => ({ map }), () => ({ map: new Map() as claudeCode.Roster, failed: true }))]);
-      const described = listing();
+      const described = listing(files);
       return { candidates: files.map((file) => ({ id: file.id, lastWriteAt: file.mtime, mayRun: running.map.has(file.id),
           look: (accept?: (folder: string) => boolean) => look(file, running.map, described, accept) })),
         ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };

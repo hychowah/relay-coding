@@ -115,12 +115,18 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
   `SYSTEM_MESSAGE` → an event note. Call/result ids from step indexes (call k of planner step n is `n+1+k`), stable on
   every page. `run_command` {CommandLine} maps onto `bash` {command} and `read_file` {Path} onto `read` {file_path};
   others keep their name. `blocks.ts` unchanged.
-- **`src/antigravity/antigravity-conversations.ts`** behind the contract: `candidates()` = one `summaries()` read plus
-  `present()` on each transcript, `lastWriteAt` the transcript's mtime, `mayRun` = `working` and written within 15
-  minutes; `look` rows from the summary, title agy's else preview else first prompt else "Antigravity conversation",
-  `replyRevision` from `page(…, {bodies:false})` cached by size and mtime; `read`/`history` = `page()` with agy's
-  decoder; `watch` = `watchTranscript`; activity `running` while working else `idle`; page with empty `choices`, null
-  model/effort/mode and the `cannotSend` reason.
+- **`src/antigravity/antigravity-conversations.ts`** behind the contract (as built in increment 3): `candidates()` = one
+  `summaries(root)` read plus `present()` on each transcript, `lastWriteAt` the transcript's mtime, `mayRun` = `working`
+  and agy's row or the transcript written within 15 minutes (the later of `modifiedAt` and the mtime); `look` checks the
+  folder before reading the transcript, rows from the summary, title agy's else preview else first prompt else
+  "Antigravity conversation", `replyRevision` through the shared listing cache; `read`/`history` = `page()` with agy's
+  decoder; `watch` = `watchAll` over `watchTranscript` of the database, its `-wal` and then the transcript (the notes'
+  U8: a turn's end shows only in the database; `watchTranscript` now looks again for a file deleted or replaced under
+  its watch, since SQLite deletes the `-wal` when its last connection closes); activity `running` while it may run else `idle`; page with empty
+  `choices`, null model/effort/mode and `cannotSend` "This app reads Antigravity conversations but does not send to them
+  yet." The listing cache is `listingCache<About, Kept>()` in `transcripts.ts` (each call starts a listing and answers
+  its `describe(file, read, key?)`; `Listing<About, Kept>` names it) with `replyRevision(entry, file, decoder)`, used by
+  all three agents; Codex's key is its indexed title, and it keeps its turn and follow-ups on the entry.
 - **Names and types.** `Agent = "claude" | "codex" | "antigravity"`, `agentNames.antigravity = "Antigravity"`.
   `DrivenAgent = Exclude<Agent, "antigravity">` in `config.ts`, commented as the agents this app starts, sends to and
   stops; `Target.agents`, `Draft.agent`, `start`, `modeOf`, `/api/choices` and the action routes are typed
@@ -131,7 +137,9 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
 
 - **`server.ts`, once:** conversation middleware: agent a key of `agentNames` and id matches `CONVERSATION_ID`, else 404.
   One `driven(agent)` check for `messages`, `stop`, `settings`, `approvals`, `questions`, `resume`, `keep-running`:
-  400 "This app does not act on Antigravity conversations yet." Inside those routes the agent is a `DrivenAgent`.
+  400 "This app does not act on Antigravity conversations yet." (built as one middleware over every POST under a
+  conversation except `pin`, `rename` and `not-waiting`, so a new action route is refused by default; `driven` names
+  the driven agents, and the message names the agent from `agentNames`). Inside those routes the agent is a `DrivenAgent`.
   `pin`, `rename` and `not-waiting` take any agent. The cursor is checked as today; agent modules trust id and cursor.
 - **agy reader, at its own edge:** skip a summary whose id is not a UUID, whose workspace is not a `file:` URL (the first
   `file:` one is used), or that is a child conversation. Each line parsed alone; a malformed one skipped. A missing data

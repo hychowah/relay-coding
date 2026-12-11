@@ -20,9 +20,10 @@ import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
+import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
-import { agentNames, CONVERSATION_ID, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type MessageFile, type SessionSettings, type Target } from "./config.ts";
+import { agentNames, CONVERSATION_ID, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { withSendLog } from "./send-log.ts";
@@ -31,10 +32,11 @@ import * as codeBrowser from "./code-browser.ts";
 import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
 
-// This file tells the agents apart with tests whose else takes every other agent for one of these two, and lists
-// the two by hand in places (search for "claude" and "codex"). A new member of Agent fails the type check on the
-// next line: decide each of those tests and lists for it, then name it here. The line does nothing at run time.
-(undefined as unknown as Exclude<Agent, "claude" | "codex">) satisfies never;
+// This file tells the agents it starts, sends to and stops apart with tests whose else takes every other agent for one
+// of these two, and lists the two by hand in places (search for "claude" and "codex"). A new member of DrivenAgent
+// fails the type check on the next line: decide each of those tests and lists for it, then name it here. The line
+// does nothing at run time.
+(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex">) satisfies never;
 
 const screen = readScreenFiles();
 // The fingerprint of this build: the screen's files and the server's own code. Open screens reload when it changes.
@@ -76,11 +78,13 @@ export interface CodingAppOptions {
   codex: Codex; // Codex's shared app-server client
   claudePath: string; // the Claude Code command
   claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
+  antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
   dataDir: string;
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
+export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot, dataDir,
+  terminal: terminalLaunch }: CodingAppOptions) {
   const app = new Hono();
   const attachmentRoot = agentAttachmentRoot(dataDir, "claude");
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
@@ -145,7 +149,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   };
 
   // A session's mode from its target. Each agent always gets one of its own modes, else its default.
-  const modeOf = (target: Target, agent: Agent): string => agent === "codex"
+  const modeOf = (target: Target, agent: DrivenAgent): string => agent === "codex"
     ? (isCodexMode(target.permissionMode) ? target.permissionMode : CODEX_DEFAULT_MODE)
     : claudeCode.isPermissionMode(target.permissionMode) ? target.permissionMode : claudeCode.DEFAULT_MODE;
   // What the screen shows the user.
@@ -163,7 +167,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
   // in the chosen mode, then gets the text. Each reason is a sentence the screen shows.
-  async function start(target: Target, agent: Agent, directory: string, text: string, choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}) {
+  async function start(target: Target, agent: DrivenAgent, directory: string, text: string, choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     const outcome = agent === "claude"
       ? await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode })
@@ -228,7 +232,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const input = await body(c);
     const target = typeof input.targetId === "string" ? findWorkspace(input.targetId) : undefined;
     if (!target) return c.json({ error: "Unknown workspace." }, 400);
-    const agent = input.agent as Agent;
+    const agent = input.agent as DrivenAgent;
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
@@ -260,7 +264,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return isCodexMode(mode) ? mode : undefined;
   });
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
-  const agents = { claude: claudeConversations, codex: codexConversations } satisfies Record<Agent, AgentConversations>;
+  const agents = { claude: claudeConversations, codex: codexConversations,
+    antigravity: createAntigravityConversations(antigravityRoot) } satisfies Record<Agent, AgentConversations>;
   const sessions = createSessionList(agents, pins, names);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
@@ -437,6 +442,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     && typeof id === "string" && CONVERSATION_ID.test(id);
   for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
     if (!isConversation(c.req.param("agent"), c.req.param("id"))) return c.json({ error: "Not a conversation." }, 404);
+    await next();
+  });
+  // Every action on a conversation is for the agents this app drives, except pin, rename and Not waiting, which only
+  // this app keeps; inside the action routes the agent is a DrivenAgent. A new action route is refused here by default.
+  const driven = (agent: Agent): agent is DrivenAgent => agent === "claude" || agent === "codex";
+  const ownActions = ["pin", "rename", "not-waiting"];
+  app.post(`${CONVERSATION}/*`, async (c, next) => {
+    const agent = c.req.param("agent") as Agent, action = c.req.path.split("/")[5];
+    if (!driven(agent) && !ownActions.includes(action))
+      return c.json({ error: `This app does not act on ${agentNames[agent]} conversations yet.` }, 400);
     await next();
   });
   app.get(CONVERSATION, async (c) => {
@@ -659,7 +674,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // A conversation's run stops (a Claude Code background session, or Codex's turn) and the conversation stays.
   app.post(`${CONVERSATION}/stop`, async (c) => {
     try {
-      const agent = c.req.param("agent"), id = c.req.param("id")!;
+      const agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
       if (agent === "claude") await claudeConversations.stop(id);
       else await codex.stop(id);
       return c.json({ ok: true });
@@ -746,7 +761,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const codex = createCodex(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"));
   // Claude Code's PermissionRequest hook connects here (docs/setup.md). Startup fails when it cannot listen.
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
-  const app = createCodingApp({ ...settings, codex, claudePermissions, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
+  // Antigravity keeps its conversations here and names no variable to move it.
+  const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
+  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));

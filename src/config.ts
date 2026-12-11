@@ -3,9 +3,11 @@ import { userInfo } from "node:os";
 import { isAbsolute } from "node:path";
 import type { TerminalLaunch } from "./terminal.ts";
 
-export type Agent = "claude" | "codex";
-export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
-/** Claude Code's and Codex's conversation ids, the only names of a transcript the screen may give. */
+export type Agent = "claude" | "codex" | "antigravity";
+export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+/** The agents this app starts, sends to and stops. It only reads Antigravity's conversations so far. */
+export type DrivenAgent = Exclude<Agent, "antigravity">;
+/** The agents' conversation ids, the only names of a transcript the screen may give. */
 export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The longest question id a turn names, and so the longest question Not waiting takes. */
 export const QUESTION_LENGTH = 200;
@@ -30,7 +32,7 @@ export interface Target {
   name: string;
   description: string;
   directory: string;
-  agents: Agent[];
+  agents: DrivenAgent[];
   permissionMode: string;
 }
 

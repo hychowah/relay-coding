@@ -1,11 +1,11 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { Agent, Target } from "./config.ts";
+import type { DrivenAgent, Target } from "./config.ts";
 import type { Draft, DraftStore } from "./store.ts";
 
-// This file lists the agents by hand (the draft operation's `enum`). A new member of Agent fails the type check on
-// the next line: decide that list for it, then name it here. The line does nothing at run time.
-(undefined as unknown as Exclude<Agent, "claude" | "codex">) satisfies never;
+// This file lists the agents a draft may start by hand (the draft operation's `enum`). A new member of DrivenAgent
+// fails the type check on the next line: decide that list for it, then name it here. The line does nothing at run time.
+(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex">) satisfies never;
 
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
@@ -81,7 +81,7 @@ export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pi
       keys(["targetId", "agent", "request", "title"]);
       const target = typeof args.targetId === "string" ? targets.find(({ id }) => id === args.targetId) : undefined;
       if (!target) throw new InputError("Unknown targetId. Use sessions.targets.");
-      const agent = (args.agent ?? target.agents[0]) as Agent;
+      const agent = (args.agent ?? target.agents[0]) as DrivenAgent;
       if (!target.agents.includes(agent)) throw new InputError(`${target.name} allows ${target.agents.join(" or ")}.`);
       const request = bounded(args.request, MAX_REQUEST, "request");
       const title = args.title === undefined ? `Request for ${target.name}` : bounded(args.title, MAX_TITLE, "title");

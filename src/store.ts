@@ -1,18 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Agent, Target } from "./config.ts";
+import type { Agent, DrivenAgent, Target } from "./config.ts";
 
-// This file lists the agents by hand (`FolderStore.list`). A new member of Agent fails the type check on the next
-// line: decide that list for it, then name it here. The line does nothing at run time.
-(undefined as unknown as Exclude<Agent, "claude" | "codex">) satisfies never;
+// This file lists the agents an added folder allows by hand (`FolderStore.list`). A new member of DrivenAgent fails the
+// type check on the next line: decide that list for it, then name it here. The line does nothing at run time.
+(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex">) satisfies never;
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
 export interface Draft {
   id: string;
   targetId: string;
-  agent: Agent;
+  agent: DrivenAgent;
   title: string;
   request: string;
   status: Status;

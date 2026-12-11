@@ -22,6 +22,12 @@ npm start
 | `SHELL` | The Terminal dock's login shell. Defaults to the user's shell from the system, else `/bin/sh`. The shell inherits this server's environment without the settings above and without the launcher markers `src/terminal.ts` lists: agent, systemd, terminal multiplexer, Node (`NODE_OPTIONS`) and npm variables, and npm's `PATH` entries. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. A stale Claude Code process record in `sessions/` is removed there only when the user confirms it on **Resume** (see [using](using.md)). |
 
+Antigravity's conversations are read from `~/.gemini/antigravity-cli`, agy's own data folder, which no setting
+moves: agy names no variable for it. Only its `conversation_summaries.db` (read only; SQLite keeps its `-wal` and `-shm` files beside it, as agy does) and
+each conversation's `brain/<id>/.system_generated/logs/transcript_full.jsonl` are opened and watched; its sign-in token
+there is never read. Nothing
+needs to be set up, and without that folder no Antigravity conversation is listed.
+
 
 **Rebuild.** `npm run build` (run before start, test and check) bundles the
 screen into the ignored `build/`. The server does not start without it.

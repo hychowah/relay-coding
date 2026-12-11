@@ -59,9 +59,14 @@ an Android device or inside Relay's Android client.
 The update stream's connection budget is verified only in headless Chromium, with hidden screens emulated by
 overriding `document.hidden`. The Relay macOS client, and how it hides an inactive frame, are not verified.
 That a closed update stream's follow leaves no watch, also one still starting, is tested with stand-in
-watches in `tests/conversation-follow.test.ts`. Each agent's watch order is tested with its real `watch` and a
-recorded `fs.watch`, against the stand-ins only: Claude Code's in `tests/claude-conversations.test.ts`, Codex's in
-`tests/codex.test.ts`.
+watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch order is tested with their real
+`watch` and a recorded `fs.watch`, against the stand-ins only: Claude Code's in `tests/claude-conversations.test.ts`,
+Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
+Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
+built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
+blocks and paging, the watch, a missing or unreadable store, and the refused actions. The summaries table and its id
+column are named as hapi's reader names them, and the status agy writes while a turn runs was not observed. A real
+agy store, also whether a read-only open sees agy's rows while agy writes, is not yet verified.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

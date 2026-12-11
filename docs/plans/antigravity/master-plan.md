@@ -1,6 +1,6 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 in progress (increments 1 and 2 done; increment 3 next)
+Status: agreed 2026-12-11; phase 1 in progress (increments 1 to 3 built; exit evidence next)
 
 ## Outcome
 
@@ -121,4 +121,5 @@ and attachments.
 
 ## Next
 
-Phase 1, increment 3 (see phase-1-design.md).
+Phase 1's exit evidence (phase-1-design.md, step 4): the user sees the probe conversation in its workspace's sidebar on
+the running app and opens it, after a restart the user allows.

@@ -1,5 +1,6 @@
 // Transcript files as JSON lines, read for any agent that keeps one per conversation: which of them exist, a page of
-// entries from the end, and a watch that waits for a file to appear. Each agent's conversations module finds its own
+// entries from the end, a watch that waits for a file to appear, and the display metadata each agent keeps between
+// sidebar listings. Each agent's conversations module finds its own
 // files and decodes them with its own format module into blocks.ts entries; this file knows no agent.
 import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, stat } from "node:fs/promises";
@@ -52,9 +53,45 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
   } finally { await handle.close(); }
 }
 
+/** What a sidebar listing keeps of one transcript: its size and mtime when its agent described it, the key it was
+    described with, the description, and its reply revision once read. Its agent may keep more of the same reads on it. */
+interface Described<About> { size: number; mtime: number; key?: string; about: About; replyRevision?: number }
+
 /**
- * Calls `onChange` when the watch of the transcript `find` names starts, or when the transcript appears, and on later
- * writes, until the returned stop. `find` answers the path of the conversation's transcript, or nothing while it has none.
+ * An agent's display metadata between sidebar listings, so a listing that passes many older transcripts reads only
+ * those that changed. Each call starts a listing and answers its `describe`: what the previous listing kept of a file
+ * while its size, mtime and `key` are the same, else what `read` answers now. A file `read` describes as nothing, or
+ * fails to read, is left out and read again next time; what a listing does not look at is dropped at the next.
+ */
+export function listingCache<About, Kept extends object = {}>() {
+  type Entry = Described<About> & Partial<Kept>;
+  let kept = new Map<string, Entry>();
+  return () => {
+    const known = kept, scanned = new Map<string, Entry>();
+    kept = scanned;
+    return async function describe(file: TranscriptFile, read: () => Promise<About | undefined>, key?: string): Promise<Entry | undefined> {
+      const cached = known.get(file.path);
+      const entry = cached && cached.size === file.size && cached.mtime === file.mtime && cached.key === key ? cached
+        : { size: file.size, mtime: file.mtime, key, about: await read().catch(() => undefined) } as Entry;
+      if (entry.about === undefined) return;
+      scanned.set(file.path, entry);
+      return entry;
+    };
+  };
+}
+
+/** One listing's `describe` (see listingCache). */
+export type Listing<About, Kept extends object = {}> = ReturnType<ReturnType<typeof listingCache<About, Kept>>>;
+
+/** A described transcript's reply revision, read once (a failed read is tried again at the next look). */
+export async function replyRevision<E extends Entry>(entry: { replyRevision?: number }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {
+  return entry.replyRevision ??= await page(file, decoder, { bodies: false }).then((found) => found.replyRevision, () => undefined);
+}
+
+/**
+ * Calls `onChange` when the watch of the file `find` names starts, or when the file appears, and on later writes, until
+ * the returned stop. `find` answers the path of the conversation's transcript (or another file its agent writes), or
+ * nothing while it has none. A file deleted or replaced is looked for again, so one written anew is watched too.
  */
 export async function watchTranscript(find: () => Promise<string | undefined>, onChange: () => void) {
   let stopped = false, watcher: FSWatcher | undefined, timer: NodeJS.Timeout | undefined;
@@ -63,7 +100,10 @@ export async function watchTranscript(find: () => Promise<string | undefined>, o
     const path = await find().catch(() => undefined);
     if (stopped) return;
     try {
-      if (path) watcher = watchFile(path, onChange).on("error", () => {});
+      if (path) watcher = watchFile(path, (event) => {
+        if (event === "rename") { watcher?.close(); watcher = undefined; void start(); }
+        onChange();
+      }).on("error", () => {});
     } catch { /* It went away before the watch started. */ }
     if (!watcher) { timer = setTimeout(start, TRANSCRIPT_RETRY); return; }
     // The transcript may have appeared or changed before the watch could start.

@@ -4,7 +4,8 @@ A Relay app for running coding agents — **Claude Code** and **Codex** — from
 one screen, with a read-only code browser beside the conversation.
 
 Claude Code sessions run as Claude Code's own background sessions. Codex
-conversations go through Codex's own shared app-server.
+conversations go through Codex's own shared app-server. Antigravity (`agy`)
+conversations show too, read only for now.
 
 ## What it does
 

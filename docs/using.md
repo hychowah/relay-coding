@@ -5,7 +5,7 @@ HTTP surface see [api.md](api.md).
 
 A small Relay app that runs Claude Code sessions as Claude Code's own background
 sessions, and Codex sessions through Codex's own shared app-server, on its own screen
-in Relay. The Relay agent lists the configured repositories and saves a draft
+in Relay. It also shows Antigravity (`agy`) conversations, read only for now. The Relay agent lists the configured repositories and saves a draft
 request. The user reads the draft on the screen, edits it if needed and presses
 **Start**. Only then does the app start a session in the target's folder with
 the request as its first message.
@@ -151,7 +151,7 @@ the page draws the server's snapshots.
   status. **Stop** on a background one asks for confirmation, then stops that
   session; its conversation is kept. One running in a terminal is stopped there.
 - **Stop** asks for confirmation, including the composer's Stop buttons and Escape shortcut. Cancel keeps the run and your draft.
-- The session header shows the full, selectable Claude Code or Codex session ID.
+- The session header shows the full, selectable session ID.
 - **Model and thinking effort.** For a Claude Code session the header shows
   **Model** and **Thinking effort**: a background job's saved model or effort,
   or **Default** when the job saved the agent's own default. With no model from these, it shows the
@@ -343,3 +343,14 @@ the page draws the server's snapshots.
   Codex asks a new question, or when Claude Code's next reply asks again.
   Without that choice, a Claude Code conversation stops waiting once its
   background job exits.
+- **Antigravity conversations** (`agy`, run in a terminal on this machine) are
+  read only for now. The sidebar lists each one whose workspace matches, under
+  agy's own title (else its first request), and opening one shows its requests,
+  thinking, replies and tool steps. They come from agy's own conversation list
+  and transcripts, read without starting or attaching anything; agy's sign-in
+  token is never read. One counts as working while agy's list says its turn runs,
+  for at most 15 minutes after agy last wrote, since an agy that ended mid-turn
+  leaves that status. The composer says this app does not send to them yet, and
+  Stop, settings, approvals and questions do not act on them. Pin, Rename and
+  Not waiting work as for the other agents. When agy's list cannot be read, the
+  sidebar says so and still lists the other agents' sessions.

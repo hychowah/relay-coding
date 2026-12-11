@@ -9,7 +9,7 @@ import * as claudeTranscript from "./claude-transcript.ts";
 import type { MessageFile } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import type { DismissedQuestions } from "../store.ts";
-import { page, present, watchTranscript, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -89,9 +89,7 @@ async function sendContext(id: string, answering: boolean) {
   return { folder: about.folder, questionTurn: answering ? claudeTranscript.questionTurn((await page(file, () => claudeTranscript.decoder())).entries) : undefined };
 }
 
-// A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their display metadata
-// between listings. Claude Code's list of running sessions is applied anew on every listing.
-interface Description { size: number; mtime: number; about: Awaited<ReturnType<typeof describe>>; replyRevision?: number }
+type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
 
 /**
  * The model and thinking effort the header shows for a Claude Code conversation: its job's saved choice, which
@@ -111,7 +109,9 @@ function claudeSettings({ saved, lastUsedModel }: { saved?: SavedSelections; las
  */
 export function createClaudeConversations(claudePath: string, attachmentRoot: string, dismissed: Pick<DismissedQuestions, "get">,
   permissions: Pick<ClaudePermissions, "held" | "watch">) {
-  let descriptions = new Map<string, Description>();
+  // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their display metadata
+  // between listings. Claude Code's list of running sessions is applied anew on every listing.
+  const listing = listingCache<About>();
   const sends = new Map<string, Promise<SendOutcome>>();
   const settledSends = new Set<string>();
   const turns = new Map<string, Promise<void>>();
@@ -222,20 +222,15 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     return { id, title, folder, lastWriteAt, replyRevision, activity: now };
   };
 
-  // A listed transcript's row for the sidebar. `known` holds the previous listing's display metadata, `scanned` this
-  // listing's.
-  async function look(file: TranscriptFile, running: claudeCode.Roster, known: Map<string, Description>, scanned: Map<string, Description>,
+  // A listed transcript's row for the sidebar, described through this listing's cache.
+  async function look(file: TranscriptFile, running: claudeCode.Roster, described: Listing<About>,
     accept?: (folder: string) => boolean) {
-    const cached = known.get(file.path);
-    const entry: Description = cached && cached.size === file.size && cached.mtime === file.mtime
-      ? cached : { size: file.size, mtime: file.mtime, about: await describe(file).catch(() => undefined) };
+    const entry = await described(file, () => describe(file));
+    if (!entry) return;
     const { about } = entry;
-    if (!about) return;
-    scanned.set(file.path, entry);
     const listed = !!accept?.(about.folder);
     if (!listed && !running.has(file.id)) return;
-    const readReply = async () => entry.replyRevision ??= await page(file, () => claudeTranscript.decoder(), { bodies: false })
-      .then((page) => page.replyRevision, () => undefined);
+    const readReply = () => replyRevision(entry, file, () => claudeTranscript.decoder());
     // Only an asking conversation needs its reply here, to tell whether the user set that reply aside.
     if (!listed) return { row: rowOf(conversation(file, about, running, running.get(file.id)?.asking ? await readReply() ?? 0 : 0)), listed };
     await readReply();
@@ -269,10 +264,9 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     async candidates() {
       const [files, running] = await Promise.all([transcriptFiles(),
         claudeCode.roster(claudePath).then((map) => ({ map }), () => ({ map: new Map() as claudeCode.Roster, failed: true }))]);
-      const known = descriptions, scanned = new Map<string, Description>();
-      descriptions = scanned;
+      const described = listing();
       return { candidates: files.map((file) => ({ id: file.id, lastWriteAt: file.mtime, mayRun: running.map.has(file.id),
-          look: (accept?: (folder: string) => boolean) => look(file, running.map, known, scanned, accept) })),
+          look: (accept?: (folder: string) => boolean) => look(file, running.map, described, accept) })),
         ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
     },
 

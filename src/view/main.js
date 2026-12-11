@@ -301,7 +301,7 @@ if (window.parent !== window) {
         loadBar();
       } else if (intent.viewId === 'conversation') {
         const { agent, id } = intent.state ?? {};
-        if (!['claude', 'codex'].includes(agent) || typeof id !== 'string') throw new Error('A conversation view needs state.agent and state.id.');
+        if (!['claude', 'codex', 'antigravity'].includes(agent) || typeof id !== 'string') throw new Error('A conversation view needs state.agent and state.id.');
         // A conversation that cannot be read now still opens, with the reason.
         await go({ view: 'conversation', agent, id });
         const targetId = state.snapshot?.session.targetId;

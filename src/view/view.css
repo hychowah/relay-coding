@@ -56,6 +56,7 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .mark { display: inline-block; width: 18px; text-align: center; font-family: var(--mono); font-weight: 700; }
 .mark.claude { color: #e8956a; }
 .mark.codex { color: var(--text); font-size: 12px; }
+.mark.antigravity { color: #6fa0f0; font-size: 11px; }
 
 /* Layout: the bar folds away; below 760 px it is an overlay. */
 .app { --bar-width: 300px; display: flex; height: 100%; overflow: hidden; }

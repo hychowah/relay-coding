@@ -10,7 +10,7 @@ import type { MessageFile } from "../config.ts";
 import { CodexUnavailable, DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import * as codexTranscript from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { page, present, watchTranscript, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -73,10 +73,9 @@ async function codexLatest(id: string) {
   return file && about ? { folder: about.folder, ...await codexTranscript.latest(file.path, file.size) } : undefined;
 }
 
-// A sidebar refresh can pass many older rollouts looking for one workspace. Keep only their display metadata between
-// listings.
-interface Description { size: number; mtime: number; indexedTitle?: string; about: Awaited<ReturnType<typeof describe>>; turn?: codexTranscript.Turn;
-  followUps?: string[]; replyRevision?: number }
+type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
+/** What a listing keeps of a rollout beside its description: its turn and open follow-up questions, once read. */
+interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
 
 /**
  * `workspaceMode` names the permission mode of the workspace a folder belongs to, if any. A conversation no Codex
@@ -85,7 +84,9 @@ interface Description { size: number; mtime: number; indexedTitle?: string; abou
  */
 export function createCodexConversations(codex: Codex, dismissedFollowUps: DismissedFollowUps, dismissed: DismissedQuestions,
   workspaceMode: (folder: string) => Promise<PermissionMode | undefined>): CodexConversations {
-  let descriptions = new Map<string, Description>();
+  // A sidebar refresh can pass many older rollouts looking for one workspace. Keep only their display metadata between
+  // listings, described again when Codex's own title changes.
+  const listing = listingCache<About, Kept>();
   const loadPolicy = (id: string): LoadPolicy => async () => {
     const latest = await codexLatest(id);
     const recorded = latest?.policy && fromRecord(latest.policy);
@@ -116,16 +117,13 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     return { id, title, folder, lastWriteAt, replyRevision, activity: { ...now, running: conversation.running || followed } };
   };
 
-  // A listed rollout's row for the sidebar. `known` holds the previous listing's display metadata, `scanned` this
-  // listing's. `followed`: this app's connection follows it.
+  // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection
+  // follows it.
   async function look(file: TranscriptFile, indexedTitle: string | undefined, followed: boolean, mayRun: boolean,
-    known: Map<string, Description>, scanned: Map<string, Description>, accept?: (folder: string) => boolean) {
-    const cached = known.get(file.path);
-    const entry: Description = cached && cached.size === file.size && cached.mtime === file.mtime && cached.indexedTitle === indexedTitle
-      ? cached : { size: file.size, mtime: file.mtime, indexedTitle, about: await describe(file, indexedTitle).catch(() => undefined) };
+    described: Listing<About, Kept>, accept?: (folder: string) => boolean) {
+    const entry = await described(file, () => describe(file, indexedTitle), indexedTitle);
+    if (!entry) return;
     const { about } = entry;
-    if (!about) return;
-    scanned.set(file.path, entry);
     const listed = !!accept?.(about.folder);
     if (!listed && !mayRun) return;
     entry.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
@@ -134,8 +132,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || entry.followUps.length
         ? { row: rowOf(conversation(file, about, 0, entry.turn, entry.followUps)), listed } : undefined;
     }
-    entry.replyRevision ??= await page(file, codexTranscript.decoder, { bodies: false }).then((page) => page.replyRevision, () => undefined);
-    return { row: rowOf(conversation(file, about, entry.replyRevision ?? 0, entry.turn, entry.followUps)), listed };
+    return { row: rowOf(conversation(file, about, await replyRevision(entry, file, codexTranscript.decoder) ?? 0, entry.turn, entry.followUps)), listed };
   }
 
   // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
@@ -160,12 +157,11 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     // this app's connection follows may run however long it has been quiet.
     async candidates() {
       const [files, titles] = await Promise.all([rollouts(), codexTranscript.titles()]);
-      const known = descriptions, scanned = new Map<string, Description>();
-      descriptions = scanned;
+      const described = listing();
       return { candidates: files.map((file) => {
         const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING;
         return { id: file.id, lastWriteAt: file.mtime, mayRun,
-          look: (accept?: (folder: string) => boolean) => look(file, titles.get(file.id), followed, mayRun, known, scanned, accept) };
+          look: (accept?: (folder: string) => boolean) => look(file, titles.get(file.id), followed, mayRun, described, accept) };
       }) };
     },
 

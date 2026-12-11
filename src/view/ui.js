@@ -121,7 +121,8 @@ export async function api(path, body) {
   }
 }
 
-export const AgentMark = ({ agent }) => html`<span class="mark ${agent === 'codex' ? 'codex' : 'claude'}" aria-hidden="true">${agent === 'codex' ? '>_' : '✱'}</span>`;
+const MARKS = { claude: '✱', codex: '>_', antigravity: '▲' };
+export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(MARKS, agent) ? agent : 'claude'}" aria-hidden="true">${MARKS[agent] ?? MARKS.claude}</span>`;
 
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',
   blocked: 'Paused at a prompt', idle: 'Idle', unread: 'Unread reply', stopped: 'Stopped' };

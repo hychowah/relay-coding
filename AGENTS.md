@@ -1,6 +1,6 @@
 # Coding sessions app instructions
 
-This project connects Relay to Claude Code and Codex. Relay core holds no coding-specific code;
+This project connects Relay to Claude Code and Codex, and reads Antigravity's conversations. Relay core holds no coding-specific code;
 keep all of it here. See `docs/` for settings, the screen and the protocol
 surface.
 
@@ -71,6 +71,13 @@ surface.
   way, once per send. A worker in a turn or at a prompt keeps its run. A resume never
   carries the message; it is delivered only to the worker the resume confirmed. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
+- An Antigravity (`agy`) conversation is only read. `src/antigravity/antigravity-transcript.ts`
+  opens two names under agy's data folder, by fixed name and a checked conversation
+  id: `conversation_summaries.db`, read only (SQLite keeps its `-wal` and `-shm`
+  beside it, as agy does), and `brain/<id>/.system_generated/logs/transcript_full.jsonl`;
+  its conversation module watches those and the database's `-wal`. It never lists that
+  folder and never reads, lists or opens `antigravity-oauth-token`. Reading starts
+  and attaches nothing, and every action route refuses an Antigravity conversation.
 - The composer's **Keep running when idle** writes Claude's native pin under its
   own pin-file lock, for the checked saved background job, only on a Claude Code
   version whose pin code was read and listed. Another version shows the setting
@@ -138,7 +145,7 @@ surface.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
 - The transcript formats stay in
-  `src/claude/claude-transcript.ts` and `src/codex/codex-transcript.ts`, Claude Code's command and daemon channel in
+  `src/claude/claude-transcript.ts`, `src/codex/codex-transcript.ts` and `src/antigravity/antigravity-transcript.ts`, Claude Code's command and daemon channel in
   `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
   argument. The two exceptions are the PTY hosts, each spawned with an argument
@@ -164,9 +171,9 @@ surface.
   change together, a file whose parts change for different reasons, repeated
   fixes in one area. The check's note about a large file is a reason to look.
 - Build the smallest thing a current requirement needs.
-- Test with a stand-in `claude` command and a stand-in Codex daemon
-  (`tests/codex-stand-in.ts`).
-  Never point tests at a real Claude Code, Codex or session, and say which behaviour is verified only against
+- Test with a stand-in `claude` command, a stand-in Codex daemon
+  (`tests/codex-stand-in.ts`) and a synthetic agy store (`antigravityStore` in `tests/fixture.ts`).
+  Never point tests at a real Claude Code, Codex, agy or session, and say which behaviour is verified only against
   the stand-ins.
 - Keep the README short: what the app does and a quick start, for people on
   GitHub. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,

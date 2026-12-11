@@ -6,6 +6,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { listFailure } from "../src/claude/claude.ts";
+import { createClaudeConversations } from "../src/claude/claude-conversations.ts";
+import { createConversationFollow } from "../src/conversation-follow.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
 // Native Claude Code background conversations: worker selection, daemon delivery, settings wake and resume.
@@ -698,4 +700,61 @@ test("a running Claude Code conversation shows the name other sessions reach it 
   assert.match((await terminalStop.json()).error, /stop it there/);
   assert.deepEqual(claudeAgents.ran(), []);
   assert.deepEqual((await snapshot()).namesakes, [{ id: inTerminal, status: "idle", terminal: true }]);
+});
+
+test("a followed conversation's watches start in order, report its changes and stop when another is followed", {
+  skip: process.platform !== "linux" && "saved job settings use the format read on Linux",
+  timeout: 10_000,
+}, async (t) => {
+  const { dir } = await setup(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 120_000 }); // past the version cache
+  const a = randomUUID(), b = randomUUID(), jobFolder = join(dir, "claude/jobs", a.slice(0, 8)), state = join(jobFolder, "state.json");
+  // A saved background job for a, whose saved model and effort are watched; b has none.
+  mkdirSync(jobFolder, { recursive: true });
+  writeFileSync(state, JSON.stringify({ sessionId: a, template: "bg", respawnFlags: ["--model=opus"] }));
+  const named = new Map([[jobFolder, "saved a"], [transcript(dir, "claude", a, claudeLines), "claude a"], [transcript(dir, "claude", b, claudeLines), "claude b"]]);
+  // Each watch notes its start, and its stop takes it away. A file watch's change is a write of its file.
+  const started: string[] = [], watching = new Set<string>(), changes: (() => void)[] = [];
+  const watchFile = fs.watch;
+  const watched = t.mock.method(fs, "watch", ((path: string, listener: (event: string, file: string) => void) => {
+    const name = named.get(path);
+    if (!name) return (watchFile as Function)(path, listener);
+    started.push(name);
+    watching.add(name);
+    changes.push(() => listener("change", name.startsWith("saved") ? "state.json" : path));
+    return { on() { return this; }, close() { watching.delete(name); } };
+  }) as unknown as typeof fs.watch);
+  // The app imports watch by name, so the built-in module's exports are synced both ways.
+  syncBuiltinESMExports();
+  t.after(() => { watched.mock.restore(); syncBuiltinESMExports(); });
+  const permissions = { held: () => undefined, watch: (id: string, onChange: () => void) => {
+    const name = `live claude ${id === a ? "a" : "b"}`;
+    started.push(name);
+    watching.add(name);
+    changes.push(onChange);
+    return () => { watching.delete(name); };
+  } };
+  const claude = createClaudeConversations(claudeAgents.command, join(dir, "data", "claude-attachments"), { get: () => undefined }, permissions);
+  let changed = 0;
+  const following = createConversationFollow(({ id }, onChange) => claude.watch(id, onChange), () => { changed++; });
+  await following.follow({ agent: "claude", id: a });
+  // A Claude Code conversation's saved settings and held permission request are watched before its transcript, whose
+  // watch reports once as it starts.
+  assert.deepEqual(started, ["saved a", "live claude a", "claude a"]);
+  assert.deepEqual([...watching], ["saved a", "live claude a", "claude a"]);
+  assert.equal(changed, 1);
+  changed = 0;
+  writeFileSync(state, JSON.stringify({ sessionId: a, template: "bg", respawnFlags: ["--model=sonnet"] }));
+  for (const change of changes) change();
+  for (const deadline = performance.now() + 5_000; changed < 3;) {
+    assert.ok(performance.now() < deadline, "a watch did not report its change");
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.equal(changed, 3);
+  // Another conversation without a saved job has its held permission request watched, then its transcript.
+  await following.follow({ agent: "claude", id: b });
+  assert.deepEqual(started.slice(3), ["live claude b", "claude b"]);
+  assert.deepEqual([...watching], ["live claude b", "claude b"]);
+  await following.follow();
+  assert.deepEqual([...watching], []);
 });

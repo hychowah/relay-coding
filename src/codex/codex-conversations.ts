@@ -1,14 +1,16 @@
 // Codex conversations as this app shows and acts on them, over the Codex client (codex.ts) and their rollouts
-// (codex-transcript.ts), as claude-conversations.ts is for Claude Code: what waits on the user, what a page shows, and
-// the policy a conversation loads in. server.ts checks the screen's input and routes; this module trusts it.
+// (codex-transcript.ts), as claude-conversations.ts is for Claude Code: the listing, what waits on the user, what a page
+// shows, its history and watch, and the policy a conversation loads in. server.ts checks the screen's input and
+// routes; this module trusts it.
 import { randomUUID } from "node:crypto";
-import type { AgentConversations } from "../agent-conversations.ts";
-import { pageBlocks, type Request } from "../blocks.ts";
+import type { AgentConversations, Listed } from "../agent-conversations.ts";
+import { pageBlocks, type Entry, type Request } from "../blocks.ts";
 import type { MessageFile } from "../config.ts";
+import { watchAll } from "../conversation-follow.ts";
 import { CodexUnavailable, DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
-import { followUpReply } from "./codex-transcript.ts";
+import * as codexTranscript from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { codexLatest, stillAsks, type Conversation, type SessionActivity } from "../transcripts.ts";
+import { oneLine, page, present, stillAsks, watchTranscript, type SessionActivity, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -18,6 +20,64 @@ export interface CodexConversations extends AgentConversations {
   setSettings(id: string, settings: { model?: string; effort?: string; permissionMode?: PermissionMode }): Promise<void>;
 }
 
+const CODEX_RECENT = 60_000;
+const CODEX_TURN = 15 * 60_000;
+const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
+
+/** A Codex conversation as its activity rule and page read it. Titles are untrusted text. */
+interface Conversation {
+  id: string;
+  title: string;
+  folder: string;
+  lastWriteAt: number; // ms
+  replyRevision: number; // byte position of the latest readable agent output, or zero
+  running: boolean; // see codexRuns
+  busy: boolean; // working now
+  asking: boolean; // an unanswered synchronous question
+  question?: string; // that question's call id, bounded
+  followUps?: string[]; // the ids of the follow-up questions still open in the newest part of its rollout
+}
+
+/** A conversation, its newest page's entries, and its latest settings, turn start and open follow-up questions. */
+interface Transcript extends Conversation { entries: Entry[]; latest: codexTranscript.Latest }
+
+/** Every rollout that exists, newest first. */
+const rollouts = async () => present(await codexTranscript.files());
+
+/** The newest rollout of a conversation whose id the caller has checked. */
+const find = async (id: string) => (await rollouts()).find((file) => file.id === id);
+
+/** A conversation's folder, start and title, or none for a subagent's. `name` is Codex's own name for it. */
+async function describe(file: TranscriptFile, name: string | undefined) {
+  const about = await codexTranscript.describe(file.path, file.size, name);
+  return about && { ...about, title: oneLine(about.title, 200) };
+}
+
+// A Codex conversation runs while its rollout was written in the last minute, or, while its turn is open, in the last
+// 15 minutes: a long command writes nothing until it ends.
+const codexRuns = (file: TranscriptFile, turn?: codexTranscript.Turn) =>
+  Date.now() - file.mtime < (turn === "working" ? CODEX_TURN : CODEX_RECENT);
+
+function conversation(file: TranscriptFile, about: { folder: string; title: string }, replyRevision: number, turn?: codexTranscript.Turn,
+  followUps?: string[]): Conversation {
+  const runs = codexRuns(file, turn);
+  return { id: file.id, title: oneLine(about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
+    running: runs, busy: runs && turn === "working", asking: typeof turn === "object",
+    ...(typeof turn === "object" ? { question: turn.question } : {}), ...(followUps?.length ? { followUps } : {}) };
+}
+
+/** A conversation's folder and latest settings, from its rollout, for an action on it. */
+async function codexLatest(id: string) {
+  const file = await find(id);
+  const about = file && await describe(file, undefined);
+  return file && about ? { folder: about.folder, ...await codexTranscript.latest(file.path, file.size) } : undefined;
+}
+
+// A sidebar refresh can pass many older rollouts looking for one workspace. Keep only their display metadata between
+// listings.
+interface Description { size: number; mtime: number; indexedTitle?: string; about: Awaited<ReturnType<typeof describe>>; turn?: codexTranscript.Turn;
+  followUps?: string[]; replyRevision?: number }
+
 /**
  * `workspaceMode` names the permission mode of the workspace a folder belongs to, if any. A conversation no Codex
  * program has loaded loads in the policy its rollout last recorded, as recorded; in its workspace's mode, else
@@ -25,6 +85,7 @@ export interface CodexConversations extends AgentConversations {
  */
 export function createCodexConversations(codex: Codex, dismissedFollowUps: DismissedFollowUps, dismissed: DismissedQuestions,
   workspaceMode: (folder: string) => Promise<PermissionMode | undefined>): CodexConversations {
+  let descriptions = new Map<string, Description>();
   const loadPolicy = (id: string): LoadPolicy => async () => {
     const latest = await codexLatest(id);
     const recorded = latest?.policy && fromRecord(latest.policy);
@@ -49,30 +110,88 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     return { ...(open && own.status !== "running" ? { status: "waiting" as const, asking: true } : own), followed: !!live };
   }
 
+  // A conversation this app's connection follows shows as active however long its rollout has been quiet.
+  const rowOf = (conversation: Conversation, { followed, ...now } = activityOf(conversation)): Listed => {
+    const { id, title, folder, lastWriteAt, replyRevision } = conversation;
+    return { id, title, folder, lastWriteAt, replyRevision, activity: { ...now, running: conversation.running || followed } };
+  };
+
+  // A listed rollout's row for the sidebar. `known` holds the previous listing's display metadata, `scanned` this
+  // listing's. `followed`: this app's connection follows it.
+  async function look(file: TranscriptFile, indexedTitle: string | undefined, followed: boolean, mayRun: boolean,
+    known: Map<string, Description>, scanned: Map<string, Description>, accept?: (folder: string) => boolean) {
+    const cached = known.get(file.path);
+    const entry: Description = cached && cached.size === file.size && cached.mtime === file.mtime && cached.indexedTitle === indexedTitle
+      ? cached : { size: file.size, mtime: file.mtime, indexedTitle, about: await describe(file, indexedTitle).catch(() => undefined) };
+    const { about } = entry;
+    if (!about) return;
+    scanned.set(file.path, entry);
+    const listed = !!accept?.(about.folder);
+    if (!listed && !mayRun) return;
+    entry.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
+    entry.followUps ??= (await codexTranscript.followUps(file.path, file.size).catch(() => [])).map((question) => question.id);
+    if (!listed) {
+      return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || entry.followUps.length
+        ? { row: rowOf(conversation(file, about, 0, entry.turn, entry.followUps)), listed } : undefined;
+    }
+    entry.replyRevision ??= await page(file, codexTranscript.decoder, { bodies: false }).then((page) => page.replyRevision, () => undefined);
+    return { row: rowOf(conversation(file, about, entry.replyRevision ?? 0, entry.turn, entry.followUps)), listed };
+  }
+
+  // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
+  // shows Codex's own names of the model and effort, and this app's name of the policy when it has one.
+  async function pageOf(transcript: Transcript, { followed, ...now }: ReturnType<typeof activityOf>) {
+    const { id, latest } = transcript, live = codex.live(id);
+    const questions = latest.followUps.filter((question) => !dismissedFollowUps.has(id, question.id));
+    const requests = new Map<string, Request>([...live?.requests ?? [], ...questions.map((question): [string, Request] => [question.id, { requestId: question.id,
+      state: "pending", at: question.at, followUp: { id: question.id, text: question.text, options: question.options.map((label) => ({ label })) } }])]);
+    const turnStartedAt = live?.turnStartedAt ?? (now.status === "running" ? latest.turnStartedAt : undefined);
+    const model = latest.model ?? null, models = await codex.models().catch(() => []);
+    const { blocks, contextUsed } = pageBlocks(transcript.entries, transcript.folder, requests);
+    return { blocks, contextUsed, activity: now, ...(turnStartedAt ? { turnStartedAt } : {}),
+      ...(!followed && !questions.length && now.asking && transcript.question ? { asked: transcript.question } : {}),
+      model, effort: latest.effort ?? null, permissionMode: latest.policy ? fromRecord(latest.policy).named : null,
+      choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],
+        permissionModes: MODE_CHOICES } };
+  }
+
   return {
-    // A conversation this app's connection follows shows as active however long its rollout has been quiet.
-    activity(conversation) {
-      const { followed, ...now } = activityOf(conversation);
-      return { ...now, running: conversation.running || followed };
+    // Every rollout. A conversation waiting for an answer stops writing, so one from the last 3 days may still ask. One
+    // this app's connection follows may run however long it has been quiet.
+    async candidates() {
+      const [files, titles] = await Promise.all([rollouts(), codexTranscript.titles()]);
+      const known = descriptions, scanned = new Map<string, Description>();
+      descriptions = scanned;
+      return { candidates: files.map((file) => {
+        const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING;
+        return { id: file.id, lastWriteAt: file.mtime, mayRun,
+          look: (accept?: (folder: string) => boolean) => look(file, titles.get(file.id), followed, mayRun, known, scanned, accept) };
+      }) };
     },
 
-    // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
-    // shows Codex's own names of the model and effort, and this app's name of the policy when it has one.
-    async page(transcript) {
-      const { id } = transcript, latest = transcript.codex, live = codex.live(id);
-      const questions = (latest?.followUps ?? []).filter((question) => !dismissedFollowUps.has(id, question.id));
-      const requests = new Map<string, Request>([...live?.requests ?? [], ...questions.map((question): [string, Request] => [question.id, { requestId: question.id,
-        state: "pending", at: question.at, followUp: { id: question.id, text: question.text, options: question.options.map((label) => ({ label })) } }])]);
-      const { followed, ...now } = activityOf(transcript);
-      const turnStartedAt = live?.turnStartedAt ?? (now.status === "running" ? latest?.turnStartedAt : undefined);
-      const model = latest?.model ?? null, models = await codex.models().catch(() => []);
-      const { blocks, contextUsed } = pageBlocks(transcript.entries, transcript.folder, requests);
-      return { blocks, contextUsed, activity: now, ...(turnStartedAt ? { turnStartedAt } : {}),
-        ...(!followed && !questions.length && now.asking && transcript.question ? { asked: transcript.question } : {}),
-        model, effort: latest?.effort ?? null, permissionMode: latest?.policy ? fromRecord(latest.policy).named : null,
-        choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],
-          permissionModes: MODE_CHOICES } };
+    async read(id) {
+      const file = await find(id);
+      const about = file && await describe(file, (await codexTranscript.titles()).get(id));
+      if (!file || !about) return;
+      const newest = await page(file, codexTranscript.decoder);
+      const latest = await codexTranscript.latest(file.path, file.size);
+      const listed = conversation(file, about, newest.replyRevision, await codexTranscript.turn(file.path, file.size),
+        latest.followUps.map((question) => question.id));
+      const now = activityOf(listed);
+      return { listed: rowOf(listed, now), startedAt: about.startedAt, before: newest.before,
+        page: await pageOf({ ...listed, entries: newest.entries, latest }, now) };
     },
+
+    async history(id, before) {
+      const file = await find(id);
+      const about = file && await describe(file, undefined);
+      if (!file || !about || before >= file.size) return;
+      const { entries, before: earlier } = await page(file, codexTranscript.decoder, { before });
+      return { blocks: pageBlocks(entries, about.folder).blocks, before: earlier };
+    },
+
+    // Codex's status and approvals on this app's connection, then the rollout.
+    watch: (id, onChange) => watchAll([() => codex.watch(id, onChange), () => watchTranscript(async () => (await find(id))?.path, onChange)]),
 
     send: (id, message) => codex.send(id, message, loadPolicy(id)),
 
@@ -80,7 +199,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       const question = dismissedFollowUps.has(id, questionId) ? undefined : (await codexLatest(id))?.followUps.find((entry) => entry.id === questionId);
       if (!question) return "gone";
       if ("dismiss" in answer) dismissedFollowUps.add(id, question.id);
-      else await codex.send(id, { text: followUpReply(question, answer.text), files: [], requestId: randomUUID() }, loadPolicy(id));
+      else await codex.send(id, { text: codexTranscript.followUpReply(question, answer.text), files: [], requestId: randomUUID() }, loadPolicy(id));
       return "done";
     },
 

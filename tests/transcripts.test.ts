@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { watch } from "../src/transcripts.ts";
+import { places } from "../src/claude/claude-transcript.ts";
+import { present, watchTranscript } from "../src/transcripts.ts";
 import { at, base, claudeAgents, claudeLines, codexItem, codexLines, recentConversation, said, setup, transcript, updateStream } from "./fixture.ts";
 
 test("a watch of a transcript that does not exist yet fires when it appears", async (t) => {
@@ -10,7 +11,8 @@ test("a watch of a transcript that does not exist yet fires when it appears", as
   const id = randomUUID();
   let changes = 0;
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const stop = await watch("claude", id, () => { changes++; });
+  const find = async () => (await present((await places(id)).map((path) => ({ id, path }))))[0]?.path;
+  const stop = await watchTranscript(find, () => { changes++; });
   t.after(stop);
   t.mock.timers.tick(30_000);
   assert.equal(changes, 0);

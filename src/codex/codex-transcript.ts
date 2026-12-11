@@ -7,15 +7,13 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { outputText, type Entry, type Part } from "../blocks.ts";
-import { CONVERSATION_ID } from "../config.ts";
+import { CONVERSATION_ID, QUESTION_LENGTH } from "../config.ts";
 import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
 
 const home = () => process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);
 // Codex's context window when a record names none, less headroom (hapi's web/src/chat/modelConfig.ts).
 const DEFAULT_WINDOW = 258_400 - 10_000;
-/** The longest question id a turn names. */
-export const QUESTION_LENGTH = 200;
 
 /** Every rollout, by conversation id. */
 export async function files() {

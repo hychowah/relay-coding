@@ -1,25 +1,48 @@
 import type { Block } from "./blocks.ts";
-import type { Conversation, SessionActivity, Transcript } from "./transcripts.ts";
+import type { SessionActivity } from "./transcripts.ts";
 
-/** What each agent defines of its conversations for the sidebar and the conversation page. server.ts holds one
-    entry per agent in its agents table, the only place that picks an agent's rule. Listing, history, watches,
-    start, send and stop are not here: they still branch on the agent in server.ts and transcripts.ts. */
+/** What each agent answers about its conversations. server.ts holds one entry per agent in its agents table, the only
+    place that picks an agent. Start, send and stop are not here; they still branch on the agent in server.ts. */
 export interface AgentConversations {
-  /** What the conversation is doing: one answer for its sidebar row, the workspace counts and its page.
-      `running`: its row shows as active. Reads only the conversation given and what this app already holds. */
-  activity(conversation: Conversation): SessionActivity & { running: boolean };
-  /** The agent's part of the conversation's snapshot, from the transcript just read. Starts and attaches
-      nothing. State it cannot read is left out; it does not reject for it. */
-  page(transcript: Transcript): Promise<ConversationPage>;
+  /** Every conversation the sidebar may show, in any order, each with when it was last written and whether it may run
+      or ask now wherever it is. Reads no transcript. `warning`: agent state that could not be read; the candidates
+      that could be read still come. Throws nothing. */
+  candidates(): Promise<{ candidates: Candidate[]; warning?: string }>;
+  /** The conversation's snapshot parts: its row, its start, the agent's page and the position before that page.
+      Undefined when it has no transcript here. Starts and attaches nothing. */
+  read(id: string): Promise<Opened | undefined>;
+  /** The page before `before` (a position from `read` or `history`) as blocks; undefined when nothing is there. */
+  history(id: string, before: number): Promise<{ blocks: Block[]; before: number | null } | undefined>;
+  /** Calls `onChange` once it watches and whenever what `read` answers may have changed, until the stop. */
+  watch(id: string, onChange: () => void): Promise<() => void>;
 }
 
-/** The agent's part of a snapshot (docs/api.md). The route adds what this app knows: the conversation's name,
-    its workspace place and the transcript's cursor. */
+/** One conversation as the sidebar orders and cuts it, read without opening its transcript. */
+export interface Candidate {
+  id: string; lastWriteAt: number; mayRun: boolean;
+  /** Its row. `accept` is given while the sidebar still lists by folder, and `listed` says whether it took this folder.
+      A row not listed comes back only while it runs or asks (it counts in its workspace's activity). A row the sidebar
+      never shows (a subagent's) never comes back. */
+  look(accept?: (folder: string) => boolean): Promise<{ row: Listed; listed: boolean } | undefined>;
+}
+
+/** A conversation as the sidebar shows it. Titles are untrusted text, which each agent bounds with `oneLine`.
+    `replyRevision`: the position of its latest readable agent output, or zero. `activity.running`: its row shows as
+    active. */
+export interface Listed { id: string; title: string; folder: string; lastWriteAt: number; replyRevision: number;
+  activity: SessionActivity & { running: boolean } }
+
+/** A conversation as its snapshot shows it. `before`: the position of the page's first record, when records come
+    before it. */
+export interface Opened { listed: Listed; startedAt: number; before: number | null; page: ConversationPage }
+
+/** The agent's part of a snapshot (docs/api.md). The route adds what this app knows: the conversation's name and
+    its workspace place. */
 export interface ConversationPage {
   /** The transcript's page as blocks, with the agent's open requests on their steps. */
   blocks: Block[];
   contextUsed?: number;
-  /** The status and `asking` that `activity` gives for this conversation. */
+  /** The status and `asking` its row shows. */
   activity: SessionActivity;
   /** What Not waiting would set aside: the question or reply the page shows as waiting for the user. */
   asked?: string;

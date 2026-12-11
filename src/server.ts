@@ -15,18 +15,16 @@ import { readScreenFiles } from "./screen-files.ts";
 import type { AgentConversations } from "./agent-conversations.ts";
 import * as claudeCode from "./claude/claude.ts";
 import { StaleClaim } from "./claude/claude-claims.ts";
-import { setKeepRunningWhenIdle, watchSavedSelections } from "./claude/claude-retention.ts";
+import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
 import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { CodexUnconfirmed, createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
-import { createConversationFollow, type ConversationFollow, type ConversationWatches } from "./conversation-follow.ts";
-import { agentNames, CONVERSATION_ID, loadSettings, type Agent, type CodexModel, type MessageFile, type SessionSettings, type Target } from "./config.ts";
-import { pageBlocks } from "./blocks.ts";
+import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
+import { agentNames, CONVERSATION_ID, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type MessageFile, type SessionSettings, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
-import { QUESTION_LENGTH, read, readHistory, watch } from "./transcripts.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";
@@ -261,9 +259,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const mode = (await placeOf(folder))?.target.permissionMode;
     return isCodexMode(mode) ? mode : undefined;
   });
-  // Each agent's own rules for its conversations: the only place that picks an agent's activity rule or its page.
+  // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations } satisfies Record<Agent, AgentConversations>;
-  const sessions = createSessionList(claudePath, agents, pins, names, (id) => codex.live(id) !== undefined);
+  const sessions = createSessionList(agents, pins, names);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
   async function treesOf(target: Target): Promise<Worktree[]> {
@@ -432,30 +430,32 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   const cursorNumber = (value = "") => /^(?:0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
   const transcriptCursor = (before: number | null) => before === null ? null : String(before);
-  // A conversation's snapshot: its native transcript, read here, and its agent's part of the page from the agents table.
+  // A conversation's snapshot: its row, page and cursor as its agent in the agents table reads them, with what this
+  // app knows of it.
   const CONVERSATION = "/api/conversations/:agent/:id";
-  const isConversation = (agent: unknown, id: unknown) => (agent === "claude" || agent === "codex") && typeof id === "string" && CONVERSATION_ID.test(id);
+  const isConversation = (agent: unknown, id: unknown) => typeof agent === "string" && Object.hasOwn(agentNames, agent)
+    && typeof id === "string" && CONVERSATION_ID.test(id);
   for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
     if (!isConversation(c.req.param("agent"), c.req.param("id"))) return c.json({ error: "Not a conversation." }, 404);
     await next();
   });
   app.get(CONVERSATION, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id");
-    const transcript = await read(claudePath, agent, id, attachmentRoot);
-    if (!transcript) return c.json({ error: "This conversation has no transcript here." }, 404);
-    const page = await agents[agent].page(transcript);
-    const place = await placeOf(transcript.folder);
+    const opened = await agents[agent].read(id);
+    if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
+    const { listed, page } = opened;
+    const place = await placeOf(listed.folder);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
-      replyRevision: transcript.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || transcript.title || lastName(transcript.folder),
+      replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
       agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
-      folder: transcript.folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
-      startedAt: transcript.startedAt, status: page.activity.status, ...(page.activity.asking ? { asking: true } : {}),
+      folder: listed.folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
+      startedAt: opened.startedAt, status: page.activity.status, ...(page.activity.asking ? { asking: true } : {}),
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(page.asked ? { asked: page.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
       ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
-    }, blocks: page.blocks, before: transcriptCursor(transcript.before) });
+    }, blocks: page.blocks, before: transcriptCursor(opened.before) });
   });
 
   app.get(`${CONVERSATION}/history`, async (c) => {
@@ -463,9 +463,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!(before > 0)) return c.json({ error: "Invalid history cursor." }, 400);
     const agent = c.req.param("agent") as Agent;
     try {
-      const page = await readHistory(agent, c.req.param("id"), before, attachmentRoot);
+      const page = await agents[agent].history(c.req.param("id"), before);
       if (!page) return c.json({ error: "This conversation has no history at that position." }, 404);
-      return c.json({ blocks: pageBlocks(page.entries, page.folder).blocks, before: transcriptCursor(page.before) });
+      return c.json({ blocks: page.blocks, before: transcriptCursor(page.before) });
     } catch { return c.json({ error: "Earlier messages could not be read from the transcript." }, 502); }
   });
   app.post(`${CONVERSATION}/keep-running`, async (c) => {
@@ -496,16 +496,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // It opens with {type: "ready", streamId}, then carries `conversation-changed` for the conversation the screen
   // follows. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
   const updateStreams = new Map<string, ConversationFollow["follow"]>();
-  const conversationWatches: ConversationWatches = {
-    saved: (id, onChange) => watchSavedSelections(claudePath, id, onChange), transcript: watch,
-    live: (agent, id, onChange) => agent === "claude" ? claudePermissions.watch(id, onChange) : codex.watch(id, onChange) };
+  const watch = ({ agent, id }: { agent: Agent; id: string }, onChange: () => void) => agents[agent].watch(id, onChange);
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
     const streamId = randomUUID();
     const send = (event: object) => stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {});
     // The followed conversation refreshes when its watch starts, when its transcript changes, when its Claude Code
     // job's saved model or effort changes, and when what this app holds for it live changes: a tool permission request
     // held for the screen, or Codex's status and approvals.
-    const following = createConversationFollow(conversationWatches, () => { void send({ type: "conversation-changed" }); });
+    const following = createConversationFollow(watch, () => { void send({ type: "conversation-changed" }); });
     // The stream stays open until the screen closes it. A comment line every 25 seconds makes a screen that left
     // without closing it fail a write, which closes it, and keeps a proxy's idle timeout from cutting a quiet stream.
     const closed = new Promise<void>((done) => stream.onAbort(done));

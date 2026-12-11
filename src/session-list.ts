@@ -1,13 +1,13 @@
-import type { AgentConversations } from "./agent-conversations.ts";
+import type { AgentConversations, Candidate, Listed } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
-import type { Conversation, SessionActivity } from "./transcripts.ts";
+import type { SessionActivity } from "./transcripts.ts";
 import type { ConversationNames, ConversationPins } from "./store.ts";
-import { list } from "./transcripts.ts";
 
 const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 /** A conversation with its activity and this app's name and pin; `running` is its agent's answer: its row shows as active. */
-export type Row = SessionActivity & Pick<Conversation, "agent" | "id" | "folder" | "lastWriteAt" | "running" | "replyRevision"> & { title: string; pinned: boolean };
+export type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
+  & { agent: Agent; running: boolean; title: string; pinned: boolean };
 export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, pinned, replyRevision }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
     ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
@@ -36,23 +36,30 @@ export async function activityByWorkspace(rows: Row[], place: (folders: string[]
 }
 
 /**
- * The sidebar's rows: `list`'s recent Claude Code and Codex conversations whose folder `accept`s, and pinned ones beyond
- * its cutoff, each with its activity and this app's name and pin. `counted` adds `list`'s other conversations that may
- * still run, in any folder, for the workspace activity counts. A conversation's activity is its agent's in `agents`, the
- * rule its page uses too; `codexFollowed` says whether this app's Codex connection follows one, which lists it however
- * long it has been quiet. Throws nothing; `warning` says what could not be read.
+ * The sidebar's rows: the LISTED_SESSIONS most recently written conversations of every agent whose folder `accept`s,
+ * and pinned ones beyond that cut, newest first, each with its activity as its agent answers it and this app's name and
+ * pin. `counted` adds the other conversations that may still run or ask, in any folder, for the workspace activity
+ * counts. A conversation neither listable nor able to run is passed over before any transcript is read. Throws nothing;
+ * `warning` says what could not be read.
  */
-export function createSessionList(claudePath: string, agents: Record<Agent, Pick<AgentConversations, "activity">>,
-  pins: ConversationPins, names: ConversationNames, codexFollowed: (id: string) => boolean) {
-  const rowOf = (conversation: Conversation): Row => {
-    const { agent, id, title, folder, lastWriteAt, replyRevision } = conversation;
-    const { running, status, asking } = agents[agent].activity(conversation);
-    return { agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision,
-      status, asking, pinned: pins.has(agent, id) };
-  };
+export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames) {
+  const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking } }: Listed): Row =>
+    ({ agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision, status, asking, pinned: pins.has(agent, id) });
   return async function sessions(accept: (folder: string) => boolean = () => true) {
-    const { conversations, live, warning } = await list(claudePath, LISTED_SESSIONS, accept, (agent, id) => pins.has(agent, id), codexFollowed);
-    const rows = conversations.map(rowOf);
-    return { rows, counted: [...rows, ...live.map(rowOf)], warning };
+    const answers = await Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
+      .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
+    // Newest first; the agents table's order breaks a tie.
+    const candidates: { agent: Agent; candidate: Candidate }[] = answers
+      .flatMap(({ agent, candidates }) => candidates.map((candidate) => ({ agent, candidate })))
+      .sort((a, b) => b.candidate.lastWriteAt - a.candidate.lastWriteAt);
+    const rows: Row[] = [], live: Row[] = [];
+    for (const { agent, candidate } of candidates) {
+      const listable = rows.length < LISTED_SESSIONS || pins.has(agent, candidate.id);
+      if (!listable && !candidate.mayRun) continue;
+      const looked = await candidate.look(listable ? accept : undefined);
+      if (looked) (looked.listed ? rows : live).push(rowOf(agent, looked.row));
+    }
+    const warnings = answers.flatMap(({ warning }) => warning ? [warning] : []);
+    return { rows, counted: [...rows, ...live], warning: warnings.length ? warnings.join(" ") : undefined };
   }
 }

@@ -12,7 +12,7 @@ This was a refactor: the screen's API, every snapshot field, every error text an
 
 - A third coding agent is expected, but which one is not known. Build only what helps upkeep and growth, and avoid over-engineering.
 - The scope was slices 1 to 4 below. The folder move was added at the user's request, and it covers the two agent folders only: file names keep their prefixes and the other files in `src/` stayed where they were.
-- A wider design was planned and set aside (see "What is left").
+- A wider design was planned and set aside. Its listing, history and watches were built later, in phase 1 of the [Antigravity plan](../antigravity/master-plan.md).
 - The user asked to continue until the refactor was finished, without stopping at the end of each phase.
 - The order of keys inside a snapshot's `session` object may change. Its keys and values may not.
 - The repository has no records policy, so this one initiative keeps its summary here. The working notes were deleted when it closed.
@@ -43,11 +43,10 @@ Since slice 1 recorded its tests, test files changed in two ways only: one const
 
 ## What is left
 
-Listing, history, watches, start, send and stop still tell the agents apart. The map's Known debt entry describes this and how to find each place.
+Start, send and stop still tell the agents apart. The map's Known debt entry describes this and how to find each place.
 
 Not done on purpose:
 
-- The wider design: each agent owning its listing, history, watches, start and stop behind the contract, with `src/transcripts.ts` neutral. If the third agent is named, first check whether it keeps one transcript file per conversation, because the design assumes it does.
 - The sidebar reads Codex subagent rollouts again at every listing. Changing that changes behavior.
 - Folders for the other files in `src/`.
 - How the browser screen works out "working" and "waiting" from a snapshot.

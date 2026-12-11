@@ -6,7 +6,9 @@ export type ClaudeSetting = { model: string } | { effort: string };
 
 const HOST = fileURLToPath(new URL("./claude-picker-host.ts", import.meta.url));
 const DEADLINE = 30_000; // ms for the whole change, past the host's own waits
-const HOST_LIMIT = 8_000; // ms an abandoned host has to close the picker and end before it is killed
+// ms an abandoned host has to close the picker and end before it is killed, past its own tidying (LATE_WAIT and two Esc
+// tries of up to twice CLOSE_WAIT) and hang-up (HANGUP_LIMIT) in claude-picker-host.ts
+const HOST_LIMIT = 10_000;
 const UNCONFIRMED = "Claude Code did not confirm the change. Check the conversation in Claude Code before trying again";
 
 /**

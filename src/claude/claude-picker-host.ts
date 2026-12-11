@@ -124,10 +124,11 @@ function sessionOnlyKey() {
  * its title; null when none is shown. Like a picker, it replaces the input box and draws below a ▔ bar, so a
  * conversation line above the bar that reads the same is not taken for it.
  */
+const NOTICE_TITLE = "Switch model?";
 function noticeRows() {
   if (inputText() !== null) return null;
   const all = lines(), bar = all.findLastIndex((line) => line.startsWith("▔"));
-  const title = bar < 0 ? -1 : all.findIndex((line, y) => y > bar && line.trim() === "Switch model?");
+  const title = bar < 0 ? -1 : all.findIndex((line, y) => y > bar && line.trim() === NOTICE_TITLE);
   return title < 0 ? null : all.slice(title + 1);
 }
 const noticeOpen = () => noticeRows() !== null;
@@ -190,6 +191,9 @@ async function change() {
   if (!await waitFor(pickerDrawn, STEP_WAIT)) throw new Error(UNCONFIRMED);
   typed = "";
   if (!sessionOnlyKey()) throw new Error(CHOOSE);
+  // The footer as the picker opened, before any key moved the selection.
+  const opening = footerLine();
+  let moved = false;
   if (kind === "model") {
     // The selection moves toward the chosen row, or down while that row is outside a short list's window.
     for (let step = 0; step < 12; step++) {
@@ -198,6 +202,7 @@ async function change() {
       if (selected.name === value) break;
       const target = rows.find((entry) => entry.name === value);
       press(!target || target.number > selected.number ? DOWN : UP);
+      moved = true;
       if (!await waitFor(() => pickerDrawn() && modelRows().some((entry) => entry.selected && entry.number !== selected.number), STEP_WAIT))
         throw new Error(CHOOSE);
     }
@@ -205,14 +210,16 @@ async function change() {
   } else {
     const { levels, selected } = slider(), from = levels.indexOf(selected), to = levels.indexOf(value);
     if (from < 0 || to < 0) throw new Error(CHOOSE);
-    if (to !== from) press((to > from ? RIGHT : LEFT).repeat(Math.abs(to - from)));
+    if (to !== from) {
+      press((to > from ? RIGHT : LEFT).repeat(Math.abs(to - from)));
+      moved = true;
+    }
     if (!await waitFor(() => pickerDrawn() && slider().selected === value, STEP_WAIT)) throw new Error(CHOOSE);
   }
-  // The footer is read for the selected value, and must name the same key twice, a moment apart, while Claude Code
-  // redraws it (some pickers never stop redrawing). The second read waits for a redraw under way to reach the footer.
-  const sessionOnly = sessionOnlyKey();
-  await sleep(SETTLE);
-  if (!sessionOnly || !await waitFor(pickerDrawn, STEP_WAIT) || sessionOnlyKey() !== sessionOnly) throw new Error(CHOOSE);
+  const chosen = kind === "model" ? () => modelRows().some((entry) => entry.selected && entry.name === value)
+    : () => slider().selected === value;
+  const sessionOnly = await settledKey(chosen, moved, opening);
+  if (!sessionOnly) throw new Error(CHOOSE);
   press(sessionOnly);
   if (kind === "model") {
     // Only the notice's own Yes row is chosen, once the notice is drawn past it. The picker has gone without a notice
@@ -229,6 +236,30 @@ async function change() {
 }
 
 /**
+ * The key the footer names for a session-only choice, once consecutive reads SETTLE apart agree on it: two for `s`,
+ * three for Enter, which saves the user's default at other values. Each read is taken in one synchronous step from a
+ * picker drawn down to its footer with the selection on the chosen value, so every read also checks the selection, and
+ * the key is typed in the step after the last. A footer redrawn in place can still show the value the selection left,
+ * so once the selection has moved, Enter is not taken from the footer the picker opened with. `s`, which never saves, has
+ * no such guard: the levels that offer it show the same footer, so a footer left from one of them for longer than SETTLE
+ * gives `s` at max, where it does nothing and the change ends unconfirmed. A read that differs starts the count again.
+ * Null when no key settles within STEP_WAIT.
+ */
+async function settledKey(chosen: () => boolean, moved: boolean, opening: string | undefined) {
+  const end = Date.now() + STEP_WAIT;
+  let last: string | null = null, count = 0;
+  while (await waitFor(() => pickerDrawn() && chosen(), end - Date.now())) {
+    let key = sessionOnlyKey();
+    if (key === "\r" && moved && footerLine() === opening) key = null;
+    count = key === last ? count + 1 : 1;
+    last = key;
+    if (key && count >= (key === "s" ? 2 : 3)) return key;
+    await sleep(SETTLE);
+  }
+  return null;
+}
+
+/**
  * Leaves Claude Code as it was found: a picker or notice this host's Enter opened is closed, after waiting briefly for
  * one still to draw, and a command this host typed that is still in the input is cleared.
  */
@@ -236,7 +267,10 @@ async function tidy() {
   if (exited) return;
   await parsed();
   if (entered) {
-    const shown = () => pickerOpen() || noticeOpen();
+    // Closing reads the notice more loosely than Enter does: with no input box and the screen quiet for SETTLE, a
+    // "Switch model?" line counts as a notice to close, also one drawn without the bar above its title.
+    const shown = () => pickerOpen() || noticeOpen()
+      || inputText() === null && Date.now() - lastOutput >= SETTLE && lines().some((line) => line.trim() === NOTICE_TITLE);
     await waitFor(shown, LATE_WAIT, true);
     for (let tries = 0; tries < 2 && !exited && shown(); tries++) {
       attach.write(ESC);

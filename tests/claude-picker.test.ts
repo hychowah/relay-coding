@@ -81,6 +81,28 @@ test("a switch notice in the conversation is not taken for Claude Code's own, so
   assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
 });
 
+test("a switch notice drawn without a bar above its title gets no Enter, and is closed", { timeout: 30_000 }, async (t) => {
+  const { id, change } = worker(t, [".attach-notice", ".attach-notice-no-bar"]);
+  await assert.rejects(change({ model: "haiku" }), { message: UNCONFIRMED });
+  // No `applied`, and no `open` notice after the hang-up.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
+});
+
+test("a footer left from the level the selection moved from is not read: `s` goes once the footer settles", { timeout: 30_000 }, async (t) => {
+  // From max, whose footer offers Enter for the session only, to high, where Enter saves; max's footer stays 450 ms.
+  const { id, change } = worker(t, [".attach-enter-session-only", ".attach-stale-footer"]);
+  await change({ effort: "high" });
+  // No `savedDefault`: Enter never went to high.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id], applied: { effort: "high" } }]);
+});
+
+test("a footer left from the level the selection moved from for the whole wait refuses the change and closes the picker", { timeout: 30_000 }, async (t) => {
+  const { id, change } = worker(t, [".attach-enter-session-only", ".attach-stuck-footer"]);
+  await assert.rejects(change({ effort: "high" }), { message: "Choose this effort level in Claude Code's terminal." });
+  // No `applied`, no `savedDefault` and nothing `open`.
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: tmpdir(), args: ["attach", id] }]);
+});
+
 test("the session-only key is read from the footer of the chosen value, so Enter goes only where it saves nothing", { timeout: 20_000 }, async (t) => {
   // The picker opens at max, whose footer offers Enter for the session only; at high it offers `s` and Enter to save.
   const { id, change } = worker(t, [".attach-enter-session-only"]);

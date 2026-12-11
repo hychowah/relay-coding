@@ -43,6 +43,13 @@ it again with the draft kept, and a confirmed send folds it too. Code sent from 
 code view opens it. A reader at the end of the conversation stays there when the
 composer opens or folds.
 
+Each conversation keeps its unsent draft, files included, while you look at another
+session or open **+**, and shows it again when you come back to it. The drafts live
+in this browser tab only: a deployment refresh keeps their text (and waits while one
+holds files), but closing or reloading the tab yourself drops them. A send still out
+when you come back shows **Sending…** until it settles. One confirmed after you left
+clears what it sent; one that failed keeps the draft and shows why.
+
 ## Conversations
 
 Long conversations open at the newest 20 entries. Scroll to the top or select

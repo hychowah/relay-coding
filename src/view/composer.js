@@ -1,6 +1,43 @@
-// Replies and follow-ups for an existing session, including drafts restored after a reload.
+// Replies and follow-ups for an existing session, including drafts kept while another one is shown and restored after a reload.
 import { AgentMark, api, html, pathOf, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
-import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
+import { holdReload, keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
+
+// The unsent drafts of conversations that are not shown, in this tab only: the text, the question it answered, its
+// files, an unconfirmed send's retry attempt and the error of a send that failed meanwhile. A version reload keeps the text and attempt, and waits while a kept
+// draft holds files, which the checkpoint cannot carry.
+const DRAFTS = 'composer:drafts';
+const drafts = new Map(takeReloadValue(DRAFTS, () => []));
+keepForReload(DRAFTS, () => [...drafts].map(([path, { files, release, ...kept }]) => [path, kept]));
+
+function keepDraft(path, draft) {
+  drafts.get(path)?.release?.();
+  if (!draft.text && !draft.files?.length && !draft.attempt) { drafts.delete(path); return; }
+  drafts.set(path, { ...draft, files: draft.files ?? [], release: draft.files?.length ? holdReload() : null });
+}
+
+function takeDraft(path) {
+  const draft = drafts.get(path);
+  draft?.release?.();
+  drafts.delete(path);
+  return draft;
+}
+
+// Sends still waiting for the server, and the composer that shows each conversation now. A send's outcome goes to the
+// composer shown when it settles, whichever one started it; a composer opened meanwhile waits for it, so a message is
+// never sent again while the first send is still out.
+const sendsOut = new Set(), shownComposers = new Map();
+
+// A send that settles while its conversation is not shown updates the kept draft: a confirmed one clears what it sent,
+// and a failed one leaves its error to show on return.
+function settleKept(path, { ok, body }, text, files) {
+  const draft = drafts.get(path);
+  if (!draft) return;
+  if (!ok) { drafts.set(path, { ...draft, error: body.error || unconfirmed }); return; }
+  keepDraft(path, { ...draft, text: draft.text === text ? '' : draft.text, files: draft.files === files ? [] : draft.files,
+    attempt: draft.attempt?.text === text ? null : draft.attempt, error: '' });
+}
+
+const unconfirmed = 'The send could not be confirmed. Check the conversation before trying again.';
 
 function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
@@ -16,10 +53,10 @@ function QuestionChoices({ question, selected, choose }) {
 }
 
 // Keep the original request ID when the user retries an unconfirmed Claude send after a refresh.
-function useClaudeAttempt(key) {
+function useClaudeAttempt(key, kept) {
   const attempt = useRef(null);
   useLayoutEffect(() => {
-    attempt.current = takeReloadValue(key, () => null);
+    attempt.current = takeReloadValue(key, () => kept ?? null);
     return keepForReload(key, () => attempt.current);
   }, [key]);
   return attempt;
@@ -146,14 +183,19 @@ function AttachmentChip({ file, remove, disabled }) {
 }
 
 export function Composer({ session, blocks, app, busy, stop, initial, initialFiles }) {
-  const key = `${pathOf(session)}:composer`;
-  const [files, setFiles] = useState(initialFiles ?? []), picker = useRef(null);
-  const mounted = useRef(true);
-  useLayoutEffect(() => () => { mounted.current = false; }, []);
-  const [error, setError] = useReloadState(`${key}:error`, () => ''), [sending, setSending] = useState(false);
+  const path = pathOf(session), key = `${path}:composer`;
+  // Text or files the page opened this conversation with replace a kept draft.
+  const [kept] = useState(() => {
+    const draft = takeDraft(path);
+    return initial || initialFiles?.length ? undefined : draft;
+  });
+  const [files, setFiles] = useState(() => initialFiles?.length ? initialFiles : kept?.files ?? []), picker = useRef(null);
+  const mounted = useRef(true), latest = useRef(null);
+  const [error, setError] = useReloadState(`${key}:error`, () => kept?.error ?? '');
+  const [sending, setSending] = useState(() => sendsOut.has(path));
   // On a phone the composer folds behind a small button so the conversation has the screen (view.css); it opens with
   // text the page brought back, and folds again once a send is confirmed. Wider layouts always show it.
-  const [open, setOpen] = useReloadState(`${key}:open`, () => !!initial || !!initialFiles?.length), message = useRef(null);
+  const [open, setOpen] = useReloadState(`${key}:open`, () => !!initial || !!initialFiles?.length || !!kept?.text || !!kept?.files?.length), message = useRef(null);
   useHoldReload(!!files.length);
   // Keep the queue notice until the conversation shows the submitted follow-up.
   const [queued, setQueued] = useReloadState(`${key}:queue`, () => null);
@@ -165,11 +207,24 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (shown) setQueued(null);
   }, [blocks, queued]);
   // A retry uses the same request ID until the draft or delivery choice changes.
-  const attempt = useClaudeAttempt(`${key}:attempt`);
+  const attempt = useClaudeAttempt(`${key}:attempt`, kept?.attempt);
   const claude = session.conversation?.agent === 'claude';
   const blocked = claude && session.status === 'blocked';
   const question = blocked ? session.prompt?.question : null;
-  const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => ({ text: initial ?? '', draftQuestion: question?.id }));
+  const [{ text, draftQuestion }, setDraft] = useReloadState(key, () => kept
+    ? { text: kept.text, draftQuestion: kept.draftQuestion } : { text: initial ?? '', draftQuestion: question?.id });
+  // Leaving the conversation keeps its draft for when it is shown again.
+  latest.current = { text, draftQuestion, files };
+  const settle = useRef(null);
+  useLayoutEffect(() => {
+    const shown = (...outcome) => settle.current(...outcome);
+    shownComposers.set(path, shown);
+    return () => {
+      mounted.current = false;
+      if (shownComposers.get(path) === shown) shownComposers.delete(path);
+      keepDraft(path, { ...latest.current, attempt: attempt.current });
+    };
+  }, []);
   const replyTo = files.length ? undefined : question?.id;
   const promptChanged = !files.length && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
@@ -236,26 +291,34 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const send = async (answerTo, clearStale = false) => {
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
+    sendsOut.add(path);
     setOffer(null);
     if (attempt.current?.text !== text || attempt.current?.answerTo !== answerTo)
       attempt.current = { text, answerTo, requestId: uuid() };
     // A text-only send leaves the editor open, so clear only the submitted text.
-    const sent = text;
+    const sent = text, sentFiles = files;
     const payload = { text };
     if (answerTo) payload.answerTo = answerTo;
     payload.requestId = attempt.current.requestId;
     if (claude && stopped) payload.resume = true;
     if (claude && stopped && clearStale) payload.clearStaleClaim = true;
+    let outcome = null;
     if (files.length) {
       try { payload.files = await readFiles(files); }
-      catch (error) { setSending(false); setError(error.message); return; }
+      catch (error) { outcome = { ok: false, body: { error: error.message }, read: true }; }
     }
-    const { ok, body } = await api(`${pathOf(session)}/messages`, payload);
-    if (!mounted.current) { app.reloadBar(); return; }
+    outcome ??= await api(`${path}/messages`, payload);
+    sendsOut.delete(path);
+    const shown = shownComposers.get(path);
+    if (shown) shown(outcome, sent, sentFiles);
+    else { settleKept(path, outcome, sent, sentFiles); app.reloadBar(); }
+  };
+  settle.current = ({ ok, body, read }, sent) => {
     setSending(false);
     // On a failure the error and the typed text stay.
+    if (read) return setError(body.error);
     if (!ok && body.staleClaim) { offerClear(stopped ? 'send' : 'resume', body.error); return app.refresh(); }
-    if (!ok) { setError(body.error || 'The send could not be confirmed. Check the conversation before trying again.'); return app.refresh(); }
+    if (!ok) { setError(body.error || unconfirmed); return app.refresh(); }
     setError('');
     changeFiles([]);
     setOpen(false);

@@ -1,23 +1,5 @@
-// The conversation one update stream follows, from checked input, and the watches an agent's conversation starts.
+// The conversation one update stream follows, from checked input, through its agent's watch.
 import type { Agent } from "./config.ts";
-
-/** A watch's start: it calls its `onChange` on a change and gives its stop, or nothing to stop. */
-type Start = () => Promise<(() => void) | undefined> | (() => void) | undefined;
-
-/**
- * Starts the watches one after another, in the order given, and gives one stop for all of them. A start that fails
- * starts no more; the watches already started stay for the stop.
- */
-export async function watchAll(starts: Start[]): Promise<() => void> {
-  const stops: (() => void)[] = [];
-  try {
-    for (const start of starts) {
-      const stop = await start();
-      if (stop) stops.push(stop);
-    }
-  } catch { /* The ones started stay until the stop. */ }
-  return () => { for (const stop of stops) stop(); };
-}
 
 /**
  * Follows at most one conversation and calls `onChange` when it changes, through `watch`, its agent's watch. `follow`

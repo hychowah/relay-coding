@@ -1,6 +1,5 @@
-import type { AgentConversations, Candidate, Listed } from "./agent-conversations.ts";
+import type { AgentConversations, Candidate, Listed, SessionActivity } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
-import type { SessionActivity } from "./transcripts.ts";
 import type { ConversationNames, ConversationPins } from "./store.ts";
 
 const LISTED_SESSIONS = 30;

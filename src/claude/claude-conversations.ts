@@ -1,4 +1,5 @@
-import type { AgentConversations, ConversationPage, Listed } from "../agent-conversations.ts";
+import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
+import { oneLine, stillAsks, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
 import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
@@ -6,10 +7,9 @@ import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { keepRunningState, savedSelections, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import * as claudeTranscript from "./claude-transcript.ts";
 import type { MessageFile } from "../config.ts";
-import { watchAll } from "../conversation-follow.ts";
 import { withSendLog } from "../send-log.ts";
 import type { DismissedQuestions } from "../store.ts";
-import { oneLine, page, present, stillAsks, watchTranscript, type SessionActivity, type TranscriptFile } from "../transcripts.ts";
+import { page, present, watchTranscript, type TranscriptFile } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -257,7 +257,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       ...await keepRunningState(claudePath, id),
       prompt: transcript.prompt, permissionRequest: permissions.held(id),
     };
-    return { blocks, contextUsed, activity: now, ...(now.asking && transcript.question ? { asked: transcript.question } : {}),
+    return { blocks, contextUsed, ...(now.asking && transcript.question ? { asked: transcript.question } : {}),
       // An interactive Claude Code session takes input only in its own terminal.
       ...(transcript.terminal ? { cannotSend: "To type here, run /bg in its terminal." } : {}),
       model: null, effort: null, permissionMode: null, // the header shows `claudeSettings`

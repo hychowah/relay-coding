@@ -1,17 +1,10 @@
-// Transcript files as JSON lines, for any agent that keeps one per conversation: which of them exist, a page of
-// entries from the end, a watch that waits for a file to appear, and the shared part of every agent's activity rule.
-// Each agent's conversations module finds its own files and decodes them with its own format module into blocks.ts
-// entries; this file knows no agent.
+// Transcript files as JSON lines, read for any agent that keeps one per conversation: which of them exist, a page of
+// entries from the end, and a watch that waits for a file to appear. Each agent's conversations module finds its own
+// files and decodes them with its own format module into blocks.ts entries; this file knows no agent.
 import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { Entry } from "./blocks.ts";
 import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
-
-/** What a conversation is doing, as the list and the screen show it. */
-export interface SessionActivity {
-  status: "running" | "idle" | "waiting" | "blocked" | "stopped";
-  asking?: boolean; // an explicit request for the user's reply
-}
 
 const ENTRIES_SHOWN = 200;
 const TRANSCRIPT_RETRY = 3_000; // ms between looks for a watched transcript that does not exist yet
@@ -24,18 +17,6 @@ export async function present(places: { id: string; path: string }[]): Promise<T
   const found = await Promise.all(places.map(({ id, path }) =>
     stat(path).then(({ mtimeMs, size }) => ({ id, path, mtime: mtimeMs, size }), () => undefined)));
   return found.filter((file) => file !== undefined).sort((a, b) => b.mtime - a.mtime);
-}
-
-/** Untrusted text as one line of at most `max` characters. */
-export const oneLine = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
-
-/**
- * Whether the conversation still asks for the user's reply. `dismissed` is the question the user said no longer needs
- * them, or undefined; asking only that, it no longer asks. Each agent's activity rule takes its asking from here, so
- * none skips the user's choice.
- */
-export function stillAsks(conversation: { asking: boolean; question?: string }, dismissed: string | undefined): boolean {
-  return conversation.asking && (conversation.question === undefined || conversation.question !== dismissed);
 }
 
 type Paged<E extends Entry> = E & { source: number; position: number };

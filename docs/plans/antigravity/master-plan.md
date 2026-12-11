@@ -1,6 +1,6 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 not started
+Status: agreed 2026-12-11; phase 1 in progress (increment 1 in merge review)
 
 ## Outcome
 

@@ -3,14 +3,14 @@
 // shows, its history and watch, and the policy a conversation loads in. server.ts checks the screen's input and
 // routes; this module trusts it.
 import { randomUUID } from "node:crypto";
-import type { AgentConversations, Listed } from "../agent-conversations.ts";
+import type { AgentConversations, Listed, SessionActivity } from "../agent-conversations.ts";
+import { oneLine, stillAsks, watchAll } from "../agent-shared.ts";
 import { pageBlocks, type Entry, type Request } from "../blocks.ts";
 import type { MessageFile } from "../config.ts";
-import { watchAll } from "../conversation-follow.ts";
 import { CodexUnavailable, DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
 import * as codexTranscript from "./codex-transcript.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { oneLine, page, present, stillAsks, watchTranscript, type SessionActivity, type TranscriptFile } from "../transcripts.ts";
+import { page, present, watchTranscript, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -148,7 +148,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     const turnStartedAt = live?.turnStartedAt ?? (now.status === "running" ? latest.turnStartedAt : undefined);
     const model = latest.model ?? null, models = await codex.models().catch(() => []);
     const { blocks, contextUsed } = pageBlocks(transcript.entries, transcript.folder, requests);
-    return { blocks, contextUsed, activity: now, ...(turnStartedAt ? { turnStartedAt } : {}),
+    return { blocks, contextUsed, ...(turnStartedAt ? { turnStartedAt } : {}),
       ...(!followed && !questions.length && now.asking && transcript.question ? { asked: transcript.question } : {}),
       model, effort: latest.effort ?? null, permissionMode: latest.policy ? fromRecord(latest.policy).named : null,
       choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],

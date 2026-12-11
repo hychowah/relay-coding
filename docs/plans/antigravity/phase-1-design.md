@@ -66,7 +66,8 @@ export interface Listed { id: string; title: string; folder: string; lastWriteAt
 export interface Opened { listed: Listed; startedAt: number; before: number | null; page: ConversationPage }
 ```
 
-`ConversationPage` keeps its fields except `canSend: boolean`, which becomes `cannotSend?: string`: why the screen
+`ConversationPage` keeps its fields except two. `activity` goes: `listed.activity` carries the same answer, and the
+snapshot route reads it there. `canSend: boolean` becomes `cannotSend?: string`: why the screen
 cannot send now, a phrase shown as text, absent when sending works. Claude Code's terminal case moves into Claude's page
 ("To type here, run /bg in its terminal."); agy's says this app reads Antigravity conversations but does not send to
 them yet. The snapshot carries `cannotSend` in place of `canSend`.
@@ -78,12 +79,13 @@ them yet. The snapshot carries `cannotSend` in place of `canSend`.
   snapshot's title is bounded too and a name this app saved is not cut again.
 - **`src/transcripts.ts`** (neutral, imports no agent): `TranscriptFile`, `present(places)`,
   `page(file, decoder, {before, bodies})` unchanged, `watchTranscript(find, onChange)` (the existing
-  retry-until-it-appears watch, given a path finder), `stillAsks`, `oneLine`, `SessionActivity`. Its two-agent check
-  line is deleted.
+  retry-until-it-appears watch, given a path finder), and in increment 1 nothing else; increment 3 adds the listing-cache
+  helper (below). Its two-agent check line is deleted.
+- **Beside the contract.** `SessionActivity` is a type in `src/agent-conversations.ts`. `src/agent-shared.ts` holds
+  what every agent's module uses: `stillAsks`, `oneLine` and `watchAll(starts)`: start watches in order; if one fails,
+  start no more and give the stop of the ones already started (pinned by the follow tests).
 - **`src/conversation-follow.ts`** takes `watch(conversation, onChange)` and keeps one follow at a time and none left
-  after close. It exports `watchAll(starts)`: start watches in order; if one fails, start no more and give the stop of
-  the ones already started (pinned by the follow tests).
-  Claude Code's order (saved settings, then live, then transcript) and its comment move to Claude's `watch`.
+  after close, and nothing else. Claude Code's order (saved settings, then live, then transcript) and its comment move to Claude's `watch`.
 - **Claude and Codex.** `claude-conversations.ts` and `codex-conversations.ts` take what `transcripts.ts` held for each
   (Claude: roster, `claudeAsk`, prompt, `listedName`, the attachment decoder, `claudeSendContext`; Codex: `codexRuns`
   and its constants, turn and follow-ups, the title index, `codexLatest`, "followed"), each with its own description
@@ -171,7 +173,9 @@ when the 1-minute load average is below about 8.
    token, starts nothing; every action route refuses it) and the transcript-formats line; architecture.md (row, data
    row, To add an agent, Known debt); api.md (agent values, `cannotSend`, cursor as an agent-defined position);
    using.md (read-only for now); setup.md (data root); development.md (verified only against the synthetic store);
-   README one line. `tests/antigravity.test.ts` through HTTP: listing per workspace and all projects, title and
+   README one line. agy's listing cache reuses one helper pulled into `src/transcripts.ts` from the one Claude's and
+   Codex's modules now each repeat (generation swap, size and mtime check, `replyRevision`), not a third copy.
+   `tests/antigravity.test.ts` through HTTP: listing per workspace and all projects, title and
    fallback, snapshot blocks, `before` and `/history` paging, working vs idle with the 15-minute bound, missing store
    (other agents' rows still come, no warning), unreadable store (warning, no error), a transcript append firing
    `conversation-changed`, every action route 400, the snapshot's `cannotSend`.
@@ -187,8 +191,9 @@ registration; generalizing `Conversation`'s Claude- and Codex-only fields (they 
 
 - `src/transcripts.ts`: `list`, `read`, `readHistory`, `codexLatest`, `claudeSendContext`, agent-aware `watch`, `find`,
   `files`, `describe`, `decoderOf`, `conversation`, `codexRuns`, `claudeAsk`, the `descriptions` cache, `Transcript`,
-  the `QUESTION_LENGTH` re-export, the check line, its claude and codex imports (moved, not copied).
-- `src/agent-conversations.ts`: `activity` and `page(transcript)` in the contract, `canSend`, the comment "Listing,
+  the `QUESTION_LENGTH` re-export, the check line, its claude and codex imports (moved, not copied). `SessionActivity`,
+  `stillAsks` and `oneLine` leave it for `agent-conversations.ts` and `agent-shared.ts`.
+- `src/agent-conversations.ts`: `activity` and `page(transcript)` in the contract, `ConversationPage.activity`, `canSend`, the comment "Listing,
   history… are not here".
 - `src/session-list.ts`: the `claudePath` and `codexFollowed` parameters and the `list` import.
 - `src/conversation-follow.ts`: `ConversationWatches` and the Claude-specific ordering comment.
@@ -211,6 +216,7 @@ registration; generalizing `Conversation`'s Claude- and Codex-only fields (they 
 | U5 | Does a read-only `DatabaseSync` on the WAL db see current rows, or hit SQLITE_BUSY? | Busy timeout and warning policy (not probed live: the user chose after-the-fact reading) |
 | U6 | Does agy honor a data-root variable? | Env variable or injected root |
 | U7 | Is the transcript appended step by step, or replaced? | Whether watching the file is enough |
+| U8 | Does agy's summary status change after the last transcript write (turn end)? | If yes, agy's `watch` also covers the summaries file, or the design says how an open page learns that the turn ended |
 
 ## Worker rules
 

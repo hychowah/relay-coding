@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createConversationFollow, watchAll } from "../src/conversation-follow.ts";
+import { watchAll } from "../src/agent-shared.ts";
+import { createConversationFollow } from "../src/conversation-follow.ts";
 
 // Stand-in watches that note each start and what is watching now. `hold()` keeps starts waiting until it is released.
 // A stand-in Claude Code conversation watches its saved settings, what this app holds of it live, then its transcript;

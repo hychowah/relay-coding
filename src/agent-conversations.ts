@@ -1,5 +1,10 @@
 import type { Block } from "./blocks.ts";
-import type { SessionActivity } from "./transcripts.ts";
+
+/** What a conversation is doing, as the list and the screen show it. */
+export interface SessionActivity {
+  status: "running" | "idle" | "waiting" | "blocked" | "stopped";
+  asking?: boolean; // an explicit request for the user's reply
+}
 
 /** What each agent answers about its conversations. server.ts holds one entry per agent in its agents table, the only
     place that picks an agent. Start, send and stop are not here; they still branch on the agent in server.ts. */
@@ -26,9 +31,10 @@ export interface Candidate {
   look(accept?: (folder: string) => boolean): Promise<{ row: Listed; listed: boolean } | undefined>;
 }
 
-/** A conversation as the sidebar shows it. Titles are untrusted text, which each agent bounds with `oneLine`.
-    `replyRevision`: the position of its latest readable agent output, or zero. `activity.running`: its row shows as
-    active. */
+/** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with
+    `oneLine` (agent-shared.ts). `replyRevision`: the position of its latest readable agent output, or zero.
+    `activity`: what it is doing, one answer for its row, the workspace counts and its snapshot; `running`: its row
+    shows as active. */
 export interface Listed { id: string; title: string; folder: string; lastWriteAt: number; replyRevision: number;
   activity: SessionActivity & { running: boolean } }
 
@@ -42,8 +48,6 @@ export interface ConversationPage {
   /** The transcript's page as blocks, with the agent's open requests on their steps. */
   blocks: Block[];
   contextUsed?: number;
-  /** The status and `asking` its row shows. */
-  activity: SessionActivity;
   /** What Not waiting would set aside: the question or reply the page shows as waiting for the user. */
   asked?: string;
   turnStartedAt?: number;

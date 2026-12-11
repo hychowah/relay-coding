@@ -13,7 +13,7 @@ import type { CodexModel, MessageFile, StartOutcome } from "../config.ts";
 import { CodexRefused, CodexUnavailable, CodexUnconfirmed, connectCodex, spawnCodex, type CodexChannel, type RequestId } from "./codex-rpc.ts";
 import type { RecordedPolicy } from "./codex-transcript.ts";
 import { fromPatch, fromStrings, type Diff } from "../diff.ts";
-import type { SessionActivity } from "../transcripts.ts";
+import type { SessionActivity } from "../agent-conversations.ts";
 
 /** Codex's own approval policy, sandbox and approvals reviewer for a conversation, in the values Codex takes. */
 export interface Policy {

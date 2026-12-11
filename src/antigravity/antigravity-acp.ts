@@ -17,49 +17,55 @@
 // for its conversation are held until the user answers one, the user's Stop cancels them, or the process ends, when
 // they are dropped unanswered. Any other request of agy's gets method not found, never an allow or accept.
 //
-// Nothing here has been observed against a real agy. Every shape and behaviour below is Assumed, from hapi's recordings
-// (agy 1.5.2 and 1.5.3 fixtures, agent/backends/acp/__fixtures__/agy-*.json) and hapi's code (AcpSdkBackend.ts,
-// AcpPermissionHandler.ts, agy/agyAcpRemoteLauncher.ts, agyQuestion.ts, agyToolCards.ts and their tests). Each names the
-// observation of the user's round trip after S3 (docs/plans/antigravity/phase-2-design.md, Phase close) that would
-// confirm it; until then none is Observed.
-// - `agy acp` speaks ACP on standard input and output, one JSON-RPC message a line, and exits when its input ends or on
-//   SIGTERM. hapi's code. Round trip 1 and 6.
-// - `agy acp --dangerously-skip-permissions` is accepted and skips agy's approvals; a refusal ends the process before
-//   it answers `initialize`. hapi passes the flag only to `agy -p`. The optional Always proceed start.
-// - `initialize` answers `agentInfo.version` as major.minor.patch. hapi's AcpSdkBackend and its test (1.5.13). Round
-//   trip 1.
-// - `session/new {cwd, mcpServers}` answers `{sessionId}`, the id agy's list and transcript use. hapi's code. Round
-//   trip 2 (the page opens).
-// - `session/resume {sessionId, cwd, mcpServers}` reopens a conversation without replaying it. hapi's launcher. Round
-//   trip 5.
-// - `session/set_mode {sessionId, modeId}` takes `default`, `accept-edits` and `plan`. hapi's launcher. Round trip 2
-//   and 3.
-// - `session/prompt {sessionId, prompt: [{type: "text", text}]}` answers `{stopReason}` when the turn ends; an error
-//   answer means agy took nothing. The 1.5.2 and 1.5.3 fixtures. Round trip 2.
-// - agy writes the prompt to transcript_full.jsonl as a USER_INPUT step, its text unchanged inside <USER_REQUEST>, within
-//   seconds of the prompt (unknown U1). Phase 1 saw that wrapping for a request typed into agy itself. Round trip 2.
-// - agy keeps no prompt it never wrote to its transcript, and a resume never replays one (unknown U8). Not observable
-//   without a crash.
-// - `session/cancel {sessionId}` makes agy answer the open prompt with stopReason `cancelled` (unknown U3). hapi's
-//   launcher. Round trip 4.
-// - `session/request_permission {sessionId, toolCall: {toolCallId, title, kind, rawInput}, options: [{optionId, name,
-//   kind}]}` with kinds `allow_once`, `allow_always`, `reject_once`, answered `{outcome: {outcome: "selected",
+// Observed and Assumed. Observed: on 2026-12-12, in the user's round trip on the running app (the installed agy). Only
+// the items marked Observed were seen; the rest are Assumed, from hapi's recordings (agy 1.5.2 and 1.5.3 fixtures,
+// agent/backends/acp/__fixtures__/agy-*.json) and hapi's code (AcpSdkBackend.ts, AcpPermissionHandler.ts,
+// agy/agyAcpRemoteLauncher.ts, agyQuestion.ts, agyToolCards.ts and their tests), and each says what would confirm it
+// (docs/development.md, "what a real round trip should still show"). The phase closed on the user's word ("Send
+// fine"), not on the full round trip.
+// - Observed in part: `agy acp` speaks ACP on standard input and output, one JSON-RPC message a line (inferred: a start
+//   and a send worked under the service). That it exits when its input ends or on SIGTERM is Assumed (hapi's code); the idle close would
+//   confirm it.
+// - Assumed: `agy acp --dangerously-skip-permissions` is accepted and skips agy's approvals; a refusal ends the process
+//   before it answers `initialize`. hapi passes the flag only to `agy -p`. A short start in Always proceed would confirm it.
+// - Observed: `initialize` answers `agentInfo.version` as major.minor.patch, and the version was accepted.
+// - Observed: `session/new {cwd, mcpServers}` answers `{sessionId}`, the id agy's list and transcript use (the page opened).
+// - Assumed: `session/resume {sessionId, cwd, mcpServers}` reopens a conversation without replaying it. hapi's launcher.
+//   A send after the process ended would confirm it.
+// - Observed: `session/set_mode {sessionId, modeId}` took `default`. `accept-edits` and `plan` are Assumed (hapi's
+//   launcher); a start or a send in each would confirm them.
+// - Observed: `session/prompt {sessionId, prompt: [{type: "text", text}]}` was taken for the first prompt; a later send
+//   was confirmed. That it answers `{stopReason}` when the turn ends, and that an error answer means agy took nothing, are Assumed
+//   (the 1.5.2 and 1.5.3 fixtures); a refused prompt would confirm the second.
+// - Observed in part: a send was confirmed (a typed step with the same text, or the prompt's answer; which one was not
+//   recorded). That agy writes the prompt to transcript_full.jsonl as a USER_INPUT step, its text unchanged inside
+//   <USER_REQUEST>, within seconds of the prompt (unknown U1), is Assumed; Phase 1 saw that wrapping for a request typed
+//   into agy itself. The log line for a send saying which confirmation fired would confirm it.
+// - Assumed: agy keeps no prompt it never wrote to its transcript, and a resume never replays one (unknown U8). Not
+//   observable without a crash.
+// - Assumed: `session/cancel {sessionId}` makes agy answer the open prompt with stopReason `cancelled` (unknown U3).
+//   hapi's launcher. Stop on a running turn would confirm it (the log line says whether agy answered or the process
+//   was ended).
+// - Assumed: `session/request_permission {sessionId, toolCall: {toolCallId, title, kind, rawInput}, options: [{optionId,
+//   name, kind}]}` with kinds `allow_once`, `allow_always`, `reject_once`, answered `{outcome: {outcome: "selected",
 //   optionId}}` or `{outcome: {outcome: "cancelled"}}`. A command is kind `execute` with rawInput `CommandLine`, `Cwd`,
-//   `WaitMsBeforeAsync` and `toolSummary`. hapi's code and tests. Round trip 3. hapi's recordings show
-//   `WaitMsBeforeAsync` on every command; if agy always sends it, a command rarely gets the command card and shows its
-//   whole input instead, the safe reading, until the round trip decides.
-// - `elicitation/create {sessionId, toolCallId, mode: "form", message, requestedSchema}` asks a question as one string
-//   property `qN` with `oneOf: [{const, title}]` and an optional free-text `qN_other`, answered `{action: "accept",
-//   content}`, `{action: "decline"}` or `{action: "cancel"}`; free text goes in `qN_other` alone (the fixture sent it
-//   beside a chosen option). The 1.5.3 question fixture. The optional question step.
-// - Ending the process drops the requests it held and stops its background work (unknown U4). Round trip 6.
-// - agy sets its list row's last_modified_time when a turn starts, not only when it ends, and marks the row idle a
-//   few seconds after it answers the prompt; so a working row last modified at or before `ownEndedAt` can be this
-//   app's own turn. Phase 1 read one last_modified_time, not when agy writes it. If agy writes it when the turn ends,
-//   the page shows the other-program notice for those seconds after this app's own turn. Round trip 2.
-// - agy starts a turn only for a prompt: it starts none on its own (a wakeup or a background task finishing) inside
-//   this app's process. A turn it did start so would show on the page as another program's, with Stop hidden, since
-//   this app holds no prompt for it. Round trip 6 (watch the page while agy works in the background).
+//   `WaitMsBeforeAsync` and `toolSummary`. hapi's code and tests. hapi's recordings show `WaitMsBeforeAsync` on every
+//   command; if agy always sends it, a command rarely gets the command card and shows its whole input instead, the safe
+//   reading. An approval on a real command would confirm it.
+// - Assumed: `elicitation/create {sessionId, toolCallId, mode: "form", message, requestedSchema}` asks a question as one
+//   string property `qN` with `oneOf: [{const, title}]` and an optional free-text `qN_other`, answered `{action:
+//   "accept", content}`, `{action: "decline"}` or `{action: "cancel"}`; free text goes in `qN_other` alone (the fixture
+//   sent it beside a chosen option). The 1.5.3 question fixture. A real question would confirm it.
+// - Assumed: ending the process drops the requests it held and stops its background work (unknown U4). The idle close
+//   with work in the background would confirm it.
+// - Observed in part: agy sets its list row's last_modified_time when a turn starts, not only when it ends, and marks the
+//   row idle a few seconds after it answers the prompt; so a working row last modified at or before `ownEndedAt` can be
+//   this app's own turn. Seen: the row was idle and not active about 40 seconds after the last write, so no
+//   other-program state then. Not seen: the first seconds after the turn; if the other-program notice shows then, agy
+//   writes that time later than assumed.
+// - Assumed: agy starts a turn only for a prompt: it starts none on its own (a wakeup or a background task finishing)
+//   inside this app's process. A turn it did start so would show on the page as another program's, with Stop hidden,
+//   since this app holds no prompt for it. Watching the page while agy works in the background would confirm it.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cardOf, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";

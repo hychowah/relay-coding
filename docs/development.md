@@ -70,20 +70,54 @@ read from the real store; the status agy writes while a turn runs was not read f
 a second one under its workspace. That row showed Working while agy worked, the open page showed new steps on its own
 and settled to Idle at the turn's end, no listing warning appeared and the service logged no error. So a read-only
 open saw agy's rows while agy wrote, there and then; tests do not cover it.
-Driving an Antigravity conversation is verified only against the stand-in `agy acp` (`tests/agy-stand-in.ts`) and
+Driving an Antigravity conversation is verified mostly against the stand-in `agy acp` (`tests/agy-stand-in.ts`) and
 the synthetic store: the driver itself in `tests/antigravity-acp.test.ts`, and through the screen's routes in
 `tests/antigravity.test.ts` (**+** in each mode, a Relay draft started by Start and a refused one left a draft, a send
 confirmed, refused and unconfirmed, the input refused, resume through Send, Stop, Approve, Deny, a question answered and
 declined, the held requests on the page and gone when the process ends, the next send's mode, recorded and fallback, the
-other-program notice, a restart's leftover working status, settings refused and the choices). No test or run here
-has started the real agy. Every protocol shape the driver uses is assumed from hapi's recordings (agy 1.5.2 and 1.5.3
-fixtures) and hapi's code, as the header of `src/antigravity/antigravity-acp.ts` lists: the `initialize` version field,
-`session/new`, `session/resume` without a replay, `session/set_mode`'s mode ids, `session/prompt`'s answer, the typed
-step agy writes for a prompt and when, `session/cancel`'s answer, the permission request's options and a command's
-`rawInput` keys, the form question's schema and answers, whether agy accepts `--dangerously-skip-permissions` with
-`acp`, and what ending the process does to background work. The status agy's list shows while another program and this
-app both act on one conversation was not observed. The user's round trip after this phase's deploy
-(`docs/plans/antigravity/phase-2-design.md`, Phase close) confirms or corrects each; until then none is observed.
+other-program notice, a restart's leftover working status, activity beyond the sidebar's recent rows, settings refused and
+the choices).
+
+Observed on the running app on 2026-12-12 (deployed at 03:52:19 HKT, main b95683d; the installed agy), by the orchestrator, who read only the service journal's identifier-only lines, this app's run
+records and row statuses, and no conversation text:
+- One new conversation was started from the screen in an added folder's workspace, in Default. This app's `agy acp`
+  process for it has run since 03:59:40 under the service, with the environment as built (no sign-in variable set or
+  removed, `~/.local/bin` on `PATH`, no unit-file change). So agy was found, `agy acp` started and answered
+  `initialize` with a version this app accepts, `session/new` named a conversation that agy's list and transcript also
+  show, and `session/set_mode` for Default and the first `session/prompt` were taken.
+- One later send to it, at 04:00:21, is logged `"method":"antigravity","outcome":"sent"`: a real message was confirmed.
+  Which confirmation fired (the typed step with equal text, or the prompt's answer) was not recorded.
+- At 04:01:15, about 40 seconds after the conversation's last write (04:00:35), its row showed idle and not active:
+  no other-program state after this app's own turn at that moment. The first seconds after the turn were not looked at.
+- The service journal had no error or warning line after the restart, and no warning about agy's list.
+- The idle close: (the orchestrator adds what it saw here.)
+
+The user's own words: "Send fine", and "I think just fine. I don't want to be a tester". Phase 2 closed on that word, not
+on the plan's full round trip. Everything else the driver does is verified only against the stand-in, and its shapes are
+assumed from hapi's recordings (agy 1.5.2 and 1.5.3) and code, as the header of
+`src/antigravity/antigravity-acp.ts` lists under Assumed: an approval (the request's shape, the card, Approve with the
+one-time option, Deny), a question, Stop (cancel, and the 10-second hard stop; the journal has no `antigravity-stop`
+line), a resume after the process ended, the second-press rule, the other-program guard with a real second program,
+Always proceed (whether `acp` accepts the flag), a turn agy starts on its own, and what ending the process does to
+background work. The status agy's list shows while another program and this app both act on one conversation was not
+observed either.
+
+What a real round trip should still show, if one is ever run (each confirmed item moves from Assumed to Observed in the
+driver's header):
+1. A command's approval shows as a command card with `Cwd`, or as the whole input when `WaitMsBeforeAsync` is present,
+   and Approve runs it; Deny refuses it.
+2. Stop ends the turn within 10 seconds. The log line says whether agy answered the cancel or the process was ended,
+   and the row settles to Idle.
+3. A follow-up after Stop resumes or continues and confirms; no message appears twice in the transcript.
+4. Right after a turn's reply, the page still offers Send. If the other-program notice shows for a few seconds, agy
+   writes its list row's time later than assumed and the activity rule needs another signal. Also watch the page for a
+   turn agy starts on its own inside the process (a wakeup or a background task): it would show that notice with Stop
+   hidden.
+5. About 10 minutes after the last turn, with nothing in the background, the `agy` process is gone.
+6. A start or send in Accept edits and in Plan (only Default was seen), a second press of a send whose process ended with
+   nothing typed, and another program running the conversation while this app sends: each is stand-in only.
+7. Optional: a short start in Always proceed (the flag accepted), and a question (only the stand-in verifies questions
+   otherwise).
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

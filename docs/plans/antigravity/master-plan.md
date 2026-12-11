@@ -1,6 +1,6 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2: S1–S3 built; the user's round trip pending
+Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2 done 2026-12-12 (main b95683d, deployed 03:52:19 HKT)
 
 ## Outcome
 
@@ -34,6 +34,8 @@ command that you never approved because this app answered for you.
   host process.
 - The format probe uses a conversation the user runs with `agy` by hand. The agent reads the result's
   layout read-only and copies no conversation text into the repository. Test data is synthetic.
+- A draft's Start may choose Antigravity (decided 2026-12-11, phase 2's design), since the Relay draft operation takes its
+  agents from the same list; a Relay operation only creates the draft, and only the user's Start on the screen starts it.
 - Terms, checked 2026-12-11 on Antigravity's Terms (clause 6) and FAQ: wrapping the unmodified harness
   in a third-party interface through ACP, and headless `agy -p`, are permitted. Using Antigravity's
   credentials or OAuth tokens directly in other software is not. This app never reads
@@ -91,6 +93,13 @@ Start, send, stop, approvals and questions.
   - `npm test` and `npm run check` pass. AGENTS.md states the agy rules (argument lists only, the token
     never read, approvals only from the user).
   - One real round trip, approved by the user: start, an approval, Stop and a follow-up message.
+- Result (2026-12-12): the stand-in tests and checks passed at merge, and AGENTS.md states the agy rules. The last exit was
+  met in part and closed on the user's word ("Send fine"; "I think just fine. I don't want to be a tester"). On the
+  running app one conversation was started from the screen in Default, and one later send was confirmed; `agy acp`
+  ran under the service and its row settled to idle. An approval, a question, Stop, a resume after the process ended,
+  the second-press rule, the other-program guard with a real second program, Always proceed, a turn agy starts on its
+  own and the idle close were not exercised, or not observed, and stay verified only against the stand-in. See
+  `docs/development.md` and the Assumed list in `src/antigravity/antigravity-acp.ts`.
 
 ### 3. Settings and extras
 
@@ -119,11 +128,8 @@ and attachments.
 
 ## Open decisions
 
-None. Decided in phase 2's design (2026-12-11): a draft's Start may choose Antigravity, since the Relay draft operation
-takes its agents from the same list; a Relay operation only creates the draft, and only the user's Start on the screen
-starts it.
+None.
 
 ## Next
 
-Phase 2's close: after S3 is deployed (once Claude Code background sessions are idle), the user's real round trip
-(`phase-2-design.md`, Phase close), with the user's approval.
+Phase 3 (Settings and extras), not started.

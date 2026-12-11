@@ -2,7 +2,7 @@
 // `antigravityStore`) and driven through the stand-in `agy acp` (tests/agy-stand-in.ts); no real agy runs.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MODE_CHOICES } from "../src/antigravity/antigravity-acp.ts";
@@ -430,6 +430,33 @@ test("after a restart, a working status agy wrote before this app's process ende
   assert.equal((await send(conversation, "Go on.")).status, 200);
   assert.deepEqual(methods(), ["initialize", "session/resume", "session/set_mode", "session/prompt"]);
   assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: conversation, modeId: "accept-edits" });
+});
+
+test("activity counts a conversation beyond the sidebar's recent rows while this app's process runs its turn or holds a request for it", async (t) => {
+  const { agy, store, start, send, snapshot, request, repo, dir } = await driven(t);
+  const id = await start();
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  assert.equal((await send(id, "Run ls.")).status, 200);
+  // Its transcript is quiet for 10 minutes, behind 30 newer idle conversations in the same workspace.
+  const quiet = (Date.now() - 10 * 60_000) / 1000;
+  const file = join(dir, "antigravity", "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+  utimesSync(file, quiet, quiet);
+  for (let i = 0; i < 30; i++) {
+    const newer = randomUUID();
+    store.conversation(newer, { workspace: repo, modified: Date.now() - 60_000 });
+    store.steps(newer, agyLines(), Date.now() - 60_000 + i * 1_000);
+  }
+  const activity = async () => {
+    const body = await (await request("/api/workspaces/repo?sessions=only")).json();
+    assert.equal(body.sessions.length, 30);
+    assert.ok(!body.sessions.some((row: any) => row.conversation.id === id), "it is beyond the recent rows");
+    return body.activity.find((entry: any) => entry.id === "repo");
+  };
+  assert.deepEqual([(await activity()).working, (await activity()).waiting], [[`antigravity:${id}`], []]);
+  agy.ask("session/request_permission", { sessionId: id, toolCall: { toolCallId: "call-1", title: "ls", kind: "execute", rawInput: { CommandLine: "ls" } },
+    options: [{ optionId: "once", name: "Allow", kind: "allow_once" }] });
+  await until(async () => (await snapshot(id)).session.status === "waiting", "the request on the page");
+  assert.deepEqual([(await activity()).working, (await activity()).waiting], [[], [`antigravity:${id}`]]);
 });
 
 test("pin, rename and Not waiting act on an agy conversation as this app's own", async (t) => {

@@ -377,11 +377,18 @@ the page draws the server's snapshots.
     attachments (the composer shows no **Attach** for it), and text starting with `/` (agy's own commands) is refused.
   - **Model.** The **Model** menu, in the **+** form and in the composer's settings
     menu, lists agy's own entries, each with its effort in its name (such as
-    "Gemini 3.7 Flash (High)"), so there is no separate **Effort** menu. **Default**
-    means this app has not chosen one, so agy uses the conversation's own model. The
-    list comes from `agy models`, read at most once every ten minutes; when agy
-    cannot list its models, the **+** form offers only **Default** and the composer's
-    menu shows no **Model** choice.
+    "Gemini 3.7 Flash (High)"), so there is no separate **Effort** menu. In the **+**
+    form, **Default** means this app does not choose one, so agy starts the
+    conversation in its own default. In the composer's menu the same state shows as
+    **Keep Antigravity’s current model**: this app stops choosing, and agy keeps the
+    model the conversation runs in now, including one chosen here earlier. The list
+    comes from `agy models`, read at most once every ten minutes; when agy cannot
+    list its models, the **+** form offers only **Default** and the composer's menu
+    shows no **Model** choice unless a model was chosen. If agy no longer accepts a
+    chosen model (every send then says so and keeps your draft) and cannot list its
+    models either, choose **Keep Antigravity’s current model**: the menu still shows,
+    with the chosen model as its current entry, and the next message is sent without
+    a model.
   - **Modes.** **Default** (agy asks as its own settings say), **Accept edits**,
     **Plan** and **Always proceed**, which is agy's own
     `--dangerously-skip-permissions`: agy then skips its approvals itself, and this

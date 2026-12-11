@@ -16,9 +16,9 @@ export interface AntigravityConversations extends AgentConversations {
   /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
       failure means. */
   send(id: string, message: { text: string; requestId: string }): Promise<void>;
-  /** The user's mode or model for a conversation agy lists with a transcript here, from its next prompt; "missing"
-      otherwise. See AntigravityAcp.setSettings for when it is refused. */
-  setSettings(id: string, change: { mode: Mode } | { model: string }): Promise<"done" | "missing">;
+  /** The user's mode or model (null: stop choosing one) for a conversation agy lists with a transcript here, from its
+      next prompt; "missing" otherwise. See AntigravityAcp.setSettings for when it is refused. */
+  setSettings(id: string, change: { mode: Mode } | { model: string | null }): Promise<"done" | "missing" | { refused: string }>;
 }
 
 // agy leaves a conversation's status as it was when it ends mid-turn, so a working status counts only this long after
@@ -144,8 +144,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
 
     async setSettings(id, change) {
       if (!await find(id)) return "missing";
-      acp.setSettings(id, change);
-      return "done";
+      return acp.setSettings(id, change);
     },
   };
 }

@@ -165,6 +165,12 @@ export class AntigravityRuns {
 
   setModel(id: string, model: string) { this.update(id, { model }); }
 
+  /** This app no longer chooses the conversation's model. */
+  clearModel(id: string) {
+    const { model, ...run } = this.runs[id] ?? {};
+    this.save({ ...this.runs, [id]: run });
+  }
+
   /** A process of this app's runs the conversation from `at`. */
   started(id: string, at: number) { this.update(id, { processSince: at }); }
 

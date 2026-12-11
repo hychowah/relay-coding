@@ -492,12 +492,44 @@ test("settings change an agy conversation's model or mode, one at a time, from i
   assert.deepEqual(agy.spawns.at(-1)!.argv, ["acp", "--dangerously-skip-permissions"]);
   assert.deepEqual(methods(), ["initialize", "session/resume", "session/set_mode", "session/set_model", "session/prompt"]);
 
-  // A record that cannot be saved.
+  // A record that cannot be saved: a failure, not a conflict.
   mkdirSync(join(dir, "data", "antigravity-runs.json.tmp"));
   const unsaved = await set({ permissionMode: "plan" });
-  assert.deepEqual([unsaved.status, await unsaved.json()], [409, { error: "The setting was not changed: This app could not save its record of this conversation's run." }]);
+  assert.deepEqual([unsaved.status, await unsaved.json()], [502, { error: "The setting was not changed: This app could not save its record of this conversation's run." }]);
   rmSync(join(dir, "data", "antigravity-runs.json.tmp"), { recursive: true });
   assert.equal((await snapshot(id)).session.permissionMode, "always-proceed");
+});
+
+test("a null model (keep agy's current model) clears a recorded model agy refuses, without agy's list and during a turn, so the next send carries no set_model", async (t) => {
+  const conversation = "a9100013-0000-4000-8000-000000000013";
+  const { agy, agyModels, store, repo, snapshot, send, post, path } = await driven(t, (data) =>
+    writeFileSync(join(data, "antigravity-runs.json"), JSON.stringify({ [conversation]: { mode: "default", model: "gemini-retired" } })));
+  agyModels.commands[MODELS_COMMAND] = () => ({ stdout: "", code: 1 });
+  store.conversation(conversation, { workspace: repo });
+  store.steps(conversation, agyLines());
+  const shown = (await snapshot(conversation)).session;
+  assert.deepEqual([shown.model, shown.choices.models], ["gemini-retired", []]);
+  agy.answers["session/set_model"] = () => { throw new StandInError("unknown model"); };
+  const stuck = await send(conversation, "One");
+  assert.deepEqual([stuck.status, await stuck.json()], [502, { error: "The message was not sent: unknown model." }]);
+  const prompts = () => agy.sent("session/prompt").length;
+  assert.equal(prompts(), 0);
+
+  const cleared = await post(`${path(conversation)}/settings`, { model: null });
+  assert.deepEqual([cleared.status, await cleared.json()], [200, { ok: true }]);
+  assert.equal((await snapshot(conversation)).session.model, null);
+  agy.answers["session/prompt"] = (params) => { store.typed(conversation, params.prompt[0].text); return HOLD; };
+  assert.equal((await send(conversation, "One")).status, 200);
+  assert.deepEqual([prompts(), agy.sent("session/set_model").length], [1, 1]);
+  // During a turn it touches no process, so it is not refused.
+  assert.equal((await post(`${path(conversation)}/settings`, { model: null })).status, 200);
+  agy.finish();
+
+  // Claude Code and Codex take no null model.
+  for (const agent of ["claude", "codex"]) {
+    const refused = await post(`/api/conversations/${agent}/${conversation}/settings`, { model: null });
+    assert.deepEqual([refused.status, await refused.json()], [400, { error: "Not a model, effort or permission mode." }]);
+  }
 });
 
 test("a workspace in Always proceed gives a conversation this app never ran Default", async (t) => {

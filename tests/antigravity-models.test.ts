@@ -175,6 +175,8 @@ test("each read logs one identifier-only line: how many models it read, or why i
   await read();
   prints([MODELS_LISTING], 3);
   await read();
+  prints(["x".repeat(1024 * 1024 + 1)]);
+  await read();
   agy.commands[COMMAND] = () => HOLD;
   await read();
   await read(createAntigravityModels({ command: join(dir, "missing") }));
@@ -183,6 +185,7 @@ test("each read logs one identifier-only line: how many models it read, or why i
     { event: "antigravity-models", models: 3 },
     { event: "antigravity-models", failed: "no envelope" },
     { event: "antigravity-models", failed: "exit code 3" },
+    { event: "antigravity-models", failed: "output too large" },
     { event: "antigravity-models", failed: "timeout" },
     { event: "antigravity-models", failed: "spawn error" },
     { event: "antigravity-models", failed: "spawn error" },

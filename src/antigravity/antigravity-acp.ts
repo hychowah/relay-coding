@@ -47,6 +47,12 @@
 //   process's `session/resume`, even while an `agy acp` of the old one is still listed for minutes (seen 2026-12-12
 //   after an idle close; unknown K4). The next send waits only for this app's own child to exit. A send right after
 //   such a change would confirm it.
+// - Assumed: a model set once with `set_model` stays the conversation's model across a resume, and with it after this
+//   app stops choosing one (a null model sends no `set_model`, so agy keeps the conversation's current model; unknown
+//   K2). If agy instead went back to its own default on a resume, a conversation whose model this app chose would run
+//   in it only until its process ended, while the page still showed the chosen model; and one this app stopped choosing
+//   for would run in agy's default rather than the model last set. A send after a resume, with agy itself showing the
+//   conversation's model, would confirm it.
 // - Observed: `session/prompt {sessionId, prompt: [{type: "text", text}]}` was taken for the first prompt; a later send
 //   was confirmed. That it answers `{stopReason}` when the turn ends, and that an error answer means agy took nothing, are Assumed
 //   (the 1.5.2 and 1.5.3 fixtures); a refused prompt would confirm the second.
@@ -154,18 +160,20 @@ export interface AntigravityAcp {
   reply(id: string, requestId: string, answer: { text: string } | { decline: true }): "done" | "gone" | { refused: string };
   /** The mode and model the conversation's next prompt runs with, the one rule for the page and for a send: the
       recorded mode, else `workspaceMode` when that is an agy mode other than Always proceed, else Default; and the
-      recorded model, else none (agy's own model for the conversation, which this app does not read). */
+      recorded model, else none: this app sends no `set_model`, and agy keeps the conversation's current model, which
+      this app does not read. */
   next(id: string, workspaceMode?: string): { mode: Mode; model?: string };
   /**
-   * The user's choice of mode or model, recorded for the conversation's next prompts. The turn running now keeps what
-   * it started with. Before every prompt the mode is sent (`session/set_mode`), and then, once one is recorded, the model
+   * The user's choice of mode or model, recorded for the conversation's next prompts; a model of null clears the
+   * recorded one, so this app stops choosing: no `set_model` is sent, and agy keeps the conversation's current model.
+   * The turn running now keeps what it started with. Before every prompt the mode is sent (`session/set_mode`), and then, once one is recorded, the model
    * (`session/set_model`); agy refusing either refuses that send, with nothing written. A change into or out of Always
    * proceed changes the flag a process starts with. So, while this app's process for the conversation runs, it is
    * refused when a turn is open (from a send's start) or a request is held; otherwise it is recorded and that process is
    * ended, and the next send starts one with the new flag. A running process's flag therefore always matches the
-   * recorded mode. Throws RpcUnavailable when refused, or when the record cannot be saved.
+   * recorded mode. "done", or the reason it was refused; throws RpcUnavailable when the record cannot be saved.
    */
-  setSettings(id: string, change: { mode: Mode } | { model: string }): void;
+  setSettings(id: string, change: { mode: Mode } | { model: string | null }): "done" | { refused: string };
   live(id: string): AntigravityLive | undefined;
   watch(id: string, onChange: () => void): () => void;
   close(): void;
@@ -396,7 +404,10 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
   }
 
   // The one place a prompt's settings are sent, before every prompt: the recorded mode, then the recorded model once
-  // the user chose one. A refusal of either is agy's own error, and the prompt is not written.
+  // the user chose one. A refusal of either is agy's own error, and the prompt is not written. It reads `next(id)`
+  // without the workspace's mode because the mode is recorded before it runs: `start` records it before `bind`, and
+  // `ready` records the fallback after the resume when none was; a flip since then retired the process, and `ready`
+  // started one with the recorded flag.
   async function configure(proc: Proc, id: string) {
     const { mode, model } = next(id);
     await proc.peer.request("session/set_mode", { sessionId: id, modeId: MODES[mode].modeId });
@@ -426,6 +437,9 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
    * until agy answers the prompt or the process ends.
    */
   async function write(id: string, record: SendRecord, prepare: () => Promise<Proc>): Promise<void> {
+    // Everything up to `known.turn = turn` runs before the first await, so the turn is open from the call on:
+    // setSettings' flip guard relies on it to refuse while a send starts or resumes its process, and start relies on
+    // it to open the turn right after `bind`, with no gap for a flip.
     if (closing) throw new RpcUnavailable(CLOSING);
     const known = conversation(id);
     if (known.turn) throw new RpcUnavailable(BUSY);
@@ -620,19 +634,27 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
     next,
 
     setSettings(id, change) {
-      if ("model" in change) return saved(() => runs.setModel(id, change.model));
+      if ("model" in change) {
+        const { model } = change;
+        saved(() => model === null ? runs.clearModel(id) : runs.setModel(id, model));
+        return "done";
+      }
       // The flip check, the save and the end of the process run with no await between them, and a send opens its turn
-      // before its first await, so no send slips in between; a send still starting or resuming its process holds the
-      // turn too, so it refuses a flip before its process is bound. A conversation with no recorded mode never runs in
-      // Always proceed (`next`), so it flips only into it.
+      // before its first await (`write`), so no send slips in between; a send still starting or resuming its process
+      // holds the turn too, so it refuses a flip before its process is bound. A conversation with no recorded mode never
+      // runs in Always proceed (`next`), so it flips only into it.
+      // The guards test the record, not a process: a send that is starting one has none bound yet, and the record is
+      // what that send will launch with. The retire tests `Proc.skips`, the flag the running process actually has; with
+      // the guards above and every launch taking its flag from the record, the two agree whenever no turn is open.
       const known = conversations.get(id), skips = "skipsPermissions" in MODES[change.mode];
       const flips = (runs.get(id)?.mode === "always-proceed") !== skips;
-      if (flips && known?.turn) throw new RpcUnavailable(FLIP_WORKING);
-      if (flips && known?.proc?.held.size) throw new RpcUnavailable(FLIP_ASKING);
+      if (flips && known?.turn) return { refused: FLIP_WORKING };
+      if (flips && known?.proc?.held.size) return { refused: FLIP_ASKING };
       saved(() => runs.setMode(id, change.mode));
       const proc = known?.proc;
       // The next send waits for it to exit (`ready`), then starts one with the new flag.
       if (proc?.state === "running" && proc.skips !== skips) retire(proc);
+      return "done";
     },
 
     live(id) {

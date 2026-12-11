@@ -99,7 +99,9 @@ surface.
     agy's list); a refused one refuses that send, with nothing written. A
     conversation this app did not start runs in its workspace's mode, never Always
     proceed, else Default, and in the model agy keeps for it. Only the user's
-    change on the screen sets a conversation's mode or model, from its next prompt.
+    change on the screen sets a conversation's mode or model, from its next prompt;
+    choosing to keep agy's current model clears the recorded one, with no list
+    check, and agy keeps the conversation's current model.
     A change into or out of Always proceed also ends this app's process for the
     conversation, and with it anything that process still runs in the background;
     it is refused while that process runs a turn (a send under way included) or
@@ -156,7 +158,8 @@ surface.
   Antigravity one, does not start with `/` (and a send comes without files, a
   question to answer or a resume),
   for **+** and settings to an Antigravity conversation, a model from agy's list
-  and no effort; for settings, one change at a time,
+  (for settings, or null for agy's own) and no effort; for settings, one change
+  at a time,
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission

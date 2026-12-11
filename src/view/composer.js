@@ -336,6 +336,11 @@ function SettingsMenu({ session, app, onStaleClaim }) {
   const directClaude = session.conversation?.agent === 'claude';
   const resumes = directClaude && session.status === 'stopped';
   const { models, efforts, permissionModes } = session.choices;
+  // Keep Antigravity's current model (sent as null): this app stops choosing, and agy keeps the conversation's model.
+  // Offered whenever there is a model to choose or leave, so a recorded model agy refuses can be left even when agy
+  // lists none.
+  const modelOptions = session.agent === 'antigravity' && (session.model || models.length)
+    ? [{ id: '', label: 'Keep Antigravity’s current model' }, ...models] : models;
   // The idle pin shows for a saved background job; on an unchecked Claude Code version it is greyed out with the reason.
   const retainable = typeof session.keepRunningWhenIdle === 'boolean', retentionNote = session.keepRunningUnavailable;
   if (!models.length && !efforts.length && !permissionModes.length && !retainable && !retentionNote)
@@ -356,8 +361,8 @@ function SettingsMenu({ session, app, onStaleClaim }) {
     setSaving(null);
   };
   const select = (label, key, value, options) => options.length ? html`<label>${label}
-    <select value=${value ?? ''} disabled=${!!saving || !!session.settingsUnavailable} onChange=${(event) => change(key, event.target.value)}>
-      ${!value ? html`<option value="" disabled>${directClaude ? `Choose ${label.toLowerCase()}` : 'Default'}</option>`
+    <select value=${value ?? ''} disabled=${!!saving || !!session.settingsUnavailable} onChange=${(event) => change(key, event.target.value || null)}>
+      ${!value ? (options.some((option) => option.id === '') ? '' : html`<option value="" disabled>${directClaude ? `Choose ${label.toLowerCase()}` : 'Default'}</option>`)
         : !options.some((option) => option.id === value) ? html`<option value=${value} disabled>${value}</option>` : ''}
       ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
     </select></label>` : '';
@@ -369,7 +374,7 @@ function SettingsMenu({ session, app, onStaleClaim }) {
     <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
     <div class="settings-menu" hidden=${!open} inert=${!open}>
-      ${select('Model', 'model', session.model, models)}
+      ${select('Model', 'model', session.model, modelOptions)}
       ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
       ${(retainable || retentionNote) && html`<label class="retention-choice">

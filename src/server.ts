@@ -26,7 +26,7 @@ import { createAntigravityConversations } from "./antigravity/antigravity-conver
 import { createAntigravityModels, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
-import { RpcUnavailable, RpcUnconfirmed } from "./json-rpc.ts";
+import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
@@ -796,9 +796,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   app.post(`${CONVERSATION}/settings`, async (c) => {
     const input = await body(c);
-    const settings = chosen(input, ["model", "effort", "permissionMode"]);
-    if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
     const agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
+    // Antigravity only: a model of null means this app stops choosing one, and agy keeps the conversation's current
+    // model. It is taken here, before the shared check, which takes text only, and it skips agy's list: it is the way
+    // out when agy refuses the recorded model and cannot list its models.
+    const ownModel = agent === "antigravity" && input.model === null;
+    const settings = chosen(ownModel ? { ...input, model: undefined } : input, ["model", "effort", "permissionMode"]);
+    if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
     switch (agent) {
       case "claude": {
         const { model, effort, permissionMode } = settings;
@@ -820,20 +824,23 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json({ ok: true });
         } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
       case "antigravity": {
-        // One change at a time: a model from agy's list, or one of agy's modes.
-        const { model, effort, permissionMode } = settings;
+        // One change at a time: a model from agy's list, null (stop choosing; never checked against the list), or one of
+        // agy's modes.
+        const { effort, permissionMode } = settings, model = ownModel ? null : settings.model;
         if (effort !== undefined) return c.json({ error: AGY_EFFORT }, 400);
         if ((model === undefined) === (permissionMode === undefined)) return c.json({ error: "Choose an Antigravity model or permission mode." }, 400);
         if (permissionMode !== undefined && !isAgyMode(permissionMode)) return c.json({ error: "Not one of Antigravity's permission modes." }, 400);
-        const refused = model !== undefined && await agyModelRefused(c, model);
+        const refused = typeof model === "string" && await agyModelRefused(c, model);
         if (refused) return refused;
         try {
           const result = await antigravityConversations.setSettings(id, model !== undefined ? { model } : { mode: permissionMode as AgyMode });
           if (result === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
+          // A change to or from Always proceed while a turn runs or a request is held.
+          if (result !== "done") return c.json(failed("The setting was not changed", new Error(result.refused)), 409);
           return c.json({ ok: true });
         } catch (error) {
-          // The driver's refusal (a turn open or a request held, for a change to or from Always proceed) or an unsaved record.
-          return c.json(failed("The setting was not changed", error), error instanceof RpcUnavailable ? 409 : 502);
+          // A record that could not be saved, or agy's list that could not be read.
+          return c.json(failed("The setting was not changed", error), 502);
         }
       }
       default: return noCase(agent);

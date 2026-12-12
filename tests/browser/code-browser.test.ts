@@ -78,7 +78,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     // Wide document content scrolls inside the preview, including on a phone-sized layout.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.workbench-header .show-bar').waitFor();
-    for (const name of ['Chat', 'Build', 'Code only']) {
+    for (const name of ['Chat', 'Build', 'Code only', 'Terminal']) {
       const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
       assert.ok(box.x >= 0 && box.x + box.width <= 390);
     }
@@ -495,7 +495,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.equal(await header.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
     await header.getByRole('button', { name: /Review changes/ }).waitFor();
     assert.ok((await header.boundingBox())!.height <= 200);
-    for (const label of ['Chat', 'Build', 'Code only']) {
+    for (const label of ['Chat', 'Build', 'Code only', 'Terminal']) {
       const control = header.getByRole('button', { name: label, exact: true });
       assert.ok(await control.isVisible());
       await control.focus();

@@ -1,6 +1,6 @@
 // Layout owns pane sizes and visibility. Session content remains mounted when chat is collapsed;
 // terminal activation is local to the code pane's worktree and is never restored after a reload.
-import { html, lazy, useRef, useState } from './ui.js';
+import { html, lazy, useEffect, useRef, useState } from './ui.js';
 import { useReloadState } from './refresh.js';
 import { CodePane } from './code-browser.js';
 
@@ -22,30 +22,41 @@ export function ResizeHandle({ label, value, onChange, min, max, vertical = fals
 }
 
 // The user's shell in the code pane's worktree, whatever session is shown. Choosing another worktree replaces it.
-function TerminalDock({ root }) {
+// In the Terminal layout (`full`) it fills the workbench. Choosing that layout opens the shell (`start`); a layout
+// restored by a reload, or a worktree chosen while it shows, offers the open instead of opening by itself.
+function TerminalDock({ root, full, start }) {
   const [opened, setOpened] = useState(false), [visible, setVisible] = useState(false);
   const [height, setHeight] = useReloadState('code-terminal-height', () => 240);
-  return html`<section class="terminal-dock" style=${{ height: visible ? `${height}px` : '39px' }}>
-    ${visible && html`<${ResizeHandle} label="Terminal height" value=${height} onChange=${setHeight} min=${120} max=${600} vertical reverse />`}
-    <div class="terminal-dock-bar"><button type="button" role="tab" aria-selected=${visible}
-      onClick=${() => { setVisible(!visible); setOpened(true); }}>Terminal</button><code class="quiet">${root.branch || root.folder.split('/').at(-1)}</code>
+  useEffect(() => { if (start) setOpened(true); }, [start]);
+  const shown = visible || full;
+  const name = root.branch || root.folder.split('/').at(-1);
+  return html`<section class="terminal-dock" style=${{ height: full ? undefined : visible ? `${height}px` : '39px' }}>
+    ${visible && !full && html`<${ResizeHandle} label="Terminal height" value=${height} onChange=${setHeight} min=${120} max=${600} vertical reverse />`}
+    <div class="terminal-dock-bar"><button type="button" role="tab" aria-selected=${shown}
+      onClick=${() => { if (!full) setVisible(!visible); setOpened(true); }}>Terminal</button><code class="quiet">${name}</code>
       <span class="spacer"></span><span class="quiet">Your shell</span></div>
-    ${opened && html`<${TerminalTab} root=${root} hidden=${!visible} />`}
+    ${opened ? html`<${TerminalTab} root=${root} hidden=${!shown} />`
+      : full && html`<div class="terminal-start"><button type="button" onClick=${() => setOpened(true)}>Open the terminal in <code>${name}</code></button></div>`}
   </section>`;
 }
 
 // Layout is controlled by App so explicit sidebar navigation can reveal the conversation.
 export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
-  // `focus` is the Chat layout's id, kept so a reload from an earlier build restores it.
-  const shown = special ? 'focus' : mode;
+  const root = browser.root;
+  // `focus` is the Chat layout's id, kept so a reload from an earlier build restores it. Terminal with no worktree to
+  // open a shell in, as after choosing All projects, shows Code only.
+  const shown = special ? 'focus' : mode === 'terminal' && !root ? 'code' : mode;
+  // The worktree the Terminal button was just pressed for. Pressing it opens that worktree's shell; any change of
+  // worktree spends it, so coming back to one never opens a shell by itself.
+  const [shellFor, setShellFor] = useState(null);
+  useEffect(() => setShellFor(null), [browser.id]);
   const canAsk = !!session && !session.cannotSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
   const onAsk = (selection) => {
     if (!canAsk) return;
     onModeChange('build'); app.askCode(selection);
   };
   // An explicit request from Ask agent also reveals the conversation on narrow layouts.
-  const root = browser.root;
   const differentRoot = session && root && (root.targetId !== session.targetId || root.folder !== session.worktree);
   return html`<div class="workbench mode-${shown}">
     <header class="workbench-header">
@@ -54,9 +65,11 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
       <div class="workbench-controls">
       <div class="view-modes" role="group" aria-label="Layout">${[
         ['focus', 'Chat', 'Conversation'], ['build', 'Build', 'Code + conversation'], ['code', 'Code only', 'Files + terminal'],
+        ['terminal', 'Terminal', 'Your shell in this worktree'],
       ].map(([name, label, description]) => html`<button type="button" aria-label=${label} aria-pressed=${shown === name} aria-describedby=${`layout-${name}`}
-        title=${description} disabled=${special} onClick=${() => onModeChange(name)}>
-        <span class=${`layout-icon layout-${name}`} aria-hidden="true"><i></i><i></i></span>
+        title=${description} disabled=${special || (name === 'terminal' && !root)}
+        onClick=${() => { if (name === 'terminal') setShellFor(browser.id); onModeChange(name); }}>
+        <span class=${`layout-icon layout-${name}`} aria-hidden="true">${name === 'terminal' ? '>_' : html`<i></i><i></i>`}</span>
         <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
       ${root?.git && html`<button type="button" class="review-changes" onClick=${() => { browser.update({ review: true }); onModeChange('build'); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
       </div>
@@ -65,9 +78,9 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
     </header>
     <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
       <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />
-        ${root && html`<${TerminalDock} key=${browser.id} root=${root} />`}</div>
+        ${root && html`<${TerminalDock} key=${browser.id} root=${root} full=${shown === 'terminal'} start=${shown === 'terminal' && shellFor === browser.id} />`}</div>
       <${ResizeHandle} label="Conversation width" value=${width} onChange=${setWidth} min=${300} max=${900} reverse />
-      <section class="chat-panel" hidden=${shown === 'code'} aria-label="Agent conversation">
+      <section class="chat-panel" hidden=${shown === 'code' || shown === 'terminal'} aria-label="Agent conversation">
         ${children}
       </section>
     </div>

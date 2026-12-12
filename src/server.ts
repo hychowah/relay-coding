@@ -216,8 +216,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try { return catalogOf(await antigravityModels.list()); }
     catch { return c.json({ error: "Antigravity's models could not be listed." }, 502); }
   }
-  const AGY_NOT_MODEL = "Not one of Antigravity's models.", AGY_NOT_EFFORT = "Not one of this Antigravity model's efforts.";
-  const agyListed = (catalog: AgyCatalog, model: string) => catalog.models.some((entry) => entry.id === model);
   // A name the user typed on the screen: this app's title for a session, or Claude Code's name for a new one, which
   // other Claude Code sessions use to reach it. One trimmed line of 1 to 200 characters without control characters.
   const singleLineName = (value: unknown) => {
@@ -294,13 +292,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           if (choice.effort !== undefined) return c.json({ error: "Choose an Antigravity model for this effort." }, 400);
           break;
         }
-        // A model and its effort become agy's entry; a model alone takes the first effort agy lists for it.
+        // agy's entry for the model and effort (`choose`). A new conversation has no recorded entry, so a model alone takes
+        // the first effort agy lists for it.
         const catalog = await agyCatalog(c);
         if (catalog instanceof Response) return catalog;
-        if (!agyListed(catalog, choice.model)) return c.json({ error: AGY_NOT_MODEL }, 400);
-        const entry = choice.effort === undefined ? catalog.change(choice.model) : catalog.entry(choice.model, choice.effort);
-        if (!entry) return c.json({ error: AGY_NOT_EFFORT }, 400);
-        choice = { ...choice, model: entry, effort: undefined };
+        const pick = catalog.choose(choice);
+        if ("refused" in pick) return c.json({ error: pick.refused }, 400);
+        choice = { ...choice, model: pick.entry, effort: undefined };
         break;
       }
       default: return noCase(agent);
@@ -845,18 +843,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (typeof model === "string" || effort !== undefined) {
           const catalog = await agyCatalog(c);
           if (catalog instanceof Response) return catalog;
-          const recorded = antigravity.next(id).model, current = recorded === undefined ? undefined : catalog.parts(recorded);
-          if (typeof model === "string") {
-            // A new model keeps the current effort when it has it, else takes the first effort agy lists for it.
-            if (!agyListed(catalog, model)) return c.json({ error: AGY_NOT_MODEL }, 400);
-            change = { model: catalog.change(model, current?.effort)!, over: recorded };
-          } else {
-            if (recorded === undefined) return c.json({ error: "Choose an Antigravity model first: agy keeps the effort of its own model." }, 400);
-            if (!current) return c.json({ error: "Antigravity no longer lists this conversation's model. Choose a model first." }, 400);
-            const entry = catalog.entry(current.model, effort);
-            if (!entry) return c.json({ error: AGY_NOT_EFFORT }, 400);
-            change = { model: entry, over: recorded };
-          }
+          // agy's entry for the model or effort (`choose`), worked out from the entry the next prompt runs with now.
+          const recorded = antigravity.next(id).model, pick = catalog.choose({ model: settings.model, effort }, recorded);
+          if ("refused" in pick) return c.json({ error: pick.refused }, 400);
+          change = { model: pick.entry, over: recorded };
         }
         try {
           const result = await antigravityConversations.setSettings(id, change);

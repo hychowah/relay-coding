@@ -103,6 +103,12 @@ export interface AgyCatalog {
   change(model: string, effort?: string): string | undefined;
   /** The model and effort of an entry id agy lists; undefined for any other id. */
   parts(id: string): { model: string; effort?: string } | undefined;
+  /** The one rule for which entry a model or effort the screen chose means, for + and for settings: `recorded` is the
+      entry the conversation's next prompt runs with, none for a new one. A model must be one agy lists. A model with an
+      effort is that entry; a model alone keeps the recorded entry's effort when the model has it, else takes the first
+      effort agy lists for it. An effort alone is that effort of the recorded entry's model, which agy must still list.
+      Otherwise the refusal the screen shows. */
+  choose(choice: { model?: string; effort?: string }, recorded?: string): { entry: string } | { refused: string };
 }
 
 /**
@@ -130,22 +136,36 @@ export function catalogOf(listed: AgyModel[]): AgyCatalog {
     if (named && named[2].toLowerCase() === effort) known.label ??= named[1];
     partsOf.set(id, { model, effort });
   }
+  const entry: AgyCatalog["entry"] = (model, effort) => {
+    const known = models.get(model);
+    if (!known) return;
+    if (!known.efforts.size) return effort === undefined ? model : undefined;
+    return effort === undefined ? undefined : known.efforts.get(effort);
+  };
+  const change: AgyCatalog["change"] = (model, effort) => {
+    const known = models.get(model);
+    if (!known) return;
+    if (!known.efforts.size) return model;
+    return (effort !== undefined ? known.efforts.get(effort) : undefined) ?? known.efforts.values().next().value;
+  };
   return {
     models: [...models].map(([id, { label, first, efforts }]) => ({ id, label: label ?? first,
       efforts: AGY_EFFORTS.filter((effort) => efforts.has(effort)), ...(efforts.size ? { effort: efforts.keys().next().value } : {}) })),
-    entry(model, effort) {
-      const known = models.get(model);
-      if (!known) return;
-      if (!known.efforts.size) return effort === undefined ? model : undefined;
-      return effort === undefined ? undefined : known.efforts.get(effort);
-    },
-    change(model, effort) {
-      const known = models.get(model);
-      if (!known) return;
-      if (!known.efforts.size) return model;
-      return (effort !== undefined ? known.efforts.get(effort) : undefined) ?? known.efforts.values().next().value;
-    },
+    entry, change,
     parts: (id) => partsOf.get(id),
+    choose({ model, effort }, recorded) {
+      const current = recorded === undefined ? undefined : partsOf.get(recorded);
+      let chosen: string | undefined;
+      if (model !== undefined) {
+        if (!models.has(model)) return { refused: "Not one of Antigravity's models." };
+        chosen = effort === undefined ? change(model, current?.effort) : entry(model, effort);
+      } else {
+        if (recorded === undefined) return { refused: "Choose an Antigravity model first: agy keeps the effort of its own model." };
+        if (!current) return { refused: "Antigravity no longer lists this conversation's model. Choose a model first." };
+        chosen = entry(current.model, effort);
+      }
+      return chosen === undefined ? { refused: "Not one of this Antigravity model's efforts." } : { entry: chosen };
+    },
   };
 }
 

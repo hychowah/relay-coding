@@ -297,6 +297,32 @@ test("a model change keeps the effort the new model has, else takes the first ef
   assert.equal(catalog.change("gemini-9", "high"), undefined);
 });
 
+test("a choice becomes one of agy's entries by one rule for + and settings, else the refusal the screen shows", () => {
+  const { choose } = catalogOf(OBSERVED);
+  const NOT_MODEL = { refused: "Not one of Antigravity's models." }, NOT_EFFORT = { refused: "Not one of this Antigravity model's efforts." };
+  // + : nothing is recorded, so a model alone takes the first effort agy lists for it.
+  assert.deepEqual([choose({ model: "gemini-4-neon" }), choose({ model: "gemini-4-carbon", effort: "high" }),
+    choose({ model: "gemini-pro-orchestrator" }), choose({ model: "gemini-4-carbon", effort: "xhigh" }),
+    choose({ model: "gemini-pro-orchestrator", effort: "high" }), choose({ model: "gemini-4-neon-high" }),
+    choose({ model: "gemini-9", effort: "high" })],
+    [{ entry: "gemini-4-neon-high" }, { entry: "gemini-4-carbon-high" }, { entry: "gemini-pro-orchestrator" }, NOT_EFFORT,
+      NOT_EFFORT, NOT_MODEL, NOT_MODEL]);
+  // Settings: a model alone keeps the recorded effort when it has it, else takes the first effort agy lists; a recorded
+  // entry agy does not list keeps no effort, though its id ends in one.
+  const recorded = "gemini-4-neon-xhigh";
+  assert.deepEqual([choose({ model: "gemini-4-hydrogen" }, recorded), choose({ model: "gemini-4-carbon" }, recorded),
+    choose({ model: "gemini-pro-orchestrator" }, recorded), choose({ model: "gemini-4-neon" }, "gemini-9-xhigh"),
+    choose({ model: "gemini-9" }, recorded)],
+    [{ entry: "gemini-4-hydrogen-xhigh" }, { entry: "gemini-4-carbon-medium" }, { entry: "gemini-pro-orchestrator" },
+      { entry: "gemini-4-neon-high" }, NOT_MODEL]);
+  // An effort alone is that effort of the recorded model: first a model to apply it to, then one agy still lists.
+  assert.deepEqual([choose({ effort: "low" }, recorded), choose({ effort: "max" }, "gemini-4-carbon-medium"),
+    choose({ effort: "high" }, "gemini-pro-orchestrator"), choose({ effort: "high" }), choose({ effort: "low" }, "gemini-9-high")],
+    [{ entry: "gemini-4-neon-low" }, NOT_EFFORT, NOT_EFFORT,
+      { refused: "Choose an Antigravity model first: agy keeps the effort of its own model." },
+      { refused: "Antigravity no longer lists this conversation's model. Choose a model first." }]);
+});
+
 test("a model id that is itself one of agy's entries keeps its suffixed entries as whole models, and a label naming another effort is kept", () => {
   const catalog = catalogOf([
     { id: "flash-high", label: "Flash (High)" }, { id: "flash", label: "Flash" }, { id: "flash-low", label: "Flash (Low)" },

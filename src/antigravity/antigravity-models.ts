@@ -1,21 +1,32 @@
-// agy's model list, from its one-shot command `agy --output-format=json models`. The command is run with execFile and an
-// argument list, never a shell, in the home folder, with the environment `agy acp` gets: the service's own with
-// `~/.local/bin` on PATH (`agentEnvironment`), without this app's own settings, its launcher's markers and npm's PATH
-// entries (`userEnvironment`); nothing is set or removed for agy's sign-in. Its standard input is closed at once. It is
-// killed after 15 seconds, or once its standard output or error passes 1 MiB (execFile's `maxBuffer`, per stream).
-// Only its standard output is read; agy's output is untrusted: ids are checked and labels bounded.
+// agy's model list, from its one-shot command `agy --output-format=json models`, and its account usage, from
+// `agy --output-format json -p /usage`. Both are run by one runner (`runAgy`) with execFile and an argument list, never a
+// shell, in the home folder, with the environment `agy acp` gets: the service's own with `~/.local/bin` on PATH
+// (`agentEnvironment`), without this app's own settings, its launcher's markers and npm's PATH entries
+// (`userEnvironment`); nothing is set or removed for agy's sign-in. Its standard input is closed at once. It is killed
+// after 15 seconds, or once its standard output or error passes 1 MiB (execFile's `maxBuffer`, per stream). Only its
+// standard output is read; agy's output is untrusted: ids are checked, and labels and group names bounded.
 //
 // It never blocks a page or the + form: a page asks `kept()`, which answers at once, and any failure leaves no model
 // to choose rather than an error. At most one read runs at a time, a kept list is read again only after ten minutes,
 // and a failed read is not retried for a minute, however often a page or the + form asks.
 //
-// Each read logs one line with identifiers only: how many models it read, or why it failed; never agy's output, ids or
-// labels.
+// Usage is read only as often as usage.ts renews its one reading of every account: at most once a minute, a failed read
+// included, which shows as Unavailable until then.
+//
+// Each read logs one line with identifiers only: how many models or usage groups it read, or why it failed; never agy's
+// output, ids, labels or group names.
 //
 // This app supports agy 1.5.10 and later only, so there is no fallback to the text table older agy prints: a table is
 // a failed read, and no model choice is offered.
 //
-// Assumed, none observed (no probe of the real agy ran for this module):
+// Observed with the real agy 1.5.29 on 2026-12-12, outside this app (tests/agy-stand-in.ts keeps the output):
+// - `agy --output-format json -p /usage`, run in an empty folder, took 5 s and printed one JSON line, `{conversation_id: "",
+//   status: "SUCCESS", response, num_turns: 0, usage: {all token counts 0}, command: {name: "usage", data: {description,
+//   groups: [{name, description, buckets: [{id, name, description?, window: "weekly" | "5h", remaining_fraction (0..1),
+//   reset_time? (ISO)}]}]}}}`, with two groups, "Gemini Models" and "Claude and GPT models"; the folder stayed empty. So it
+//   starts no conversation and runs no model turn.
+//
+// Assumed (no probe of the real agy ran for the rest of this module):
 // - The output is one JSON line, `{conversation_id: "", status: "SUCCESS", response, command: {name: "models", data:
 //   {models: [{id, label}]}}}`, in agy's own order, with ids like `gemini-3.7-flash-high` and labels like "Gemini 3.7
 //   Flash (High)", the effort inside the label. hapi's "real capture, trimmed" (cli/src/modules/common/agyModels.test.ts),
@@ -28,19 +39,22 @@
 // - agy 1.5.10 and later print the JSON envelope for `--output-format=json`, a global flag placed before the subcommand
 //   in its `=` form (hapi's code, cli/src/modules/common/agyModels.ts, and its test). Confirmed by the same + showing
 //   agy's models.
+// - `/usage` signs in under the service with `agy acp`'s environment, as the model list does. Confirmed when Weekly
+//   usage shows Antigravity's groups on the deployed screen.
 import { execFile, type ExecFileException } from "node:child_process";
 import { homedir } from "node:os";
 import { agentEnvironment, userEnvironment } from "../config.ts";
 import { oneLine } from "../agent-shared.ts";
+import type { GroupedUsage, UsageGroup, UsageWindow } from "../usage.ts";
 
 /** A model agy offers: its own id, which `session/set_model` takes, and its own label, which includes the effort
     ("Gemini 3.8 Flash (Low)"). The label is untrusted text, bounded. */
 export interface AgyModel { id: string; label: string }
 
 /**
- * agy's model list, from `agy --output-format=json models`: a short-lived command run with execFile and an argument
- * list in the home folder, with the environment `agy acp` gets. It is never asked anything else and touches no
- * conversation. One read runs at a time. A list read within ten minutes is answered at once; an older one is answered at
+ * agy's model list, from `agy --output-format=json models`, and its account usage: short-lived commands run with
+ * execFile and an argument list in the home folder, with the environment `agy acp` gets (`runAgy`). The model list is
+ * never asked anything else and touches no conversation. One read runs at a time. A list read within ten minutes is answered at once; an older one is answered at
  * once while one new read runs. After a failed read, no new read starts for a minute.
  */
 export interface AntigravityModels {
@@ -50,13 +64,15 @@ export interface AntigravityModels {
   /** The kept list at once, [] before the first good read, starting a read when `list` would. For a page, which never
       waits for agy. */
   kept(): AgyModel[];
+  /** agy's account usage, read at once each time it is asked (`antigravityUsage`); the caller bounds how often. */
+  usage(): Promise<GroupedUsage | null>;
 }
 
 /** How long, in ms, the command may run, a good read is kept before it is read again, and a failed read holds off the
     next. The defaults are the product's; the tests pass shorter ones. */
 export interface ModelWaits { timeout: number; fresh: number; retry: number }
 const WAITS: ModelWaits = { timeout: 15_000, fresh: 10 * 60_000, retry: 60_000 };
-const ARGS = ["--output-format=json", "models"];
+const MODELS_ARGS = ["--output-format=json", "models"];
 const MAX_OUTPUT = 1024 * 1024; // bytes, per stream
 const ID = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,127}$/;
 const LABEL_LENGTH = 200;
@@ -89,28 +105,37 @@ export function createAntigravityModels({ command, waits = WAITS }: { command: s
       due();
       return models ?? [];
     },
+    usage: () => antigravityUsage(command, waits.timeout),
   };
 
-  /** One run of the command: agy's list, or undefined for any failure, also one execFile throws (an empty command). */
-  function read() {
-    return new Promise<AgyModel[] | undefined>((done) => {
-      const settle = (listed: AgyModel[] | undefined, failed?: string) => {
-        // Identifiers only: the count, or the cause, for the round trip's record.
-        console.info(JSON.stringify({ event: "antigravity-models", at: new Date().toISOString(),
-          ...(listed ? { models: listed.length } : { failed }) }));
-        done(listed);
-      };
-      try {
-        const child = execFile(command, ARGS, { cwd: homedir(), env: userEnvironment(agentEnvironment()), timeout: waits.timeout,
-          killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (error, stdout) => {
-          if (error) return settle(undefined, cause(error));
-          const listed = parse(stdout);
-          settle(listed, listed ? undefined : "no envelope");
-        });
-        child.stdin?.end();
-      } catch { settle(undefined, "spawn error"); }
-    });
+  /** One run of the command: agy's list, or undefined for any failure. */
+  async function read() {
+    const ran = await runAgy(command, MODELS_ARGS, waits.timeout);
+    const listed = "stdout" in ran ? parse(ran.stdout) : undefined;
+    // Identifiers only: the count, or the cause, for the round trip's record.
+    logged("antigravity-models", listed ? { models: listed.length } : { failed: "failed" in ran ? ran.failed : "no envelope" });
+    return listed;
   }
+}
+
+/** One line of the server's log with identifiers only, never agy's output. */
+function logged(event: string, fields: object) {
+  console.info(JSON.stringify({ event, at: new Date().toISOString(), ...fields }));
+}
+
+/**
+ * The one runner of agy's one-shot commands: `args` with execFile, never a shell, in the home folder, with `agy acp`'s
+ * environment, standard input closed at once, killed after `timeout` ms or once a stream passes 1 MiB. Answers its
+ * standard output, or why it failed in fixed words; also when execFile throws (an empty command).
+ */
+function runAgy(command: string, args: string[], timeout: number) {
+  return new Promise<{ stdout: string } | { failed: string }>((done) => {
+    try {
+      const child = execFile(command, args, { cwd: homedir(), env: userEnvironment(agentEnvironment()), timeout,
+        killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (error, stdout) => done(error ? { failed: cause(error) } : { stdout }));
+      child.stdin?.end();
+    } catch { done({ failed: "spawn error" }); }
+  });
 }
 
 /** Why a run failed, in fixed words: its exit code, a spawn error, the timeout, too much output, or the signal that
@@ -139,4 +164,48 @@ function parse(stdout: string): AgyModel[] | undefined {
     }
     if (listed.length) return listed;
   }
+}
+
+const USAGE_ARGS = ["--output-format", "json", "-p", "/usage"];
+const WINDOWS = ["weekly", "5h"] as const;
+const GROUPS = 10, GROUP_NAME_LENGTH = 100;
+
+/**
+ * agy's account usage, from `agy --output-format json -p /usage`, run as the model list is (`runAgy`), at most as
+ * often as the caller asks: usage.ts asks at most once a minute, a failed read included. Each group agy names (one
+ * line, bounded) with its weekly and five-hour windows; null when agy could not say. Logs one identifier-only line.
+ */
+async function antigravityUsage(command: string, timeout: number): Promise<GroupedUsage | null> {
+  const ran = await runAgy(command, USAGE_ARGS, timeout);
+  const usage = "stdout" in ran ? parseUsage(ran.stdout) : null;
+  logged("antigravity-usage", usage ? { groups: usage.groups.length } : { failed: "failed" in ran ? ran.failed : "no envelope" });
+  return usage;
+}
+
+/** The first standard output line that is agy's usage envelope with at least one group that has a valid window. A
+    group is kept once by its bounded name, and keeps a weekly or "5h" window with a remaining fraction from 0 to 1, the first of each, and its reset time
+    when that parses as a date; anything else is left out. */
+function parseUsage(stdout: string): GroupedUsage | null {
+  for (const line of stdout.split("\n")) {
+    let value: any;
+    try { value = JSON.parse(line); } catch { continue; }
+    const listed = value?.command?.name === "usage" ? value.command.data?.groups : undefined;
+    if (!Array.isArray(listed)) continue;
+    const groups: UsageGroup[] = [];
+    for (const group of listed.slice(0, GROUPS)) {
+      const name = oneLine(typeof group?.name === "string" ? group.name : "", GROUP_NAME_LENGTH);
+      if (!name || !Array.isArray(group.buckets) || groups.some((kept) => kept.name === name)) continue;
+      const windows: UsageWindow[] = [];
+      for (const bucket of group.buckets) {
+        const window = WINDOWS.find((known) => known === bucket?.window), remaining = bucket?.remaining_fraction;
+        if (!window || windows.some((kept) => kept.window === window)) continue;
+        if (typeof remaining !== "number" || !Number.isFinite(remaining) || remaining < 0 || remaining > 1) continue;
+        const reset = typeof bucket.reset_time === "string" ? Date.parse(bucket.reset_time) : NaN;
+        windows.push({ window, usedPercent: Math.round((1 - remaining) * 100), resetsAt: Number.isFinite(reset) ? reset : null });
+      }
+      if (windows.length) groups.push({ name, windows });
+    }
+    if (groups.length) return { groups };
+  }
+  return null;
 }

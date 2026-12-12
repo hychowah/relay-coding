@@ -96,7 +96,7 @@ export interface CodingAppOptions {
   claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
   antigravity: AntigravityAcp; // the `agy acp` processes that drive Antigravity conversations
-  antigravityModels: AntigravityModels; // agy's model list, from `agy models`
+  antigravityModels: AntigravityModels; // agy's model list, from `agy models`, and its account usage
   dataDir: string;
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
 }
@@ -475,7 +475,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
   }
 
-  const usage = accountUsage({ claude: () => claudeCode.weeklyUsage(claudePath), codex: () => codexWeeklyUsage(codexPath) });
+  // agy's usage runs at most as often as this one reading is renewed: once a minute, a failed read included.
+  const usage = accountUsage({ claude: () => claudeCode.weeklyUsage(claudePath), codex: () => codexWeeklyUsage(codexPath),
+    antigravity: () => antigravityModels.usage() });
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.

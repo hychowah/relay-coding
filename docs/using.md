@@ -203,11 +203,15 @@ the page draws the server's snapshots.
 - **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn.
 - **Last use** is a conversation's transcript's last write.
 - Open **Weekly usage** at the foot of the sidebar to see the percentage used and
-  the next reset in local time for each CLI account on the app server. The panel
+  the next reset in local time for each CLI account on the app server. Antigravity shows one row per group of
+  models agy names (such as Gemini Models), with the weekly figure as its meter, its reset, and the 5-hour figure
+  in small text. The panel
   keeps showing its last reading, also after it is closed or the screen reloads for a new build, and checks again
   every two minutes while visible. When the server is reading again, the new reading follows a few seconds later.
-  It uses Claude Code’s `get_usage` control request and Codex’s `account/rateLimits/read`. A missing weekly
-  window, unsupported CLI or failed CLI read shows **Unavailable** for that agent. When the app server does not
+  It uses Claude Code’s `get_usage` control request, Codex’s `account/rateLimits/read` and agy’s `/usage`
+  command (`agy --output-format json -p /usage`, which starts no conversation). The server reads each at most once a
+  minute. A missing weekly window, unsupported CLI or failed CLI read shows **Unavailable** for that agent (for an
+  Antigravity group without a weekly window, for that group). When the app server does not
   answer, the panel keeps its last reading, or shows **Unavailable** when it has none.
 - **Keep running when idle.** Open the Claude Code settings in the composer and check
   **Keep running when idle**. This sets Claude’s native pin for that background job,

@@ -89,11 +89,14 @@ surface.
   - Only the user's start, send, stop or answer on the screen starts one. It closes
     after 10 quiet minutes, once agy's list shows the conversation idle with nothing in
     the background, and a service restart ends it.
-  - agy's model list comes from `agy --output-format=json models`, run by this
-    server with execFile and an argument list in the home folder, with `agy acp`'s
-    environment, at most once every ten minutes (a minute after a failed read), for
-    the + form, the settings route and a page's choices. It is never asked anything
-    else and touches no conversation.
+  - agy's model list comes from `agy --output-format=json models`, at most once
+    every ten minutes (a minute after a failed read), for the + form, the settings
+    route and a page's choices; its account usage from `agy --output-format json -p
+    /usage`, at most once a minute (a failed read included), for Weekly usage. Both
+    run through one runner in `src/antigravity/antigravity-models.ts`, with execFile
+    and an argument list in the home folder, with `agy acp`'s environment, standard
+    input closed, a timeout and an output bound. Neither is asked anything else or
+    touches a conversation.
   - Every prompt follows the conversation's recorded mode (`session/set_mode`) and,
     once the user chose one, its recorded model (`session/set_model`, an id from
     agy's list); a refused one refuses that send, with nothing written. A

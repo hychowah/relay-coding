@@ -1,7 +1,7 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
 import { useReloadState } from './refresh.js';
-import { AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
+import { AGENT_NAMES, AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
 import { workspaceActivity } from './workspace-activity.js';
 
 const icons = {
@@ -128,7 +128,8 @@ function WeeklyUsage({ visible }) {
       const { ok, body } = await api('/api/usage');
       loading = false;
       if (closed) return;
-      setUsage((kept) => ok ? body : kept ?? {});
+      // With no reading yet, a failed read shows every account Unavailable.
+      setUsage((kept) => ok ? body : kept ?? Object.fromEntries(Object.keys(AGENT_NAMES).map((agent) => [agent, null])));
       timer = setTimeout(refresh, ok && body.updating ? 2_000 : 120_000);
     }
     refresh();
@@ -139,16 +140,31 @@ function WeeklyUsage({ visible }) {
   return html`<section class="usage">
     <button type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
-    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<div class="usage-meters">${['claude', 'codex'].map((agent) => {
-      const name = agent === 'claude' ? 'Claude Code' : 'Codex', week = usage[agent];
-      return html`<div class="usage-row" key=${agent}>
-        <strong>${name}</strong><span>${week ? week.usedPercent + '% used' : 'Unavailable'}</span>
-        ${week && html`<progress aria-label=${name + ' weekly usage'} value=${week.usedPercent} max="100" />`}
-        ${week?.resetsAt && html`<small>Resets ${new Date(week.resetsAt).toLocaleString(undefined, {
-          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}
-      </div>`;
-    })}</div>`)}
+    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<div class="usage-meters">${Object.keys(usage)
+      .filter((agent) => agent !== 'updating').map((agent) => {
+        const name = AGENT_NAMES[agent] ?? agent, reading = usage[agent];
+        // An account whose limits come in groups of models (Antigravity's): one row per group, below the others.
+        if (reading?.groups) return html`<div class="usage-groups" key=${agent}><strong>${name}</strong>
+          <div class="usage-meters">${reading.groups.map((group) => {
+            const window = (kind) => group.windows.find((entry) => entry.window === kind);
+            const week = window('weekly'), hours = window('5h');
+            return html`<${Meter} key=${group.name} name=${group.name} label=${`${name} ${group.name}`} week=${week}
+              note=${hours ? `5-hour: ${hours.usedPercent}% used` : ''} />`;
+          })}</div></div>`;
+        return html`<${Meter} key=${agent} name=${name} label=${name} week=${reading} />`;
+      })}</div>`)}
   </section>`;
+}
+
+// One account's, or one group's, weekly figure with its meter and reset time; "Unavailable" when there is none.
+function Meter({ name, label, week, note }) {
+  return html`<div class="usage-row">
+    <strong title=${name}>${name}</strong><span>${week ? week.usedPercent + '% used' : 'Unavailable'}</span>
+    ${week && html`<progress aria-label=${label + ' weekly usage'} value=${week.usedPercent} max="100" />`}
+    ${week?.resetsAt && html`<small>Resets ${new Date(week.resetsAt).toLocaleString(undefined, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}
+    ${note && html`<small>${note}</small>`}
+  </div>`;
 }
 
 // Forgets an added folder: the first click turns the button into a red Confirm in place, the second removes it.

@@ -11,7 +11,7 @@ never fails it. Run `python3 tools/check_structure.py` to check the working
 tree.
 
 `npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
-app server and daemon socket, a stand-in `agy` (`tests/agy-stand-in.ts`, as `agy acp` and `agy models`) and
+app server and daemon socket, a stand-in `agy` (`tests/agy-stand-in.ts`, as `agy acp`, `agy models` and agy's `/usage`) and
 a synthetic agy store; the terminal tests run a real `/bin/sh` in a temporary
 folder. `npm run check` runs the type check. Both build the screen first.
 
@@ -27,8 +27,10 @@ composer, **Keep Antigravity’s current model**, the composer's menu filled in 
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
-and the Weekly usage panel keeping its reading, also when the server does not answer, and asking again soon after
-an `updating` answer (with canned `/api/usage` answers; the server's shared reading is tested in `tests/usage.test.ts`),
+and the Weekly usage panel keeping its reading, also when the server does not answer, asking again soon after
+an `updating` answer, and drawing every account the reading has, Antigravity as one row per group (with canned
+`/api/usage` answers; the server's shared reading, and agy's `/usage` read at most once a minute, are tested in
+`tests/usage.test.ts`, and its parsing against the stand-in `agy` in `tests/antigravity-models.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
 reads or when it is shown again (`tests/browser/update-stream.test.ts`).
@@ -60,7 +62,10 @@ such as break-it-on-purpose checks, go one after another for the same reason.
 
 ## What is verified
 
-Weekly usage reads and reset times have been verified only with the stand-in CLIs.
+Weekly usage reads and reset times have been verified only with the stand-in CLIs. Antigravity's reading is parsed
+from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand
+outside this app; agy's `/usage` under the service has not run. Its rows were looked at in headless Chromium at 1000
+and 390 px wide only; no test checks their layout on a phone.
 The bundled screen, its gzip and its kept files are verified in the unit tests and in headless Chromium, which also
 checks that the code view's and the terminal's chunks load only when first shown. Caching in the Relay macOS client
 is not verified.
@@ -154,7 +159,9 @@ driver's header):
 10. A change to or from Always proceed ends this app's `agy acp` for the conversation when one runs (the next one has
     the flag, or not), and a send right after it is confirmed. It is refused while a turn runs or a request is held;
     with no process running it is only recorded.
-11. Account usage is not built. It needs the observation named in the master plan's phase 3 Result first.
+11. Open **Weekly usage**: Antigravity shows its groups, and the service journal shows one
+    `"event":"antigravity-usage"` line with a `groups` count at most once a minute. A `failed` line names why agy's
+    `/usage` could not be read under the service.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

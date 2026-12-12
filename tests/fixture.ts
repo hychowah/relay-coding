@@ -234,7 +234,8 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const antigravity = createAntigravityAcp({ command: agy.command, root: antigravityRoot, runs: new AntigravityRuns(join(dir, "data")),
     waits: { confirm: 500, stop: 300, idle: 60_000 } });
   t.after(async () => { antigravity.close(); await Promise.all(agy.spawns.map((spawn) => spawn.exited)); });
-  // `agy models`, as a stand-in of its own, so its runs stay apart from the `agy acp` processes a test counts.
+  // `agy models` and agy's usage, as a stand-in of its own, so their runs stay apart from the `agy acp` processes a test
+  // counts.
   mkdirSync(join(dir, "agy-models"));
   const agyModels = await standInAgy(t, join(dir, "agy-models"), { typed: () => {} });
   const antigravityModels = createAntigravityModels({ command: agyModels.command });

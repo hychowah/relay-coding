@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAntigravityModels, type ModelWaits } from "../src/antigravity/antigravity-models.ts";
-import { HOLD, MODELS_LISTING, standInAgy } from "./agy-stand-in.ts";
+import { HOLD, MODELS_LISTING, standInAgy, USAGE_LISTING, USAGE_READING } from "./agy-stand-in.ts";
 import { antigravityStore } from "./fixture.ts";
 
 const COMMAND = "--output-format=json models";
@@ -192,4 +192,63 @@ test("each read logs one identifier-only line: how many models it read, or why i
   ]);
   const logged = info.mock.calls.map((call) => String(call.arguments[0])).join("\n");
   for (const { id, label } of LISTED) assert.ok(!logged.includes(id) && !logged.includes(label));
+});
+
+// agy's account usage: the same runner, its own command line and envelope.
+const antigravityUsage = (command: string, timeout = 15_000) => createAntigravityModels({ command, waits: { timeout, fresh: 60_000, retry: 60_000 } }).usage();
+const USAGE_COMMAND = "--output-format json -p /usage";
+const usageEnvelope = (groups: unknown) => JSON.stringify({ conversation_id: "", status: "SUCCESS", command: { name: "usage", data: { groups } } });
+
+test("usage runs agy's /usage with exactly its argument list and no shell, in the home folder, with agy acp's environment, and reads its groups", async (t) => {
+  const { agy } = await setUp(t);
+  const settings = { PORT: "4000", CODING_DATA_DIR: "/srv/app-data", INVOCATION_ID: "unit" };
+  const saved = Object.fromEntries(Object.keys(settings).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, settings);
+  t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  assert.deepEqual(await antigravityUsage(agy.command), USAGE_READING);
+  const [spawn] = agy.spawns;
+  assert.deepEqual(spawn.argv, ["--output-format", "json", "-p", "/usage"]);
+  assert.equal(spawn.cwd, homedir());
+  assert.ok(spawn.env.PATH!.endsWith(`:${join(homedir(), ".local", "bin")}`));
+  assert.deepEqual([spawn.env.PORT, spawn.env.CODING_DATA_DIR, spawn.env.INVOCATION_ID, spawn.env.GEMINI_FORCE_FILE_STORAGE], [null, null, null, null]);
+});
+
+test("usage keeps only weekly and 5h windows with a fraction from 0 to 1, a reset time that is a date, the first of each, and the first group of each one-line bounded name", async (t) => {
+  const { agy } = await setUp(t);
+  const bucket = (window: unknown, remaining_fraction: unknown, reset_time?: unknown) => ({ id: "x", name: "Limit", window, remaining_fraction, reset_time });
+  agy.commands[USAGE_COMMAND] = () => ({ stdout: ["Checking usage...", usageEnvelope([
+    { name: "Gemini\nModels", buckets: [bucket("weekly", 0.25, "not a date"), bucket("weekly", 0.1), bucket("5h", 1.5), bucket("5h", -0.1),
+      bucket("5h", "0.5"), bucket("daily", 0.5), bucket("5h", 0.5, 1930000000), bucket("5h", 0.2)] },
+    { name: "x".repeat(300), buckets: [bucket("5h", 0, "2026-12-12T07:55:06Z")] },
+    { name: "Gemini Models", buckets: [bucket("weekly", 0.9)] }, { name: "  ", buckets: [bucket("weekly", 0.5)] }, { name: 7, buckets: [bucket("weekly", 0.5)] },
+    { name: "No windows", buckets: [bucket("monthly", 0.5)] }, { name: "No buckets" }, null,
+  ])].join("\n") + "\n" });
+  assert.deepEqual(await antigravityUsage(agy.command), { groups: [
+    { name: "Gemini Models", windows: [{ window: "weekly", usedPercent: 75, resetsAt: null }, { window: "5h", usedPercent: 50, resetsAt: null }] },
+    { name: "x".repeat(100), windows: [{ window: "5h", usedPercent: 100, resetsAt: Date.parse("2026-12-12T07:55:06Z") }] },
+  ] });
+});
+
+test("usage is null for a table, no valid group, another command's envelope, a failed exit, a timeout and a missing command, and logs identifiers only", async (t) => {
+  const { dir, agy } = await setUp(t);
+  const info = t.mock.method(console, "info", () => {});
+  const cases: [string, () => void][] = [
+    ["a table", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: "Gemini Models\tWeekly Limit Remaining\t99%\n" }); }],
+    ["no valid group", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: usageEnvelope([{ name: "Gemini", buckets: [] }]) + "\n" }); }],
+    ["another command's envelope", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: MODELS_LISTING + "\n" }); }],
+    ["a failed exit", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: USAGE_LISTING + "\n", code: 1 }); }],
+    ["a timeout", () => { agy.commands[USAGE_COMMAND] = () => HOLD; }],
+  ];
+  for (const [what, set] of cases) {
+    set();
+    assert.equal(await antigravityUsage(agy.command, 1_000), null, what);
+  }
+  assert.equal(await antigravityUsage(join(dir, "missing")), null);
+  agy.commands[USAGE_COMMAND] = () => ({ stdout: USAGE_LISTING + "\n" });
+  assert.deepEqual(await antigravityUsage(agy.command), USAGE_READING);
+  const lines = info.mock.calls.map((call) => JSON.parse(call.arguments[0] as string)).filter((line) => line.event === "antigravity-usage");
+  assert.deepEqual(lines.map(({ at: _, event: __, ...line }) => line), [{ failed: "no envelope" }, { failed: "no envelope" }, { failed: "no envelope" },
+    { failed: "exit code 1" }, { failed: "timeout" }, { failed: "spawn error" }, { groups: 2 }]);
+  const logged = info.mock.calls.map((call) => String(call.arguments[0])).join("\n");
+  assert.ok(!logged.includes("Gemini") && !logged.includes("Claude and GPT"));
 });

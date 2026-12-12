@@ -5,7 +5,8 @@
 // requests and notifications) and `responses` (the app's answers to agy's own requests). As a one-shot command (its
 // arguments do not start with `acp`), it prints the standard output `commands` answers for its arguments, joined by
 // spaces, and exits with its code; an answer of HOLD never answers, as an agy that hangs, and a command without an
-// answer exits 2 with nothing printed. By default `--output-format=json models` prints `MODELS_LISTING`.
+// answer exits 2 with nothing printed. By default `--output-format=json models` prints `MODELS_LISTING`, and
+// `--output-format json -p /usage` prints `USAGE_LISTING`.
 //
 // By default: `initialize` answers version 1.5.27; `session/new` names a fresh UUID; `session/resume`,
 // `session/set_mode` and `session/set_model` answer `{}`; `session/prompt` types the text into the synthetic store (`antigravityStore`'s
@@ -44,6 +45,76 @@ export const MODELS_LISTING = JSON.stringify({
     { id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)" },
   ] } },
 });
+
+/** agy's usage envelope, as agy 1.5.29 printed it for `agy --output-format json -p /usage` on 2026-12-12, on one line. */
+export const USAGE_LISTING = JSON.stringify({
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "response": "Gemini Models\tWeekly Limit Remaining\t99%\t2026-12-16T18:37:50Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-12-12T07:55:06Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n",
+  "duration_seconds": 0,
+  "num_turns": 0,
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 0
+  },
+  "command": {
+    "name": "usage",
+    "data": {
+      "description": "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.",
+      "groups": [
+        {
+          "name": "Gemini Models",
+          "description": "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
+          "buckets": [
+            {
+              "id": "gemini-weekly",
+              "name": "Weekly Limit Remaining",
+              "description": "You have used some of your weekly limit, it will fully refresh in 4 days, 15 hours.",
+              "window": "weekly",
+              "remaining_fraction": 0.9919530749320984,
+              "reset_time": "2026-12-16T18:37:50Z"
+            },
+            {
+              "id": "gemini-5h",
+              "name": "Five Hour Limit Remaining",
+              "window": "5h",
+              "remaining_fraction": 1,
+              "reset_time": "2026-12-12T07:55:06Z"
+            }
+          ]
+        },
+        {
+          "name": "Claude and GPT models",
+          "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+          "buckets": [
+            {
+              "id": "3p-weekly",
+              "name": "Weekly Limit Remaining",
+              "window": "weekly",
+              "remaining_fraction": 1
+            },
+            {
+              "id": "3p-5h",
+              "name": "Five Hour Limit Remaining",
+              "window": "5h",
+              "remaining_fraction": 1
+            }
+          ]
+        }
+      ]
+    }
+  }
+});
+
+/** USAGE_LISTING as this app reads it: each group with its windows, used percent = round((1 − remaining) × 100). */
+export const USAGE_READING = { groups: [
+  { name: "Gemini Models", windows: [{ window: "weekly", usedPercent: 1, resetsAt: Date.parse("2026-12-16T18:37:50Z") },
+    { window: "5h", usedPercent: 0, resetsAt: Date.parse("2026-12-12T07:55:06Z") }] },
+  { name: "Claude and GPT models", windows: [{ window: "weekly", usedPercent: 0, resetsAt: null }, { window: "5h", usedPercent: 0, resetsAt: null }] },
+] };
 
 export async function standInAgy(t: { after: (fn: () => unknown) => void }, dir: string, store: Pick<ReturnType<typeof antigravityStore>, "typed">) {
   const socketPath = join(dir, "agy.sock"), command = join(dir, "agy-stand-in"), lingerFile = join(dir, "agy-linger");
@@ -86,6 +157,7 @@ socket.on("error", () => process.exit(1));
   };
   const commands: Record<string, CommandAnswer> = {
     "--output-format=json models": () => ({ stdout: MODELS_LISTING + "\n" }),
+    "--output-format json -p /usage": () => ({ stdout: USAGE_LISTING + "\n" }),
   };
   const notified: Record<string, (params: any, spawn: Spawn) => void> = {
     "session/cancel": (_, spawn) => finish("cancelled", spawn),

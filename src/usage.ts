@@ -1,5 +1,5 @@
-// Short-lived CLI control channels for account usage, and the one reading all screens share. Only the percentage and
-// reset time leave the server.
+// Short-lived CLI control channels for account usage, and the one reading all screens share. Only the percentages,
+// reset times and, for Antigravity, the names agy gives its groups (one line, bounded) leave the server.
 import { spawnCodex } from "./codex/codex-rpc.ts";
 
 export interface WeeklyUsage {
@@ -7,20 +7,29 @@ export interface WeeklyUsage {
   resetsAt: number | null; // epoch milliseconds, when reported
 }
 
-/** Each account's weekly usage, or null when its CLI could not be read. `updating` marks a reading being replaced. */
-export interface AccountUsage { claude: WeeklyUsage | null; codex: WeeklyUsage | null; updating?: true }
+/** One of an account's windows in a group: weekly, or five hours. */
+export interface UsageWindow extends WeeklyUsage { window: "weekly" | "5h" }
+/** A group of models that share their limits, by the name its CLI gives it. */
+export interface UsageGroup { name: string; windows: UsageWindow[] }
+/** An account whose limits come in groups of models (Antigravity's). */
+export interface GroupedUsage { groups: UsageGroup[] }
+
+/** Each account's usage, or null when its CLI could not be read. `updating` marks a reading being replaced. */
+export interface AccountUsage { claude: WeeklyUsage | null; codex: WeeklyUsage | null; antigravity: GroupedUsage | null; updating?: true }
+type Readers = { [Account in Exclude<keyof AccountUsage, "updating">]: () => Promise<AccountUsage[Account]> };
 
 /**
- * One reading of both accounts, shared by every screen on this server, since they share the CLI accounts. The first
+ * One reading of every account, shared by every screen on this server, since they share the CLI accounts. The first
  * read waits for the CLIs; later reads answer the kept reading at once. A read of a reading over a minute old starts
- * one new reading in the background and adds `updating: true`. The readers are given, because claude.ts imports this
- * module.
+ * one new reading in the background and adds `updating: true`. So each CLI runs at most once a minute, one at a time,
+ * and a failed read (null) is kept for that minute too. The readers are given, because claude.ts imports this module.
  */
-export function accountUsage(readers: Record<"claude" | "codex", () => Promise<WeeklyUsage | null>>) {
+export function accountUsage(readers: Readers) {
   let kept: { at: number; usage: AccountUsage } | undefined;
   let reading: Promise<AccountUsage> | undefined;
-  const start = () => reading ??= Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null)])
-    .then(([claude, codex]) => (kept = { at: Date.now(), usage: { claude, codex } }).usage)
+  const start = () => reading ??= Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null),
+    readers.antigravity().catch(() => null)])
+    .then(([claude, codex, antigravity]) => (kept = { at: Date.now(), usage: { claude, codex, antigravity } }).usage)
     .finally(() => { reading = undefined; });
   return {
     async read(): Promise<AccountUsage> {

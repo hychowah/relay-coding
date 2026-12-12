@@ -1,6 +1,6 @@
 # Antigravity as the third agent
 
-Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2 done 2026-12-12 (main b95683d, deployed 03:52:19 HKT); phase 3 done 2026-12-12 (S1 f48996b, S2 4e2e963 and 1f70535, then this close-out; not deployed; account usage not built)
+Status: agreed 2026-12-11; phase 1 done 2026-12-11 (main e1a2a6d, deployed with a9f2cdd); phase 2 done 2026-12-12 (main b95683d, deployed 03:52:19 HKT); phase 3 done 2026-12-12 (S1 f48996b, S2 4e2e963 and 1f70535, then this close-out; not deployed); account usage built 2026-12-12 from the observed command (not deployed)
 
 ## Outcome
 
@@ -127,19 +127,14 @@ Start, send, stop, approvals and questions.
     `session/set_model`) and apply from the next message.
   - **Mode change during a conversation:** among Default, Accept edits and Plan it is recorded only. Into or out of
     Always proceed it also ends this app's idle process, and it is refused while a turn runs or a request is held.
-  - **Account usage: not built.** No source this app may use was observed. ACP has no account usage. hapi's
-    `agy -p /usage` has no recording, and whether it starts a conversation or a model turn is unknown. The token and
-    Google's services are excluded by the terms. What would unlock it: one run of `agy --output-format json -p /usage` by
-    hand in a scratch folder, with the user's approval, showing its output, whether agy's list gained a conversation,
-    and whether a model turn ran (and optionally `agy --help`, for a `usage` subcommand).
-    - Why the source is unsafe to guess: hapi's payload is hand-written, with `session_id` where the real envelope has
-      `conversation_id`, and ACP's `usage_update` is per-conversation context, not the account.
-    - What running it could cost: a headless `/usage` might create a conversation, listed under All projects at every
-      read and leaving a `brain/` folder, or send "/usage" to the model as a turn that costs quota.
-    - Until it is observed, never run it, and never guess another agy command.
-    - A later slice would add `usage()` beside `list()` in `antigravity-models.ts`, extracting the shared one-shot
-      runner then. It would add `antigravity` to `AccountUsage` and `/api/usage` as windows per model group (5h and
-      weekly), and make `src/view/bar.js`'s hard-coded `['claude', 'codex']` follow the reading's own entries.
+  - **Account usage (built 2026-12-12, after the observation):** the user chose to show Antigravity's usage in the
+    usage bar. `agy --output-format json -p /usage` was run by hand on agy 1.5.29 in an empty folder: it took 5 s,
+    printed one JSON line with an empty `conversation_id`, no turns and no tokens, and the folder stayed empty, so it
+    starts no conversation and no model turn. The app runs it through the one runner it shares with the model list in
+    `src/antigravity/antigravity-models.ts`, at most once a minute (the one usage reading every screen shares, a failed
+    read included), and `/api/usage` carries `antigravity` as groups of models, each with its weekly and five-hour
+    windows. The usage bar draws the accounts the reading has, Antigravity as one row per group. Under the service it is
+    verified only against the stand-in, which prints the observed output.
   - **Not verified on the real install:** the model list, `set_model`, and both kinds of mode change. The user reviews
     all phases together later. See `docs/development.md` and the Assumed lists in `src/antigravity/antigravity-acp.ts`
     and `src/antigravity/antigravity-models.ts`.
@@ -155,7 +150,7 @@ Start, send, stop, approvals and questions.
 | Permission modes | 2 | Start tests in each mode |
 | Model and effort (effort in agy's model entries) | 3 | Stand-in tests; real change not run |
 | Mode change mid-conversation | 3 | Stand-in tests; real change not run |
-| Account usage | 3 | Not built: needs an observation (see phase 3's Result) |
+| Account usage | 3 | Stand-in tests on the observed `/usage` output; real usage under the service not seen |
 
 ## Excluded
 
@@ -171,4 +166,4 @@ and attachments.
 
 Deploy phase 3 when the user gives the word (the restart ends running Claude Code background sessions), then the
 user's review of all three phases together: what to try is in `docs/development.md` under "What a real round trip
-should still show". After that, the usage observation, if the user wants usage.
+should still show", Weekly usage included.

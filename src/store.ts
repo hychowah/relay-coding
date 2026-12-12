@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type Target } from "./config.ts";
 
@@ -185,6 +185,45 @@ export class AntigravityRuns {
   private save(runs: Record<string, AntigravityRun>) {
     save(this.file, runs);
     this.runs = runs;
+  }
+}
+
+/** One kept reading: when it was read (epoch ms) and what was read, unchecked. */
+export interface KeptReading { at: number; value: unknown }
+const KEPT_BYTES = 256 * 1024;
+
+/**
+ * The last good model list and usage reading agy gave (antigravity-models.ts checks what it saves and what it reads
+ * back), each with when it was read, in one small JSON file, so that after a restart the screen answers at once. It
+ * holds only what the screen shows; nothing of any conversation. A file that is missing, over 256 KiB or cannot be
+ * parsed is ignored, as is an entry without a time; an entry its reader rejects is left out of the next save. Writes are synchronous and atomic; one that fails leaves the file as
+ * it was and keeps the new reading in memory.
+ */
+export class AntigravityKept {
+  private readonly file: string;
+  private kept: Partial<Record<"models" | "usage", KeptReading>> = {};
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "antigravity-kept.json");
+    try {
+      if (statSync(this.file).size > KEPT_BYTES) return;
+      const saved = JSON.parse(readFileSync(this.file, "utf8"));
+      for (const kind of ["models", "usage"] as const) {
+        const entry = saved?.[kind];
+        if (typeof entry?.at === "number" && Number.isFinite(entry.at) && entry.value !== undefined) this.kept[kind] = { at: entry.at, value: entry.value };
+      }
+    } catch { /* No file, or one that cannot be read: nothing is kept. */ }
+  }
+
+  get(kind: "models" | "usage"): KeptReading | undefined { return this.kept[kind]; }
+
+  /** Forgets an entry its reader would not use, so that the next save leaves it out. */
+  drop(kind: "models" | "usage") { const { [kind]: _, ...rest } = this.kept; this.kept = rest; }
+
+  set(kind: "models" | "usage", value: unknown, at = Date.now()) {
+    this.kept = { ...this.kept, [kind]: { at, value } };
+    try { save(this.file, this.kept); } catch { /* The next good read saves again. */ }
   }
 }
 

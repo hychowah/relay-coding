@@ -29,7 +29,7 @@ import { createConversationFollow, type ConversationFollow } from "./conversatio
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";
@@ -213,7 +213,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // agy's list as it is now, split into models and their efforts (antigravity-models.ts): a model is one of its models,
   // an effort one of that model's, and what is sent to agy is always one of agy's own entries.
   async function agyCatalog(c: Context): Promise<AgyCatalog | Response> {
-    try { return catalogOf(await antigravityModels.list()); }
+    // The list saved before a restart waits for the read it starts, so a model agy dropped since is refused here.
+    try { return catalogOf(await antigravityModels.list(true)); }
     catch { return c.json({ error: "Antigravity's models could not be listed." }, 502); }
   }
   const AGY_NOT_MODEL = "Not one of Antigravity's models.", AGY_NOT_EFFORT = "Not one of this Antigravity model's efforts.";
@@ -486,7 +487,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // agy's usage has its own kept reading in `accountUsage`: at most one run a minute, a failed read included, and no
   // answer waits for it.
   const usage = accountUsage({ claude: () => claudeCode.weeklyUsage(claudePath), codex: () => codexWeeklyUsage(codexPath),
-    antigravity: () => antigravityModels.usage() });
+    antigravity: () => antigravityModels.usage() }, { antigravity: antigravityModels.savedUsage() });
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
@@ -919,7 +920,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     return c.json({ ok: true });
   });
-  return app;
+  // The reads at server start: agy's model list and usage, each only when due, as a page would start them. They answer
+  // nothing and touch no conversation; one that fails or hangs changes only what is kept.
+  return Object.assign(app, { warm() { antigravityModels.kept(); usage.start(); } });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -933,11 +936,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
   // A process starts only on a user's start or send on the screen.
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot, runs: new AntigravityRuns(settings.dataDir) });
-  // Runs `agy models` only for the + form, a settings change and a page's choices, at most once every ten minutes.
-  const antigravityModels = createAntigravityModels({ command: settings.agyPath });
+  // Runs `agy models` at start and for the + form, a settings change and a page's choices, at most once every ten
+  // minutes, and keeps the last good list and usage reading in the data folder.
+  const antigravityModels = createAntigravityModels({ command: settings.agyPath, kept: new AntigravityKept(settings.dataDir) });
   const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity, antigravityModels,
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
-    (info) => console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`));
+    (info) => { console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`); app.warm(); });
 }

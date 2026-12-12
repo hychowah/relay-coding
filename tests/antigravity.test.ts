@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "no
 import { join } from "node:path";
 import { test } from "node:test";
 import { MODE_CHOICES } from "../src/antigravity/antigravity-acp.ts";
-import { HOLD, MODELS_LISTING, OBSERVED_MODELS_LISTING, StandInError } from "./agy-stand-in.ts";
+import { HOLD, MODELS_LISTING, OBSERVED_MODELS_LISTING, type Spawn, StandInError } from "./agy-stand-in.ts";
 import { agyLines, agyStep, antigravityStore, at, claudeAgents, claudeLines, gitTarget, setup, transcript, updateStream } from "./fixture.ts";
 
 const ID = { working: "a9100001-0000-4000-8000-000000000001", quiet: "a9100002-0000-4000-8000-000000000002",
@@ -430,6 +430,30 @@ test("choices answer agy's entries as models with their own efforts; when agy ca
     const change = await failing.post(`${failing.path(id)}/settings`, body);
     assert.deepEqual([change.status, await change.json()], [502, unlisted]);
   }
+});
+
+test("after a restart the saved list answers choices and the page at once while one read runs; a settings change to a model agy dropped since waits for it and is refused", async (t) => {
+  const conversation = "a9100014-0000-4000-8000-000000000014", RETIRED = "gemini-retired";
+  const saved = [{ id: `${RETIRED}-high`, label: "Gemini Retired (High)" }, ...LISTED];
+  const { agyModels, store, repo, snapshot, request, post, path } = await driven(t, (data) =>
+    writeFileSync(join(data, "antigravity-kept.json"), JSON.stringify({ models: { at: Date.now() - 3 * 60 * 60_000, value: saved } })));
+  const held: Spawn[] = [];
+  agyModels.commands[MODELS_COMMAND] = (spawn) => { held.push(spawn); return HOLD; };
+  const choices = await (await request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.deepEqual(choices.models.map((model: { id: string }) => model.id), [RETIRED, FLASH, OSS]);
+  store.conversation(conversation, { workspace: repo });
+  store.steps(conversation, agyLines());
+  assert.deepEqual((await snapshot(conversation)).session.choices.models.map((model: { id: string }) => model.id), [RETIRED, FLASH, OSS]);
+  await until(() => held.length === 1, "the one read");
+  let answered = false;
+  const change = post(`${path(conversation)}/settings`, { model: RETIRED }).then((response) => { answered = true; return response; });
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(answered, false);
+  held[0].socket.write(JSON.stringify({ stdout: MODELS_LISTING + "\n", code: 0 }) + "\n");
+  const refused = await change;
+  assert.deepEqual([refused.status, await refused.json()], [400, { error: "Not one of Antigravity's models." }]);
+  assert.equal((await snapshot(conversation)).session.model, null);
+  assert.equal(agyModels.spawns.length, 1);
 });
 
 test("the page shows the recorded model, agy's list as kept (none before its first read, which no page waits for) and the settings note", async (t) => {

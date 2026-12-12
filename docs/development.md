@@ -65,7 +65,16 @@ such as break-it-on-purpose checks, go one after another for the same reason.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs. Antigravity's reading is parsed
 from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand
-outside this app; agy's `/usage` under the service has not run. Its rows were looked at in headless Chromium at 1000
+outside this app; agy's `/usage` under the service has not run.
+Observed by hand on agy 1.5.29, in an empty folder, on 2026-12-12: `/usage` took 5.1 s and printed
+`conversation_id` "", `num_turns` 0 and every token count 0, and the folder stayed empty; `models` took 4.7 s, with
+the same empty `conversation_id`, 0 turns and 0 tokens. So neither read touches a conversation, starts a turn or
+spends tokens. That agy keeps this under the service is assumed, not observed.
+The kept copy of agy's model list and usage reading (`antigravity-kept.json`), the reads at server start and the
+settings check's wait for a fresh list after a restart are verified only with the stand-in `agy`
+(`tests/antigravity-models.test.ts`, `tests/antigravity.test.ts`, `tests/usage.test.ts`); that the server listens
+before the reads at start begin is by reading `src/server.ts`, not by a test. The bar's **Read** time for a reading
+over five minutes old was checked in headless Chromium only. Its rows were looked at in headless Chromium at 1000
 and 390 px wide only; no test checks their layout on a phone.
 The bundled screen, its gzip and its kept files are verified in the unit tests and in headless Chromium, which also
 checks that the code view's and the terminal's chunks load only when first shown. Caching in the Relay macOS client
@@ -164,7 +173,8 @@ driver's header):
 10. A change to or from Always proceed ends this app's `agy acp` for the conversation when one runs (the next one has
     the flag, or not), and a send right after it is confirmed. It is refused while a turn runs or a request is held;
     with no process running it is only recorded.
-11. Open **Weekly usage**: Antigravity shows **Checking…**, then its groups a few seconds later, and the service journal shows one
+11. Open **Weekly usage**: Antigravity shows **Checking…** (or, after a restart, its saved groups with **Read** and a
+    time), then its groups a few seconds later, and the service journal shows one
     `"event":"antigravity-usage"` line with a `groups` count at most once a minute. A `failed` line names why agy's
     `/usage` could not be read under the service.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier

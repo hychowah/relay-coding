@@ -131,6 +131,57 @@ test("a reading of Antigravity over a minute old answers at once while one new r
   assert.equal(agyCalls, 2);
 });
 
+test("a reading saved before a restart answers at once with when it was read while one new reading runs; one under five minutes old shows no time", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 10_000_000 });
+  let agyCalls = 0, release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  const saved = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 3, resetsAt: null }] }] };
+  const now = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 4, resetsAt: null }] }] };
+  const usage = accountUsage({ claude: async () => null, codex: async () => null,
+    antigravity: async () => { agyCalls++; await gate; return now; } }, { antigravity: { at: 10_000_000 - 3 * 60 * 60_000, value: saved } });
+  for (let screen = 0; screen < 5; screen++)
+    assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: { ...saved, readAt: 10_000_000 - 3 * 60 * 60_000 }, updating: true });
+  assert.equal(agyCalls, 1);
+  release();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: now });
+  // Past a minute a new reading runs; until it ends the kept one shows without a time.
+  const recent = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => new Promise(() => {}) },
+    { antigravity: { at: 10_000_000 - 4 * 60_000, value: saved } });
+  assert.deepEqual(await recent.read(), { claude: null, codex: null, antigravity: saved, updating: true });
+});
+
+test("the reads at server start run agy's list and usage once each, in the background, and Weekly usage after them starts none", async (t) => {
+  const { app, request, agyModels } = await setup(t);
+  agyModels.commands["--output-format=json models"] = () => HOLD;
+  agyModels.commands[AGY_USAGE] = () => HOLD;
+  const started = performance.now();
+  app.warm();
+  app.warm();
+  assert.ok(performance.now() - started < 1_000, "the reads at start wait for nothing");
+  for (let wait = 0; agyModels.spawns.length < 2; wait++) { assert.ok(wait < 500, "agy's runs"); await pause(20); }
+  const usage = await (await request("/api/usage")).json();
+  assert.deepEqual([usage.antigravity, usage.updating], [{ pending: true }, true]);
+  await pause(200);
+  assert.deepEqual(agyModels.spawns.map((spawn) => spawn.argv).sort(), [["--output-format", "json", "-p", "/usage"], ["--output-format=json", "models"]]);
+});
+
+test("the reads at server start run nothing when the saved list is under ten minutes old and the saved usage under a minute", async (t) => {
+  const groups = JSON.parse(USAGE_LISTING).command.data.groups;
+  const { app, request, agyModels } = await setup(t, (dir) => {
+    mkdirSync(join(dir, "data"), { recursive: true });
+    writeFileSync(join(dir, "data", "antigravity-kept.json"), JSON.stringify({
+      models: { at: Date.now() - 60_000, value: [{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" }] },
+      usage: { at: Date.now() - 30_000, value: groups } }));
+    return [];
+  });
+  app.warm();
+  const usage = await (await request("/api/usage")).json();
+  assert.deepEqual([usage.antigravity, usage.updating], [AGY_READING, undefined]);
+  await pause(300);
+  assert.equal(agyModels.spawns.length, 0);
+});
+
 test("weekly usage still reports Claude Code when Codex is unavailable", async (t) => {
   const { request } = await setup(t);
   const result = await (await request("/api/usage")).json();

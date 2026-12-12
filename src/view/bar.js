@@ -146,7 +146,10 @@ function WeeklyUsage({ visible }) {
       .filter((agent) => agent !== 'updating').map((agent) => {
         const name = AGENT_NAMES[agent] ?? agent, reading = usage[agent];
         // An account whose limits come in groups of models (Antigravity's): one row per group, below the others.
-        if (reading?.groups) return html`<div class="usage-groups" key=${agent}><strong>${name}</strong>
+        // A reading over five minutes old, such as one saved before a restart, says when it was read.
+        if (reading?.groups) return html`<div class="usage-groups" key=${agent}><div><strong>${name}</strong>
+          ${reading.readAt && html` <small class="quiet">Read ${new Date(reading.readAt).toLocaleString(undefined, {
+            month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}</div>
           <div class="usage-meters">${reading.groups.map((group) => {
             const window = (kind) => group.windows.find((entry) => entry.window === kind);
             const week = window('weekly'), hours = window('5h');

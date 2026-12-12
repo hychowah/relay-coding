@@ -89,14 +89,26 @@ surface.
   - Only the user's start, send, stop or answer on the screen starts one. It closes
     after 10 quiet minutes, once agy's list shows the conversation idle with nothing in
     the background, and a service restart ends it.
-  - agy's model list comes from `agy --output-format=json models`, at most once
-    every ten minutes (a minute after a failed read), for the + form, the settings
-    route and a page's choices; its account usage from `agy --output-format json -p
-    /usage`, at most once a minute (a failed read included), for Weekly usage. Both
-    run through one runner in `src/antigravity/antigravity-models.ts`, with execFile
-    and an argument list in the home folder, with `agy acp`'s environment, standard
-    input closed, a timeout and an output bound. Neither is asked anything else or
-    touches a conversation.
+  - The server runs two other agy commands, and only these: the model list,
+    `agy --output-format=json models`, at server start and for the + form, the
+    settings route and a page's choices, at most once every ten minutes (a minute
+    after a failed read); and account usage, `agy --output-format json -p /usage`,
+    at server start and for Weekly usage, at most once a minute (a failed read
+    included). Each runs one at a time, through one runner in
+    `src/antigravity/antigravity-models.ts`, with execFile and an argument list in
+    the home folder, with `agy acp`'s environment, standard input closed, a 15 s
+    timeout and an output bound. Neither is asked anything else. These reads touch
+    no conversation, start no turn and spend no tokens (observed:
+    `docs/development.md`). The reads at start run after the server listens and
+    change only what is kept; none is retried in a loop.
+  - The last good list and usage reading are kept in `antigravity-kept.json` in the
+    data folder (only model ids and labels, usage group names with their windows'
+    fractions and reset times, and when each was read; nothing of any
+    conversation), and stand in after a restart for at most a day while a new read
+    runs (none for a list under ten minutes old). The settings and + checks wait
+    for that read when the list is the saved one, and use the saved list when it
+    fails; agy's own refusal of a model at
+    `session/set_model` still refuses that send, with nothing written.
   - Every prompt follows the conversation's recorded mode (`session/set_mode`) and,
     once the user chose one, its recorded model (`session/set_model`, an id from
     agy's list, which the screen shows as a model and an effort); a refused one refuses that send, with nothing written. A

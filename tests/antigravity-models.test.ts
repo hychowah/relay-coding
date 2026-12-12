@@ -1,11 +1,12 @@
 // agy's model list, against the stand-in `agy` (tests/agy-stand-in.ts) running as a one-shot command; no real agy runs.
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { catalogOf, createAntigravityModels, type ModelWaits } from "../src/antigravity/antigravity-models.ts";
-import { HOLD, MODELS_LISTING, OBSERVED_MODELS_LISTING, standInAgy, USAGE_LISTING, USAGE_READING } from "./agy-stand-in.ts";
+import { AntigravityKept } from "../src/store.ts";
+import { HOLD, MODELS_LISTING, OBSERVED_MODELS_LISTING, type Spawn, standInAgy, USAGE_LISTING, USAGE_READING } from "./agy-stand-in.ts";
 import { antigravityStore } from "./fixture.ts";
 
 const COMMAND = "--output-format=json models";
@@ -304,4 +305,125 @@ test("a model id that is itself one of agy's entries keeps its suffixed entries 
   assert.deepEqual([catalog.entry("flash"), catalog.entry("flash-high"), catalog.entry("flash", "high"), catalog.entry("pro", "max"),
     catalog.change("pro")], ["flash", "flash-high", undefined, "pro-max", "pro-max"]);
   assert.deepEqual(catalog.parts("flash-low"), { model: "flash-low" });
+});
+
+// The copy kept in the data folder (antigravity-kept.json), so that after a restart the screen answers at once.
+const DAY = 24 * 60 * 60_000;
+const savedGroups = JSON.parse(USAGE_LISTING).command.data.groups;
+/** The data folder with `saved` as its kept file, and a new app's models over it. */
+function restarted(dir: string, agy: { command: string }, saved: unknown) {
+  const data = join(dir, "data");
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "antigravity-kept.json"), typeof saved === "string" ? saved : JSON.stringify(saved));
+  return createAntigravityModels({ command: agy.command, kept: new AntigravityKept(data) });
+}
+
+test("after a restart a saved list answers the page and the + form at once while one read runs; a settings check waits for that read", async (t) => {
+  const { dir, agy } = await setUp(t);
+  const held: Spawn[] = [];
+  agy.commands[COMMAND] = (spawn) => { held.push(spawn); return HOLD; };
+  const savedList = [{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" }];
+  const list = restarted(dir, agy, { models: { at: Date.now() - 3 * 60 * 60_000, value: savedList } });
+  assert.deepEqual(list.kept(), savedList);
+  assert.deepEqual(await list.list(), savedList);
+  let checked: unknown;
+  const check = list.list(true).then((answer) => { checked = answer; });
+  await until(() => held.length === 1, "the one read");
+  for (let page = 0; page < 20; page++) assert.deepEqual(list.kept(), savedList);
+  await pause(100);
+  assert.equal(checked, undefined);
+  held[0].socket.write(JSON.stringify({ stdout: MODELS_LISTING + "\n", code: 0 }) + "\n");
+  await check;
+  assert.deepEqual(checked, LISTED);
+  assert.deepEqual(list.kept(), LISTED);
+  assert.equal(agy.spawns.length, 1);
+  // The new list is saved for the next restart, with when it was read.
+  const file = JSON.parse(readFileSync(join(dir, "data", "antigravity-kept.json"), "utf8"));
+  assert.deepEqual(file.models.value, LISTED);
+  assert.ok(Date.now() - file.models.at < 5_000);
+});
+
+test("a settings check after a failed read falls back to the saved list", async (t) => {
+  const { dir, agy, prints } = await setUp(t);
+  prints([], 1);
+  const savedList = [{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" }];
+  const list = restarted(dir, agy, { models: { at: Date.now() - 60 * 60_000, value: savedList } });
+  assert.deepEqual(await list.list(true), savedList);
+  assert.equal(agy.spawns.length, 1);
+});
+
+test("a saved list or usage reading a day old, from the future, or of the wrong shape is not served, and the list waits for agy", async (t) => {
+  const { dir, agy } = await setUp(t);
+  for (const at of [Date.now() - DAY - 60_000, Date.now() + 60 * 60_000]) {
+    const list = restarted(dir, agy, { models: { at, value: [{ id: "gemini-3-pro-low" }] }, usage: { at, value: savedGroups } });
+    assert.deepEqual(list.kept(), []);
+    assert.equal(list.savedUsage(), undefined);
+    assert.deepEqual(await list.list(), LISTED);
+  }
+  for (const value of [{ id: "gemini-3-pro-low" }, [], [{ id: "has space" }], "gemini-3-pro-low"]) {
+    const list = restarted(dir, agy, { models: { at: Date.now(), value }, usage: { at: Date.now(), value } });
+    assert.deepEqual(list.kept(), []);
+    assert.equal(list.savedUsage(), undefined);
+  }
+});
+
+test("a corrupt, oversized or unreadable kept file is ignored and replaced by the next good read", async (t) => {
+  const { dir, agy } = await setUp(t);
+  const entry = { at: Date.now(), value: [{ id: "gemini-3-pro-low" }] };
+  const big = JSON.stringify({ models: entry, padding: "x".repeat(300 * 1024) });
+  for (const saved of ["{not json", "", "null", "[1,2]", JSON.stringify({ models: { value: entry.value } }), big]) {
+    const list = restarted(dir, agy, saved);
+    assert.deepEqual(list.kept(), []);
+    assert.equal(list.savedUsage(), undefined);
+    assert.deepEqual(await list.list(), LISTED);
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "data", "antigravity-kept.json"), "utf8")).models.value, LISTED);
+  // A folder where the file should be: nothing is kept or saved, and agy's list is still answered.
+  const data = join(dir, "data2");
+  mkdirSync(join(data, "antigravity-kept.json"), { recursive: true });
+  const list = createAntigravityModels({ command: agy.command, kept: new AntigravityKept(data) });
+  assert.deepEqual(await list.list(), LISTED);
+  assert.ok(statSync(join(data, "antigravity-kept.json")).isDirectory());
+});
+
+test("a good usage reading is saved with only the windows the screen shows, and read back after a restart within a day", async (t) => {
+  const { dir, agy } = await setUp(t);
+  agy.commands[USAGE_COMMAND] = () => ({ stdout: usageEnvelope([
+    { name: "Gemini Models", extra: "dropped", buckets: [
+      { window: "weekly", remaining_fraction: 0.25, reset_time: "Mon, 14 Dec 2026 09:00:00 GMT", tokens: 7 },
+      { window: "daily", remaining_fraction: 0.5 }, { window: "5h", remaining_fraction: 1, reset_time: "soon" }] },
+  ]) + "\n" });
+  const first = restarted(dir, agy, "");
+  const reading = { groups: [{ name: "Gemini Models", windows: [
+    { window: "weekly", usedPercent: 75, resetsAt: Date.parse("2026-12-14T09:00:00Z") }, { window: "5h", usedPercent: 0, resetsAt: null }] }] };
+  assert.deepEqual(await first.usage(), reading);
+  const file = JSON.parse(readFileSync(join(dir, "data", "antigravity-kept.json"), "utf8"));
+  assert.deepEqual(Object.keys(file), ["usage"]);
+  assert.deepEqual(file.usage.value, [{ name: "Gemini Models", buckets: [
+    { window: "weekly", remaining_fraction: 0.25, reset_time: "2026-12-14T09:00:00.000Z" }, { window: "5h", remaining_fraction: 1 }] }]);
+  const second = createAntigravityModels({ command: agy.command, kept: new AntigravityKept(join(dir, "data")) });
+  assert.deepEqual(second.savedUsage(), { at: file.usage.at, value: reading });
+  // A failed reading leaves the saved file as it was (usage.ts shows it as Unavailable, as any failed read).
+  agy.commands[USAGE_COMMAND] = () => ({ stdout: "", code: 1 });
+  assert.equal(await second.usage(), null);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "data", "antigravity-kept.json"), "utf8")).usage, file.usage);
+  assert.equal(agy.spawns.length, 2);
+});
+
+test("a saved entry that is not served is left out of the next save, and a saved list stops being served a day after it was read by the wall clock", async (t) => {
+  const { dir, agy } = await setUp(t);
+  const old = { at: Date.now() - DAY - 60_000, value: savedGroups };
+  const list = restarted(dir, agy, { models: { at: Date.now() - 60 * 60_000, value: [{ id: "has space" }] }, usage: old, junk: "x" });
+  assert.equal(list.savedUsage(), undefined);
+  assert.deepEqual(await list.list(), LISTED);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, "data", "antigravity-kept.json"), "utf8"))), ["models"]);
+
+  agy.commands[COMMAND] = () => HOLD;
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const slept = restarted(dir, agy, { models: { at: start - 60 * 60_000, value: [{ id: "gemini-3-pro-low" }] } });
+  assert.deepEqual(slept.kept().map((model) => model.id), ["gemini-3-pro-low"]);
+  // The computer slept a day: the monotonic clock did not move, the wall clock did.
+  t.mock.timers.setTime(start + DAY);
+  assert.deepEqual(slept.kept(), []);
 });

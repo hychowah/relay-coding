@@ -206,7 +206,9 @@ the page draws the server's snapshots.
   the next reset in local time for each CLI account on the app server. Antigravity shows one row per group of
   models agy names (such as Gemini Models), with the weekly figure as its meter, its reset, and the 5-hour figure
   in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
-  **Checking…** until it arrives a few seconds later. The panel
+  **Checking…** until it arrives a few seconds later. After the app restarts, the last reading from before
+  the restart (at most a day old) shows at once, with **Read** and the time it was read when that is over five
+  minutes ago, until the new one arrives a few seconds later. A failed new reading shows **Unavailable**. The panel
   keeps showing its last reading, also after it is closed or the screen reloads for a new build, and checks again
   every two minutes while visible. When the server is reading again, the new reading follows a few seconds later.
   It uses Claude Code’s `get_usage` control request, Codex’s `account/rateLimits/read` and agy’s `/usage`
@@ -393,7 +395,9 @@ the page draws the server's snapshots.
     **Effort** menu, and the settings note says to choose a model first. Choosing
     another model keeps the effort when that model has it, else takes the first
     effort agy lists for it. The list comes from `agy models`, read at most once
-    every ten minutes; when agy cannot list its models, the **+** form offers only
+    every ten minutes and when the app starts; after a restart the last list (at most a day old) shows at once
+    while a new one is read, and a model change waits for that new list when one is being read (or uses the last one when agy cannot list
+    its models); a list over a day old is not used; when agy cannot list its models, the **+** form offers only
     **Default** and the composer's menu shows no **Model** choice unless a model
     was chosen. If agy no longer accepts a chosen model (every send then says so
     and keeps your draft) and cannot list its models either, choose **Keep

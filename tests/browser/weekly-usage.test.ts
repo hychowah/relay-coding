@@ -137,3 +137,23 @@ test('Weekly usage shows an account still being checked as Unavailable when the 
   await agy.getByText('Unavailable', { exact: true }).waitFor();
   assert.equal(await page.locator('.usage-meters > .usage-row').filter({ hasText: 'Claude Code' }).getByText('10% used', { exact: true }).count(), 1);
 });
+
+test('Weekly usage shows a saved Antigravity reading with when it was read, until the 2 s re-ask finds the new one', { timeout: 20_000 }, async (t) => {
+  const { app } = await setup(t);
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(5_000);
+  const groups = (usedPercent: number) => [{ name: 'Gemini Models', windows: [{ window: 'weekly', usedPercent, resetsAt: null }] }];
+  const answers = [
+    { claude: null, codex: null, antigravity: { groups: groups(3), readAt: Date.now() - 3 * 60 * 60_000 }, updating: true },
+    { claude: null, codex: null, antigravity: { groups: groups(4) } },
+  ];
+  let asked = 0;
+  await page.route('**/api/usage', (route) => route.fulfill({ json: answers[Math.min(asked++, answers.length - 1)] }));
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await page.getByRole('button', { name: /Weekly usage/ }).click();
+  const group = page.locator('.usage-groups .usage-row').filter({ hasText: 'Gemini Models' });
+  await group.getByText('3% used', { exact: true }).waitFor();
+  assert.match(await page.locator('.usage-groups > div:first-child').innerText(), /^Antigravity\s+Read \S/);
+  await group.getByText('4% used', { exact: true }).waitFor();
+  assert.equal(await page.locator('.usage-groups').getByText(/^Read /).count(), 0);
+});

@@ -13,7 +13,7 @@ import type { FrameLocator, Page } from "playwright";
 import { parseTargets, type Target } from "../src/config.ts";
 import { createCodingApp } from "../src/server.ts";
 import { listenForClaudePermissions } from "../src/claude/claude-permissions.ts";
-import { AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
+import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
 import { createCodex } from "../src/codex/codex.ts";
 import { createAntigravityAcp } from "../src/antigravity/antigravity-acp.ts";
 import { createAntigravityModels } from "../src/antigravity/antigravity-models.ts";
@@ -238,7 +238,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   // counts.
   mkdirSync(join(dir, "agy-models"));
   const agyModels = await standInAgy(t, join(dir, "agy-models"), { typed: () => {} });
-  const antigravityModels = createAntigravityModels({ command: agyModels.command });
+  const antigravityModels = createAntigravityModels({ command: agyModels.command, kept: new AntigravityKept(join(dir, "data")) });
   const app = createCodingApp({ claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extra],
     parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
     pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"), codex: codexClient,

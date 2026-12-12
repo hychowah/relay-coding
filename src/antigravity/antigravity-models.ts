@@ -19,26 +19,30 @@
 // This app supports agy 1.5.10 and later only, so there is no fallback to the text table older agy prints: a table is
 // a failed read, and no model choice is offered.
 //
-// Observed with the real agy 1.5.29 on 2026-12-12, outside this app (tests/agy-stand-in.ts keeps the output):
+// Observed with the real agy 1.5.29 on 2026-12-12, outside this app (tests/agy-stand-in.ts keeps both outputs):
 // - `agy --output-format json -p /usage`, run in an empty folder, took 5 s and printed one JSON line, `{conversation_id: "",
 //   status: "SUCCESS", response, num_turns: 0, usage: {all token counts 0}, command: {name: "usage", data: {description,
 //   groups: [{name, description, buckets: [{id, name, description?, window: "weekly" | "5h", remaining_fraction (0..1),
 //   reset_time? (ISO)}]}]}}}`, with two groups, "Gemini Models" and "Claude and GPT models"; the folder stayed empty. So it
 //   starts no conversation and runs no model turn.
+// - `agy --output-format=json models` printed one JSON line, `{conversation_id: "", status: "SUCCESS", response,
+//   num_turns: 0, usage: {all token counts 0}, command: {name: "models", data: {models: [{id, label}]}}}`, with 20
+//   entries in a mixed order: `gemini-4-neon-{high,xhigh,medium,low}`, `gemini-4-carbon-{medium,high,low}`,
+//   `gemini-4-hydrogen-{high,xhigh,medium,low}`, `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator` and
+//   `gemini-pro-orchestrator-argon` (labelled "Orchestrator (Neon)", "(Carbon)" and "(Argon)": variants, not efforts),
+//   and `claude-{opus,sonnet}-5-5-{low,medium,high}`, each effort entry labelled with its effort, as "Gemini 4 Neon
+//   (XHigh)".
 //
 // Assumed (no probe of the real agy ran for the rest of this module):
-// - The output is one JSON line, `{conversation_id: "", status: "SUCCESS", response, command: {name: "models", data:
-//   {models: [{id, label}]}}}`, in agy's own order, with ids like `gemini-3.7-flash-high` and labels like "Gemini 3.7
-//   Flash (High)", the effort inside the label. hapi's "real capture, trimmed" (cli/src/modules/common/agyModels.test.ts),
-//   agy version not stated; a progress line may come beside it (hapi's test). Confirmed when the user opens + for
-//   Antigravity and sees agy's own models.
-// - The command creates no conversation and runs no model turn: the capture's `conversation_id` is empty. Confirmed
-//   when agy's list shows no new conversation after + lists the models.
+// - The id's suffix names the effort (`catalogOf`): agy's list does not say which entries are one model, and its labels
+//   agree with every suffix observed. A later agy that names an effort another way shows it as a model of its own.
+// - The list command creates no conversation: its `conversation_id` is empty, as `/usage`'s is, but no folder was
+//   watched. Confirmed when agy's list shows no new conversation after + lists the models.
 // - It signs in under the service with `agy acp`'s environment. hapi sets `GEMINI_FORCE_FILE_STORAGE` for this command
-//   and this app does not; `agy acp` signed in without it on 2026-12-12. Confirmed by the same + showing agy's models.
-// - agy 1.5.10 and later print the JSON envelope for `--output-format=json`, a global flag placed before the subcommand
-//   in its `=` form (hapi's code, cli/src/modules/common/agyModels.ts, and its test). Confirmed by the same + showing
-//   agy's models.
+//   and this app does not; `agy acp` signed in without it on 2026-12-12. Confirmed when the user opens + for Antigravity
+//   on the deployed screen and sees agy's models.
+// - agy 1.5.10 to 1.5.28 print the same envelope for `--output-format=json` (hapi's code,
+//   cli/src/modules/common/agyModels.ts, and its test); only 1.5.29 was seen.
 // - `/usage` signs in under the service with `agy acp`'s environment, as the model list does. Confirmed when Weekly
 //   usage shows Antigravity's groups on the deployed screen.
 import { execFile, type ExecFileException } from "node:child_process";
@@ -47,8 +51,8 @@ import { agentEnvironment, userEnvironment } from "../config.ts";
 import { oneLine } from "../agent-shared.ts";
 import type { GroupedUsage, UsageGroup, UsageWindow } from "../usage.ts";
 
-/** A model agy offers: its own id, which `session/set_model` takes, and its own label, which includes the effort
-    ("Gemini 3.8 Flash (Low)"). The label is untrusted text, bounded. */
+/** An entry agy lists: its own id, which `session/set_model` takes, and its own label, which may include the effort
+    ("Gemini 4 Neon (XHigh)"). The label is untrusted text, bounded. `catalogOf` splits entries into models and efforts. */
 export interface AgyModel { id: string; label: string }
 
 /**
@@ -66,6 +70,70 @@ export interface AntigravityModels {
   kept(): AgyModel[];
   /** agy's account usage, read at once each time it is asked (`antigravityUsage`); the caller bounds how often. */
   usage(): Promise<GroupedUsage | null>;
+}
+
+/** agy's efforts, in the order the Effort menus show them. An entry id that ends in `-<effort>` is a model with that
+    effort. */
+const AGY_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+/** A model as the Model menus show it: its id, its label without the effort, and its efforts in menu order (none when
+    agy's entry is the model itself). The same shape as a Codex model. */
+export interface AgyModelChoice { id: string; label: string; efforts: string[] }
+
+/** agy's list split into models and their efforts. Every id it answers for `session/set_model` is one of agy's own. */
+export interface AgyCatalog {
+  models: AgyModelChoice[];
+  /** The entry id for a model and an effort it has, or for a model without efforts; undefined otherwise. */
+  entry(model: string, effort?: string): string | undefined;
+  /** The entry id for a model on a change: with `effort` when the model has it, else with the first effort agy listed
+      for it (agy's order, not the menu's); undefined for a model agy does not list. */
+  change(model: string, effort?: string): string | undefined;
+  /** The model and effort of an entry id agy lists; undefined for any other id. */
+  parts(id: string): { model: string; effort?: string } | undefined;
+}
+
+/**
+ * agy's entries as models and efforts. An id ending in `-low`, `-medium`, `-high`, `-xhigh` or `-max` is the model
+ * without that suffix with that effort, unless that model id is itself one of agy's entries: then each stays a whole
+ * model. Any other id is a model with no efforts. A model's label is the first of its entries' labels (in agy's order)
+ * whose trailing " (Effort)" names the entry's effort, without it; else the first entry's label as it is. Models keep
+ * the order agy first lists them in.
+ */
+export function catalogOf(listed: AgyModel[]): AgyCatalog {
+  const ids = new Set(listed.map((entry) => entry.id));
+  const models = new Map<string, { label?: string; first: string; efforts: Map<string, string> }>();
+  const partsOf = new Map<string, { model: string; effort?: string }>();
+  for (const { id, label } of listed) {
+    const split = /^(.+)-(low|medium|high|xhigh|max)$/.exec(id);
+    if (!split || ids.has(split[1])) {
+      models.set(id, { label, first: label, efforts: new Map() });
+      partsOf.set(id, { model: id });
+      continue;
+    }
+    const [, model, effort] = split;
+    const known = models.get(model) ?? models.set(model, { first: label, efforts: new Map() }).get(model)!;
+    known.efforts.set(effort, id);
+    const named = /^(.*\S)\s*\(([^()]*)\)$/.exec(label);
+    if (named && named[2].toLowerCase() === effort) known.label ??= named[1];
+    partsOf.set(id, { model, effort });
+  }
+  return {
+    models: [...models].map(([id, { label, first, efforts }]) =>
+      ({ id, label: label ?? first, efforts: AGY_EFFORTS.filter((effort) => efforts.has(effort)) })),
+    entry(model, effort) {
+      const known = models.get(model);
+      if (!known) return;
+      if (!known.efforts.size) return effort === undefined ? model : undefined;
+      return effort === undefined ? undefined : known.efforts.get(effort);
+    },
+    change(model, effort) {
+      const known = models.get(model);
+      if (!known) return;
+      if (!known.efforts.size) return model;
+      return (effort !== undefined ? known.efforts.get(effort) : undefined) ?? known.efforts.values().next().value;
+    },
+    parts: (id) => partsOf.get(id),
+  };
 }
 
 /** How long, in ms, the command may run, a good read is kept before it is read again, and a failed read holds off the

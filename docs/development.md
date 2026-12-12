@@ -22,8 +22,8 @@ selection-to-draft, search navigation, read-only input, resize, deployment resto
 terminal lifetime, composer attachments, an unsent draft kept per conversation in this browser, across another session, a send still out (also cut off by a reload), a reload, a day's expiry, a failed Claude Code list and its conversation stopping (`tests/browser/composer-drafts.test.ts`; the record's rules, with a stand-in `localStorage`, in `tests/composer-drafts.test.ts` in the default suite), resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
 transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
-an Antigravity conversation's **Model** menu of agy's entries with no **Effort** menu, in the **+** form and the
-composer, **Keep Antigravity’s current model**, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
+an Antigravity conversation's **Model** and **Effort** menus, in the **+** form and the composer, an effort change
+and a model change that keeps or changes the effort, **Keep Antigravity’s current model** taking the **Effort** menu away, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
@@ -96,13 +96,17 @@ the synthetic store: the driver itself in `tests/antigravity-acp.test.ts`, and t
 confirmed, refused and unconfirmed, the input refused, resume through Send, Stop, Approve, Deny, a question answered and
 declined, the held requests on the page and gone when the process ends, the next send's mode, recorded and fallback, the
 other-program notice, a restart's leftover working status, activity beyond the sidebar's recent rows, and the model and
-mode settings: **+** with a model, `set_model` after `set_mode` before every prompt and its refusal, a model change and
-clearing it so agy keeps its current model (also with no model list), a
+mode settings: **+** with a model and an effort, or a model alone, `set_model` after `set_mode` before every prompt and
+its refusal, a model change and clearing it so agy keeps its current model (also with no model list), on agy's
+observed list an effort change, its refusal for an effort the model lacks or with no model recorded, and a model change
+keeping the effort or taking the first agy lists, a
 mode change among Default, Accept edits and Plan, the Always proceed change with its restart, a send right after it
 while the old process is slow to exit, its refusals, and the choices with agy's models and without them).
 agy's model list (`src/antigravity/antigravity-models.ts`) is verified only against the stand-in `agy models`, in
 `tests/antigravity-models.test.ts`: its command line and environment, reading and bounding the output, keeping
-the list, and its log line per read.
+the list, and its log line per read. Its split into models and efforts is tested on the 20 entries the real agy
+1.5.29 listed on 2026-12-12 (`OBSERVED_MODELS_LISTING` in the stand-in) and on made-up collisions; the split itself
+is read from ids and labels, which agy does not state, and no model or effort change has run on the real agy.
 
 Observed on the running app on 2026-12-12 (deployed at 03:52:19 HKT, main b95683d; the installed agy), by the orchestrator, who read only the service journal's identifier-only lines, this app's run
 records and row statuses, and no conversation text:
@@ -154,8 +158,8 @@ driver's header):
    otherwise).
 8. **+** for Antigravity lists agy's own models, and the service journal shows one `"event":"antigravity-models"` line
    per read, with a count. A `failed` line names why `agy models` could not list them under the service.
-9. A model chosen at **+** or in the composer is the one agy itself shows for the conversation's next turn, and still
-   after a resume. "Keep Antigravity’s current model" leaves agy on the model it last had.
+9. A model and effort chosen at **+** or in the composer are the ones agy itself shows for the conversation's next
+   turn, and still after a resume. "Keep Antigravity’s current model" leaves agy on the model it last had.
 10. A change to or from Always proceed ends this app's `agy acp` for the conversation when one runs (the next one has
     the flag, or not), and a send right after it is confirmed. It is refused while a turn runs or a request is held;
     with no process running it is only recorded.

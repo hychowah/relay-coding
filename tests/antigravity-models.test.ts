@@ -4,8 +4,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createAntigravityModels, type ModelWaits } from "../src/antigravity/antigravity-models.ts";
-import { HOLD, MODELS_LISTING, standInAgy, USAGE_LISTING, USAGE_READING } from "./agy-stand-in.ts";
+import { catalogOf, createAntigravityModels, type ModelWaits } from "../src/antigravity/antigravity-models.ts";
+import { HOLD, MODELS_LISTING, OBSERVED_MODELS_LISTING, standInAgy, USAGE_LISTING, USAGE_READING } from "./agy-stand-in.ts";
 import { antigravityStore } from "./fixture.ts";
 
 const COMMAND = "--output-format=json models";
@@ -251,4 +251,57 @@ test("usage is null for a table, no valid group, another command's envelope, a f
     { failed: "exit code 1" }, { failed: "timeout" }, { failed: "spawn error" }, { groups: 2 }]);
   const logged = info.mock.calls.map((call) => String(call.arguments[0])).join("\n");
   assert.ok(!logged.includes("Gemini") && !logged.includes("Claude and GPT"));
+});
+
+// agy's entries as models and efforts.
+const OBSERVED = JSON.parse(OBSERVED_MODELS_LISTING).command.data.models as { id: string; label: string }[];
+
+test("the observed list splits into eight models: efforts in menu order, labels without the effort, the Orchestrator variants whole", () => {
+  const catalog = catalogOf(OBSERVED);
+  assert.deepEqual(catalog.models, [
+    { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+    { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+    { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+    { id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)", efforts: [] },
+    { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", efforts: [] },
+    { id: "gemini-pro-orchestrator-argon", label: "Orchestrator (Argon)", efforts: [] },
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"] },
+  ]);
+  // Every entry splits back to itself, and nothing outside agy's list comes out.
+  for (const { id } of OBSERVED) {
+    const parts = catalog.parts(id)!;
+    assert.equal(catalog.entry(parts.model, parts.effort), id);
+  }
+  const produced = catalog.models.flatMap(({ id, efforts }) => efforts.length ? efforts.map((effort) => catalog.entry(id, effort)) : [catalog.entry(id)]);
+  assert.deepEqual(produced.sort(), OBSERVED.map(({ id }) => id).sort());
+  assert.deepEqual([catalog.parts("gemini-4-neon"), catalog.parts("gemini-4-neon-max"), catalog.entry("gemini-4-neon"),
+    catalog.entry("gemini-4-carbon", "xhigh"), catalog.entry("gemini-pro-orchestrator", "high"), catalog.entry("gemini-9")],
+    [undefined, undefined, undefined, undefined, undefined, undefined]);
+});
+
+test("a model change keeps the effort the new model has, else takes the first effort agy lists for it", () => {
+  const catalog = catalogOf(OBSERVED);
+  assert.equal(catalog.change("gemini-4-hydrogen", "xhigh"), "gemini-4-hydrogen-xhigh");
+  // Carbon has no xhigh; agy lists medium first for it, and high first for Neon (not the menu's low).
+  assert.equal(catalog.change("gemini-4-carbon", "xhigh"), "gemini-4-carbon-medium");
+  assert.equal(catalog.change("gemini-4-neon"), "gemini-4-neon-high");
+  assert.equal(catalog.change("claude-opus-5-5", "medium"), "claude-opus-5-5-medium");
+  assert.equal(catalog.change("gemini-pro-orchestrator", "high"), "gemini-pro-orchestrator");
+  assert.equal(catalog.change("gemini-9", "high"), undefined);
+});
+
+test("a model id that is itself one of agy's entries keeps its suffixed entries as whole models, and a label naming another effort is kept", () => {
+  const catalog = catalogOf([
+    { id: "flash-high", label: "Flash (High)" }, { id: "flash", label: "Flash" }, { id: "flash-low", label: "Flash (Low)" },
+    { id: "pro-max", label: "Pro (Fast)" }, { id: "pro-low", label: "Pro (Low)" }, { id: "solo-high", label: "solo-high" },
+  ]);
+  assert.deepEqual(catalog.models, [
+    { id: "flash-high", label: "Flash (High)", efforts: [] }, { id: "flash", label: "Flash", efforts: [] },
+    { id: "flash-low", label: "Flash (Low)", efforts: [] },
+    { id: "pro", label: "Pro", efforts: ["low", "max"] }, { id: "solo", label: "solo-high", efforts: ["high"] },
+  ]);
+  assert.deepEqual([catalog.entry("flash"), catalog.entry("flash-high"), catalog.entry("flash", "high"), catalog.entry("pro", "max"),
+    catalog.change("pro")], ["flash", "flash-high", undefined, "pro-max", "pro-max"]);
+  assert.deepEqual(catalog.parts("flash-low"), { model: "flash-low" });
 });

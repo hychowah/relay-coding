@@ -9,6 +9,8 @@ import { agyLines, antigravityStore, chooseWorkspace, gitTarget, parent, setup }
 import { servedPage } from './served-page.ts';
 
 const LISTED = JSON.parse(MODELS_LISTING).command.data.models as { id: string; label: string }[];
+/** The Model menu's labels for MODELS_LISTING: agy's entries as models, without their efforts. */
+const MODELS = ['Gemini 3.7 Flash', 'GPT-OSS 120B'];
 
 /** The screen over a workspace that allows Antigravity, its data folder seeded first by `seed`, at the workspace's home view. */
 async function opened(t: { after: (fn: () => unknown) => void }, seed: (data: string) => void = () => {}) {
@@ -28,33 +30,48 @@ async function opened(t: { after: (fn: () => unknown) => void }, seed: (data: st
   return { ...fixture, store, page, show };
 }
 
-test('the + form lists agy\'s models with no Effort menu, and the composer\'s menu shows the chosen model, when a change applies, and keeping agy\'s current model', { timeout: 20_000 }, async (t) => {
+test('the + form and the composer\'s menu show agy\'s models and each model\'s Effort menu, a change of either, when it applies, and keeping agy\'s current model', { timeout: 20_000 }, async (t) => {
   const { agy, page, show } = await opened(t);
   await show();
   await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
 
   const model = page.getByRole('combobox', { name: 'Model', exact: true });
-  await model.locator('option').nth(LISTED.length).waitFor({ state: 'attached' });
-  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Default', ...LISTED.map(({ label }) => label)]);
-  assert.equal(await page.getByRole('combobox', { name: 'Effort', exact: true }).count(), 0);
-  await model.selectOption(LISTED[1].id);
+  const effort = page.getByRole('combobox', { name: 'Effort', exact: true });
+  await model.locator('option').nth(MODELS.length).waitFor({ state: 'attached' });
+  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Default', ...MODELS]);
+  // agy's own model: no effort to choose.
+  assert.equal(await effort.count(), 0);
+  await model.selectOption('gemini-3.7-flash');
+  assert.deepEqual(await effort.locator('option').allInnerTexts(), ['Default', 'medium', 'high']);
+  await effort.selectOption('medium');
   await page.getByRole('textbox', { name: 'Request', exact: true }).fill('List the files.');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
 
-  await page.locator('.composer .settings > button').waitFor();
-  await page.locator('.composer .settings > button').click();
+  const button = page.locator('.composer .settings > button');
+  await button.waitFor();
+  await button.click();
   const menu = page.locator('.settings-menu');
   await menu.getByText('A change applies from your next message.', { exact: false }).waitFor();
-  assert.equal(await menu.getByRole('combobox', { name: 'Model', exact: true }).inputValue(), LISTED[1].id);
-  assert.equal(await menu.getByRole('combobox', { name: 'Effort', exact: true }).count(), 0);
+  const chosen = menu.getByRole('combobox', { name: 'Model', exact: true }), chosenEffort = menu.getByRole('combobox', { name: 'Effort', exact: true });
+  assert.equal(await chosen.inputValue(), 'gemini-3.7-flash');
+  assert.deepEqual([await chosenEffort.inputValue(), await chosenEffort.locator('option').allInnerTexts()], ['medium', ['medium', 'high']]);
   assert.deepEqual(agy.sent('session/set_model').map((params) => params.modelId), [LISTED[1].id]);
 
-  // Keeping Antigravity's current model clears the one chosen here.
-  const chosen = menu.getByRole('combobox', { name: 'Model', exact: true });
-  assert.deepEqual(await chosen.locator('option').allInnerTexts(), ['Keep Antigravity’s current model', ...LISTED.map(({ label }) => label)]);
+  // An effort change is the same model's entry with that effort, from the next message.
+  await chosenEffort.selectOption('high');
+  await button.filter({ hasText: 'gemini-3.7-flash · high' }).waitFor();
+  // Another model keeps the effort it has: GPT-OSS has only medium, so it takes that.
+  await chosen.selectOption('gpt-oss-120b');
+  await button.filter({ hasText: 'gpt-oss-120b · medium' }).waitFor();
+  assert.deepEqual(await chosenEffort.locator('option').allInnerTexts(), ['medium']);
+
+  // Keeping Antigravity's current model clears the one chosen here, and with it the Effort menu.
+  assert.deepEqual(await chosen.locator('option').allInnerTexts(), ['Keep Antigravity’s current model', ...MODELS]);
   await chosen.selectOption({ label: 'Keep Antigravity’s current model' });
-  await page.locator('.composer .settings > button').filter({ hasNotText: LISTED[1].id }).waitFor();
+  await button.filter({ hasNotText: 'gpt-oss-120b' }).waitFor();
   assert.equal(await chosen.inputValue(), '');
+  assert.equal(await chosenEffort.count(), 0);
+  await menu.getByText('there is no effort to choose here: choose a model first.', { exact: false }).waitFor();
 });
 
 test('with a chosen model and no model list from agy, the composer\'s menu still offers keeping agy\'s current model, with the chosen one as its current entry', { timeout: 20_000 }, async (t) => {
@@ -71,6 +88,7 @@ test('with a chosen model and no model list from agy, the composer\'s menu still
   const model = page.locator('.settings-menu').getByRole('combobox', { name: 'Model', exact: true });
   assert.deepEqual(await model.locator('option').allInnerTexts(), ['gemini-retired', 'Keep Antigravity’s current model']);
   assert.equal(await model.inputValue(), 'gemini-retired');
+  assert.equal(await page.locator('.settings-menu').getByRole('combobox', { name: 'Effort', exact: true }).count(), 0);
   await model.selectOption({ label: 'Keep Antigravity’s current model' });
   await page.locator('.composer .settings > button').filter({ hasNotText: 'gemini-retired' }).waitFor();
 });
@@ -92,5 +110,5 @@ test('a page read before agy\'s model list arrived, as every open page is right 
   assert.equal(held.length, 1); // the page and the composer's ask share one read
   held[0].socket.write(JSON.stringify({ stdout: MODELS_LISTING + '\n', code: 0 }) + '\n');
   await model.waitFor();
-  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Keep Antigravity’s current model', ...LISTED.map((entry) => entry.label)]);
+  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Keep Antigravity’s current model', ...MODELS]);
 });

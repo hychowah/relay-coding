@@ -34,7 +34,8 @@ const unstarted = new Map(); // targetId → { text, name, settings }
 
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
- * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies.
+ * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies (for
+ * an Antigravity model, the first effort agy lists for it).
  * Codex inherits the workspace's permission mode unless the user chooses another.
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
@@ -66,7 +67,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
   // A folder that is not a git worktree has no worktrees; its sessions start in the folder itself.
   const folder = workspace.worktrees.find((tree) => tree.folder === settings.worktree)?.folder ?? workspace.worktrees[0]?.folder ?? workspace.folder;
-  // A Codex model has its own efforts; the list's efforts are for the default model.
+  // A Codex or Antigravity model has its own efforts; the list's efforts are for the default model (none for
+  // Antigravity, whose own model this app does not know). A model change keeps the effort when the new model has it.
   const list = choices[chosenAgent] ?? { models: [], efforts: [] };
   const agentSettings = settings.agent === chosenAgent ? settings : {};
   const chosenModel = list.models.find((entry) => entry.id === agentSettings.model);

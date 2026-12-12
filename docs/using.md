@@ -379,20 +379,25 @@ the page draws the server's snapshots.
     about 10 minutes after the last turn, once agy's list shows nothing of the
     conversation still running in the background. A message is text only: no
     attachments (the composer shows no **Attach** for it), and text starting with `/` (agy's own commands) is refused.
-  - **Model.** The **Model** menu, in the **+** form and in the composer's settings
-    menu, lists agy's own entries, each with its effort in its name (such as
-    "Gemini 3.7 Flash (High)"), so there is no separate **Effort** menu. In the **+**
-    form, **Default** means this app does not choose one, so agy starts the
-    conversation in its own default. In the composer's menu the same state shows as
-    **Keep Antigravity’s current model**: this app stops choosing, and agy keeps the
-    model the conversation runs in now, including one chosen here earlier. The list
-    comes from `agy models`, read at most once every ten minutes; when agy cannot
-    list its models, the **+** form offers only **Default** and the composer's menu
-    shows no **Model** choice unless a model was chosen. If agy no longer accepts a
-    chosen model (every send then says so and keeps your draft) and cannot list its
-    models either, choose **Keep Antigravity’s current model**: the menu still shows,
-    with the chosen model as its current entry, and the next message is sent without
-    a model.
+  - **Model and Effort.** The **Model** and **Effort** menus, in the **+** form and
+    in the composer's settings menu, show agy's own list as models and their
+    efforts: "Gemini 4 Neon (XHigh)" is the model Gemini 4 Neon with the effort
+    xhigh. A model agy lists without an effort, such as an Orchestrator variant,
+    has no **Effort** menu. In the **+** form, **Default** for the model means this
+    app does not choose one, so agy starts the conversation in its own default; a
+    model with **Default** effort starts in the first effort agy lists for it. In
+    the composer's menu the first state shows as **Keep Antigravity’s current
+    model**: this app stops choosing, and agy keeps the model and effort the
+    conversation runs in now, including ones chosen here earlier; there is then no
+    **Effort** menu, and the settings note says to choose a model first. Choosing
+    another model keeps the effort when that model has it, else takes the first
+    effort agy lists for it. The list comes from `agy models`, read at most once
+    every ten minutes; when agy cannot list its models, the **+** form offers only
+    **Default** and the composer's menu shows no **Model** choice unless a model
+    was chosen. If agy no longer accepts a chosen model (every send then says so
+    and keeps your draft) and cannot list its models either, choose **Keep
+    Antigravity’s current model**: the menu still shows, with the chosen model as
+    its current entry, and the next message is sent without a model.
   - **Modes.** **Default** (agy asks as its own settings say), **Accept edits**,
     **Plan** and **Always proceed**, which is agy's own
     `--dangerously-skip-permissions`: agy then skips its approvals itself, and this
@@ -401,7 +406,7 @@ the page draws the server's snapshots.
     Default. A conversation this app never ran sends in its workspace's agy mode,
     except Always proceed, else Default. The composer's menu shows the mode the
     next send uses.
-  - **Changing them.** A model or mode chosen in the composer's menu applies from
+  - **Changing them.** A model, effort or mode chosen in the composer's menu applies from
     your next message; a turn running now keeps what it started with. Changing to
     or from **Always proceed** restarts Antigravity for the conversation (its
     process ends, and the next message starts one with or without the flag), which

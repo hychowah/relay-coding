@@ -8,7 +8,7 @@ import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type Mode } from "./antigravity-acp.ts";
-import type { AntigravityModels } from "./antigravity-models.ts";
+import { catalogOf, type AntigravityModels } from "./antigravity-models.ts";
 import * as agy from "./antigravity-transcript.ts";
 import { listingCache, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
 
@@ -27,6 +27,8 @@ const AGY_TURN = 15 * 60_000;
 const OTHER_PROGRAM = "Antigravity is working on this conversation in another program. Send to it or stop it there.";
 const SETTINGS_NOTE = "A change applies from your next message. Changing to or from Always proceed restarts Antigravity for this "
   + "conversation, which ends anything it still runs in the background.";
+// With no model recorded, agy keeps the conversation's own model and effort, so the page offers no effort to choose.
+const OWN_MODEL_NOTE = " With Antigravity’s current model kept, there is no effort to choose here: choose a model first.";
 const UNREADABLE = "Antigravity's conversation list could not be read.";
 
 type About = Awaited<ReturnType<typeof agy.describe>>;
@@ -102,8 +104,9 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       }), ...(unreadable ? { warning: UNREADABLE } : {}) };
     },
 
-    // The held requests show as steps of their own at the end of the page; the mode and model are the ones the next
-    // send uses. The model choices are the list agy last gave, never waited for.
+    // The held requests show as steps of their own at the end of the page; the mode, model and effort are the ones the
+    // next send uses, its recorded agy entry split into model and effort (one agy does not list shows as itself, with no
+    // effort). The choices are the list agy last gave, never waited for, and the efforts of the recorded model.
     async read(id) {
       const found = await find(id);
       if (!found) return;
@@ -111,12 +114,15 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const [newest, about, workspace] = await Promise.all([page(file, agy.decoder), agy.describe(file.path, file.size),
         workspaceMode(summary.folder)]);
       const listed = rowOf(summary, file, about.prompt, newest.replyRevision, activityOf(summary, file, live));
-      const next = acp.next(id, workspace);
+      const next = acp.next(id, workspace), catalog = catalogOf(models.kept());
+      const parts = next.model === undefined ? undefined : catalog.parts(next.model);
       const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks,
         ...(live?.turnStartedAt ? { turnStartedAt: live.turnStartedAt } : {}),
         ...(otherProgram(summary, file, live) ? { cannotSend: OTHER_PROGRAM } : {}),
-        model: next.model ?? null, effort: null, permissionMode: next.mode,
-        choices: { models: models.kept(), efforts: [], permissionModes: MODE_CHOICES }, own: { settingsNote: SETTINGS_NOTE } };
+        model: parts?.model ?? next.model ?? null, effort: parts?.effort ?? null, permissionMode: next.mode,
+        choices: { models: catalog.models.map(({ id, label }) => ({ id, label })),
+          efforts: catalog.models.find((model) => model.id === parts?.model)?.efforts ?? [], permissionModes: MODE_CHOICES },
+        own: { settingsNote: SETTINGS_NOTE + (next.model === undefined ? OWN_MODEL_NOTE : "") } };
       return { listed, startedAt: about.startedAt, before: newest.before, page: shown };
     },
 

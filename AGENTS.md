@@ -99,7 +99,7 @@ surface.
     touches a conversation.
   - Every prompt follows the conversation's recorded mode (`session/set_mode`) and,
     once the user chose one, its recorded model (`session/set_model`, an id from
-    agy's list); a refused one refuses that send, with nothing written. A
+    agy's list, which the screen shows as a model and an effort); a refused one refuses that send, with nothing written. A
     conversation this app did not start runs in its workspace's mode, never Always
     proceed, else Default, and in the model agy keeps for it. Only the user's
     change on the screen sets a conversation's mode or model, from its next prompt;
@@ -161,8 +161,9 @@ surface.
   Antigravity one, does not start with `/` (and a send comes without files, a
   question to answer or a resume),
   for **+** and settings to an Antigravity conversation, a model from agy's list
-  (for settings, or null for agy's own) and no effort; for settings, one change
-  at a time,
+  as split into models and efforts (for settings, or null for agy's own) and an
+  effort that model has, sent to agy only as one of agy's own entries; for
+  settings, one change at a time,
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission

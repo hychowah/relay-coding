@@ -22,13 +22,15 @@ gives the whole workbench to the code pane's worktree shell, the same one the do
 Choosing **Terminal** opens that shell. A **Terminal** layout brought back by a reload, or one
 showing when you choose another worktree, offers **Open the terminal** instead of opening a
 shell by itself, also when you come back to the worktree whose shell it opened. **Terminal** is
-unavailable while no worktree is shown, and a **Terminal** layout then shows **Code only**. The layout
+unavailable while no worktree is shown, and a **Terminal** layout then shows **Code only**. A shell
+that ends there offers **Open a new shell**. In **Terminal**, choosing a worktree in the sidebar or
+pressing **Files** keeps the layout, and a file opened from the sidebar shows in **Code only**. The layout
 buttons use compact single-line labels, pane icons and an outlined active choice;
 hover explanations and accessible descriptions explain each layout.
 **Code only** and **Terminal** select **Files** in the sidebar; **Chat** selects **Sessions**.
 Switching sidebar tabs switches between these single-pane layouts too. **Build**
 keeps both panes visible and remembers either sidebar choice. Browsing a worktree
-selects Files and reveals code. Sidebar changes keep unstarted session/draft forms visible.
+selects Files and reveals code, except in **Terminal**, which keeps the layout and offers that worktree's shell. Sidebar changes keep unstarted session/draft forms visible.
 One shared header holds the session title, status, Rename, Stop,
 layout controls and Review changes. The full selectable session ID stays below
 the title. Session branch/folder details remain labeled; when the code browser
@@ -116,7 +118,7 @@ Open files and their changes refresh every five seconds while visible; **↻** r
 the explorer. A changed file keeps its reading position where possible and clears its
 old selection. The terminal is your login shell in the code pane's worktree, opened
 only by clicking **Terminal** at the bottom of the code pane, choosing the **Terminal** layout or
-pressing its **Open the terminal**. It works the same for
+pressing its **Open the terminal** or **Open a new shell**. It works the same for
 Claude Code, Codex and Antigravity conversations and a worktree browsed with no session. It stays open when
 collapsed, in any layout, on **+**, a draft or the home view, and while sessions in
 the same worktree are shown, and closes when the code pane shows another worktree, when you leave the screen or when

@@ -225,7 +225,8 @@ function App() {
   const section = special || mode === 'build' ? sidebarSection : mode === 'focus' ? 'sessions' : 'files';
   const chooseSection = (section) => {
     setSidebarSection(section);
-    if (!special && mode !== 'build') setMode(section === 'files' ? 'code' : 'focus');
+    // Terminal keeps Files, so choosing a worktree there offers that worktree's shell.
+    if (!special && mode !== 'build' && !(mode === 'terminal' && section === 'files')) setMode(section === 'files' ? 'code' : 'focus');
   };
   const session = snapshot?.session;
   const busy = session?.status === 'running' || session?.status === 'waiting';
@@ -239,6 +240,9 @@ function App() {
     branch: bar.worktrees?.[0]?.branch ?? '', git: !!bar.worktrees?.length,
   } : null);
   const browser = useCodeBrowser(root);
+  // The Terminal layout hides the code pane, so a file opened from the sidebar shows in Code only. Where Terminal
+  // is not what shows (an unstarted form, or no worktree; see Workbench), the stored layout stays.
+  const barBrowser = mode === 'terminal' && !special && root ? { ...browser, open: (...args) => { setMode('code'); browser.open(...args); } } : browser;
   let main;
   if (path)
     main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
@@ -250,7 +254,7 @@ function App() {
   else main = html`<div class="code-empty"><h2>Choose a session</h2><p>Browse files freely, or select a session from the sidebar to discuss the code.</p>
     ${space !== 'all' && html`<button type="button" onClick=${app.newSession}>New session</button>`}</div>`;
   return html`<div class="app ${barOpen ? 'bar-open' : ''}" style=${{ '--bar-width': `${barWidth}px` }}>
-    <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${browser} section=${section} onSectionChange=${chooseSection} />
+    <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${barBrowser} section=${section} onSectionChange=${chooseSection} />
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
     <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} mode=${mode} onModeChange=${setMode}

@@ -16,7 +16,7 @@ function look() {
 
 const UNDRAWN_LIMIT = 1_000_000; // characters given to xterm but not yet taken
 
-export function TerminalTab({ root, hidden }) {
+export function TerminalTab({ root, hidden, onEnded }) {
   const box = useRef(null), [opening, setOpening] = useState(true), [message, setMessage] = useState('');
   const [ended, setEnded] = useState(false);
   useHoldReload(!ended);
@@ -39,6 +39,7 @@ export function TerminalTab({ root, hidden }) {
       if (closed || ended) return;
       ended = true;
       setOpening(false); setEnded(true); setMessage(reason);
+      onEnded();
     };
     const post = (what, body) => api(`/api/terminals/${encodeURIComponent(terminalId)}/${what}`, body);
     const send = oneAtATime(async () => {

@@ -10,8 +10,8 @@ surface.
   message, answers an approval, resumes or stops a run or changes a setting. No Relay
   operation and no presentation intent may do any of these.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
-  from choosing the Terminal layout (never by itself on a reload or a worktree
-  change), on this app's own screen, as the user's login shell that this app's server starts
+  from the Terminal layout's button and its own open buttons (never by itself on
+  a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts
   in the code pane's worktree (checked as for code browsing), stays open while
   that worktree is shown, and closes when its output stream closes. Its PTY lives
   in a host process of its own (`src/terminal-host.ts`) that starts nothing else,

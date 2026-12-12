@@ -22,20 +22,23 @@ export function ResizeHandle({ label, value, onChange, min, max, vertical = fals
 }
 
 // The user's shell in the code pane's worktree, whatever session is shown. Choosing another worktree replaces it.
-// In the Terminal layout (`full`) it fills the workbench. Choosing that layout opens the shell (`start`); a layout
-// restored by a reload, or a worktree chosen while it shows, offers the open instead of opening by itself.
+// In the Terminal layout (`full`) it fills the workbench. Pressing that layout's button opens the shell (`start`); a
+// layout restored by a reload, or a worktree chosen while it shows, offers the open instead of opening by itself, and
+// so does a shell that ended there.
 function TerminalDock({ root, full, start }) {
   const [opened, setOpened] = useState(false), [visible, setVisible] = useState(false);
+  const [run, setRun] = useState(0), [ended, setEnded] = useState(false); // `run` counts the shells opened here
   const [height, setHeight] = useReloadState('code-terminal-height', () => 240);
   useEffect(() => { if (start) setOpened(true); }, [start]);
-  const shown = visible || full;
+  const live = opened || start, shown = visible || full;
   const name = root.branch || root.folder.split('/').at(-1);
+  const again = () => { setEnded(false); setRun(run + 1); };
   return html`<section class="terminal-dock" style=${{ height: full ? undefined : visible ? `${height}px` : '39px' }}>
     ${visible && !full && html`<${ResizeHandle} label="Terminal height" value=${height} onChange=${setHeight} min=${120} max=${600} vertical reverse />`}
     <div class="terminal-dock-bar"><button type="button" role="tab" aria-selected=${shown}
       onClick=${() => { if (!full) setVisible(!visible); setOpened(true); }}>Terminal</button><code class="quiet">${name}</code>
-      <span class="spacer"></span><span class="quiet">Your shell</span></div>
-    ${opened ? html`<${TerminalTab} root=${root} hidden=${!shown} />`
+      <span class="spacer"></span>${full && live && ended ? html`<button type="button" onClick=${again}>Open a new shell</button>` : html`<span class="quiet">Your shell</span>`}</div>
+    ${live ? html`<${TerminalTab} key=${run} root=${root} hidden=${!shown} onEnded=${() => setEnded(true)} />`
       : full && html`<div class="terminal-start"><button type="button" onClick=${() => setOpened(true)}>Open the terminal in <code>${name}</code></button></div>`}
   </section>`;
 }

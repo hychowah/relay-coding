@@ -28,7 +28,7 @@ an Antigravity question answered from its card with a chosen option in Default a
 refused when the question takes only its options, and **Dismiss** (`tests/browser/antigravity-questions.test.ts`, against the
 stand-in `agy` and a question shaped as hapi's 1.5.3 recording),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
-the **Terminal** layout opening the worktree's one shell only when chosen, kept by **Code only**, offering it instead of opening one after another workspace is chosen, on coming back and after a deployment reload, and showing **Code only** with no worktree (`tests/browser/terminal-layout.test.ts`),
+the **Terminal** layout opening the worktree's one shell only when chosen, kept by **Code only**, offering it instead of opening one after another worktree is chosen in the sidebar or the workspace picker, after All projects, on coming back and after a deployment reload, each shell in its worktree's folder, **Open a new shell** after `exit`, **Files** keeping the layout, a file opened from the sidebar's explorer or search showing in **Code only**, and **Code only** with no worktree (`tests/browser/terminal-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
 and the Weekly usage panel keeping its reading, also when the server does not answer, asking again soon after

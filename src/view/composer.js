@@ -341,6 +341,15 @@ function SettingsMenu({ session, app, onStaleClaim }) {
   // lists none.
   const modelOptions = session.agent === 'antigravity' && (session.model || models.length)
     ? [{ id: '', label: 'Keep Antigravity’s current model' }, ...models] : models;
+  // A page never waits for agy's model list, so one read before the list first arrives (as every open page is, right
+  // after a restart) has none. Ask the + form's route, which waits for it, and draw the page again once agy listed some.
+  const awaitingModels = session.agent === 'antigravity' && !models.length;
+  useEffect(() => {
+    if (!awaitingModels) return;
+    let current = true;
+    api('/api/choices/antigravity').then(({ ok, body }) => { if (current && ok && body.models?.length) app.refresh(); });
+    return () => { current = false; };
+  }, [awaitingModels, pathOf(session)]);
   // The idle pin shows for a saved background job; on an unchecked Claude Code version it is greyed out with the reason.
   const retainable = typeof session.keepRunningWhenIdle === 'boolean', retentionNote = session.keepRunningUnavailable;
   if (!models.length && !efforts.length && !permissionModes.length && !retainable && !retentionNote)

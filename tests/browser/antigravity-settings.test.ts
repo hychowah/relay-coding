@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { MODELS_LISTING } from '../agy-stand-in.ts';
+import { HOLD, MODELS_LISTING } from '../agy-stand-in.ts';
 import { agyLines, antigravityStore, chooseWorkspace, gitTarget, parent, setup } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
@@ -73,4 +73,24 @@ test('with a chosen model and no model list from agy, the composer\'s menu still
   assert.equal(await model.inputValue(), 'gemini-retired');
   await model.selectOption({ label: 'Keep Antigravity’s current model' });
   await page.locator('.composer .settings > button').filter({ hasNotText: 'gemini-retired' }).waitFor();
+});
+
+test('a page read before agy\'s model list arrived, as every open page is right after a restart, shows the Model menu once agy lists its models', { timeout: 20_000 }, async (t) => {
+  const conversation = 'a9300001-0000-4000-8000-000000000002';
+  const { agyModels, store, page, show, dir } = await opened(t);
+  const held: { socket: { write: (line: string) => void } }[] = [];
+  agyModels.commands['--output-format=json models'] = (spawn) => { held.push(spawn); return HOLD; };
+  store.conversation(conversation, { title: 'Before the list', workspace: join(dir, 'repo') });
+  store.steps(conversation, agyLines());
+  await show();
+  await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await page.locator('.session-row .session').filter({ hasText: 'Before the list' }).click();
+  await page.locator('.composer .settings > button').click();
+  const model = page.locator('.settings-menu').getByRole('combobox', { name: 'Model', exact: true });
+  await page.locator('.settings-menu').getByRole('combobox', { name: 'Permission mode', exact: true }).waitFor();
+  assert.equal(await model.count(), 0);
+  assert.equal(held.length, 1); // the page and the composer's ask share one read
+  held[0].socket.write(JSON.stringify({ stdout: MODELS_LISTING + '\n', code: 0 }) + '\n');
+  await model.waitFor();
+  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Keep Antigravity’s current model', ...LISTED.map((entry) => entry.label)]);
 });

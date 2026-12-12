@@ -23,7 +23,7 @@ terminal lifetime, composer attachments, an unsent draft kept per conversation i
 transcript appears after the session starts, naming one from **+**, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 an Antigravity conversation's **Model** menu of agy's entries with no **Effort** menu, in the **+** form and the
-composer, **Keep Antigravity’s current model**, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
+composer, **Keep Antigravity’s current model**, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),

@@ -14,29 +14,49 @@ export interface UsageGroup { name: string; windows: UsageWindow[] }
 /** An account whose limits come in groups of models (Antigravity's). */
 export interface GroupedUsage { groups: UsageGroup[] }
 
-/** Each account's usage, or null when its CLI could not be read. `updating` marks a reading being replaced. */
-export interface AccountUsage { claude: WeeklyUsage | null; codex: WeeklyUsage | null; antigravity: GroupedUsage | null; updating?: true }
-type Readers = { [Account in Exclude<keyof AccountUsage, "updating">]: () => Promise<AccountUsage[Account]> };
+/** Each account's usage, or null when its CLI could not be read. Antigravity's is `{pending: true}` while its first
+    read runs. `updating` marks a reading being replaced or still pending. */
+export interface AccountUsage {
+  claude: WeeklyUsage | null; codex: WeeklyUsage | null; antigravity: GroupedUsage | null | { pending: true }; updating?: true;
+}
+interface Readers {
+  claude: () => Promise<WeeklyUsage | null>; codex: () => Promise<WeeklyUsage | null>; antigravity: () => Promise<GroupedUsage | null>;
+}
+const FRESH = 60_000; // ms a reading is kept before a read starts a new one
+
+/** A reading kept for a minute: each call starts one new reading when none is kept or the kept one is a minute old
+    and none runs, and gives what is kept and the reading that runs, if any. A failure is kept as null. */
+function keptReading<T>(read: () => Promise<T>) {
+  let kept: { at: number; value: T | null } | undefined, reading: Promise<T | null> | undefined;
+  return () => {
+    if (!reading && (!kept || Date.now() - kept.at >= FRESH))
+      reading = read().catch(() => null).then((value) => (kept = { at: Date.now(), value }).value).finally(() => { reading = undefined; });
+    return { kept, reading };
+  };
+}
 
 /**
- * One reading of every account, shared by every screen on this server, since they share the CLI accounts. The first
- * read waits for the CLIs; later reads answer the kept reading at once. A read of a reading over a minute old starts
- * one new reading in the background and adds `updating: true`. So each CLI runs at most once a minute, one at a time,
- * and a failed read (null) is kept for that minute too. The readers are given, because claude.ts imports this module.
+ * One reading of every account, shared by every screen on this server, since they share the CLI accounts. Claude
+ * Code's and Codex's come together: the first read waits for them; later reads answer the kept reading at once, and
+ * a read of one over a minute old starts one new reading in the background and adds `updating: true`. Antigravity's
+ * is kept apart, so its slower CLI (about 5 s, killed at 15 s) never holds the others back: no read waits for it, and
+ * while its reading runs the answer adds `updating: true` (with `{pending: true}` before its first). So each CLI runs
+ * at most once a minute, one at a time, and a failed read (null) is kept for that minute too. The readers are given,
+ * because claude.ts imports this module.
  */
 export function accountUsage(readers: Readers) {
-  let kept: { at: number; usage: AccountUsage } | undefined;
-  let reading: Promise<AccountUsage> | undefined;
-  const start = () => reading ??= Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null),
-    readers.antigravity().catch(() => null)])
-    .then(([claude, codex, antigravity]) => (kept = { at: Date.now(), usage: { claude, codex, antigravity } }).usage)
-    .finally(() => { reading = undefined; });
+  const accounts = keptReading(() => Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null)])
+    .then(([claude, codex]) => ({ claude, codex })));
+  const antigravity = keptReading(readers.antigravity);
   return {
     async read(): Promise<AccountUsage> {
-      if (!kept) return start();
-      if (Date.now() - kept.at < 60_000) return kept.usage;
-      start();
-      return { ...kept.usage, updating: true };
+      // Both start at once; Antigravity's is looked at again after the others' wait, so one it finished meanwhile shows.
+      const both = accounts();
+      antigravity();
+      const { claude, codex } = both.kept?.value ?? await both.reading ?? { claude: null, codex: null };
+      const agy = antigravity();
+      return { claude, codex, antigravity: agy.kept ? agy.kept.value : { pending: true },
+        ...(both.kept && both.reading || agy.reading ? { updating: true } : {}) };
     },
   };
 }

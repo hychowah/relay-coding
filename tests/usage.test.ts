@@ -5,11 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { accountUsage } from "../src/usage.ts";
-import { USAGE_LISTING, USAGE_READING as AGY_READING } from "./agy-stand-in.ts";
+import { HOLD, USAGE_LISTING, USAGE_READING as AGY_READING } from "./agy-stand-in.ts";
 import { setup } from "./fixture.ts";
 
 const AGY_USAGE = "--output-format json -p /usage";
-
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Reads until the reading is no longer updating (Antigravity's read, which no answer waits for, has ended). */
+async function settled(read: () => Promise<any>) {
+  for (let wait = 0; ; wait++) {
+    const reading = await read();
+    if (!reading.updating) return reading;
+    assert.ok(wait < 500, "the reading to settle");
+    await pause(20);
+  }
+}
 
 test("weekly usage reads only the account windows and shares concurrent reads", async (t) => {
   const { request, dir, agyModels } = await setup(t);
@@ -32,7 +41,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   const read = async () => (await request("/api/usage", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   const expected = { claude: { usedPercent: 0, resetsAt: Date.parse("2031-03-01T12:00:00Z") },
     codex: { usedPercent: 100, resetsAt: 1930000000000 }, antigravity: AGY_READING };
-  assert.deepEqual(await Promise.all([read(), read()]), [expected, expected]);
+  const [first, second] = await Promise.all([read(), read()]);
+  assert.deepEqual(first, second);
+  assert.deepEqual([first.claude, first.codex], [expected.claude, expected.codex]);
+  assert.deepEqual(await settled(read), expected);
   assert.deepEqual(agyModels.spawns.map((spawn) => spawn.argv), [["--output-format", "json", "-p", "/usage"]]);
   assert.deepEqual(readFileSync(codexCalls, "utf8").trimEnd().split("\n"), ["initialize", "initialized", "account/rateLimits/read"]);
   rmSync(join(dir, "codex-cli"));
@@ -45,7 +57,8 @@ test("a reading over a minute old answers at once while one new reading replaces
   const claude = async () => { calls++; await gate; return { usedPercent: percent, resetsAt: null }; };
   const usage = accountUsage({ claude, codex: async () => { throw new Error("Codex is not installed."); }, antigravity: async () => null });
   const first = { claude: { usedPercent: 10, resetsAt: null }, codex: null, antigravity: null };
-  assert.deepEqual(await Promise.all([usage.read(), usage.read()]), [first, first]);
+  await Promise.all([usage.read(), usage.read()]);
+  assert.deepEqual(await usage.read(), first);
   percent = 20;
   t.mock.timers.setTime(1_000_000 + 59_999);
   assert.deepEqual(await usage.read(), first);
@@ -67,19 +80,55 @@ test("agy's usage runs at most once a minute however often the screens ask; a fa
   const runs = () => agyModels.spawns.filter((spawn) => spawn.argv.includes("/usage")).length;
   const read = async () => (await request("/api/usage")).json();
   agyModels.commands[AGY_USAGE] = () => ({ stdout: "", code: 1 });
-  for (let screen = 0; screen < 20; screen++) assert.equal((await read()).antigravity, null);
+  assert.equal((await settled(read)).antigravity, null);
+  for (let screen = 0; screen < 20; screen++) assert.deepEqual([(await read()).antigravity, (await read()).updating], [null, undefined]);
   assert.equal(runs(), 1);
   // A minute later one new read runs in the background, and a later read takes it.
   agyModels.commands[AGY_USAGE] = () => ({ stdout: USAGE_LISTING + "\n" });
   t.mock.timers.setTime(1_000_000 + 60_000);
   assert.equal((await read()).updating, true);
-  for (let wait = 0; (await read()).updating; wait++) {
-    assert.ok(wait < 500, "the new reading");
-    await new Promise((done) => setTimeout(done, 20));
-  }
-  assert.deepEqual((await read()).antigravity, AGY_READING);
+  assert.deepEqual((await settled(read)).antigravity, AGY_READING);
   for (let screen = 0; screen < 20; screen++) await read();
   assert.equal(runs(), 2);
+});
+
+test("a held agy delays no reading: Claude Code and Codex answer at once with Antigravity pending and updating, and the next read after agy answers has its groups", async (t) => {
+  const { request, agyModels } = await setup(t);
+  const held: { socket: { write: (line: string) => void } }[] = [];
+  agyModels.commands[AGY_USAGE] = (spawn) => { held.push(spawn); return HOLD; };
+  const read = async () => (await request("/api/usage")).json();
+  const started = performance.now();
+  const first = await read();
+  assert.ok(performance.now() - started < 5_000, "the first answer waits for no agy");
+  assert.equal(first.claude?.usedPercent, 0);
+  assert.deepEqual([first.codex, first.antigravity, first.updating], [null, { pending: true }, true]);
+  for (let wait = 0; !held.length; wait++) { assert.ok(wait < 500, "agy's run"); await pause(20); }
+  for (let screen = 0; screen < 10; screen++) assert.deepEqual([(await read()).antigravity, (await read()).updating], [{ pending: true }, true]);
+  assert.equal(held.length, 1);
+  held[0].socket.write(JSON.stringify({ stdout: USAGE_LISTING + "\n", code: 0 }) + "\n");
+  const after = await settled(read);
+  assert.deepEqual([after.claude, after.antigravity], [first.claude, AGY_READING]);
+  assert.equal(held.length, 1);
+});
+
+test("a reading of Antigravity over a minute old answers at once while one new reading runs, also while Claude Code and Codex are fresh", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  let agyCalls = 0, release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  const reading = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 3, resetsAt: null }] }] };
+  const usage = accountUsage({ claude: async () => null, codex: async () => null,
+    antigravity: async () => { if (++agyCalls > 1) await gate; return reading; } });
+  await usage.read();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: reading });
+  t.mock.timers.setTime(1_000_000 + 60_000);
+  assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: reading, updating: true });
+  assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: reading, updating: true });
+  assert.equal(agyCalls, 2);
+  release();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: reading });
+  assert.equal(agyCalls, 2);
 });
 
 test("weekly usage still reports Claude Code when Codex is unavailable", async (t) => {

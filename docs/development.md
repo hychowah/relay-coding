@@ -29,7 +29,8 @@ a Claude Code tool permission request's card, its input shown as text, and **App
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
 and the Weekly usage panel keeping its reading, also when the server does not answer, asking again soon after
 an `updating` answer, and drawing every account the reading has, Antigravity as one row per group (with canned
-`/api/usage` answers; the server's shared reading, and agy's `/usage` read at most once a minute, are tested in
+`/api/usage` answers, Antigravity's **Checking…** row included; the server's shared reading, agy's `/usage` read at
+most once a minute in a slot of its own that no answer waits for, a held agy delaying nothing, are tested in
 `tests/usage.test.ts`, and its parsing against the stand-in `agy` in `tests/antigravity-models.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
@@ -163,7 +164,7 @@ driver's header):
 10. A change to or from Always proceed ends this app's `agy acp` for the conversation when one runs (the next one has
     the flag, or not), and a send right after it is confirmed. It is refused while a turn runs or a request is held;
     with no process running it is only recorded.
-11. Open **Weekly usage**: Antigravity shows its groups, and the service journal shows one
+11. Open **Weekly usage**: Antigravity shows **Checking…**, then its groups a few seconds later, and the service journal shows one
     `"event":"antigravity-usage"` line with a `groups` count at most once a minute. A `failed` line names why agy's
     `/usage` could not be read under the service.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier

@@ -10,8 +10,8 @@
 // to choose rather than an error. At most one read runs at a time, a kept list is read again only after ten minutes,
 // and a failed read is not retried for a minute, however often a page or the + form asks.
 //
-// Usage is read only as often as usage.ts renews its one reading of every account: at most once a minute, a failed read
-// included, which shows as Unavailable until then.
+// usage.ts keeps agy's usage reading in a slot of its own and starts at most one read a minute, a failed read included;
+// no answer waits for it. The first read shows as Checking…, a failed one as Unavailable.
 //
 // Each read logs one line with identifiers only: how many models or usage groups it read, or why it failed; never agy's
 // output, ids, labels or group names.

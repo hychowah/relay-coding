@@ -99,3 +99,41 @@ test('Weekly usage shows every account Unavailable when its first read fails', {
   assert.deepEqual(await rows.locator('strong').allInnerTexts(), ['Claude Code', 'Codex', 'Antigravity']);
   assert.equal(await rows.getByText('Unavailable', { exact: true }).count(), 3);
 });
+
+test('Weekly usage shows Antigravity as Checking… while its first read runs, and its groups once the 2 s re-ask finds them', { timeout: 20_000 }, async (t) => {
+  const { app } = await setup(t);
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(5_000);
+  const answers = [
+    { claude: { usedPercent: 10, resetsAt: null }, codex: null, antigravity: { pending: true }, updating: true },
+    { claude: { usedPercent: 10, resetsAt: null }, codex: null, antigravity: { groups: [
+      { name: 'Gemini Models', windows: [{ window: 'weekly', usedPercent: 1, resetsAt: null }] }] } },
+  ];
+  let asked = 0;
+  await page.route('**/api/usage', (route) => route.fulfill({ json: answers[Math.min(asked++, answers.length - 1)] }));
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await page.getByRole('button', { name: /Weekly usage/ }).click();
+  const claude = page.locator('.usage-meters > .usage-row').filter({ hasText: 'Claude Code' });
+  await claude.getByText('10% used', { exact: true }).waitFor();
+  const checking = page.locator('.usage-meters > .usage-row').filter({ hasText: 'Antigravity' });
+  assert.deepEqual([await checking.getByText('Checking…', { exact: true }).count(), await checking.getByText('Unavailable').count()], [1, 0]);
+  await page.locator('.usage-groups .usage-row').filter({ hasText: 'Gemini Models' }).getByText('1% used', { exact: true }).waitFor();
+  assert.equal(asked, 2);
+});
+
+test('Weekly usage shows an account still being checked as Unavailable when the server stops answering, and keeps the others', { timeout: 20_000 }, async (t) => {
+  const { app } = await setup(t);
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(5_000);
+  let asked = 0;
+  await page.route('**/api/usage', (route) => route.fulfill(asked++ === 0
+    ? { json: { claude: { usedPercent: 10, resetsAt: null }, codex: null, antigravity: { pending: true }, updating: true } }
+    : { status: 503, json: { error: 'The server is restarting.' } }));
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await page.getByRole('button', { name: /Weekly usage/ }).click();
+  const agy = page.locator('.usage-meters > .usage-row').filter({ hasText: 'Antigravity' });
+  await agy.getByText('Checking…', { exact: true }).waitFor();
+  // The 2 s re-ask fails: nothing is checking any more.
+  await agy.getByText('Unavailable', { exact: true }).waitFor();
+  assert.equal(await page.locator('.usage-meters > .usage-row').filter({ hasText: 'Claude Code' }).getByText('10% used', { exact: true }).count(), 1);
+});

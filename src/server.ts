@@ -483,7 +483,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
   }
 
-  // agy's usage runs at most as often as this one reading is renewed: once a minute, a failed read included.
+  // agy's usage has its own kept reading in `accountUsage`: at most one run a minute, a failed read included, and no
+  // answer waits for it.
   const usage = accountUsage({ claude: () => claudeCode.weeklyUsage(claudePath), codex: () => codexWeeklyUsage(codexPath),
     antigravity: () => antigravityModels.usage() });
   app.get("/api/usage", async (c) => c.json(await usage.read()));

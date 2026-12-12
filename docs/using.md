@@ -205,7 +205,8 @@ the page draws the server's snapshots.
 - Open **Weekly usage** at the foot of the sidebar to see the percentage used and
   the next reset in local time for each CLI account on the app server. Antigravity shows one row per group of
   models agy names (such as Gemini Models), with the weekly figure as its meter, its reset, and the 5-hour figure
-  in small text. The panel
+  in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
+  **Checking…** until it arrives a few seconds later. The panel
   keeps showing its last reading, also after it is closed or the screen reloads for a new build, and checks again
   every two minutes while visible. When the server is reading again, the new reading follows a few seconds later.
   It uses Claude Code’s `get_usage` control request, Codex’s `account/rateLimits/read` and agy’s `/usage`

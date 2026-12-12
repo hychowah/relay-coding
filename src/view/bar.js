@@ -128,8 +128,10 @@ function WeeklyUsage({ visible }) {
       const { ok, body } = await api('/api/usage');
       loading = false;
       if (closed) return;
-      // With no reading yet, a failed read shows every account Unavailable.
-      setUsage((kept) => ok ? body : kept ?? Object.fromEntries(Object.keys(AGENT_NAMES).map((agent) => [agent, null])));
+      // A failed read keeps the last reading, except an account still being checked, which nothing will check until the
+      // next ask: it and, with no reading yet, every account show Unavailable.
+      setUsage((kept) => ok ? body : Object.fromEntries(Object.entries(kept ?? Object.fromEntries(Object.keys(AGENT_NAMES)
+        .map((agent) => [agent, null]))).map(([agent, reading]) => [agent, reading?.pending ? null : reading])));
       timer = setTimeout(refresh, ok && body.updating ? 2_000 : 120_000);
     }
     refresh();
@@ -151,15 +153,18 @@ function WeeklyUsage({ visible }) {
             return html`<${Meter} key=${group.name} name=${group.name} label=${`${name} ${group.name}`} week=${week}
               note=${hours ? `5-hour: ${hours.usedPercent}% used` : ''} />`;
           })}</div></div>`;
+        // An account whose first read is still running (Antigravity's, which no reading waits for).
+        if (reading?.pending) return html`<${Meter} key=${agent} name=${name} label=${name} checking />`;
         return html`<${Meter} key=${agent} name=${name} label=${name} week=${reading} />`;
       })}</div>`)}
   </section>`;
 }
 
-// One account's, or one group's, weekly figure with its meter and reset time; "Unavailable" when there is none.
-function Meter({ name, label, week, note }) {
+// One account's, or one group's, weekly figure with its meter and reset time; "Unavailable" when there is none, and
+// "Checking…" while its first read runs.
+function Meter({ name, label, week, note, checking = false }) {
   return html`<div class="usage-row">
-    <strong title=${name}>${name}</strong><span>${week ? week.usedPercent + '% used' : 'Unavailable'}</span>
+    <strong title=${name}>${name}</strong><span>${checking ? 'Checking…' : week ? week.usedPercent + '% used' : 'Unavailable'}</span>
     ${week && html`<progress aria-label=${label + ' weekly usage'} value=${week.usedPercent} max="100" />`}
     ${week?.resetsAt && html`<small>Resets ${new Date(week.resetsAt).toLocaleString(undefined, {
       month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}

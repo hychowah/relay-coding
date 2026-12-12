@@ -4,7 +4,7 @@
     "name": "Notes site",
     "description": "A static website of reading notes. Requests add or correct notes under its own rules.",
     "directory": "/srv/example/notes-site",
-    "agents": ["claude", "codex"]
+    "agents": ["claude", "codex", "antigravity"]
   },
   {
     "id": "planner",

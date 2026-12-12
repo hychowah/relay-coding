@@ -30,7 +30,7 @@ async function opened(t: { after: (fn: () => unknown) => void }, seed: (data: st
   return { ...fixture, store, page, show };
 }
 
-test('the + form and the composer\'s menu show agy\'s models and each model\'s Effort menu, a change of either, when it applies, and keeping agy\'s current model', { timeout: 20_000 }, async (t) => {
+test('the + form and the composer\'s menu show agy\'s models and each model\'s Effort menu (in the + form with the effort it takes chosen), a change of either, when it applies, and keeping agy\'s current model', { timeout: 20_000 }, async (t) => {
   const { agy, page, show } = await opened(t);
   await show();
   await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
@@ -41,11 +41,18 @@ test('the + form and the composer\'s menu show agy\'s models and each model\'s E
   assert.deepEqual(await model.locator('option').allInnerTexts(), ['Default', ...MODELS]);
   // agy's own model: no effort to choose.
   assert.equal(await effort.count(), 0);
+  // A model with efforts shows the one it takes chosen, the first agy lists for it, and no Default.
   await model.selectOption('gemini-3.7-flash');
-  assert.deepEqual(await effort.locator('option').allInnerTexts(), ['Default', 'medium', 'high']);
+  assert.deepEqual([await effort.inputValue(), await effort.locator('option').allInnerTexts()], ['high', ['medium', 'high']]);
+  await model.selectOption('gpt-oss-120b');
+  assert.deepEqual([await effort.inputValue(), await effort.locator('option').allInnerTexts()], ['medium', ['medium']]);
+  await model.selectOption('gemini-3.7-flash');
+  assert.equal(await effort.inputValue(), 'high');
   await effort.selectOption('medium');
   await page.getByRole('textbox', { name: 'Request', exact: true }).fill('List the files.');
+  const sent = page.waitForRequest((request) => request.url().endsWith('/api/sessions') && request.method() === 'POST');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
+  assert.deepEqual([(await sent).postDataJSON().model, (await sent).postDataJSON().effort], ['gemini-3.7-flash', 'medium']);
 
   const button = page.locator('.composer .settings > button');
   await button.waitFor();

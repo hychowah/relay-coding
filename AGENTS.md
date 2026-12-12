@@ -99,16 +99,19 @@ surface.
     the home folder, with `agy acp`'s environment, standard input closed, a 15 s
     timeout and an output bound. Neither is asked anything else. These reads touch
     no conversation, start no turn and spend no tokens (observed:
-    `docs/development.md`). The reads at start run after the server listens and
-    change only what is kept; none is retried in a loop.
+    `docs/development.md`). `-p /usage` is agy's prompt mode, so a usage run that
+    answers with a conversation id or a turn count above zero is logged as such
+    (identifiers only), shows Unavailable, and usage is not run again until the
+    server restarts. The reads at start run after the server listens and change
+    only what is kept; none is retried in a loop.
   - The last good list and usage reading are kept in `antigravity-kept.json` in the
     data folder (only model ids and labels, usage group names with their windows'
     fractions and reset times, and when each was read; nothing of any
-    conversation), and stand in after a restart for at most a day while a new read
-    runs (none for a list under ten minutes old). The settings and + checks wait
-    for that read when the list is the saved one, and use the saved list when it
-    fails; agy's own refusal of a model at
-    `session/set_model` still refuses that send, with nothing written.
+    conversation). After a restart the saved list is an ordinary kept list with its
+    true age (at most a day); the saved usage reading stands in only until the
+    first read ends (`accountUsage` in `src/usage.ts`). A model agy dropped since
+    is refused by agy at `session/set_model`, which refuses that send with nothing
+    written.
   - Every prompt follows the conversation's recorded mode (`session/set_mode`) and,
     once the user chose one, its recorded model (`session/set_model`, an id from
     agy's list, which the screen shows as a model and an effort); a refused one refuses that send, with nothing written. A
@@ -120,7 +123,8 @@ surface.
     A change into or out of Always proceed also ends this app's process for the
     conversation, and with it anything that process still runs in the background;
     it is refused while that process runs a turn (a send under way included) or
-    holds a request.
+    holds a request. A model or effort change worked out from the recorded model
+    is refused when that record changed meanwhile.
   - One send at a time per conversation, from its start until agy answers its
     prompt. A message counts as sent only once agy wrote it to its transcript with the
     same text, or answered its prompt.

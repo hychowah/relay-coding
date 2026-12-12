@@ -12,12 +12,13 @@
 // starts one read of each command at start (`warm`), inside the same bounds.
 //
 // The last good list and usage reading are saved in the data folder (`AntigravityKept`, antigravity-kept.json) with
-// when each was read, read back as untrusted as agy's output, and stand in after a restart while a new read runs; no
-// list, and no saved usage reading, over a day old is served. Only a start's and a settings change's check (`list(true)`) waits
-// for that new read while the list is the saved one, falling back to it when the read fails.
+// when each was read, and read back as untrusted as agy's output. The saved list is an ordinary kept list with its true
+// age: a new read runs when it is over ten minutes old, and no list over a day old is served. How the saved usage
+// reading stands in, and how often usage is read, is said once, at `accountUsage` in usage.ts.
 //
-// usage.ts keeps agy's usage reading in a slot of its own and starts at most one read a minute, a failed read included;
-// no answer waits for it. The first read shows as Checking…, a failed one as Unavailable.
+// `-p /usage` is agy's prompt mode. A usage run that answers with a conversation id or a turn count above zero would be
+// spending the user's quota, so it is a failed read, logged as such, and usage is not run again until the server
+// restarts.
 //
 // Each read logs one line with identifiers only: how many models or usage groups it read, or why it failed; never agy's
 // output, ids, labels or group names.
@@ -70,15 +71,14 @@ export interface AgyModel { id: string; label: string }
  * one new read runs. After a failed read, no new read starts for a minute. The server also reads at start (`warm`).
  */
 export interface AntigravityModels {
-  /** The list in agy's order. Waits for a read when none is kept (at most 15 s), and with `checked`, also when the
-      kept list is the one saved before a restart, falling back to it when that read fails. Rejects with a fixed
-      phrase when agy listed none: it could not start, timed out, exited with an error, or printed no models envelope. */
-  list(checked?: boolean): Promise<AgyModel[]>;
+  /** The list in agy's order. Waits for a read when none is kept (at most 15 s). Rejects with a fixed phrase when agy
+      listed none: it could not start, timed out, exited with an error, or printed no models envelope. */
+  list(): Promise<AgyModel[]>;
   /** The kept list at once, [] before the first good read, starting a read when `list` would. For a page, which never
       waits for agy. */
   kept(): AgyModel[];
   /** agy's account usage, read at once each time it is asked (`antigravityUsage`), and saved when good; the caller
-      bounds how often. */
+      bounds how often. Null, without a run, once a run answered as a conversation. */
   usage(): Promise<GroupedUsage | null>;
   /** The usage reading saved from before a restart, with when it was read, if within a day. */
   savedUsage(): { at: number; value: GroupedUsage } | undefined;
@@ -88,9 +88,10 @@ export interface AntigravityModels {
     effort. */
 const AGY_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-/** A model as the Model menus show it: its id, its label without the effort, and its efforts in menu order (none when
-    agy's entry is the model itself). The same shape as a Codex model. */
-export interface AgyModelChoice { id: string; label: string; efforts: string[] }
+/** A model as the Model menus show it: its id, its label without the effort, its efforts in menu order (none when
+    agy's entry is the model itself), and, when it has efforts, `effort`: the one a + with this model alone takes, the
+    first agy listed for it (`change`), which the + form preselects. Otherwise the same shape as a Codex model. */
+export interface AgyModelChoice { id: string; label: string; efforts: string[]; effort?: string }
 
 /** agy's list split into models and their efforts. Every id it answers for `session/set_model` is one of agy's own. */
 export interface AgyCatalog {
@@ -130,8 +131,8 @@ export function catalogOf(listed: AgyModel[]): AgyCatalog {
     partsOf.set(id, { model, effort });
   }
   return {
-    models: [...models].map(([id, { label, first, efforts }]) =>
-      ({ id, label: label ?? first, efforts: AGY_EFFORTS.filter((effort) => efforts.has(effort)) })),
+    models: [...models].map(([id, { label, first, efforts }]) => ({ id, label: label ?? first,
+      efforts: AGY_EFFORTS.filter((effort) => efforts.has(effort)), ...(efforts.size ? { effort: efforts.keys().next().value } : {}) })),
     entry(model, effort) {
       const known = models.get(model);
       if (!known) return;
@@ -171,11 +172,12 @@ export function createAntigravityModels({ command, waits = WAITS, kept }: { comm
   let reading: Promise<AgyModel[] | undefined> | undefined;
   // A list saved within a day stands in, as old as it is, until the first good read replaces it. One that does not is
   // dropped from the file at its next save.
-  let fromSaved = false;
   const saved = kept?.get("models"), savedAge = saved ? Date.now() - saved.at : NaN;
   const savedList = saved && savedAge >= 0 && savedAge < STALE && Array.isArray(saved.value) ? entriesOf(saved.value) : [];
-  if (savedList.length) { models = savedList; readAt = performance.now() - savedAge; readOn = saved!.at; fromSaved = true; }
+  if (savedList.length) { models = savedList; readAt = performance.now() - savedAge; readOn = saved!.at; }
   else if (saved) kept!.drop("models");
+  // Set once a usage run answered as a conversation: usage is not run again until the server restarts.
+  let spent = false;
   // The kept list while it is within a day old.
   const current = () => models && performance.now() - readAt < STALE && Date.now() - readOn < STALE ? models : undefined;
 
@@ -184,7 +186,7 @@ export function createAntigravityModels({ command, waits = WAITS, kept }: { comm
     const now = performance.now();
     if (reading || now - readAt < waits.fresh || now - failedAt < waits.retry) return;
     reading = read().then((read) => {
-      if (read) { models = read; readAt = performance.now(); readOn = Date.now(); fromSaved = false; kept?.set("models", read); }
+      if (read) { models = read; readAt = performance.now(); readOn = Date.now(); kept?.set("models", read); }
       else failedAt = performance.now();
       reading = undefined;
       return read;
@@ -192,10 +194,9 @@ export function createAntigravityModels({ command, waits = WAITS, kept }: { comm
   }
 
   return {
-    async list(checked = false) {
+    async list() {
       due();
-      const now = current();
-      const listed = now && !(checked && fromSaved && reading) ? now : await reading ?? current();
+      const listed = current() ?? await reading ?? current();
       if (!listed) throw new Error(NOT_LISTED);
       return listed;
     },
@@ -204,7 +205,9 @@ export function createAntigravityModels({ command, waits = WAITS, kept }: { comm
       return current() ?? [];
     },
     async usage() {
+      if (spent) return null;
       const read = await antigravityUsage(command, waits.timeout);
+      if (read === SPENT) { spent = true; return null; }
       if (read) kept?.set("usage", read.saved);
       return read?.reading ?? null;
     },
@@ -234,13 +237,15 @@ function logged(event: string, fields: object) {
 /**
  * The one runner of agy's one-shot commands: `args` with execFile, never a shell, in the home folder, with `agy acp`'s
  * environment, standard input closed at once, killed after `timeout` ms or once a stream passes 1 MiB. Answers its
- * standard output, or why it failed in fixed words; also when execFile throws (an empty command).
+ * standard output, or why it failed in fixed words (with what it printed, for the usage guard only); also when
+ * execFile throws (an empty command).
  */
 function runAgy(command: string, args: string[], timeout: number) {
-  return new Promise<{ stdout: string } | { failed: string }>((done) => {
+  return new Promise<{ stdout: string } | { failed: string; output?: string }>((done) => {
     try {
       const child = execFile(command, args, { cwd: homedir(), env: userEnvironment(agentEnvironment()), timeout,
-        killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (error, stdout) => done(error ? { failed: cause(error) } : { stdout }));
+        killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8" },
+        (error, stdout) => done(error ? { failed: cause(error), ...(stdout ? { output: stdout } : {}) } : { stdout }));
       child.stdin?.end();
     } catch { done({ failed: "spawn error" }); }
   });
@@ -288,13 +293,30 @@ const GROUPS = 10, GROUP_NAME_LENGTH = 100;
 /**
  * agy's account usage, from `agy --output-format json -p /usage`, run as the model list is (`runAgy`), at most as
  * often as the caller asks: usage.ts asks at most once a minute, a failed read included. Each group agy names (one
- * line, bounded) with its weekly and five-hour windows; null when agy could not say. Logs one identifier-only line.
+ * line, bounded) with its weekly and five-hour windows; null when agy could not say; `SPENT` when the run answered as
+ * a conversation, also one that failed (`usage()` then stops asking). Logs one identifier-only line.
  */
 async function antigravityUsage(command: string, timeout: number) {
   const ran = await runAgy(command, USAGE_ARGS, timeout);
+  if (conversed("stdout" in ran ? ran.stdout : ran.output ?? "")) {
+    logged("antigravity-usage", { failed: "answered as a conversation", stopped: "until restart" });
+    return SPENT;
+  }
   const usage = "stdout" in ran ? parseUsage(ran.stdout) : null;
   logged("antigravity-usage", usage ? { groups: usage.reading.groups.length } : { failed: "failed" in ran ? ran.failed : "no envelope" });
   return usage;
+}
+const SPENT = Symbol("spent");
+
+/** Whether any JSON line of the output names a conversation (a non-empty `conversation_id`) or a turn (`num_turns`
+    above zero): what agy prints for a prompt it ran, which `/usage` never is (observed: "" and 0). */
+function conversed(stdout: string) {
+  return stdout.split("\n").some((line) => {
+    let value: any;
+    try { value = JSON.parse(line); } catch { return false; }
+    return typeof value?.conversation_id === "string" && value.conversation_id !== ""
+      || typeof value?.num_turns === "number" && value.num_turns > 0;
+  });
 }
 
 /** The first standard output line that is agy's usage envelope with at least one group that has a valid window

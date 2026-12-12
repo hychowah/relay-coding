@@ -21,7 +21,7 @@ import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
-import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, type AntigravityAcp, type Mode as AgyMode } from "./antigravity/antigravity-acp.ts";
+import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
@@ -213,8 +213,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // agy's list as it is now, split into models and their efforts (antigravity-models.ts): a model is one of its models,
   // an effort one of that model's, and what is sent to agy is always one of agy's own entries.
   async function agyCatalog(c: Context): Promise<AgyCatalog | Response> {
-    // The list saved before a restart waits for the read it starts, so a model agy dropped since is refused here.
-    try { return catalogOf(await antigravityModels.list(true)); }
+    try { return catalogOf(await antigravityModels.list()); }
     catch { return c.json({ error: "Antigravity's models could not be listed." }, 502); }
   }
   const AGY_NOT_MODEL = "Not one of Antigravity's models.", AGY_NOT_EFFORT = "Not one of this Antigravity model's efforts.";
@@ -842,7 +841,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if ([model, effort, permissionMode].filter((value) => value !== undefined).length !== 1)
           return c.json({ error: "Choose an Antigravity model, effort or permission mode." }, 400);
         if (permissionMode !== undefined && !isAgyMode(permissionMode)) return c.json({ error: "Not one of Antigravity's permission modes." }, 400);
-        let change: { mode: AgyMode } | { model: string | null } = permissionMode !== undefined ? { mode: permissionMode as AgyMode } : { model: null };
+        let change: AgySettingsChange = permissionMode !== undefined ? { mode: permissionMode as AgyMode } : { model: null };
         if (typeof model === "string" || effort !== undefined) {
           const catalog = await agyCatalog(c);
           if (catalog instanceof Response) return catalog;
@@ -850,23 +849,23 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           if (typeof model === "string") {
             // A new model keeps the current effort when it has it, else takes the first effort agy lists for it.
             if (!agyListed(catalog, model)) return c.json({ error: AGY_NOT_MODEL }, 400);
-            change = { model: catalog.change(model, current?.effort)! };
+            change = { model: catalog.change(model, current?.effort)!, over: recorded };
           } else {
             if (recorded === undefined) return c.json({ error: "Choose an Antigravity model first: agy keeps the effort of its own model." }, 400);
             if (!current) return c.json({ error: "Antigravity no longer lists this conversation's model. Choose a model first." }, 400);
             const entry = catalog.entry(current.model, effort);
             if (!entry) return c.json({ error: AGY_NOT_EFFORT }, 400);
-            change = { model: entry };
+            change = { model: entry, over: recorded };
           }
         }
         try {
           const result = await antigravityConversations.setSettings(id, change);
           if (result === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
-          // A change to or from Always proceed while a turn runs or a request is held.
+          // A refused change: a flip of Always proceed while a turn runs or a request is held, or a model changed meanwhile.
           if (result !== "done") return c.json(failed("The setting was not changed", new Error(result.refused)), 409);
           return c.json({ ok: true });
         } catch (error) {
-          // A record that could not be saved, or agy's list that could not be read.
+          // A record that could not be saved.
           return c.json(failed("The setting was not changed", error), 502);
         }
       }

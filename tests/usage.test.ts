@@ -182,6 +182,14 @@ test("the reads at server start run nothing when the saved list is under ten min
   assert.equal(agyModels.spawns.length, 0);
 });
 
+test("a reading saved before a restart gives way to Unavailable when the first read after the restart fails", async () => {
+  const saved = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 3, resetsAt: null }] }] };
+  const usage = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => pause(100).then(() => null) },
+    { antigravity: { at: Date.now() - 3 * 60 * 60_000, value: saved } });
+  assert.equal((await usage.read()).antigravity?.hasOwnProperty("groups"), true);
+  assert.deepEqual(await settled(() => usage.read()), { claude: null, codex: null, antigravity: null });
+});
+
 test("weekly usage still reports Claude Code when Codex is unavailable", async (t) => {
   const { request } = await setup(t);
   const result = await (await request("/api/usage")).json();

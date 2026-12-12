@@ -128,6 +128,10 @@ export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
  * with nothing left running in the background. A process that fails to start or resume never serves a later send.
  * Reading a conversation calls none of this.
  */
+/** A user's change: a mode, or a model entry (null: stop choosing), with `over` when it was worked out from the
+    recorded model (undefined: none was recorded). */
+export type SettingsChange = { mode: Mode } | { model: string | null; over?: string | undefined };
+
 export interface AntigravityAcp {
   /** A new conversation in `folder`, in `settings.mode`, and in `settings.model` when given (agy's own default
       otherwise), with the user's first message. Its id is agy's session id, and the mode and model are recorded once
@@ -171,9 +175,11 @@ export interface AntigravityAcp {
    * proceed changes the flag a process starts with. So, while this app's process for the conversation runs, it is
    * refused when a turn is open (from a send's start) or a request is held; otherwise it is recorded and that process is
    * ended, and the next send starts one with the new flag. A running process's flag therefore always matches the
-   * recorded mode. "done", or the reason it was refused; throws RpcUnavailable when the record cannot be saved.
+   * recorded mode. A model worked out from the recorded one (`over`: that model, or undefined for none) is refused when
+   * the record changed since, as by a change from another screen. "done", or the reason it was refused; throws
+   * RpcUnavailable when the record cannot be saved.
    */
-  setSettings(id: string, change: { mode: Mode } | { model: string | null }): "done" | { refused: string };
+  setSettings(id: string, change: SettingsChange): "done" | { refused: string };
   live(id: string): AntigravityLive | undefined;
   watch(id: string, onChange: () => void): () => void;
   close(): void;
@@ -210,6 +216,7 @@ const UNSAVED = "This app could not save its record of this conversation's run";
 const HELD = "Antigravity is waiting for an answer in this conversation. Answer it before sending another message";
 const NO_TURN = "No turn of this app's runs in this conversation";
 const CLOSING = "Antigravity is closing";
+const MODEL_CHANGED = "This conversation's model was changed meanwhile, perhaps on another screen. Choose again.";
 const FLIP_WORKING = "Antigravity is working on this conversation. Change to or from Always proceed once its turn ends, or stop it first.";
 const FLIP_ASKING = "Antigravity is waiting for an answer in this conversation. Answer it before changing to or from Always proceed.";
 const NO_ONE_TIME = "Antigravity offers no one-time approval for this request, so it can only be denied here.";
@@ -636,6 +643,8 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
     setSettings(id, change) {
       if ("model" in change) {
         const { model } = change;
+        // The check and the save run with no await between them.
+        if ("over" in change && runs.get(id)?.model !== change.over) return { refused: MODEL_CHANGED };
         saved(() => model === null ? runs.clearModel(id) : runs.setModel(id, model));
         return "done";
       }

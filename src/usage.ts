@@ -44,10 +44,14 @@ function keptReading<T>(read: () => Promise<T>, saved?: { at: number; value: T }
  * Code's and Codex's come together: the first read waits for them; later reads answer the kept reading at once, and
  * a read of one over a minute old starts one new reading in the background and adds `updating: true`. Antigravity's
  * is kept apart, so its slower CLI (about 5 s, killed at 15 s) never holds the others back: no read waits for it, and
- * while its reading runs the answer adds `updating: true` (with `{pending: true}` before its first). Its reading saved
- * before a restart (`saved`) stands in, with its `readAt`, until the first new one. So each CLI runs at most once a
- * minute, one at a time, and a failed read (null) is kept for that minute too. The readers are given, because
- * claude.ts imports this module.
+ * while its reading runs the answer adds `updating: true` (with `{pending: true}` before its first). So each CLI runs
+ * at most once a minute, one at a time, and a failed read (null) is kept for that minute too. The readers are given,
+ * because claude.ts imports this module.
+ *
+ * Antigravity's reading saved before a restart (`saved`) stands in, with its `readAt` when over five minutes old, only
+ * until the first read after the restart ends, good or failed: a failed read shows Unavailable, as for the other two
+ * accounts. The model list instead keeps its saved copy when a read fails, because an old list still names models agy
+ * accepts or refuses at the send itself, while an old usage figure shown after a failure would pass for a current one.
  */
 export function accountUsage(readers: Readers, saved: { antigravity?: { at: number; value: GroupedUsage } } = {}) {
   const accounts = keptReading(() => Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null)])

@@ -7,7 +7,7 @@ import type { AgentConversations, ConversationPage, Listed, SessionActivity } fr
 import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
-import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type Mode } from "./antigravity-acp.ts";
+import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type SettingsChange } from "./antigravity-acp.ts";
 import { catalogOf, type AntigravityModels } from "./antigravity-models.ts";
 import * as agy from "./antigravity-transcript.ts";
 import { listingCache, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
@@ -18,7 +18,7 @@ export interface AntigravityConversations extends AgentConversations {
   send(id: string, message: { text: string; requestId: string }): Promise<void>;
   /** The user's mode or model (null: stop choosing one) for a conversation agy lists with a transcript here, from its
       next prompt; "missing" otherwise. See AntigravityAcp.setSettings for when it is refused. */
-  setSettings(id: string, change: { mode: Mode } | { model: string | null }): Promise<"done" | "missing" | { refused: string }>;
+  setSettings(id: string, change: SettingsChange): Promise<"done" | "missing" | { refused: string }>;
 }
 
 // agy leaves a conversation's status as it was when it ends mid-turn, so a working status counts only this long after

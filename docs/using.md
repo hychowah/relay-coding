@@ -388,16 +388,16 @@ the page draws the server's snapshots.
     xhigh. A model agy lists without an effort, such as an Orchestrator variant,
     has no **Effort** menu. In the **+** form, **Default** for the model means this
     app does not choose one, so agy starts the conversation in its own default; a
-    model with **Default** effort starts in the first effort agy lists for it. In
-    the composer's menu the first state shows as **Keep Antigravity’s current
+    model with efforts shows the effort it starts in already chosen (the first agy
+    lists for it), with no **Default**, so the form always sends the effort it
+    shows. In the composer's menu the first state shows as **Keep Antigravity’s current
     model**: this app stops choosing, and agy keeps the model and effort the
     conversation runs in now, including ones chosen here earlier; there is then no
     **Effort** menu, and the settings note says to choose a model first. Choosing
     another model keeps the effort when that model has it, else takes the first
     effort agy lists for it. The list comes from `agy models`, read at most once
-    every ten minutes and when the app starts; after a restart the last list (at most a day old) shows at once
-    while a new one is read, and a model change waits for that new list when one is being read (or uses the last one when agy cannot list
-    its models); a list over a day old is not used; when agy cannot list its models, the **+** form offers only
+    every ten minutes and when the app starts; after a restart the last list (at most a day old) shows at once,
+    and a new one is read when it is over ten minutes old; a list over a day old is not used; when agy cannot list its models, the **+** form offers only
     **Default** and the composer's menu shows no **Model** choice unless a model
     was chosen. If agy no longer accepts a chosen model (every send then says so
     and keeps your draft) and cannot list its models either, choose **Keep

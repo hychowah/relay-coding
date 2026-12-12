@@ -230,13 +230,16 @@ test("usage keeps only weekly and 5h windows with a fraction from 0 to 1, a rese
   ] });
 });
 
-test("usage is null for a table, no valid group, another command's envelope, a failed exit, a timeout and a missing command, and logs identifiers only", async (t) => {
+test("usage is null for a table, no valid group, another command's envelope (one with groups included), a failed exit, a timeout and a missing command, and logs identifiers only", async (t) => {
   const { dir, agy } = await setUp(t);
   const info = t.mock.method(console, "info", () => {});
   const cases: [string, () => void][] = [
     ["a table", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: "Gemini Models\tWeekly Limit Remaining\t99%\n" }); }],
     ["no valid group", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: usageEnvelope([{ name: "Gemini", buckets: [] }]) + "\n" }); }],
     ["another command's envelope", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: MODELS_LISTING + "\n" }); }],
+    // Another command's envelope that carries usage groups is still not a usage reading.
+    ["groups in another command's envelope", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: JSON.stringify({ ...JSON.parse(USAGE_LISTING),
+      command: { ...JSON.parse(USAGE_LISTING).command, name: "models" } }) + "\n" }); }],
     ["a failed exit", () => { agy.commands[USAGE_COMMAND] = () => ({ stdout: USAGE_LISTING + "\n", code: 1 }); }],
     ["a timeout", () => { agy.commands[USAGE_COMMAND] = () => HOLD; }],
   ];
@@ -248,7 +251,7 @@ test("usage is null for a table, no valid group, another command's envelope, a f
   agy.commands[USAGE_COMMAND] = () => ({ stdout: USAGE_LISTING + "\n" });
   assert.deepEqual(await antigravityUsage(agy.command), USAGE_READING);
   const lines = info.mock.calls.map((call) => JSON.parse(call.arguments[0] as string)).filter((line) => line.event === "antigravity-usage");
-  assert.deepEqual(lines.map(({ at: _, event: __, ...line }) => line), [{ failed: "no envelope" }, { failed: "no envelope" }, { failed: "no envelope" },
+  assert.deepEqual(lines.map(({ at: _, event: __, ...line }) => line), [{ failed: "no envelope" }, { failed: "no envelope" }, { failed: "no envelope" }, { failed: "no envelope" },
     { failed: "exit code 1" }, { failed: "timeout" }, { failed: "spawn error" }, { groups: 2 }]);
   const logged = info.mock.calls.map((call) => String(call.arguments[0])).join("\n");
   assert.ok(!logged.includes("Gemini") && !logged.includes("Claude and GPT"));
@@ -257,18 +260,20 @@ test("usage is null for a table, no valid group, another command's envelope, a f
 // agy's entries as models and efforts.
 const OBSERVED = JSON.parse(OBSERVED_MODELS_LISTING).command.data.models as { id: string; label: string }[];
 
-test("the observed list splits into eight models: efforts in menu order, labels without the effort, the Orchestrator variants whole", () => {
+test("the observed list splits into eight models: efforts in menu order, the effort + takes named, labels without the effort, the Orchestrator variants whole", () => {
   const catalog = catalogOf(OBSERVED);
   assert.deepEqual(catalog.models, [
-    { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
-    { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
-    { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+    { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], effort: "high" },
+    { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"], effort: "medium" },
+    { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"], effort: "high" },
     { id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)", efforts: [] },
     { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", efforts: [] },
     { id: "gemini-pro-orchestrator-argon", label: "Orchestrator (Argon)", efforts: [] },
-    { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
-    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"] },
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"], effort: "low" },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"], effort: "low" },
   ]);
+  // A model's named effort is the one a + with that model alone takes.
+  for (const { id, effort } of catalog.models) assert.equal(catalog.change(id), effort === undefined ? id : catalog.entry(id, effort));
   // Every entry splits back to itself, and nothing outside agy's list comes out.
   for (const { id } of OBSERVED) {
     const parts = catalog.parts(id)!;
@@ -300,7 +305,7 @@ test("a model id that is itself one of agy's entries keeps its suffixed entries 
   assert.deepEqual(catalog.models, [
     { id: "flash-high", label: "Flash (High)", efforts: [] }, { id: "flash", label: "Flash", efforts: [] },
     { id: "flash-low", label: "Flash (Low)", efforts: [] },
-    { id: "pro", label: "Pro", efforts: ["low", "max"] }, { id: "solo", label: "solo-high", efforts: ["high"] },
+    { id: "pro", label: "Pro", efforts: ["low", "max"], effort: "max" }, { id: "solo", label: "solo-high", efforts: ["high"], effort: "high" },
   ]);
   assert.deepEqual([catalog.entry("flash"), catalog.entry("flash-high"), catalog.entry("flash", "high"), catalog.entry("pro", "max"),
     catalog.change("pro")], ["flash", "flash-high", undefined, "pro-max", "pro-max"]);
@@ -318,7 +323,7 @@ function restarted(dir: string, agy: { command: string }, saved: unknown) {
   return createAntigravityModels({ command: agy.command, kept: new AntigravityKept(data) });
 }
 
-test("after a restart a saved list answers the page and the + form at once while one read runs; a settings check waits for that read", async (t) => {
+test("after a restart a saved list is an ordinary kept list: answered at once while one read runs, also after that read failed", async (t) => {
   const { dir, agy } = await setUp(t);
   const held: Spawn[] = [];
   agy.commands[COMMAND] = (spawn) => { held.push(spawn); return HOLD; };
@@ -326,30 +331,22 @@ test("after a restart a saved list answers the page and the + form at once while
   const list = restarted(dir, agy, { models: { at: Date.now() - 3 * 60 * 60_000, value: savedList } });
   assert.deepEqual(list.kept(), savedList);
   assert.deepEqual(await list.list(), savedList);
-  let checked: unknown;
-  const check = list.list(true).then((answer) => { checked = answer; });
   await until(() => held.length === 1, "the one read");
-  for (let page = 0; page < 20; page++) assert.deepEqual(list.kept(), savedList);
-  await pause(100);
-  assert.equal(checked, undefined);
+  for (let page = 0; page < 20; page++) { assert.deepEqual(list.kept(), savedList); assert.deepEqual(await list.list(), savedList); }
   held[0].socket.write(JSON.stringify({ stdout: MODELS_LISTING + "\n", code: 0 }) + "\n");
-  await check;
-  assert.deepEqual(checked, LISTED);
-  assert.deepEqual(list.kept(), LISTED);
+  await until(() => list.kept().length === LISTED.length, "the new list");
+  assert.deepEqual(await list.list(), LISTED);
   assert.equal(agy.spawns.length, 1);
   // The new list is saved for the next restart, with when it was read.
   const file = JSON.parse(readFileSync(join(dir, "data", "antigravity-kept.json"), "utf8"));
   assert.deepEqual(file.models.value, LISTED);
   assert.ok(Date.now() - file.models.at < 5_000);
-});
 
-test("a settings check after a failed read falls back to the saved list", async (t) => {
-  const { dir, agy, prints } = await setUp(t);
-  prints([], 1);
-  const savedList = [{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" }];
-  const list = restarted(dir, agy, { models: { at: Date.now() - 60 * 60_000, value: savedList } });
-  assert.deepEqual(await list.list(true), savedList);
-  assert.equal(agy.spawns.length, 1);
+  agy.commands[COMMAND] = () => ({ stdout: "", code: 1 });
+  const failing = restarted(dir, agy, { models: { at: Date.now() - 60 * 60_000, value: savedList } });
+  assert.deepEqual(await failing.list(), savedList);
+  await until(() => agy.spawns.length === 2 && !agy.running(agy.spawns[1]), "the failed read");
+  assert.deepEqual(await failing.list(), savedList);
 });
 
 test("a saved list or usage reading a day old, from the future, or of the wrong shape is not served, and the list waits for agy", async (t) => {
@@ -426,4 +423,22 @@ test("a saved entry that is not served is left out of the next save, and a saved
   // The computer slept a day: the monotonic clock did not move, the wall clock did.
   t.mock.timers.setTime(start + DAY);
   assert.deepEqual(slept.kept(), []);
+});
+
+test("a usage run that answers as a conversation or a turn, also one that exits with an error, is a failed read, logged, and usage runs no more", async (t) => {
+  for (const [answered, code] of [[{ conversation_id: "a9100099-0000-4000-8000-000000000099" }, 0], [{ num_turns: 1 }, 0], [{ num_turns: 2 }, 1]] as const) {
+    const { dir, agy } = await setUp(t);
+    const info = t.mock.method(console, "info", () => {});
+    const listing = JSON.parse(USAGE_LISTING);
+    agy.commands[USAGE_COMMAND] = () => ({ stdout: JSON.stringify({ ...listing, ...answered }) + "\n", code });
+    const models = restarted(dir, agy, "");
+    assert.equal(await models.usage(), null);
+    assert.equal(await models.usage(), null);
+    assert.equal(agy.spawns.length, 1);
+    const lines = info.mock.calls.map((call) => JSON.parse(call.arguments[0] as string)).filter((line) => line.event === "antigravity-usage");
+    assert.deepEqual(lines.map(({ event, failed, stopped }) => ({ event, failed, stopped })),
+      [{ event: "antigravity-usage", failed: "answered as a conversation", stopped: "until restart" }]);
+    assert.ok(!JSON.stringify(lines).includes("a9100099"));
+    info.mock.restore();
+  }
 });

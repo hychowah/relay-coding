@@ -69,10 +69,13 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const folder = workspace.worktrees.find((tree) => tree.folder === settings.worktree)?.folder ?? workspace.worktrees[0]?.folder ?? workspace.folder;
   // A Codex or Antigravity model has its own efforts; the list's efforts are for the default model (none for
   // Antigravity, whose own model this app does not know). A model change keeps the effort when the new model has it.
+  // An Antigravity model with efforts names the one it takes (`effort`), shown chosen instead of Default, so the form
+  // always sends the effort it shows.
   const list = choices[chosenAgent] ?? { models: [], efforts: [] };
   const agentSettings = settings.agent === chosenAgent ? settings : {};
   const chosenModel = list.models.find((entry) => entry.id === agentSettings.model);
-  const efforts = chosenModel?.efforts ?? list.efforts, chosenEffort = efforts.includes(agentSettings.effort) ? agentSettings.effort : '';
+  const efforts = chosenModel?.efforts ?? list.efforts;
+  const chosenEffort = efforts.includes(agentSettings.effort) ? agentSettings.effort : chosenModel?.effort ?? '';
   const chosenPermission = list.permissionModes?.find((mode) => mode.id === agentSettings.permissionMode)?.id ?? list.permissionMode ?? '';
   const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? workspace.permissionMode;
   const change = (key) => (event) => setSettings({ ...agentSettings, worktree: folder, agent: chosenAgent, [key]: event.target.value });
@@ -109,7 +112,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
       <label>Agent <select value=${chosenAgent} onChange=${(event) => setSettings({ worktree: folder, agent: event.target.value })}>
         ${workspace.agents.map((name) => html`<option value=${name}>${AGENT_NAMES[name] ?? name}</option>`)}</select></label>
       ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
-      ${efforts.length ? select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort')) : ''}
+      ${efforts.length ? select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'),
+        chosenModel?.effort ? '' : 'Default') : ''}
       ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),
         chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
       ${chosenAgent === 'claude' ? html`<label title="Other Claude Code sessions reach it by this name">Name <input value=${name}

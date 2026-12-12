@@ -24,6 +24,9 @@ transcript appears after the session starts, naming one from **+**, picking the 
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 an Antigravity conversation's **Model** and **Effort** menus, in the **+** form and the composer, an effort change
 and a model change that keeps or changes the effort, **Keep Antigravity’s current model** taking the **Effort** menu away, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
+an Antigravity question answered from its card with a chosen option in Default and Always proceed, a typed answer
+refused when the question takes only its options, and **Dismiss** (`tests/browser/antigravity-questions.test.ts`, against the
+stand-in `agy` and a question shaped as hapi's 1.5.3 recording),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
@@ -166,7 +169,10 @@ driver's header):
 6. A start or send in Accept edits and in Plan (only Default was seen), a second press of a send whose process ended with
    nothing typed, and another program running the conversation while this app sends: each is stand-in only.
 7. Optional: a short start in Always proceed (the flag accepted), and a question (only the stand-in verifies questions
-   otherwise).
+   otherwise). On 2026-12-12 a real question (agy 1.5.29, Always proceed, three options) showed its card, but the
+   user's **Send reply** never reached agy: the question stayed held, and nothing recorded what the route answered. Each
+   reply, decline, Approve or Deny now logs one `"event":"antigravity-answer"` line with its outcome (`done`, `gone`,
+   `refused: <this app's phrase>` or `unreadable`), so the next real answer says where it stops.
 8. **+** for Antigravity lists agy's own models, and the service journal shows one `"event":"antigravity-models"` line
    per read, with a count. A `failed` line names why `agy models` could not list them under the service.
 9. A model and effort chosen at **+** or in the composer are the ones agy itself shows for the conversation's next

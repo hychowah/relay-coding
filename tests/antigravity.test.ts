@@ -309,6 +309,10 @@ test("Send resumes a conversation whose process ended, and Stop ends the turn th
 
 test("approvals and questions agy asks show on the page, waiting, and are answered only by the user's Approve, Deny, reply or Dismiss", async (t) => {
   const { agy, store, repo, start, send, snapshot, post, path } = await driven(t);
+  const logged = t.mock.method(console, "info", () => {});
+  // The antigravity-answer lines: each answer's kind and outcome, with nothing of the question or the reply.
+  const answers = () => logged.mock.calls.map((call) => JSON.parse(String(call.arguments[0])))
+    .filter((line) => line.event === "antigravity-answer").map(({ conversationId, answer, outcome }) => ({ conversationId, answer, outcome }));
   const id = await start();
   agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
   assert.equal((await send(id, "Run ls.")).status, 200);
@@ -349,6 +353,8 @@ test("approvals and questions agy asks show on the page, waiting, and are answer
   assert.deepEqual([third.session.status, third.session.asking], ["waiting", true]);
   assert.deepEqual(third.step.approval.followUp, { id: third.step.approval.requestId, text: "Do you prefer RED or BLUE?", options: [{ label: "RED" }, { label: "BLUE" }] });
   const reply = (step: any, body: object) => post(`${path(id)}/questions/${step.approval.requestId}`, body);
+  const empty = await reply(third.step, { text: "  " });
+  assert.deepEqual([empty.status, await empty.json()], [400, { error: "Enter a reply or dismiss the question." }]);
   const notAnOption = await reply(third.step, { text: "GREEN" });
   assert.deepEqual([notAnOption.status, await notAnOption.json()], [409, { error: "Choose one of the question's options: it takes no other answer." }]);
   assert.equal((await reply(third.step, { text: "BLUE" })).status, 200);
@@ -360,6 +366,13 @@ test("approvals and questions agy asks show on the page, waiting, and are answer
   await until(() => responses() === 4, "the answer");
   assert.deepEqual(agy.responses[3].result, { action: "decline" });
   assert.equal((await reply(fourth.step, { dismiss: true })).status, 409);
+  assert.deepEqual(answers(), [
+    { conversationId: id, answer: "approve", outcome: "done" }, { conversationId: id, answer: "approve", outcome: "gone" },
+    { conversationId: id, answer: "deny", outcome: "done" },
+    { conversationId: id, answer: "reply", outcome: "refused: no reply or dismiss" },
+    { conversationId: id, answer: "reply", outcome: "refused: Choose one of the question's options: it takes no other answer" },
+    { conversationId: id, answer: "reply", outcome: "done" }, { conversationId: id, answer: "decline", outcome: "done" },
+    { conversationId: id, answer: "decline", outcome: "gone" }]);
 
   // A request still open when the process ends goes unanswered, and the page settles.
   await asked("session/request_permission", command);

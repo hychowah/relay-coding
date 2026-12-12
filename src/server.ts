@@ -736,13 +736,21 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     catch { return c.json({ error: "The conversation name could not be saved." }, 500); }
     return c.json({ ok: true });
   });
+  // Identifiers and this app's own phrases only: what became of the user's answer to a request agy holds open, since
+  // an answer agy never got leaves nothing else behind.
+  const logAgyAnswer = (conversationId: string, answer: string, outcome: "done" | "gone" | { refused: string } | { unreadable: string }) =>
+    console.info(JSON.stringify({ event: "antigravity-answer", at: new Date().toISOString(), conversationId, answer,
+      outcome: typeof outcome === "string" ? outcome : "refused" in outcome ? `refused: ${outcome.refused}` : "unreadable" }));
   app.post(`${CONVERSATION}/questions/:requestId`, async (c) => {
     const agent = c.req.param("agent") as DrivenAgent;
     if (agent === "claude") return c.json({ error: "Only a Codex or Antigravity conversation asks follow-up questions." }, 400);
     const input = await body(c), text = typed(input.text);
     const dismiss = input.dismiss === true && input.text === undefined;
-    if (!dismiss && (!text || input.dismiss !== undefined)) return c.json({ error: "Enter a reply or dismiss the question." }, 400);
     const id = c.req.param("id")!, requestId = c.req.param("requestId");
+    if (!dismiss && (!text || input.dismiss !== undefined)) {
+      if (agent === "antigravity") logAgyAnswer(id, "reply", { refused: "no reply or dismiss" });
+      return c.json({ error: "Enter a reply or dismiss the question." }, 400);
+    }
     const gone = () => c.json({ error: "This question is no longer available." }, 409);
     switch (agent) {
       case "codex":
@@ -755,6 +763,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "antigravity": {
         // A question agy asks this app's process: the user's reply, or Dismiss, which declines it.
         const answered = CONVERSATION_ID.test(requestId) ? antigravity.reply(id, requestId, dismiss ? { decline: true } : { text: text! }) : "gone";
+        logAgyAnswer(id, dismiss ? "decline" : "reply", answered);
         if (answered === "gone") return gone();
         return answered === "done" ? c.json({ ok: true }) : c.json({ error: `${answered.refused}.` }, 409);
       }
@@ -784,7 +793,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       }
       // An approval Codex asked this app's connection, or agy asked this app's process.
       case "codex": return held((decision) => codex.answer(id, requestId, decision));
-      case "antigravity": return held((decision) => antigravity.answer(id, requestId, decision));
+      case "antigravity": return held((decision) => {
+        const outcome = antigravity.answer(id, requestId, decision);
+        logAgyAnswer(id, decision, outcome);
+        return outcome;
+      });
       default: return noCase(agent);
     }
   });

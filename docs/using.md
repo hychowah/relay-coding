@@ -16,11 +16,11 @@ The screen combines a read-only code browser with coding sessions. Select a work
 (a configured target, or a folder added through **Open workspace… › Choose a folder…**)
 and a worktree to browse files without opening a session. The left sidebar switches
 between **Files** and **Sessions**; code and diffs open in center tabs, with the selected
-conversation on the right. **Focus** shows the conversation, **Build** shows code and
+conversation on the right. **Chat** shows the conversation, **Build** shows code and
 conversation together, and **Code only** shows files and the terminal dock. The layout
 buttons use compact single-line labels, pane icons and an outlined active choice;
 hover explanations and accessible descriptions explain each layout.
-**Code only** selects **Files** in the sidebar; **Focus** selects **Sessions**.
+**Code only** selects **Files** in the sidebar; **Chat** selects **Sessions**.
 Switching sidebar tabs switches between these single-pane layouts too. **Build**
 keeps both panes visible and remembers either sidebar choice. Browsing a worktree
 selects Files and reveals code. Sidebar changes keep unstarted session/draft forms visible.
@@ -69,7 +69,7 @@ the entries currently shown.
 
 ## Browsing code
 
-Selecting a session in the sidebar opens **Focus** and reveals its worktree, including
+Selecting a session in the sidebar opens **Chat** and reveals its worktree, including
 when reselecting the current session from **Code only**. Browsing a different worktree or workspace
 keeps the conversation and its draft open; the header identifies the code's worktree,
 which the terminal dock shares, and the conversation keeps its own branch label. The folder picker
@@ -126,7 +126,10 @@ them, with that warning, and the workspace stays available for browsing.
 ## Workspaces
 
 **+** starts a session in an existing worktree, or in an added folder outside Git.
-An added folder allows every agent, is kept in the data folder and is the screen's
+Its form shows the workspace's agents as cards to pick from, then one composer card:
+for Claude Code an optional session name, the request, the settings as pills
+(**Worktree**, **Model**, **Effort**, **Permission**) and, beside **Start**, the branch
+it runs in. An added folder allows every agent, is kept in the data folder and is the screen's
 alone: Relay operations and drafts use only the targets file. Beside each workspace,
 the menu counts its sessions that are working and those waiting for you, and marks
 **Finished** a workspace where a session this browser saw working has since stopped
@@ -232,7 +235,7 @@ the page draws the server's snapshots.
   each workspace while you open other sessions or views in the same tab: **+**
   brings them back until Start creates the session. Closing or reloading the
   tab forgets them, except that a reload for a new build keeps the form on screen.
-- **Name.** For Claude Code, the **+** form's optional **Name** becomes the
+- **Name.** For Claude Code, the **+** form's optional session name becomes the
   session's name in Claude Code, which other sessions use to reach it. It is one
   line of up to 200 characters and is not remembered for the next session.
 - **Model and effort.** A new session from **+** may choose them from the

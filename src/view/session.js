@@ -1,5 +1,5 @@
 // The conversation pane: one session (conversation and composer), the new-session composer, or a draft.
-import { AGENT_NAMES, api, html, useEffect, useState } from './ui.js';
+import { AGENT_NAMES, AgentMark, api, html, useEffect, useState } from './ui.js';
 import { Conversation } from './conversation.js';
 import { Composer } from './composer.js';
 import { useHoldReload, useReloadState } from './refresh.js';
@@ -21,10 +21,10 @@ export function SessionView({ app, snapshot, error, notice, text, files, barOpen
 }
 
 function TrustFolder({ directory, disabled, approve }) {
-  return html`<div role="group" aria-label="Workspace trust">
+  return html`<div class="trust" role="group" aria-label="Workspace trust">
     <p>Trust <code>${directory}</code> for Claude Code? This allows its project settings and hooks to run.
       For a Git repository, trust includes its linked worktrees.</p>
-    <button type="button" disabled=${disabled} onClick=${approve}>Trust folder and start</button>
+    <button type="button" class="primary" disabled=${disabled} onClick=${approve}>Trust folder and start</button>
   </div>`;
 }
 
@@ -79,8 +79,15 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const chosenPermission = list.permissionModes?.find((mode) => mode.id === agentSettings.permissionMode)?.id ?? list.permissionMode ?? '';
   const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? workspace.permissionMode;
   const change = (key) => (event) => setSettings({ ...agentSettings, worktree: folder, agent: chosenAgent, [key]: event.target.value });
-  const select = (label, value, options, onChange, defaultLabel = 'Default') => html`<label>${label} <select value=${value} onChange=${onChange}>
-    ${defaultLabel ? html`<option value="">${defaultLabel}</option>` : ''}${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select></label>`;
+  // Each setting is a pill: its name on the left, the chosen value on the right. The name labels the menu.
+  // A long value is cut short in its pill, so the pill's title shows it whole.
+  const pill = (label, value, options, onChange) => html`<label class="pill"
+    title=${`${label}: ${options.find((option) => option.id === value)?.label ?? ''}`}><span>${label}</span><select value=${value} onChange=${onChange}>
+    ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select><span class="chevron" aria-hidden="true"></span></label>`;
+  const select = (label, value, options, onChange, defaultLabel = 'Default') =>
+    pill(label, value, [...(defaultLabel ? [{ id: '', label: defaultLabel }] : []), ...options], onChange);
+  const branch = (tree) => tree.branch || tree.folder.split('/').at(-1);
+  const runsIn = workspace.worktrees.find((tree) => tree.folder === folder);
   const start = async (trustDirectory) => {
     setBusy(true);
     setTrust(null);
@@ -104,27 +111,29 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     app.reloadBar();
     return app.openConversation(body);
   };
-  return html`<div class="new-session"><${ShowBar} app=${app} barOpen=${barOpen} />
-    <h1>New session in ${workspace.name}</h1>
-    <div class="fields">
-      ${workspace.worktrees.length ? html`<label>Worktree <select value=${folder} onChange=${change('worktree')}>
-        ${workspace.worktrees.map((tree) => html`<option value=${tree.folder}>${tree.branch || tree.folder.split('/').at(-1)}</option>`)}</select></label>` : ''}
-      <label>Agent <select value=${chosenAgent} onChange=${(event) => setSettings({ worktree: folder, agent: event.target.value })}>
-        ${workspace.agents.map((name) => html`<option value=${name}>${AGENT_NAMES[name] ?? name}</option>`)}</select></label>
-      ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
-      ${efforts.length ? select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'),
-        chosenModel?.effort ? '' : 'Default') : ''}
-      ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),
-        chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
-      ${chosenAgent === 'claude' ? html`<label title="Other Claude Code sessions reach it by this name">Name <input value=${name}
-        maxLength="200" placeholder="Optional" onInput=${(event) => setName(event.target.value)} /></label>` : ''}
-    </div>
+  return html`<div class="new-session start-form"><${ShowBar} app=${app} barOpen=${barOpen} />
+    <div class="start-head"><h1>New session in ${workspace.name}</h1>
+      <p class="quiet">Pick an agent and describe the task.</p></div>
+    <div class="agent-cards" role="group" aria-label="Agent">${workspace.agents.map((agent) => html`<button type="button"
+      aria-pressed=${agent === chosenAgent} onClick=${() => setSettings({ worktree: folder, agent })}>
+      <span class="agent-tile"><${AgentMark} agent=${agent} /></span><strong>${AGENT_NAMES[agent] ?? agent}</strong></button>`)}</div>
+    <div class="composer">
+      ${chosenAgent === 'claude' ? html`<input class="session-name" aria-label="Name" title="Other Claude Code sessions reach it by this name"
+        value=${name} maxLength="200" placeholder="Session name (optional)" onInput=${(event) => setName(event.target.value)} />` : ''}
+      <textarea rows="5" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
+        placeholder="What should the session do?"></textarea>
+      <div class="pills">
+        ${workspace.worktrees.length ? pill('Worktree', folder, workspace.worktrees.map((tree) => ({ id: tree.folder, label: branch(tree) })), change('worktree')) : ''}
+        ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
+        ${efforts.length ? select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'),
+          chosenModel?.effort ? '' : 'Default') : ''}
+        ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),
+          chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
+      </div>
+      <div class="composer-row"><span class="runs-in quiet">Runs in <code>${runsIn ? '⑂ ' : ''}${branch(runsIn ?? { folder })}</code></span>
+        <button type="button" class="primary" disabled=${busy || !choices[chosenAgent] || !text.trim()} onClick=${() => start()}>${busy ? 'Starting…' : 'Start'}</button></div></div>
     ${choices[chosenAgent] === null ? html`<p class="error" role="status">Could not load the session settings.
       <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : ''}
-    <div class="composer"><textarea rows="6" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
-      placeholder="What should the session do?"></textarea>
-      <div class="composer-row"><span class="spacer"></span>
-        <button type="button" class="primary" disabled=${busy || !choices[chosenAgent] || !text.trim()} onClick=${() => start()}>${busy ? 'Starting…' : 'Start'}</button></div></div>
     ${trust?.folder === folder && chosenAgent === 'claude'
       ? html`<${TrustFolder} directory=${trust.directory} disabled=${busy || !text.trim()} approve=${() => start(trust.directory)} />`
       : error ? html`<p class="error" role="status">${error}</p>` : ''}

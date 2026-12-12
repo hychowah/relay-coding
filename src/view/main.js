@@ -230,7 +230,7 @@ function App() {
   const session = snapshot?.session;
   const busy = session?.status === 'running' || session?.status === 'waiting';
   const { stop, stopError, stopConfirmation } = useSessionStop(path, session, app);
-  // Only a sidebar selection requests Focus; redirects and restored routes retain the user's layout.
+  // Only a sidebar selection requests Chat; redirects and restored routes retain the user's layout.
   const sidebarApp = { ...app,
     openConversation: (...args) => { setMode('focus'); app.openConversation(...args); },
   };

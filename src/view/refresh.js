@@ -21,7 +21,7 @@ export function keepForReload(key, read) {
 }
 
 // Hidden panes report zero scroll offsets. Retain their last visible position and restore only
-// when they have a layout box again, including when a deployment restores directly into Focus.
+// when they have a layout box again, including when a deployment restores directly into Chat.
 export function preserveScroll(key, element, initial, remember) {
   let position = takeReloadValue(key, () => initial ?? { top: 0, left: 0 });
   const visible = () => element.getClientRects().length > 0;

@@ -37,6 +37,7 @@ function TerminalDock({ root }) {
 // Layout is controlled by App so explicit sidebar navigation can reveal the conversation.
 export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
+  // `focus` is the Chat layout's id, kept so a reload from an earlier build restores it.
   const shown = special ? 'focus' : mode;
   const canAsk = !!session && !session.cannotSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
   const onAsk = (selection) => {
@@ -52,7 +53,7 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
       ${sessionHeader || html`<span class="branch-label">⑂ <code>${root?.branch || (root ? 'Files' : 'No worktree selected')}</code></span>`}
       <div class="workbench-controls">
       <div class="view-modes" role="group" aria-label="Layout">${[
-        ['focus', 'Focus', 'Conversation'], ['build', 'Build', 'Code + conversation'], ['code', 'Code only', 'Files + terminal'],
+        ['focus', 'Chat', 'Conversation'], ['build', 'Build', 'Code + conversation'], ['code', 'Code only', 'Files + terminal'],
       ].map(([name, label, description]) => html`<button type="button" aria-label=${label} aria-pressed=${shown === name} aria-describedby=${`layout-${name}`}
         title=${description} disabled=${special} onClick=${() => onModeChange(name)}>
         <span class=${`layout-icon layout-${name}`} aria-hidden="true"><i></i><i></i></span>

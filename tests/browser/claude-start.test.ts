@@ -68,3 +68,27 @@ test('the + form keeps its unstarted request while the user visits another view,
   assert.equal(await request.inputValue(), '');
   assert.equal(await name.inputValue(), '');
 });
+
+test('the + form picks its agent from cards, and only Claude Code takes a name', { timeout: 20_000 }, async (t) => {
+  const { app } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['claude', 'codex'] }]);
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
+  page.setDefaultTimeout(7_000);
+
+  await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+  const agents = page.getByRole('group', { name: 'Agent', exact: true });
+  const claude = agents.getByRole('button', { name: 'Claude Code', exact: true });
+  const codex = agents.getByRole('button', { name: 'Codex', exact: true });
+  const name = page.getByRole('textbox', { name: 'Name', exact: true });
+  assert.deepEqual([await claude.getAttribute('aria-pressed'), await codex.getAttribute('aria-pressed')], ['true', 'false']);
+  await name.waitFor();
+
+  await codex.click();
+  assert.deepEqual([await claude.getAttribute('aria-pressed'), await codex.getAttribute('aria-pressed')], ['false', 'true']);
+  await name.waitFor({ state: 'detached' });
+  await page.getByRole('textbox', { name: 'Request', exact: true }).fill('Add a test.');
+  const sent = page.waitForRequest((request) => request.url() === `${origin}/api/sessions` && request.method() === 'POST');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  assert.equal((await sent).postDataJSON().agent, 'codex');
+});

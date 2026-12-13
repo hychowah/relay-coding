@@ -3,6 +3,7 @@ import { AGENT_NAMES, AgentMark, api, html, useEffect, useState } from './ui.js'
 import { agentTarget, recordActivity } from './bridge.js';
 import { Conversation } from './conversation.js';
 import { Composer } from './composer.js';
+import { readFiles, useAttachments } from './attachments.js';
 import { useHoldReload, useReloadState } from './refresh.js';
 
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
@@ -30,8 +31,9 @@ function TrustFolder({ directory, disabled, approve }) {
 }
 
 // Each workspace's + form as the user left it, until a Start creates the session: leaving for another view and pressing
-// + again brings it back. It lasts as long as this page; a reload for a new build keeps only the form on screen.
-const unstarted = new Map(); // targetId → { text, name, settings }
+// + again brings it back. It lasts as long as this page; a reload for a new build keeps only the form on screen, so
+// chosen files hold that reload off.
+const unstarted = new Map(); // targetId → { text, name, settings, files }
 
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
@@ -47,6 +49,9 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [name, setName] = useReloadState(`new:${targetId}:name`, () => kept.name ?? '');
   const [error, setError] = useReloadState(`new:${targetId}:error`, () => ''), [busy, setBusy] = useState(false);
   const [trust, setTrust] = useState(null);
+  // Files for the first message, as the composer's Attach and paste take them, for an agent that takes files.
+  const [files, setFiles] = useState(() => kept.files ?? []);
+  useHoldReload(!!files.length);
   const storageKey = `coding-sessions:new-session:${targetId}`;
   const [settings, setSettings] = useReloadState(`new:${targetId}:settings`, () => {
     if (kept.settings) return kept.settings;
@@ -63,7 +68,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   useEffect(() => {
     if (chosenAgent && !choices[chosenAgent]) loadChoices(chosenAgent);
   }, [chosenAgent]);
-  useEffect(() => { if (targetId) unstarted.set(targetId, { text, name, settings }); }, [targetId, text, name, settings]);
+  useEffect(() => { if (targetId) unstarted.set(targetId, { text, name, settings, files }); }, [targetId, text, name, settings, files]);
   if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
   if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
@@ -90,16 +95,28 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     pill(label, value, [...(defaultLabel ? [{ id: '', label: defaultLabel }] : []), ...options], onChange);
   const branch = (tree) => tree.branch || tree.folder.split('/').at(-1);
   const runsIn = workspace.worktrees.find((tree) => tree.folder === folder);
+  // Antigravity takes no files, so its form has no Attach; files chosen for another agent stay for it.
+  const limits = list.attachmentLimits, attached = limits ? files : [];
+  const attachments = useAttachments({ files: attached, setFiles, limits, disabled: busy, setError });
   const start = async (trustDirectory) => {
     setBusy(true);
     setTrust(null);
     const target = agentTarget(chosenAgent);
     recordActivity('session.start', { phase: 'started', target });
+    let encoded;
+    if (attached.length) {
+      try { encoded = await readFiles(attached); }
+      catch (failure) {
+        setBusy(false);
+        recordActivity('session.start', { phase: 'failed', target, code: 'file-read-failed' });
+        return setError(failure.message);
+      }
+    }
     const selection = { agent: chosenAgent, worktree: folder,
       ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}),
       ...(chosenPermission ? { permissionMode: chosenPermission } : {}) };
     const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
-    const { body, unanswered } = await api('/api/sessions', { targetId, ...selection, ...named, text, trustDirectory });
+    const { body, unanswered } = await api('/api/sessions', { targetId, ...selection, ...named, text, trustDirectory, ...(encoded ? { files: encoded } : {}) });
     setBusy(false);
     // A conversation opens when it started. Otherwise the text stays here with the reason.
     if (!body.agent) {
@@ -113,6 +130,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     }
     recordActivity('session.start', { phase: 'succeeded', target });
     unstarted.delete(targetId);
+    setFiles([]);
     try { localStorage.setItem(storageKey, JSON.stringify(selection)); }
     catch { /* The session still opens when the browser cannot save preferences. */ }
     app.reloadBar();
@@ -128,7 +146,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
       ${chosenAgent === 'claude' ? html`<input class="session-name" aria-label="Name" title="Other Claude Code sessions reach it by this name"
         value=${name} maxLength="200" placeholder="Session name (optional)" onInput=${(event) => setName(event.target.value)} />` : ''}
       <textarea rows="5" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
-        placeholder="What should the session do?"></textarea>
+        placeholder="What should the session do?" onPaste=${attachments.onPaste}></textarea>
+      ${attachments.tray}
       <div class="pills">
         ${workspace.worktrees.length ? pill('Worktree', folder, workspace.worktrees.map((tree) => ({ id: tree.folder, label: branch(tree) })), change('worktree')) : ''}
         ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
@@ -137,7 +156,9 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
         ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes, change('permissionMode'),
           chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
       </div>
-      <div class="composer-row"><span class="runs-in quiet">Runs in <code>${runsIn ? '⑂ ' : ''}${branch(runsIn ?? { folder })}</code></span>
+      <div class="composer-row">${attachments.attach('attach', html`<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none"
+          stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 9.5l-6 6a4 4 0 0 1-5.7-5.7l6.5-6.5a2.7 2.7 0 0 1 3.8 3.8l-6.4 6.4a1.3 1.3 0 0 1-1.9-1.9L12 5.9" /></svg>Attach`)}
+        <span class="runs-in quiet">Runs in <code>${runsIn ? '⑂ ' : ''}${branch(runsIn ?? { folder })}</code></span>
         <button type="button" class="primary" disabled=${busy || !choices[chosenAgent] || !text.trim()} onClick=${() => start()}>${busy ? 'Starting…' : 'Start'}</button></div></div>
     ${choices[chosenAgent] === null ? html`<p class="error" role="status">Could not load the session settings.
       <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : ''}

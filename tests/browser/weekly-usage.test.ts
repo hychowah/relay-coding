@@ -48,7 +48,7 @@ test('Weekly usage keeps its last reading on screen and takes the one the server
   assert.deepEqual(failures, []);
 });
 
-test('Weekly usage draws every account the reading has: Antigravity as one row per group, its weekly meter, reset and 5-hour figure', { timeout: 20_000 }, async (t) => {
+test('Weekly usage draws every account the reading has, one row per platform with its mark: Antigravity with one meter per group, its reset and 5-hour figure', { timeout: 20_000 }, async (t) => {
   const { app } = await setup(t);
   const { page, local } = await servedPage(t, app);
   page.setDefaultTimeout(5_000);
@@ -67,21 +67,23 @@ test('Weekly usage draws every account the reading has: Antigravity as one row p
   const panel = page.getByRole('button', { name: /Weekly usage/ });
   await panel.click();
   const groups = page.locator('.usage-groups').filter({ hasText: 'Antigravity' });
-  const gemini = groups.locator('.usage-row').filter({ hasText: 'Gemini Models' });
+  const gemini = groups.locator('.usage-meter').filter({ hasText: 'Gemini Models' });
   await gemini.getByText('1% used', { exact: true }).waitFor();
   assert.equal(await gemini.getByRole('progressbar', { name: 'Antigravity Gemini Models weekly usage' }).count(), 1);
   const shown = await page.evaluate((at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), resets);
-  assert.equal(await gemini.getByText(`Resets ${shown}`, { exact: true }).count(), 1);
-  assert.equal(await gemini.getByText('5-hour: 40% used', { exact: true }).count(), 1);
+  assert.equal(await gemini.getByText(`Resets ${shown} · 5-hour: 40% used`, { exact: true }).count(), 1);
+  // Each platform is a row of the list, marked as the sidebar marks its sessions.
+  const list = page.getByRole('list', { name: 'Weekly usage by platform' });
+  assert.deepEqual(await list.locator(':scope > li > .mark').allTextContents(), ['✱', '>_', '▲']);
   // A group's name is agy's text, drawn as text; a group without a weekly window has no meter.
-  const other = groups.locator('.usage-row').filter({ hasText: '<b>Claude and GPT models</b>' });
+  const other = groups.locator('.usage-meter').filter({ hasText: '<b>Claude and GPT models</b>' });
   assert.deepEqual([await other.getByText('Unavailable', { exact: true }).count(), await other.getByRole('progressbar').count(),
     await other.getByText('5-hour: 0% used', { exact: true }).count()], [1, 0, 1]);
-  assert.equal(await page.locator('.usage-meters > .usage-row').filter({ hasText: 'Codex' }).getByText('Unavailable', { exact: true }).count(), 1);
+  assert.equal(await page.locator('.usage-platforms > .usage-row').filter({ hasText: 'Codex' }).getByText('Unavailable', { exact: true }).count(), 1);
   // Antigravity unavailable is a row like the others.
   await panel.click();
   await panel.click();
-  const unavailable = page.locator('.usage-meters > .usage-row').filter({ hasText: 'Antigravity' });
+  const unavailable = page.locator('.usage-platforms > .usage-row:not(.usage-groups)').filter({ hasText: 'Antigravity' });
   await unavailable.getByText('Unavailable', { exact: true }).waitFor();
   assert.equal(await page.locator('.usage-groups').count(), 0);
   assert.deepEqual(failures, []);
@@ -94,7 +96,7 @@ test('Weekly usage shows every account Unavailable when its first read fails', {
   await page.route('**/api/usage', (route) => route.fulfill({ status: 503, json: { error: 'The server is restarting.' } }));
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Weekly usage/ }).click();
-  const rows = page.locator('.usage-meters > .usage-row');
+  const rows = page.locator('.usage-platforms > .usage-row');
   await rows.filter({ hasText: 'Antigravity' }).getByText('Unavailable', { exact: true }).waitFor();
   assert.deepEqual(await rows.locator('strong').allInnerTexts(), ['Claude Code', 'Codex', 'Antigravity']);
   assert.equal(await rows.getByText('Unavailable', { exact: true }).count(), 3);
@@ -113,11 +115,12 @@ test('Weekly usage shows Antigravity as Checking… while its first read runs, a
   await page.route('**/api/usage', (route) => route.fulfill({ json: answers[Math.min(asked++, answers.length - 1)] }));
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Weekly usage/ }).click();
-  const claude = page.locator('.usage-meters > .usage-row').filter({ hasText: 'Claude Code' });
+  const claude = page.locator('.usage-platforms > .usage-row').filter({ hasText: 'Claude Code' });
   await claude.getByText('10% used', { exact: true }).waitFor();
-  const checking = page.locator('.usage-meters > .usage-row').filter({ hasText: 'Antigravity' });
-  assert.deepEqual([await checking.getByText('Checking…', { exact: true }).count(), await checking.getByText('Unavailable').count()], [1, 0]);
-  await page.locator('.usage-groups .usage-row').filter({ hasText: 'Gemini Models' }).getByText('1% used', { exact: true }).waitFor();
+  const checking = page.locator('.usage-platforms > .usage-row').filter({ hasText: 'Antigravity' });
+  assert.deepEqual([await checking.getByText('Checking…', { exact: true }).count(), await checking.getByText('Unavailable').count(),
+    await checking.getByRole('progressbar').count()], [1, 0, 0]);
+  await page.locator('.usage-groups .usage-meter').filter({ hasText: 'Gemini Models' }).getByText('1% used', { exact: true }).waitFor();
   assert.equal(asked, 2);
 });
 
@@ -131,11 +134,11 @@ test('Weekly usage shows an account still being checked as Unavailable when the 
     : { status: 503, json: { error: 'The server is restarting.' } }));
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Weekly usage/ }).click();
-  const agy = page.locator('.usage-meters > .usage-row').filter({ hasText: 'Antigravity' });
+  const agy = page.locator('.usage-platforms > .usage-row').filter({ hasText: 'Antigravity' });
   await agy.getByText('Checking…', { exact: true }).waitFor();
   // The 2 s re-ask fails: nothing is checking any more.
   await agy.getByText('Unavailable', { exact: true }).waitFor();
-  assert.equal(await page.locator('.usage-meters > .usage-row').filter({ hasText: 'Claude Code' }).getByText('10% used', { exact: true }).count(), 1);
+  assert.equal(await page.locator('.usage-platforms > .usage-row').filter({ hasText: 'Claude Code' }).getByText('10% used', { exact: true }).count(), 1);
 });
 
 test('Weekly usage shows a saved Antigravity reading with when it was read, until the 2 s re-ask finds the new one', { timeout: 20_000 }, async (t) => {
@@ -151,9 +154,9 @@ test('Weekly usage shows a saved Antigravity reading with when it was read, unti
   await page.route('**/api/usage', (route) => route.fulfill({ json: answers[Math.min(asked++, answers.length - 1)] }));
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await page.getByRole('button', { name: /Weekly usage/ }).click();
-  const group = page.locator('.usage-groups .usage-row').filter({ hasText: 'Gemini Models' });
+  const group = page.locator('.usage-groups .usage-meter').filter({ hasText: 'Gemini Models' });
   await group.getByText('3% used', { exact: true }).waitFor();
-  assert.match(await page.locator('.usage-groups > div:first-child').innerText(), /^Antigravity\s+Read \S/);
+  assert.match(await page.locator('.usage-groups > .read-at').innerText(), /^Read \S/);
   await group.getByText('4% used', { exact: true }).waitFor();
   assert.equal(await page.locator('.usage-groups').getByText(/^Read /).count(), 0);
 });

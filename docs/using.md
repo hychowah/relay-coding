@@ -138,12 +138,13 @@ Its form shows the workspace's agents as cards to pick from, then one composer c
 for Claude Code an optional session name, the request, the settings as pills
 (**Worktree**, **Model**, **Effort**, **Permission**) and, beside **Start**, the branch
 it runs in. An added folder allows every agent, is kept in the data folder and is the screen's
-alone: Relay operations and drafts use only the targets file. Beside each workspace,
-the menu counts its sessions that are working and those waiting for you, and marks
+alone: Relay operations and drafts use only the targets file. Under each workspace's name,
+the menu says how many of its sessions are working and how many wait for you, and marks
 **Finished** a workspace where a session this browser saw working has since stopped
 without asking for you, until you show that workspace; the closed picker sums the
 other workspaces. A listing whose `warning` says it could not tell which sessions run
-raises no mark, and the marks stay in this browser across reloads. **✕** then **Confirm**
+raises no mark, and the marks stay in this browser across reloads. A workspace with none of these shows its folder there
+instead, one in your home folder as `~/…`. **✕** then **Confirm**
 in the workspace menu forgets it. A click anywhere else on this screen closes the open
 workspace menu, and that click still does what it would have done. The server owns the
 session model: its readers turn Claude Code's and Codex's transcripts into blocks, and
@@ -214,9 +215,9 @@ the page draws the server's snapshots.
 - **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn.
 - **Last use** is a conversation's transcript's last write.
 - Open **Weekly usage** at the foot of the sidebar to see the percentage used and
-  the next reset in local time for each CLI account on the app server. Antigravity shows one row per group of
-  models agy names (such as Gemini Models), with the weekly figure as its meter, its reset, and the 5-hour figure
-  in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
+  the next reset in local time for each CLI account on the app server, one row per platform with its mark.
+  Antigravity's row lists each group of models agy names (such as Gemini Models) under its name, with the weekly
+  figure as its meter, then its reset and the 5-hour figure in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
   **Checking…** until it arrives a few seconds later. After the app restarts, the last reading from before
   the restart (at most a day old) shows at once, with **Read** and the time it was read when that is over five
   minutes ago, until the new one arrives a few seconds later. A failed new reading shows **Unavailable**. The panel
@@ -243,6 +244,13 @@ the page draws the server's snapshots.
   each workspace while you open other sessions or views in the same tab: **+**
   brings them back until Start creates the session. Closing or reloading the
   tab forgets them, except that a reload for a new build keeps the form on screen.
+- **Files.** For Claude Code and Codex, the **+** form's **Attach** (or a pasted
+  screenshot) adds files to the first message, as **Attachments** describes below:
+  the same limits, and the same private copies and references. Antigravity takes no
+  files, so its form has no **Attach**; files chosen for another agent wait there. A
+  Start the agent refused deletes the copies, and the form keeps the files for the
+  next Start. Chosen files last only while the tab is open; a deployment refresh
+  waits for them.
 - **Name.** For Claude Code, the **+** form's optional session name becomes the
   session's name in Claude Code, which other sessions use to reach it. It is one
   line of up to 200 characters and is not remembered for the next session.

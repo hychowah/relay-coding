@@ -111,7 +111,18 @@ test("an added folder joins the workspace menu until removed, and Relay operatio
   const add = (folder: unknown) => post("/api/workspaces", { folder });
   const { workspace } = await (await add(join(dir, "one", "site"))).json();
   assert.match(workspace.id, /^folder-[0-9a-f]{16}$/);
-  assert.deepEqual({ ...workspace, id: "" }, { id: "", name: "site", agents: ["claude", "codex", "antigravity"], added: true });
+  assert.deepEqual({ ...workspace, id: "" }, { id: "", name: "site", folderLabel: join(dir, "one", "site"), agents: ["claude", "codex", "antigravity"], added: true });
+  // The menu shows a folder in the home folder as ~/…, and any other in full.
+  const home = process.env.HOME;
+  process.env.HOME = join(dir, "one");
+  try {
+    const labels = Object.fromEntries((await menu()).map((entry: { name: string; folderLabel: string }) => [entry.name, entry.folderLabel]));
+    assert.deepEqual([labels.site, labels["Notes site"]], ["~/site", "/srv/example/notes"]);
+    process.env.HOME = join(dir, "one", "site");
+    assert.equal((await menu()).find((entry: { id: string }) => entry.id === workspace.id).folderLabel, "~");
+    process.env.HOME = join(dir, "on");
+    assert.equal((await menu()).find((entry: { id: string }) => entry.id === workspace.id).folderLabel, join(dir, "one", "site"));
+  } finally { process.env.HOME = home; }
   // Another folder of the same name gets its own name; the same folder again, or through a link, is the same workspace.
   assert.equal((await (await add(join(dir, "two", "site"))).json()).workspace.name, "site (2)");
   symlinkSync(join(dir, "one", "site"), join(dir, "site-link"));

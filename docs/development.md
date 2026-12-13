@@ -23,7 +23,7 @@ against the same local stand-ins, with a stand-in shell that notes each process 
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
 terminal lifetime, composer attachments, an unsent draft kept per conversation in this browser, across another session, a send still out (also cut off by a reload), a reload, a day's expiry, a failed Claude Code list and its conversation stopping (`tests/browser/composer-drafts.test.ts`; the record's rules, with a stand-in `localStorage`, in `tests/composer-drafts.test.ts` in the default suite), resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
-transcript appears after the session starts, naming one from **+**, picking the agent from the **+** form's cards, stopping another session listed under its name,
+transcript appears after the session starts, naming one from **+**, picking the agent from the **+** form's cards, its **Attach** sending files with the request (none for Antigravity), stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 an Antigravity conversation's **Model** and **Effort** menus, in the **+** form and the composer, an effort change
 and a model change that keeps or changes the effort, **Keep Antigravity’s current model** taking the **Effort** menu away, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
@@ -35,7 +35,7 @@ the **Terminal** layout opening the worktree's one shell only when chosen, kept 
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
 and the Weekly usage panel keeping its reading, also when the server does not answer, asking again soon after
-an `updating` answer, and drawing every account the reading has, Antigravity as one row per group (with canned
+an `updating` answer, and drawing every account the reading has, one row per platform with its mark, Antigravity with one meter per group (with canned
 `/api/usage` answers, Antigravity's **Checking…** row included; the server's shared reading, agy's `/usage` read at
 most once a minute in a slot of its own that no answer waits for, a held agy delaying nothing, are tested in
 `tests/usage.test.ts`, and its parsing against the stand-in `agy` in `tests/antigravity-models.test.ts`),
@@ -205,7 +205,7 @@ driver's header):
     `"event":"antigravity-usage"` line with a `groups` count at most once a minute. A `failed` line names why agy's
     `/usage` could not be read under the service.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
-build, attachment delivery, stopping a copy that a resume started, a **+** name, and the Claude Code name and
+build, attachment delivery (also files given with a **+** start), stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified
 with a stand-in Claude Code command and daemon. The copy case follows what the real Claude Code 2.1.334 did
 after a WSL restart: every resume of a background conversation that was running at the restart started a copy, hours
@@ -223,7 +223,7 @@ timers do not reach that timeout and a real one would make the suite wait 10 sec
 That the real one keeps a copy's name, and that SendMessage matches names exactly, were observed but not tested. The browser suite
 exercises selecting several files, screenshot paste and image previews in headless Chromium; previews on phone
 browsers are checked only by hand. Attachment consumption by a live Claude Code worker, including several files in one
-message, and so whether 7 days of staged files is enough, remains unverified; pruning is tested only on a temporary data folder.
+message and files given with a **+** start (and by a real Codex on a new thread), and so whether 7 days of staged files is enough, remains unverified; pruning is tested only on a temporary data folder.
 Tool permission requests from Claude Code background sessions (`tests/claude-permissions.test.ts`, and the card in
 `tests/browser/claude-answers.test.ts`) are tested with the real hook command against the stand-in `claude` list.
 By hand, on 2026-12-09 with Claude Code 2.1.340, background sessions started with the hook passed by `--settings`

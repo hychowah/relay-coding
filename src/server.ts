@@ -57,9 +57,17 @@ const version = (() => {
 })();
 
 const BODY_BYTES = 256 * 1024;
-// One message's files. `message()` is the check; the screen gets these in the snapshot only to avoid a wasted upload.
+// A folder as the screen shows it: one in the home folder as `~/…`, any other in full.
+function homeLabel(folder: string) {
+  const home = homedir().replace(/\/+$/, "");
+  if (!home) return folder;
+  return folder === home ? "~" : folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
+}
+// One message's files. `message()` is the check; the screen gets these in a snapshot and a new session's choices only
+// to avoid a wasted upload.
 const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
-// The snapshot's limits, which the screen's Attach and paste need: only for an agent that takes files.
+// The limits the screen's Attach and paste need, in a snapshot and a new session's choices, and whether
+// `POST /api/sessions` takes files: only for an agent that takes files.
 function attachmentLimits(agent: Agent) {
   switch (agent) {
     case "claude": case "codex": return { attachmentLimits: ATTACHMENT_LIMITS };
@@ -154,7 +162,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
-    const acceptsFile = c.req.method === "POST" && /^\/api\/conversations\/(?:claude|codex)\/[^/]+\/messages$/.test(c.req.path);
+    // A new session from "+" may come with files for any agent; its route refuses them for an agent that takes none.
+    const acceptsFile = c.req.method === "POST" && (/^\/api\/conversations\/(?:claude|codex)\/[^/]+\/messages$/.test(c.req.path)
+      || c.req.path === "/api/sessions");
     return (acceptsFile ? messageLimit : screenLimit)(c, next);
   });
   // JSON answers only: event streams and the terminal's output must reach the page as they are written. Its answers
@@ -190,13 +200,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
   // in the chosen mode, then gets the text; a new `agy acp` process creates one in the chosen mode, then gets the text.
+  // Files from "+" go with the first message as each agent's send stages them; agy takes none.
   // Each reason is a sentence the screen shows.
-  async function start(target: Target, agent: DrivenAgent, directory: string, text: string, choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}) {
+  async function start(target: Target, agent: DrivenAgent, directory: string, text: string,
+    choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}, files: MessageFile[] = []) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     let outcome: StartOutcome;
     switch (agent) {
-      case "claude": outcome = await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode }); break;
-      case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode }); break;
+      case "claude": outcome = await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode,
+        ...(files.length ? { attachments: { root: attachmentRoot, files } } : {}) }); break;
+      case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode, files }); break;
       case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model }); break;
       default: return noCase(agent);
     }
@@ -268,6 +281,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // A new session from "+" uses the chosen worktree and settings.
   app.post("/api/sessions", async (c) => {
     const input = await body(c);
+    // The route takes the larger limit for its files; everything else stays within the screen's own limit.
+    const { files: _, ...fields } = input;
+    if (Buffer.byteLength(JSON.stringify(fields)) > BODY_BYTES) return c.json({ error: "The request is too large." }, 413);
     const target = typeof input.targetId === "string" ? findWorkspace(input.targetId) : undefined;
     if (!target) return c.json({ error: "Unknown workspace." }, 400);
     const agent = input.agent as DrivenAgent;
@@ -275,6 +291,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
     if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
+    // The request's files, checked as a message's are; Antigravity takes none.
+    let files: MessageFile[] = [];
+    if (input.files !== undefined) {
+      if (!attachmentLimits(agent).attachmentLimits) return c.json({ error: `${agentNames[agent]} takes no files.` }, 400);
+      const parsed = message(c, input);
+      if (parsed instanceof Response) return parsed;
+      files = parsed.files;
+    }
     // Claude Code takes a name only at its start.
     const name = input.name === undefined ? undefined : singleLineName(input.name);
     if (input.name !== undefined && agent !== "claude") return c.json({ error: "Only a Claude Code session takes a name here." }, 400);
@@ -311,7 +335,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (accepted !== undefined && (agent !== "claude" || typeof accepted !== "string" || !isAbsolute(accepted)))
       return c.json({ error: "Invalid trust directory." }, 400);
     const result = await start(target, agent, input.worktree, text,
-      { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted });
+      { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted }, files);
     return result.kind === "started" ? c.json({ agent, id: result.conversationId }) : c.json({ error: result.reason, trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
   });
 
@@ -338,7 +362,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return trees.some((tree) => tree.folder === target.directory) ? trees : [];
   }
   const foldersOf = (target: Target, trees: Worktree[]) => trees.length ? trees.map((tree) => tree.folder) : [target.directory];
-  const entry = (target: Target) => ({ id: target.id, name: target.name, agents: target.agents, ...(isAdded(target) ? { added: true } : {}) });
+  // The workspace menu shows each folder under its name, a folder in the home folder as `~/…`; the screen alone sees it.
+  const entry = (target: Target) => ({ id: target.id, name: target.name, folderLabel: homeLabel(target.directory), agents: target.agents,
+    ...(isAdded(target) ? { added: true } : {}) });
   app.get("/api/workspaces", (c) => c.json({ workspaces: workspaces().map(entry) }));
   // "Choose a folder…": one folder's subfolders, by name only, hidden ones last. It starts at the home folder.
   app.get("/api/folders", async (c) => {
@@ -494,13 +520,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const agent = c.req.param("agent") as DrivenAgent;
     switch (agent) {
       case "claude": return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS,
-        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default });
+        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default, ...attachmentLimits(agent) });
       case "codex": {
         let models: CodexModel[];
         try { models = await codex.models(); }
         catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
         return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices });
+          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, ...attachmentLimits(agent) });
       }
       case "antigravity": {
         const models = await antigravityModels.list().catch(() => []);

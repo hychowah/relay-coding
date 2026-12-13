@@ -223,18 +223,27 @@ async function recordTrust(command: string, cwd: string, directory: string) {
 
 /** Starts a background session in `folder` and answers its conversation id once Claude Code's list shows it. */
 export async function start(claudePath: string, folder: string, text: string,
-  { permissionMode, model, effort, name, acceptedDirectory }: { permissionMode: string; model?: string; effort?: string; name?: string; acceptedDirectory?: string }): Promise<StartOutcome> {
+  { permissionMode, model, effort, name, acceptedDirectory, attachments }: { permissionMode: string; model?: string; effort?: string; name?: string;
+    acceptedDirectory?: string; attachments?: { root: string; files: MessageFile[] } }): Promise<StartOutcome> {
   if (acceptedDirectory !== undefined) {
     if (await trustScope(claudePath, folder) !== acceptedDirectory)
       return { kind: "refused", reason: "The workspace trust status changed. Review the folder and press Start again" };
     if (!await recordTrust(claudePath, folder, acceptedDirectory).catch(() => false))
       return { kind: "refused", reason: "Claude Code did not confirm workspace trust. Run `claude` in the selected folder to review trust, then retry" };
   }
+  // The first message's files, staged and referenced as a send's are (claude-attachments.ts). A start Claude Code
+  // refused leaves nothing that may read them, so they go; the screen still holds them for another Start.
+  let staged: Awaited<ReturnType<typeof stageClaudeAttachments>> | undefined;
+  if (attachments) {
+    try { staged = await stageClaudeAttachments(attachments.root, attachments.files, text); }
+    catch { return { kind: "refused", reason: "The attached files could not be saved for Claude Code" }; }
+  }
   const ran = await background(claudePath, folder, ["--permission-mode", permissionMode, ...(model ? ["--model", model] : []),
-    ...(effort ? ["--effort", effort] : []), ...(name ? ["--name", name] : [])], text);
+    ...(effort ? ["--effort", effort] : []), ...(name ? ["--name", name] : [])], staged?.text ?? text);
+  const refused = async (outcome: StartOutcome) => { if (staged) await discardAttachments(staged.directory); return outcome; };
   if (!ran.late && ran.said.startsWith("Workspace not trusted. Run `claude` in "))
-    return { kind: "refused", reason: phrase(ran.said), trustDirectory: await trustScope(claudePath, folder) };
-  if (!ran.id) return ran.late ? { kind: "unknown", reason: "Claude Code did not answer in time" } : { kind: "refused", reason: phrase(ran.said) };
+    return refused({ kind: "refused", reason: phrase(ran.said), trustDirectory: await trustScope(claudePath, folder) });
+  if (!ran.id) return ran.late ? { kind: "unknown", reason: "Claude Code did not answer in time" } : refused({ kind: "refused", reason: phrase(ran.said) });
   const listed = await waitForBackground(claudePath, ran.id);
   return listed ? { kind: "started", conversationId: listed[0] }
     : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };

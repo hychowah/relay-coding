@@ -3,6 +3,7 @@ import { AgentMark, api, html, pathOf, useEffect, useLayoutEffect, useRef, useSt
 import { agentTarget, recordActivity } from './bridge.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
+import { readFiles, useAttachments } from './attachments.js';
 
 function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
@@ -116,42 +117,6 @@ export function FollowUp({ approval, session, app, dismissed }) {
   </form>`;
 }
 
-// Encode only after Send. Choosing, pasting and removing files stay local to this composer.
-function readFiles(files) {
-  return Promise.all(files.map((file) => new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve({ filename: file.name, mimeType: file.type || 'application/octet-stream',
-      content: reader.result.slice(reader.result.indexOf(',') + 1) });
-    reader.onerror = () => reject(new Error(`${file.name} could not be read. Remove it and attach it again.`));
-    reader.readAsDataURL(file);
-  })));
-}
-
-// A whole pick or paste goes in, or none of it does; the files already chosen stay. The server checks the same limits.
-function addFiles(current, added, { files, fileBytes, messageBytes }) {
-  const next = [...current, ...added];
-  const total = next.reduce((sum, file) => sum + file.size, 0);
-  if (next.length > files || next.some((file) => !file.size || file.size > fileBytes) || total > messageBytes)
-    return { error: `Attach up to ${files} nonempty files, ${fileBytes / (1024 * 1024)} MiB each and ${messageBytes / (1024 * 1024)} MiB in all.` };
-  return { files: next };
-}
-
-// One chosen file. An image shows a preview made by this page from the user's own file; its URL lives as long as the chip.
-function AttachmentChip({ file, remove, disabled }) {
-  const [preview, setPreview] = useState(null);
-  useEffect(() => {
-    if (!file.type.startsWith('image/')) return;
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => { URL.revokeObjectURL(url); setPreview(null); };
-  }, [file]);
-  return html`<div class="attachment-chip">
-    ${preview && html`<img class="attachment-preview" src=${preview} alt="" onError=${() => setPreview(null)} />`}
-    <span class="attached-name" title=${file.name}>${file.name}</span>
-    <button type="button" class="ghost" disabled=${disabled} aria-label=${'Remove ' + file.name} onClick=${remove}>Remove</button>
-  </div>`;
-}
-
 export function Composer({ session, blocks, app, busy, stop, initial, initialFiles }) {
   const path = pathOf(session), key = `${path}:composer`;
   // The kept draft (drafts.js), unless the page opened this conversation with text or files of its own. A send
@@ -159,7 +124,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const settle = useRef(null), settled = useRef((...outcome) => settle.current(...outcome)).current;
   const [opened] = useState(() => openDraft(path, session.status, settled));
   const kept = initial || initialFiles?.length || !opened.exists ? undefined : opened;
-  const [files, setFiles] = useState(() => initialFiles?.length ? initialFiles : kept?.files ?? []), picker = useRef(null);
+  const [files, setFiles] = useState(() => initialFiles?.length ? initialFiles : kept?.files ?? []);
   const mounted = useRef(true);
   const [error, setError] = useReloadState(`${key}:error`, () => kept?.error ?? '');
   const [sending, setSending] = useState(opened.sending);
@@ -219,17 +184,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setOpen(true);
     requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
   }), [app, pathOf(session), text, question?.id]);
-  const selectFiles = (added) => {
-    if (sending || !added.length) return;
-    const result = addFiles(files, [...added], session.attachmentLimits);
-    if (result.error) {
-      recordActivity('attachment.add', { phase: 'failed', code: 'limit-exceeded' });
-      return setError(result.error);
-    }
-    recordActivity('attachment.add', { phase: 'succeeded' });
-    setFiles(result.files);
-    setError('');
-  };
+  const attachments = useAttachments({ files, setFiles, limits: session.attachmentLimits, disabled: sending, setError });
   const canSend = !!files.length || !!text.trim();
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
@@ -314,24 +269,15 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     ${blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
-      ${files.length ? html`<div class="attachment-tray">${files.map((file) => html`<${AttachmentChip} file=${file} disabled=${sending}
-        remove=${() => { setFiles(files.filter((chosen) => chosen !== file)); setError(''); }} />`)}</div>` : ''}
+      ${attachments.tray}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!files.length}
-        onPaste=${(event) => {
-          if (!session.attachmentLimits || !event.clipboardData?.files.length) return;
-          event.preventDefault();
-          selectFiles(event.clipboardData.files);
-        }} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
+        onPaste=${attachments.onPaste} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
         placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
-        ${session.attachmentLimits ? html`<input ref=${picker} type="file" multiple hidden onChange=${(event) => {
-          selectFiles(event.target.files);
-          event.target.value = '';
-        }} />
-        <button type="button" class="ghost" disabled=${sending} title="Attach pictures or files" onClick=${() => picker.current.click()}>Attach</button>` : ''}
+        ${attachments.attach('ghost')}
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}

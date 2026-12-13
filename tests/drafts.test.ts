@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MAX_REQUEST } from "../src/relay.ts";
@@ -146,7 +146,8 @@ test("a new session from + starts in an existing worktree, with the same outcome
   assert.deepEqual(permissionModes, [{ id: "default", label: "Default" }, { id: "read-only", label: "Read Only" }, { id: "autoReview", label: "Auto" },
     { id: "yolo", label: "Yolo (full access)" }]);
   assert.deepEqual(codexModels, { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
-    { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"] });
+    { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"],
+    attachmentLimits: { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 } });
 
   // Refused: nothing opens, and the reason shows.
   codex.answers["thread/start"] = () => { throw new StandInError("Not connected"); };
@@ -163,6 +164,70 @@ test("a new session from + starts in an existing worktree, with the same outcome
     { name: "orchestrator-a" }])
     assert.equal((await create(bad)).status, 400);
   assert.equal(starts(), before);
+  assert.deepEqual(claudeAgents.ran(), []);
+});
+
+test("+ gives the first message its files as each agent's send does, and refuses files for Antigravity", async (t) => {
+  const { codex, post, request, dir } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex", "antigravity"] }]);
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  claudeAgents.ran();
+  const fix = join(dir, "repo-fix-x"), data = join(dir, "data");
+  const create = (fields: object) => post("/api/sessions", { targetId: "repo", worktree: fix, text: "Fix x.", ...fields });
+  const notes = { filename: "notes.txt", mimeType: "text/plain", content: Buffer.from("hello").toString("base64") };
+  const picture = { filename: "shot.png", mimeType: "image/png", content: Buffer.from("png").toString("base64") };
+  const staged = (agent: string) => existsSync(join(data, `${agent}-attachments`)) ? readdirSync(join(data, `${agent}-attachments`)) : [];
+
+  // The + form's Attach takes the composer's limits, only for an agent that takes files.
+  const choices = async (agent: string) => (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  assert.equal((await choices("antigravity")).attachmentLimits, undefined);
+
+  // Claude Code: the staged files' references, then the request, as the one prompt of its start.
+  const claude = await create({ agent: "claude", files: [notes] });
+  assert.equal(claude.status, 200);
+  const [folder] = staged("claude");
+  const path = join(data, "claude-attachments", folder!, "attachment.txt");
+  assert.deepEqual(claudeAgents.ran().map((run) => run.args.at(-1)), [`Attached file "notes.txt"\nRead the attached file at @"${path}"\n\nFix x.`]);
+  assert.equal(readFileSync(path, "utf8"), "hello");
+  // A start Claude Code refused (here, for trust) leaves no files behind; the screen still holds them for the next Start.
+  writeFileSync(join(fix, "untrusted"), join(dir, "repo"));
+  const untrusted = await create({ agent: "claude", files: [notes] });
+  assert.equal((await untrusted.json()).trustDirectory !== undefined, true);
+  assert.deepEqual(staged("claude"), [folder]);
+  rmSync(join(fix, "untrusted"));
+  claudeAgents.ran();
+
+  // Codex: the paths before the request in the first turn, and a picture also as an image.
+  const sent = (method: string) => codex.calls.filter((call) => call.method === method).map((call) => call.params);
+  assert.equal((await create({ agent: "codex", files: [notes, picture] })).status, 200);
+  const [input] = sent("turn/start").map((params) => params.input);
+  assert.match(input[0].text, /^Attached file "notes.txt" at ".+"\nAttached file "shot.png" at ".+"\n\nFix x\.$/);
+  assert.deepEqual(input.slice(1).map((part: { type: string }) => part.type), ["localImage"]);
+  assert.equal(staged("codex").length, 1);
+  // A start Codex refused leaves no files behind.
+  codex.answers["thread/start"] = () => { throw new StandInError("Not connected"); };
+  assert.equal((await create({ agent: "codex", files: [notes] })).status, 502);
+  assert.equal(staged("codex").length, 1);
+  // So does a first turn Codex refused on a thread it started.
+  codex.answers["thread/start"] = () => ({ thread: { id: "019f0000-0000-7000-8000-0000000f11e5" } });
+  codex.answers["turn/start"] = () => { throw new StandInError("input too long"); };
+  assert.equal((await create({ agent: "codex", files: [notes] })).status, 502);
+  assert.equal(staged("codex").length, 1);
+
+  // Antigravity takes none, and files are checked as a message's are; nothing starts.
+  for (const [fields, error] of [
+    [{ agent: "antigravity", permissionMode: "default", files: [notes] }, "Antigravity takes no files."],
+    [{ agent: "claude", files: [{ ...notes, filename: "a/b" }] }, "Invalid attachment name or file type."],
+    [{ agent: "claude", files: [{ ...notes, content: "" }] }, "A file is empty or its contents are invalid."],
+    [{ agent: "claude", files: "notes.txt" }, "Attach up to 10 files."],
+  ] as const) {
+    const refused = await create(fields);
+    assert.deepEqual([refused.status, await refused.json()], [400, { error }], JSON.stringify(fields));
+  }
+  // The larger limit is for files: the rest of a start stays within the screen's own 256 KiB, with or without them.
+  for (const fields of [{ agent: "codex" }, { agent: "codex", files: [notes] }]) {
+    const large = await create({ ...fields, text: "x".repeat(256 * 1024 + 1) });
+    assert.deepEqual([large.status, await large.json()], [413, { error: "The request is too large." }], JSON.stringify(fields));
+  }
   assert.deepEqual(claudeAgents.ran(), []);
 });
 
@@ -205,7 +270,8 @@ test("the + form's Claude Code choices, and Codex's reason when it cannot list i
   assert.deepEqual(await (await choices("claude")).json(), {
     models: ["opus", "fable", "sonnet", "haiku"].map((id) => ({ id, label: id })), efforts: ["low", "medium", "high", "xhigh", "max"],
     permissionModes: [{ id: "acceptEdits", label: "Accept Edits" }, { id: "auto", label: "Auto" }, { id: "bypassPermissions", label: "Yolo" },
-      { id: "manual", label: "manual" }, { id: "dontAsk", label: "dontAsk" }, { id: "plan", label: "Plan Mode" }], permissionMode: "auto" });
+      { id: "manual", label: "manual" }, { id: "dontAsk", label: "dontAsk" }, { id: "plan", label: "Plan Mode" }], permissionMode: "auto",
+    attachmentLimits: { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 } });
   // The stand-in's model/list answers with data that is not a list.
   codex.setModels("not a list" as unknown as object[]);
   const refused = await choices("codex");

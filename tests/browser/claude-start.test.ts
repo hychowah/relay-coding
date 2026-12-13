@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
@@ -91,4 +92,45 @@ test('the + form picks its agent from cards, and only Claude Code takes a name',
   const sent = page.waitForRequest((request) => request.url() === `${origin}/api/sessions` && request.method() === 'POST');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   assert.equal((await sent).postDataJSON().agent, 'codex');
+});
+
+test('the + form attaches files for Claude Code and Codex and sends them with the request; Antigravity has no Attach', { timeout: 20_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['claude', 'codex', 'antigravity'] }]);
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
+  page.setDefaultTimeout(7_000);
+  const failures: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  writeFileSync(join(dir, 'notes.txt'), 'hello');
+  writeFileSync(join(dir, 'plan.md'), '# Plan');
+
+  await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+  const agents = page.getByRole('group', { name: 'Agent', exact: true });
+  const attach = page.getByRole('button', { name: 'Attach', exact: true });
+  const picker = page.locator('.start-form input[type=file]');
+  const tray = page.getByLabel('Attachments');
+  await attach.waitFor();
+  await picker.setInputFiles([join(dir, 'notes.txt'), join(dir, 'plan.md')]);
+  assert.deepEqual(await tray.locator('.attached-name').allTextContents(), ['notes.txt', 'plan.md']);
+  await tray.getByRole('button', { name: 'Remove plan.md', exact: true }).click();
+  assert.deepEqual(await tray.locator('.attached-name').allTextContents(), ['notes.txt']);
+
+  // Antigravity takes no files: no Attach and no tray; the files stay for the other agents.
+  await agents.getByRole('button', { name: 'Antigravity', exact: true }).click();
+  await attach.waitFor({ state: 'detached' });
+  assert.equal(await tray.count(), 0);
+  await agents.getByRole('button', { name: 'Codex', exact: true }).click();
+  await attach.waitFor();
+  assert.deepEqual(await tray.locator('.attached-name').allTextContents(), ['notes.txt']);
+
+  // Start sends the request with the file, encoded, and the conversation opens.
+  await page.getByRole('textbox', { name: 'Request', exact: true }).fill('Read the notes.');
+  const sent = page.waitForRequest((request) => request.url() === `${origin}/api/sessions` && request.method() === 'POST');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const body = (await sent).postDataJSON();
+  assert.deepEqual([body.agent, body.text, body.files], ['codex', 'Read the notes.',
+    [{ filename: 'notes.txt', mimeType: 'text/plain', content: Buffer.from('hello').toString('base64') }]]);
+  await page.locator('.start-form').waitFor({ state: 'detached' });
+  assert.deepEqual(failures, []);
 });

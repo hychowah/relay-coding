@@ -89,7 +89,7 @@ export interface Codex {
    */
   models(): Promise<CodexModel[]>;
   /** A new conversation in `folder` with the user's first message. Its id is Codex's thread id. */
-  start(folder: string, text: string, settings: { model?: string; effort?: string; permissionMode: PermissionMode }): Promise<StartOutcome>;
+  start(folder: string, text: string, settings: { model?: string; effort?: string; permissionMode: PermissionMode; files?: MessageFile[] }): Promise<StartOutcome>;
   /**
    * The user's message, once: Codex keeps every copy it gets, so nothing here sends it again. A conversation no Codex
    * program has loaded loads in `policy()`; a loaded one keeps its own settings. Throws RpcUnconfirmed only when
@@ -239,22 +239,30 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       return kept ? Promise.resolve(kept.models) : listing!;
     },
 
-    async start(folder, text, { model, effort, permissionMode }) {
-      let rpc: CodexChannel, id: string;
+    async start(folder, text, { model, effort, permissionMode, files = [] }) {
+      let rpc: CodexChannel, id: string, message: Awaited<ReturnType<typeof input>>;
+      try { message = await input(text, files); }
+      catch (error) { return { kind: "refused", reason: (error as Error).message }; }
+      // Files staged for a conversation that was not created, or a first message Codex refused, are not read.
+      const discard = async () => { if (message.directory) await discardAttachments(message.directory); };
       try {
         rpc = await channel(true);
         const answer: any = await rpc.request("thread/start", { cwd: folder, ...(model ? { model } : {}), ...PERMISSION_MODES[permissionMode].policy });
         if (typeof answer?.thread?.id !== "string") return { kind: "unknown", reason: "Codex did not name the new conversation" };
         id = answer.thread.id;
       } catch (error) {
-        return error instanceof RpcUnconfirmed ? { kind: "unknown", reason: error.message } : { kind: "refused", reason: (error as Error).message };
+        if (error instanceof RpcUnconfirmed) return { kind: "unknown", reason: error.message };
+        await discard();
+        return { kind: "refused", reason: (error as Error).message };
       }
       // Codex writes nothing of a conversation until its first turn, so a refused first message leaves nothing behind.
       joined.add(id);
       try {
-        await rpc.request("turn/start", { threadId: id, input: [{ type: "text", text, text_elements: [] }], ...(effort ? { effort } : {}) });
+        await rpc.request("turn/start", { threadId: id, input: message.parts, ...(effort ? { effort } : {}) });
       } catch (error) {
-        return error instanceof RpcRefused ? { kind: "refused", reason: error.message } : { kind: "unknown", reason: (error as Error).message };
+        if (!(error instanceof RpcRefused)) return { kind: "unknown", reason: (error as Error).message };
+        await discard();
+        return { kind: "refused", reason: error.message };
       }
       return { kind: "started", conversationId: id };
     },

@@ -61,11 +61,13 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
       <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
     </div>
     <${Fold} open=${menu}><ul class="menu" ref=${list}>
-      ${workspaces.map((entry) => html`<li class=${entry.id === space ? 'chosen' : ''}><button type="button" class="space" aria-label=${entry.name}
+      ${workspaces.map((entry) => { const busy = counts(activity.get(entry.id)); return html`<li class=${entry.id === space ? 'chosen' : ''}><button type="button" class="space" aria-label=${entry.name}
         aria-current=${entry.id === space ? 'true' : undefined}
-        aria-describedby=${activity.has(entry.id) ? `activity-${entry.id}` : undefined} onClick=${() => choose(entry.id)}>
-        <span class="space-name" title=${entry.name}>${entry.name}</span><${Activity} id=${`activity-${entry.id}`} tally=${activity.get(entry.id)} label=${entry.name} /></button>
-        ${entry.added ? html`<${Remove} key=${entry.id} onRemove=${() => app.removeWorkspace(entry.id)} />` : ''}</li>`)}
+        aria-describedby=${busy ? `activity-${entry.id}` : undefined} onClick=${() => choose(entry.id)}>
+        <span class="space-name" title=${entry.name}>${entry.name}</span>${busy
+          ? html`<${Activity} id=${`activity-${entry.id}`} tally=${activity.get(entry.id)} label=${entry.name} />`
+          : html`<small class="space-folder" title=${entry.folderLabel}>${entry.folderLabel}</small>`}</button>
+        ${entry.added ? html`<${Remove} key=${entry.id} onRemove=${() => app.removeWorkspace(entry.id)} />` : ''}</li>`; })}
       <li class="menu-action ${space === 'all' ? 'chosen' : ''}"><button type="button" aria-current=${space === 'all' ? 'true' : undefined}
         onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
       <li class="menu-action"><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
@@ -102,15 +104,21 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
 
 // Session counts and the finished flag for a workspace, or for the ones not shown. Nothing when there is none.
 // The picker's narrow line shows only the numbers; its label and title say what they count.
+const counts = (tally) => !!(tally?.working || tally?.waiting || tally?.finished);
 function Activity({ id, tally, label, compact = false }) {
-  if (!tally?.working && !tally?.waiting && !tally?.finished) return '';
+  if (!counts(tally)) return '';
   const finished = compact ? `${tally.finished} with an agent finished` : 'an agent finished';
   const text = `${label}: ${[tally.working && `${tally.working} working`, tally.waiting && `${tally.waiting} waiting for you`,
     tally.finished && finished].filter(Boolean).join(', ')}`;
+  // The picker's badges are compact; a menu row says it in words on its second line.
+  if (!compact) return html`<span class="workspace-status" id=${id} role="img" aria-label=${text} title=${text}>
+    ${tally.working ? html`<span class="working"><${WorkingMark} />${tally.working} working</span>` : ''}
+    ${tally.waiting ? html`<span class="waiting"><span class="dot"></span>${tally.waiting} waiting</span>` : ''}
+    ${tally.finished ? html`<span class="finished">✓ Finished</span>` : ''}</span>`;
   return html`<span class="workspace-activity" id=${id} role="img" aria-label=${text} title=${text}>
     ${tally.working ? html`<span class="badge running"><${WorkingMark} />${tally.working}</span>` : ''}
-    ${tally.waiting ? html`<span class="badge waiting">${tally.waiting}${compact ? '' : ' waiting'}</span>` : ''}
-    ${tally.finished ? html`<span class="badge finished">${compact ? `✓${tally.finished}` : 'Finished'}</span>` : ''}</span>`;
+    ${tally.waiting ? html`<span class="badge waiting">${tally.waiting}</span>` : ''}
+    ${tally.finished ? html`<span class="badge finished">✓${tally.finished}</span>` : ''}</span>`;
 }
 
 // Read account usage while the expanded panel is visible in the sidebar. The panel keeps its last reading, also while
@@ -149,36 +157,37 @@ function WeeklyUsage({ visible }) {
       recordActivity('usage.toggle', { phase: 'succeeded', target: next ? 'open' : 'closed' });
     }}>
       <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
-    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<div class="usage-meters">${Object.keys(usage)
+    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<ul class="usage-platforms" aria-label="Weekly usage by platform">${Object.keys(usage)
       .filter((agent) => agent !== 'updating').map((agent) => {
         const name = AGENT_NAMES[agent] ?? agent, reading = usage[agent];
-        // An account whose limits come in groups of models (Antigravity's): one row per group, below the others.
+        // An account whose limits come in groups of models (Antigravity's): its groups under its name.
         // A reading over five minutes old, such as one saved before a restart, says when it was read.
-        if (reading?.groups) return html`<div class="usage-groups" key=${agent}><div><strong>${name}</strong>
-          ${reading.readAt && html` <small class="quiet">Read ${new Date(reading.readAt).toLocaleString(undefined, {
-            month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}</div>
-          <div class="usage-meters">${reading.groups.map((group) => {
+        if (reading?.groups) return html`<li class="usage-row usage-groups" key=${agent}><${AgentMark} agent=${agent} /><strong>${name}</strong>
+          ${reading.readAt ? html`<small class="read-at">Read ${when(reading.readAt)}</small>` : ''}
+          <div class="usage-group-list">${reading.groups.map((group) => {
             const window = (kind) => group.windows.find((entry) => entry.window === kind);
             const week = window('weekly'), hours = window('5h');
             return html`<${Meter} key=${group.name} name=${group.name} label=${`${name} ${group.name}`} week=${week}
               note=${hours ? `5-hour: ${hours.usedPercent}% used` : ''} />`;
-          })}</div></div>`;
+          })}</div></li>`;
         // An account whose first read is still running (Antigravity's, which no reading waits for).
-        if (reading?.pending) return html`<${Meter} key=${agent} name=${name} label=${name} checking />`;
-        return html`<${Meter} key=${agent} name=${name} label=${name} week=${reading} />`;
-      })}</div>`)}
+        return html`<li class="usage-row" key=${agent}><${AgentMark} agent=${agent} />
+          <${Meter} name=${name} label=${name} week=${reading?.pending ? undefined : reading} checking=${!!reading?.pending} heading /></li>`;
+      })}</ul>`)}
   </section>`;
 }
 
-// One account's, or one group's, weekly figure with its meter and reset time; "Unavailable" when there is none, and
-// "Checking…" while its first read runs.
-function Meter({ name, label, week, note, checking = false }) {
-  return html`<div class="usage-row">
-    <strong title=${name}>${name}</strong><span>${checking ? 'Checking…' : week ? week.usedPercent + '% used' : 'Unavailable'}</span>
+const when = (at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+// One account's, or one group's, weekly figure with its meter, then its reset time and any note on one line;
+// "Unavailable" when there is none, and "Checking…" while its first read runs. An account's name is a heading.
+function Meter({ name, label, week, note, checking = false, heading = false }) {
+  const figure = checking ? 'Checking…' : week ? week.usedPercent + '% used' : 'Unavailable';
+  const details = [week?.resetsAt && `Resets ${when(week.resetsAt)}`, note].filter(Boolean).join(' · ');
+  return html`<div class="usage-meter">
+    ${heading ? html`<strong title=${name}>${name}</strong>` : html`<span class="group-name" title=${name}>${name}</span>`}<span class="figure">${figure}</span>
     ${week && html`<progress aria-label=${label + ' weekly usage'} value=${week.usedPercent} max="100" />`}
-    ${week?.resetsAt && html`<small>Resets ${new Date(week.resetsAt).toLocaleString(undefined, {
-      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>`}
-    ${note && html`<small>${note}</small>`}
+    ${details && html`<small>${details}</small>`}
   </div>`;
 }
 

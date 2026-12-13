@@ -62,7 +62,7 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
   return { page, frame, dir, added, failures, picker, choose, refresh, setRewrite: (change: (body: any) => any) => { rewrite = change; } };
 }
 
-test('the workspace menu shows which workspaces have an agent working or waiting', { timeout: 30_000 }, async (t) => {
+test('the workspace menu shows which workspaces have an agent working or waiting, and the others\' folders', { timeout: 30_000 }, async (t) => {
   const long = 'a-folder-name-too-long-for-the-sidebar';
   const { frame, dir, added: { added, [long]: wide }, failures, picker, choose } = await openScreen(t, ['added', long]);
   working(dir, join(dir, 'repo'));
@@ -80,6 +80,11 @@ test('the workspace menu shows which workspaces have an agent working or waiting
   assert.equal(await frame.locator('#activity-repo').getAttribute('aria-label'), 'Repo: 2 working');
   assert.equal(await frame.locator(`[id="activity-${added.id}"]`).getAttribute('aria-label'), `${added.name}: 1 waiting for you`);
   assert.equal(await frame.getByRole('button', { name: 'Notes site', exact: true }).getAttribute('aria-describedby'), null);
+  // A row's second line says what its agents are doing in words, or else names its folder.
+  assert.deepEqual([await frame.locator('#activity-repo').innerText(), await frame.locator(`[id="activity-${added.id}"]`).innerText()],
+    ['2 working', '1 waiting']);
+  assert.equal(await frame.getByRole('button', { name: 'Notes site', exact: true }).locator('.space-folder').innerText(), '/srv/example/notes');
+  assert.equal(await repo.locator('.space-folder').count(), 0);
   // Counts leave a menu row as tall as one without them, and a long name stays on one line, shown whole on hover.
   const rows = frame.locator('.menu li:has(.space)');
   const heights = await rows.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));

@@ -188,7 +188,8 @@ hosts). The coding mailbox follows its own section.
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission
-  mode from the chosen agent's list, and for a diff a file
+  mode from the chosen agent's list and files checked as a message's (none for
+  Antigravity), and for a diff a file
   in that worktree's current change list. Code browsing checks the workspace and
   fresh worktree (or added non-Git folder), normalized relative file/folder path
   and bounded search query here too, and the terminal that worktree, a size

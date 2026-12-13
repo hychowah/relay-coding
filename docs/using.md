@@ -380,7 +380,9 @@ the page draws the server's snapshots.
 - **Antigravity conversations** (`agy`, started here or in a terminal on this
   machine). The sidebar lists each one whose workspace matches, under agy's own
   title (else its first request), and opening one shows its requests, thinking,
-  replies and tool steps. They come from agy's own conversation list and
+  replies and tool steps. Select **Subagent report** to expand a report and
+  read its formatted text without the delivery details. Other system notices
+  stay visible. Conversation entries come from agy's own conversation list and
   transcripts, read without starting or attaching anything; agy's sign-in token is
   never read. When agy's list cannot be read, the sidebar says so and still lists
   the other agents' sessions, and an open Antigravity conversation shows that

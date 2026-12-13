@@ -7,13 +7,13 @@ export type StepState = "pending" | "running" | "completed" | "error";
 /** A question the agent's host holds as a request of its own, answered on the screen with one of its options. */
 export interface FollowUp { id: string; text: string; options: { label: string; description?: string }[] }
 
-/** All text is untrusted: the page renders `agent` text as Markdown without HTML and everything else as text. */
+/** All text is untrusted: the page renders agent replies and report notes as Markdown without HTML, everything else as text. */
 export type Block =
   | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
       diffs?: Diff[]; output?: string; approval?: Approval; steps?: Block[] }
-  | { kind: "note"; id: string; at: number; type: "event" | "error" | "thinking"; text: string };
+  | { kind: "note"; id: string; at: number; type: "event" | "error" | "report" | "thinking"; text: string };
 
 const OUTPUT_SHOWN = 4000;
 /** The longest request text an approval card shows; a longer one cannot be approved here. */
@@ -64,7 +64,7 @@ export type Part =
   | { type: "user"; id: string; text: string; attachment?: { id: string; filenames: string[] } }
   | { type: "text"; id: string; text: string }
   | { type: "thinking"; id: string; text: string }
-  | { type: "note"; id: string; note: "event" | "error"; text: string; once?: true }
+  | { type: "note"; id: string; note: "event" | "error" | "report"; text: string; once?: true }
   | { type: "call"; id: string; name: string; input: unknown }
   | { type: "result"; id: string; output: string; error: boolean; durationMs?: number };
 

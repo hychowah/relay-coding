@@ -24,7 +24,7 @@
 // Assumed, not observed:
 // - The call k of planner step n is answered by step n+1+k also for k > 0. Should agy answer otherwise, a call shows as
 //   a step that runs forever, and its result as an unnamed "Tool" step with the output.
-// - Status "ERROR" marks a failed result; a SYSTEM_MESSAGE step is a note.
+// - Status "ERROR" marks a failed result; a SYSTEM_MESSAGE step is a note (report envelope inferred from the screen).
 // - Any status but CASCADE_RUN_STATUS_IDLE means a turn runs: the raw value during a turn was never read.
 // - transcript_full.jsonl stays complete once a second chunk exists; should it not, older steps go missing.
 // - transcript_full.jsonl is only appended to, so a byte offset from an earlier read still marks the same step; should
@@ -152,6 +152,15 @@ function call(id: string, value: unknown): Part | undefined {
 // A result's content starts with the times agy ran the tool, in its local time.
 const resultText = (content: unknown) => typeof content === "string" ? content.replace(/^(?:(?:Created|Completed) At:[^\n]*\n)+/, "") : "";
 
+// Only unwrap a complete subagent delivery. Other system notices keep their original text.
+const PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.";
+function reportBody(message: string) {
+  if (!message.startsWith(PREAMBLE)) return;
+  const match = /^\s*<SYSTEM_MESSAGE>\s*\[Message\]\s+timestamp=\S+\s+sender=(\S+)\s+priority=MESSAGE_PRIORITY_\w+\s+content=([\s\S]*)<\/SYSTEM_MESSAGE>$/
+    .exec(message.slice(PREAMBLE.length));
+  if (match && CONVERSATION_ID.test(match[1])) return match[2].trimEnd().replace(/^\s*\n/, "");
+}
+
 /**
  * Decodes a transcript's steps in order, one entry per step the screen shows. A planner step gives its thinking, its
  * reply and its tool calls; the call k of planner step n is taken to be answered by step n+1+k, a GENERIC step
@@ -178,6 +187,8 @@ export function decoder() {
         return entry([{ type: "result", id: `${index}`, output: outputText(resultText(step.content)), error: step.status === "ERROR" }]);
       case "SYSTEM_MESSAGE": {
         const said = typeof step.content === "string" ? step.content.trim() : "";
+        const report = reportBody(said);
+        if (report) return entry([{ type: "note", id: `${index}`, note: "report", text: report }]);
         return said ? entry([{ type: "note", id: `${index}`, note: "event", text: said }]) : undefined;
       }
     }

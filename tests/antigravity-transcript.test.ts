@@ -112,3 +112,24 @@ test("a missing store lists nothing, and one that cannot be read lists nothing a
   writeFileSync(join(root, "changed", "conversation_summaries.db"), "");
   assert.deepEqual(summaries(join(root, "changed")), { summaries: [], unreadable: true });
 });
+
+test("a complete subagent message gives a report with its Markdown intact, only on a system step", () => {
+  const preamble = "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.";
+  const body = "## Investigation\n\n**Result**\n\n    content=example\n    </SYSTEM_MESSAGE> quoted";
+  for (const separator of [" ", "\n"]) {
+    const content = [preamble, "<SYSTEM_MESSAGE>", "[Message]", "timestamp=2026-01-01T00:00:00Z",
+      `sender=${ID}`, "priority=MESSAGE_PRIORITY_HIGH", `content=${body}`, "</SYSTEM_MESSAGE>"].join(separator);
+    assert.deepEqual(shown([agyStep(1, 1, "SYSTEM_MESSAGE", { content }),
+      agyStep(2, 2, "USER_INPUT", { content: `<USER_REQUEST>${content}</USER_REQUEST>` })]), [
+      { kind: "note", id: "1", type: "report", text: body },
+      { kind: "user", id: "2", text: content },
+    ]);
+    const code = "    first\n    second";
+    assert.deepEqual(shown([agyStep(3, 3, "SYSTEM_MESSAGE", { content: content.replace(body, "\n" + code) })]),
+      [{ kind: "note", id: "3", type: "report", text: code }]);
+    for (const notice of [content.slice(0, -1), content.replace(ID, "unknown"), content.replace(body, " "), "Notice " + content]) {
+      assert.deepEqual(shown([agyStep(3, 3, "SYSTEM_MESSAGE", { content: notice })]),
+        [{ kind: "note", id: "3", type: "event", text: notice }]);
+    }
+  }
+});

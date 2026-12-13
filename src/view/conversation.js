@@ -252,6 +252,12 @@ function Block({ block, previous, session, app, arriving }) {
       ${block.model ? html`<span class="chip">${block.model}</span>` : ''}<span class="quiet">${time(block.at)}</span></div>` : ''}
     <${Markdown} text=${block.text} /></div>`;
   if (block.kind === 'note') {
+    if (block.type === 'report') {
+      const first = block.text.split(/\r?\n/, 1)[0].replace(/^#{1,6}\s+/, '');
+      const title = first.length > 80 ? first.slice(0, 79) + '…' : first;
+      return html`<details class="note report"><summary>Subagent report · ${title}</summary>
+        <${Markdown} text=${block.text} document /></details>`;
+    }
     if (block.type === 'thinking') return html`<details class="note thinking"><summary>Thinking</summary><p>${block.text}</p></details>`;
     return html`<p class="note ${block.type}">${block.text}</p>`;
   }

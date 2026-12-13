@@ -43,6 +43,7 @@ Then add the app to Relay's apps file and restart Relay:
 
 ## Docs
 
+- [Coding mailbox](packages/coding-mailbox/README.md): standalone MCP server for agents to send and reply by session ID, including when the Relay app is closed
 - [Setup](docs/setup.md): settings, targets and remote clients
 - [Using the screen](docs/using.md): layouts, sessions, code browser, terminal
 - [Protocol and screen API](docs/api.md): Relay operations and HTTP routes

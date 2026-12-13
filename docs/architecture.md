@@ -2,6 +2,8 @@
 
 Update this map when a change adds, moves or removes an area.
 
+The [coding mailbox](../packages/coding-mailbox/README.md) is a separate stdio MCP package in this repository. Coding agents launch it directly. It shares the Claude adapter in `src/claude/`, connects to the Codex app server and manages its own Antigravity workers. The Relay screen and HTTP server run independently of the mailbox.
+
 ## Areas
 
 | Area | Files | Owns | Uses |

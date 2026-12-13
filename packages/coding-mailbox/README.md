@@ -1,0 +1,83 @@
+# Coding mailbox
+
+A local MCP server that sends messages directly into Codex, Claude Code and Antigravity conversations by provider and session ID. Each provider can be a worker or an orchestrator. Each client launches a stdio process. For asynchronous notes, the clients share a private SQLite mailbox. Once the user registers the server, a session can post or check its inbox from any working directory.
+
+## Install for your user account
+
+Use Node 24.9 or later in the 24.x series on Linux, WSL 2 or macOS. From the repository root, install the shared Claude adapter dependencies and the mailbox package, then register the MCP server.
+
+```sh
+npm ci
+cd packages/coding-mailbox
+npm ci
+server="$PWD/src/mailbox-mcp.ts"
+node_bin="$(command -v node)"
+mailbox="$HOME/.local/state/coding-mailbox"
+claude mcp add --scope user --transport stdio coding-mailbox -- "$node_bin" "$server" "$mailbox" claude codex
+codex mcp add coding-mailbox -- "$node_bin" "$server" "$mailbox" codex claude
+agy mcp add coding-mailbox "$node_bin" "$server" "$mailbox" antigravity codex
+```
+
+From another directory, run `claude mcp get coding-mailbox` and `codex mcp get coding-mailbox` to inspect the registrations. Open fresh provider sessions to pick up the tools.
+
+## Send a message to a session
+
+In any of the three agents, ask “Send the review to Claude session `<uuid>`” or “Reply to Codex session `<uuid>`.” All three registrations expose `send_to_session`. Pass the recipient’s provider, full UUID and the text. Existing calls that omit `provider` address Codex.
+
+```json
+{"provider":"claude","sessionId":"<worker UUID>","body":"Please review the empty state."}
+```
+
+The worker sees “Sent by …” with the provider and session UUID followed by the message in its existing conversation. The footer gives the return address and original message ID. To reply, call the same tool with the return address, reply text and `inReplyTo` set to that message ID.
+
+| What the sender sees | Meaning |
+| --- | --- |
+| `status: "accepted"`, message ID and recipient | The provider accepted the text. A Codex receipt includes a turn ID. Claude reports `sent` or `queued`. |
+| A reply from the expected worker referencing the original message ID | The worker acknowledged the message. The reply body carries its response. |
+| `delivery_failed` and the target UUID | Delivery failed before the provider accepted the text. The reason identifies the problem. |
+| `delivery_unknown` and the message ID | The provider may have received the text. Check the conversation before retrying. Each send creates a new message ID. |
+
+**Stopped workers.** A send tries the running recipient first. If the worker is stopped, the mailbox reopens the same saved conversation and sends the message there. Set `"resume": false` in the MCP call or pass `--no-resume` to the shell helper for live-only delivery. The bridge addresses the exact saved UUID and checks the provider’s confirmation before reporting acceptance. An approval or question pending in a worker stays under that provider’s control.
+
+**Claude Code.** Use a background worker as the recipient. A foreground Claude terminal can send messages. To receive there through Relay, run `/bg` in that terminal first. The bridge imports the provider adapter from the repository’s `src/claude/` directory. To use a different checkout, set `CODING_MAILBOX_RELAY_DIR` to its absolute directory in the MCP launch environment. Its Claude executable defaults to `claude` on PATH and can be set with `CLAUDE_PATH`. The MCP subprocess inherits its Claude sender ID at startup. After `/clear`, reconnect coding-mailbox before sending from the new conversation. [Claude session identity](https://code.claude.com/docs/en/env-vars)
+
+**Codex.** Use sessions on the same local app-server daemon. The bridge uses the sender ID supplied with the MCP call. The default destination is the Unix control socket under `$CODEX_HOME/app-server-control` (normally `~/.codex/app-server-control`). For a custom daemon, set `CODING_MAILBOX_CODEX_SOCKET` in the MCP launch environment. The sending process needs permission to connect.
+
+### Antigravity workers
+
+To send **from** Antigravity, use `send_to_session` in a fresh `agy` conversation. The MCP request supplies the current conversation UUID. If using the shell helper, use `--from antigravity` in the agent’s shell.
+
+To receive reviews **in** Antigravity, start a worker in its project directory and give its printed UUID to the orchestrator:
+
+```sh
+node /path/to/relay-coding-sessions/packages/coding-mailbox/src/antigravity-worker.ts "Wait for a review."
+```
+
+The worker owns one local `agy` process and writes incoming reviews to its native streaming input. Send with `{"provider":"antigravity","sessionId":"<printed UUID>","body":"Review the change."}`. Acceptance requires a completed user-input event from that UUID. The worker sends its final text back to the original sender with the request ID. Incoming replies end the exchange. This adapter uses the installed `agy` executable directly.
+
+For an existing local conversation, finish any active work, close the original client, and send to its UUID. This starts a worker for the saved UUID in its original workspace. It closes after 60 seconds idle. Receiving live input requires a mailbox worker. The saved-session lookup uses agy’s local CLI store. [Antigravity conversation IDs](https://antigravity.google/docs/cli/commands/resume/)
+
+Set `CODING_MAILBOX_DIR` on the worker and shell helper when the MCP registration uses a custom mailbox directory. The default is `~/.local/state/coding-mailbox`. The worker searches the inherited PATH, then `~/.local/bin`, including when an MCP client resumes a session. Set `AGY_PATH` to select a specific executable.
+
+**Sessions with an older MCP tool list** can use the helper from their agent shell. Supply the review or reply on stdin.
+
+```sh
+node /path/to/relay-coding-sessions/packages/coding-mailbox/src/session-message.ts "claude:$worker_id" < review.txt
+node /path/to/relay-coding-sessions/packages/coding-mailbox/src/session-message.ts "codex:$orchestrator_id" "$message_id" < reply.txt
+node /path/to/relay-coding-sessions/packages/coding-mailbox/src/session-message.ts --no-resume "claude:$worker_id" < follow-up.txt
+```
+
+The helper takes the sender ID from the provider environment. When a nested shell has multiple provider IDs, select the current provider with `--from codex`  , `--from claude` or `--from antigravity`. A bare recipient UUID keeps the existing Codex CLI behavior.
+
+## Exchange a Claude Code–Codex mailbox note
+
+In Claude Code, ask “Post a coding-mailbox note in thread `review-42` with key `request-1` asking Codex to review commit abc123.” In Codex, ask “Check the coding-mailbox inbox for `review-42` and post your findings in the same thread.” Claude can check for the reply on its next turn.
+
+- `post_message(thread, key, body)` delivers to the peer named in the launch configuration. Reuse the same key for a retry. A different body needs a new key. Messages hold up to 4,000 UTF-16 code units.
+- `read_inbox(thread, after?)` reads up to five incoming messages. Pass the returned `nextAfter` to continue. Each reader keeps its own cursor.
+
+All sessions configured with the same role can read that role’s incoming messages. Agree on a distinct thread per task. Delivery to the mailbox is immediate. An agent reads the note when it calls the inbox tool.
+
+## Checks
+
+From `packages/coding-mailbox`, `npm test` launches separate MCP clients against a temporary mailbox and verifies delivery, retries, isolation, pagination and input checks. It also checks Claude sender attribution and Relay delivery outcomes with a test adapter, and exercises two Antigravity workers with a stand-in CLI, including a lost acknowledgement. `npm run check` runs TypeScript. With Codex installed, `CODEX_MAILBOX_LIVE=1 npm test` also starts an isolated app server on a private Unix socket, opens two independent conversations, calls the MCP tool from each client and verifies receipt, correlated reply, unreachable IDs, live-only delivery and automatic resume. This test needs no model credentials.

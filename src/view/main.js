@@ -12,7 +12,7 @@ import { noteStatus } from './drafts.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { SessionHeading, useSessionStop } from './session-controls.js';
 import { FolderPicker } from './folders.js';
-import { connectBridge } from './bridge.js';
+import { agentTarget, connectBridge, recordActivity } from './bridge.js';
 import { connectUpdates } from './updates.js';
 import { restored, watchVersion } from './refresh.js';
 
@@ -81,12 +81,17 @@ document.addEventListener('visibilitychange', () => {
   refreshRows();
 });
 
+let snapshotFailed = false;
 async function readSnapshot() {
   const path = opened();
   if (!path) return;
-  const { ok, body } = await api(path);
+  const { ok, body, unanswered } = await api(path);
   if (path !== opened()) return;
-  if (!ok) return update({ snapshotError: body.error || 'The session could not be read.' }); // the last snapshot stays
+  if (!ok) {
+    if (!snapshotFailed) snapshotFailed = recordActivity('conversation.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
+    return update({ snapshotError: body.error || 'The session could not be read.' }); // the last snapshot stays
+  }
+  snapshotFailed = false;
   // The open session's title and running state also show in the bar, without reloading it.
   const listed = barSessions().find((session) => pathOf(session) === path);
   if (listed) {
@@ -115,16 +120,20 @@ function followed() {
 }
 
 const barSessions = (bar = state.bar) => !bar ? [] : bar.groups ? bar.groups.flatMap((group) => group.sessions) : bar.sessions;
-let barLoading = false, fullBarRequested = false;
+let barLoading = false, fullBarRequested = false, barFailed = false;
 const readBar = oneAtATime(async () => {
   const space = state.space;
   barLoading = true;
   const rowsOnly = space !== 'all' && !!state.bar && !fullBarRequested;
   fullBarRequested = false;
-  const { ok, body } = await api(space === 'all' ? '/api/sessions' : `/api/workspaces/${encodeURIComponent(space)}${rowsOnly ? '?sessions=only' : ''}`);
+  const { ok, body, unanswered } = await api(space === 'all' ? '/api/sessions' : `/api/workspaces/${encodeURIComponent(space)}${rowsOnly ? '?sessions=only' : ''}`);
   barLoading = false;
   if (space !== state.space || (rowsOnly && !state.bar)) return;
-  if (!ok) return update({ barError: body.error || 'The sessions could not be listed.' });
+  if (!ok) {
+    if (!barFailed) barFailed = recordActivity('workspace.load', { phase: 'failed', target: space === 'all' ? 'all' : 'workspace', code: unanswered ? 'network-error' : 'load-failed' });
+    return update({ barError: body.error || 'The sessions could not be listed.' });
+  }
+  barFailed = false;
   observe(body, space);
   // A listing with a warning could not tell which Claude Code conversations run, so it shows them stopped.
   if (!body.warning) for (const session of barSessions(body)) noteStatus(pathOf(session), session.status);
@@ -145,7 +154,7 @@ function go(route, patch = {}) {
   // Opening a view keeps the code pane's worktree, and so its terminal. Choosing a workspace or worktree, or a
   // presented home view of another workspace, changes it; an opened session or conversation aligns it once its
   // snapshot arrives.
-  if (opened() !== before) Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '' });
+  if (opened() !== before) { snapshotFailed = false; Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '' }); }
   if (narrow.matches) state.barOpen = false;
   updates.follow(followed());
   draw();
@@ -160,16 +169,25 @@ const app = {
   markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
   // what its composer starts with, so the user can send that request again.
-  openConversation: ({ agent, id }) => byUser({ view: 'conversation', agent, id }, { alignedPath: '' }),
+  openConversation: ({ agent, id }) => {
+    byUser({ view: 'conversation', agent, id }, { alignedPath: '' });
+    recordActivity('conversation.open', { phase: 'succeeded', target: agentTarget(agent) });
+  },
   chooseSpace(space) {
+    barFailed = false;
     const patch = { space, bar: null, barError: '', filter: '', browserRoot: null, alignedPath: opened() || '' };
     if (opened()) update(patch);
     else byUser({ view: 'home' }, patch);
+    recordActivity('workspace.select', { phase: 'succeeded', target: space === 'all' ? 'all' : 'workspace' });
     loadBar();
   },
-  newSession: () => byUser({ view: 'new' }, { newSessionNumber: state.newSessionNumber + 1 }),
+  newSession: () => {
+    byUser({ view: 'new' }, { newSessionNumber: state.newSessionNumber + 1 });
+    recordActivity('session.new', { phase: 'succeeded' });
+  },
   chooseWorktree(tree) {
     update({ browserRoot: { targetId: state.space, folder: tree.folder, branch: tree.branch, git: true }, alignedPath: opened() || '' });
+    recordActivity('worktree.select', { phase: 'succeeded' });
   },
   registerCodeDraft(path, insert) {
     codeDrafts.set(path, insert);
@@ -186,19 +204,27 @@ const app = {
     app.chooseSpace(workspace.id);
   },
   async removeWorkspace(id) {
-    const { ok, body } = await api(`/api/workspaces/${encodeURIComponent(id)}/remove`, {});
-    if (!ok) return update({ barError: body.error || 'The folder was not removed.' });
+    recordActivity('workspace.remove', { phase: 'started' });
+    const { ok, body, unanswered } = await api(`/api/workspaces/${encodeURIComponent(id)}/remove`, {});
+    if (!ok) {
+      recordActivity('workspace.remove', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
+      return update({ barError: body.error || 'The folder was not removed.' });
+    }
+    recordActivity('workspace.remove', { phase: 'succeeded' });
     state.workspaces = state.workspaces.filter((entry) => entry.id !== id);
     if (state.space === id) app.chooseSpace(state.workspaces[0]?.id ?? 'all');
     else draw();
   },
   async pinSession(session) {
-    const space = state.space;
-    const { ok, body } = await api(`${pathOf(session)}/pin`, { pinned: !session.pinned });
+    const space = state.space, target = session.pinned ? 'unpin' : 'pin';
+    recordActivity('session.pin', { phase: 'started', target });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/pin`, { pinned: !session.pinned });
     if (!ok) {
+      recordActivity('session.pin', { phase: 'failed', target, code: unanswered ? 'network-error' : 'request-failed' });
       if (space === state.space) update({ barError: body.error || 'The pin could not be saved.' });
       return;
     }
+    recordActivity('session.pin', { phase: 'succeeded', target });
     await loadBar();
   },
   showDraft: (draft) => go({ view: 'draft', draftId: draft.draftId, draft }),
@@ -208,10 +234,14 @@ const app = {
   reloadBar: loadBar,
   toggleBar() {
     update({ barOpen: !state.barOpen });
+    recordActivity('sidebar.toggle', { phase: 'succeeded', target: state.barOpen ? 'open' : 'closed' });
     document.querySelector(state.barOpen ? '.hide-bar' : '.show-bar')?.focus({ preventScroll: true });
     refreshRows();
   },
-  filterSessions: (filter) => update({ filter }),
+  filterSessions: (filter) => {
+    update({ filter });
+    recordActivity('sessions.filter', { phase: 'succeeded', target: filter ? 'worktree' : 'all' });
+  },
 };
 
 function App() {
@@ -227,6 +257,7 @@ function App() {
     setSidebarSection(section);
     // Terminal keeps Files, so choosing a worktree there offers that worktree's shell.
     if (!special && mode !== 'build' && !(mode === 'terminal' && section === 'files')) setMode(section === 'files' ? 'code' : 'focus');
+    recordActivity('sidebar.section', { phase: 'succeeded', target: section === 'sessions' ? 'sessions' : 'files' });
   };
   const session = snapshot?.session;
   const busy = session?.status === 'running' || session?.status === 'waiting';
@@ -303,26 +334,36 @@ if (window.parent !== window) {
       if (intent.viewId === 'home') {
         const targetId = intent.state?.targetId;
         const space = state.workspaces.some((workspace) => workspace.id === targetId) ? targetId : state.space;
-        if (space !== state.space) Object.assign(state, { space, bar: null, filter: '', browserRoot: null });
+        if (space !== state.space) { barFailed = false; Object.assign(state, { space, bar: null, filter: '', browserRoot: null }); }
         go({ view: 'home' });
         loadBar();
       } else if (intent.viewId === 'conversation') {
         const { agent, id } = intent.state ?? {};
-        if (!['claude', 'codex', 'antigravity'].includes(agent) || typeof id !== 'string') throw new Error('A conversation view needs state.agent and state.id.');
+        if (!['claude', 'codex', 'antigravity'].includes(agent) || typeof id !== 'string') {
+          recordActivity('view.present', { phase: 'failed', target: 'conversation', code: 'invalid-intent' });
+          throw new Error('A conversation view needs state.agent and state.id.');
+        }
         // A conversation that cannot be read now still opens, with the reason.
         await go({ view: 'conversation', agent, id });
         const targetId = state.snapshot?.session.targetId;
-        if (targetId && targetId !== state.space) { update({ space: targetId, bar: null, filter: '' }); loadBar(); }
+        if (targetId && targetId !== state.space) { barFailed = false; update({ space: targetId, bar: null, filter: '' }); loadBar(); }
       } else {
         const id = intent.state?.draftId;
-        if (intent.viewId !== 'draft' || typeof id !== 'string') throw new Error('Unknown view. Present the intent returned by sessions.draft.');
-        const { ok, body } = await api(`/api/drafts/${encodeURIComponent(id)}`);
-        if (!ok) throw new Error(body.error || 'This request cannot be opened.');
+        if (intent.viewId !== 'draft' || typeof id !== 'string') {
+          recordActivity('view.present', { phase: 'failed', code: 'unknown-view' });
+          throw new Error('Unknown view. Present the intent returned by sessions.draft.');
+        }
+        const { ok, body, unanswered } = await api(`/api/drafts/${encodeURIComponent(id)}`);
+        if (!ok) {
+          recordActivity('view.present', { phase: 'failed', target: 'draft', code: unanswered ? 'network-error' : 'draft-unavailable' });
+          throw new Error(body.error || 'This request cannot be opened.');
+        }
         signal.throwIfAborted();
         await go({ view: 'draft', draftId: id, draft: body });
       }
       await settle();
       signal.throwIfAborted();
+      recordActivity('view.present', { phase: 'succeeded', target: intent.viewId });
       return context();
     },
   });

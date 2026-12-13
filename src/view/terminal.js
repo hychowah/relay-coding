@@ -5,6 +5,7 @@
 import { Terminal } from './xterm.js';
 import { FitAddon } from './addon-fit.js';
 import { api, html, oneAtATime, useEffect, useRef, useState } from './ui.js';
+import { recordActivity } from './bridge.js';
 import { holdReload, useHoldReload } from './refresh.js';
 
 // Relay's theme, through the page's own variables.
@@ -46,9 +47,12 @@ export function TerminalTab({ root, hidden, onEnded }) {
       const data = typed;
       typed = '';
       if (!data || closed || ended) return;
-      const { ok, body } = await post('input', { data });
+      const { ok, body, unanswered } = await post('input', { data });
       // A refusal stays shown until keys go through again.
-      if (!closed && !ended) setMessage(ok ? '' : body.error || 'The keys were not sent.');
+      if (!closed && !ended) {
+        if (!ok) recordActivity('terminal.input', { phase: 'failed', code: unanswered ? 'network-error' : 'input-failed' });
+        setMessage(ok ? '' : body.error || 'The keys were not sent.');
+      }
     });
     const resize = oneAtATime(async () => { if (!closed && !ended) await post('resize', { cols: term.cols, rows: term.rows }); });
     term.onData((data) => { typed += data; if (terminalId) send(); });
@@ -56,13 +60,17 @@ export function TerminalTab({ root, hidden, onEnded }) {
 
     (async () => {
       // The answer is JSON lines: the terminal's id, then its output, then why it closed.
-      let reason = 'The terminal closed.', held = holdReload();
+      let reason = 'The terminal closed.', held = holdReload(), openReported = false;
       const release = () => { held?.(); held = null; };
+      recordActivity('terminal.open', { phase: 'started' });
       try {
         const response = await fetch(`/api/workspaces/${encodeURIComponent(root.targetId)}/terminal`, { method: 'POST', signal: opened.signal,
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ worktree: root.folder, cols: term.cols, rows: term.rows }) });
         release();
-        if (!response.ok) return end((await response.json().catch(() => ({}))).error || 'The terminal could not be opened.');
+        if (!response.ok) {
+          if (!closed) { openReported = true; recordActivity('terminal.open', { phase: 'failed', code: 'open-failed' }); }
+          return end((await response.json().catch(() => ({}))).error || 'The terminal could not be opened.');
+        }
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         // Reading waits while xterm has much output left to take, so a slow or hidden page pauses the shell
         // rather than losing output.
@@ -72,7 +80,11 @@ export function TerminalTab({ root, hidden, onEnded }) {
           for (let at = buffer.indexOf('\n'); at >= 0; at = buffer.indexOf('\n')) {
             const line = JSON.parse(buffer.slice(0, at));
             buffer = buffer.slice(at + 1);
-            if (line.terminalId) { terminalId = line.terminalId; setOpening(false); term.focus(); send(); resize(); }
+            if (line.terminalId) {
+              terminalId = line.terminalId;
+              if (!openReported) { openReported = true; recordActivity('terminal.open', { phase: 'succeeded' }); }
+              setOpening(false); term.focus(); send(); resize();
+            }
             else if (typeof line.output === 'string') {
               const { length } = line.output;
               undrawn += length;
@@ -87,6 +99,7 @@ export function TerminalTab({ root, hidden, onEnded }) {
         release();
         if (!terminalId) reason = 'The terminal could not be opened.';
       }
+      if (!openReported && !closed) { openReported = true; recordActivity('terminal.open', { phase: 'failed', code: 'open-failed' }); }
       opened.abort();
       end(reason);
     })();

@@ -1,4 +1,5 @@
 import { api, useLayoutEffect, useRef, useState } from './ui.js';
+import { recordActivity } from './bridge.js';
 import { useMemo } from './preact.js';
 
 function archive(block) {
@@ -63,11 +64,15 @@ export function useSessionHistory(path, snapshot) {
     request.current = pending;
     setLoading(true);
     setError('');
-    const { ok, body } = await api(`${path}/history?before=${encodeURIComponent(before)}`);
+    recordActivity('history.load', { phase: 'started' });
+    const { ok, body, unanswered } = await api(`${path}/history?before=${encodeURIComponent(before)}`);
     if (request.current !== pending) return;
     request.current = null;
-    if (!ok || !Array.isArray(body.blocks)) setError(body.error || 'Earlier messages could not be loaded.');
-    else {
+    if (!ok || !Array.isArray(body.blocks)) {
+      recordActivity('history.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
+      setError(body.error || 'Earlier messages could not be loaded.');
+    } else {
+      recordActivity('history.load', { phase: 'succeeded' });
       setHistory((current) => ({ before: body.before, blocks: combineBlocks(body.blocks.map(archive), current?.blocks ?? []) }));
       if (body.blocks.length) reveal();
     }

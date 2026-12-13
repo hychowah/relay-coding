@@ -1,5 +1,6 @@
 // The scrollable session history, including tool steps and their approval controls.
 import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { recordActivity } from './bridge.js';
 import { useSessionHistory } from './session-history.js';
 import { FollowUp } from './composer.js';
 import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
@@ -176,7 +177,10 @@ function PermissionRequest({ request, session, app }) {
   const disabled = busy || ready !== request.requestId;
   const answer = async (decision) => {
     setBusy(true);
-    const { ok, body } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(request.requestId)}`, { decision });
+    recordActivity('approval.answer', { phase: 'started', target: decision });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(request.requestId)}`, { decision });
+    if (ok) recordActivity('approval.answer', { phase: 'succeeded', target: decision });
+    else recordActivity('approval.answer', { phase: 'failed', target: decision, code: unanswered ? 'network-error' : 'approval-failed' });
     setError(ok ? '' : `${body.error} Check the request shown before answering.`);
     await app.refresh();
     app.reloadBar();
@@ -286,7 +290,10 @@ function Approval({ step, session, app }) {
   if (step.approval.followUp) return html`<div class="approval"><span>Reply or dismiss it at the end of the conversation.</span></div>`;
   const answer = async (decision) => {
     setBusy(true);
-    const { ok, body } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
+    recordActivity('approval.answer', { phase: 'started', target: decision });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
+    if (ok) recordActivity('approval.answer', { phase: 'succeeded', target: decision });
+    else recordActivity('approval.answer', { phase: 'failed', target: decision, code: unanswered ? 'network-error' : 'approval-failed' });
     setBusy(false);
     setError(ok ? '' : body.error);
     app.refresh();

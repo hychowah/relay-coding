@@ -38,7 +38,8 @@ most once a minute in a slot of its own that no answer waits for, a held agy del
 `tests/usage.test.ts`, and its parsing against the stand-in `agy` in `tests/antigravity-models.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
-reads or when it is shown again (`tests/browser/update-stream.test.ts`).
+reads or when it is shown again (`tests/browser/update-stream.test.ts`),
+and Relay bug-recording activity (`relay.recording` and `relay.activity`) staying off until an authenticated host enables it, emitting only bounded app constants without `context` or user data across successes, failures and rejected presentations, and stopping again on `recording: false`, a failure that began before recording being reported once it is on, and a note whose field is not a fixed identifier being dropped (`tests/browser/relay-activity.test.ts`; the bridge protocol rules and static constant checks also run in `tests/relay-activity.test.ts` in the default suite).
 
 A browser test presses a row of the workspace menu only through `chooseWorkspace`, or after `openWorkspaceMenu`
 (both in `tests/fixture.ts`). They wait until the menu has unfolded. A Playwright click during those 200 ms scrolls

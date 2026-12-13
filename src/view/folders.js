@@ -1,5 +1,6 @@
 // "Choose a folder…": a folder browser that adds the chosen folder to the workspace menu. It shows folder names only.
 import { api, html, useEffect, useRef, useState } from './ui.js';
+import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 
 export function FolderPicker({ app }) {
@@ -9,8 +10,11 @@ export function FolderPicker({ app }) {
   const [listing, setListing] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   // The server starts at the home folder when none is given.
   const open = async (folder, restoring = false) => {
-    const { ok, body } = await api(`/api/folders${folder ? `?${new URLSearchParams({ folder })}` : ''}`);
-    if (!ok) return setError(body.error || 'This folder cannot be opened.');
+    const { ok, body, unanswered } = await api(`/api/folders${folder ? `?${new URLSearchParams({ folder })}` : ''}`);
+    if (!ok) {
+      recordActivity('folder.browse', { phase: 'failed', code: unanswered ? 'network-error' : 'browse-failed' });
+      return setError(body.error || 'This folder cannot be opened.');
+    }
     setListing(body);
     setLocation((current) => ({ folder: body.folder, typed: restoring ? current.typed : body.folder }));
     setError('');
@@ -18,10 +22,16 @@ export function FolderPicker({ app }) {
   useEffect(() => { open(folder, !!folder); }, []);
   const use = async () => {
     setBusy(true);
-    const { ok, body } = await api('/api/workspaces', { folder: listing.folder });
+    recordActivity('workspace.add', { phase: 'started' });
+    const { ok, body, unanswered } = await api('/api/workspaces', { folder: listing.folder });
     setBusy(false);
-    if (ok) app.addWorkspace(body.workspace);
-    else setError(body.error || 'The folder was not added.');
+    if (ok) {
+      recordActivity('workspace.add', { phase: 'succeeded' });
+      app.addWorkspace(body.workspace);
+    } else {
+      recordActivity('workspace.add', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
+      setError(body.error || 'The folder was not added.');
+    }
   };
   const child = (name) => `${listing.folder.replace(/\/$/, '')}/${name}`;
   return html`<dialog class="folder-dialog" ref=${dialog} aria-labelledby="folder-picker-title" onCancel=${(event) => {

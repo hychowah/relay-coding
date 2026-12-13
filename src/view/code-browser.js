@@ -1,6 +1,7 @@
 // Worktree-owned navigation survives session changes. Every request captures its root; late replies cannot
 // replace the next worktree. Only relative paths and UI preferences are retained, never file contents.
 import { api, DiffView, html, lazy, Markdown, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { recordActivity } from './bridge.js';
 import { preserveScroll, useReloadState } from './refresh.js';
 import { Changes } from './changes.js';
 
@@ -9,6 +10,8 @@ const CodeView = lazy(() => import('./code-view.js'), 'CodeView', html`<p class=
 
 const isMarkdown = (file) => /\.(md|markdown)$/i.test(file);
 const defaultMode = (file) => isMarkdown(file) ? 'preview' : 'code';
+// Only the object's own keys: a file named `constructor` or `__proto__` has no saved mode.
+const modeOf = (modes, file) => modes && Object.hasOwn(modes, file) ? modes[file] : defaultMode(file);
 
 export function useCodeBrowser(root) {
   const id = root ? `${root.targetId}:${root.folder}` : '';
@@ -18,24 +21,29 @@ export function useCodeBrowser(root) {
   const [revision, refresh] = useState(0);
   const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, modes: {}, review: false };
   const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...all[id] ?? current, ...patch } }));
-  const mode = current.modes?.[current.active] ?? defaultMode(current.active);
+  const mode = modeOf(current.modes, current.active);
   const diff = mode === 'diff';
-  const setMode = (value) => update({ modes: { ...current.modes, [current.active]: value } });
+  const setMode = (value) => {
+    update({ modes: { ...current.modes, [current.active]: value } });
+    recordActivity('file.mode', { phase: 'succeeded', target: value });
+  };
   const base = root && `/api/workspaces/${encodeURIComponent(root.targetId)}`;
   const url = (what, params = {}) => `${base}/browser/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
   const gitUrl = (what, params = {}) => `${base}/worktrees/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
   const open = (file, line, showDiff) => {
     // Line navigation always reveals source; each tab otherwise retains its presentation.
-    const mode = line ? 'code' : showDiff === undefined ? current.modes?.[file] ?? defaultMode(file) : showDiff ? 'diff' : 'code';
+    const mode = line ? 'code' : showDiff === undefined ? modeOf(current.modes, file) : showDiff ? 'diff' : 'code';
     update({ tabs: current.tabs.includes(file) ? current.tabs : [...current.tabs, file], active: file, review: false,
       modes: { ...current.modes, [file]: mode } });
     setJump(line ? { id, file, line, nonce: Date.now() } : null);
+    recordActivity('file.open', { phase: 'succeeded', target: mode });
   };
   const close = (file) => {
     const tabs = current.tabs.filter((item) => item !== file), modes = { ...current.modes };
     delete modes[file];
     update({ tabs, modes, active: current.active === file ? tabs.at(-1) ?? '' : current.active });
     if (jump?.file === file) setJump(null);
+    recordActivity('file.close', { phase: 'succeeded' });
   };
   useEffect(() => {
     let closed = false, loading = false;
@@ -66,7 +74,10 @@ export function useCodeBrowser(root) {
   });
   return { root, id, ...current, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
     consumeJump: () => setJump(null), contents: contents?.root === id && contents.file === current.active && contents.diffMode === diff ? contents : null,
-    changed, error, revision, url, update, open, close, remember, refresh: () => refresh((value) => value + 1) };
+    changed, error, revision, url, update, open, close, remember, refresh: () => {
+      refresh((value) => value + 1);
+      recordActivity('files.refresh', { phase: 'succeeded' });
+    } };
 }
 
 export function Explorer({ browser }) {
@@ -78,8 +89,18 @@ export function Explorer({ browser }) {
     setResult(null); setError('');
     if (!query.trim() || !browser.root) return;
     const timer = setTimeout(async () => {
-      const { ok, body } = await api(browser.url('search', { q: query, mode: scope }));
-      if (!closed) { if (ok) setResult(body); else setError(body.error); }
+      const target = scope === 'text' ? 'text' : 'names';
+      recordActivity('file.search', { phase: 'started', target });
+      const { ok, body, unanswered } = await api(browser.url('search', { q: query, mode: scope }));
+      if (!closed) {
+        if (ok) {
+          recordActivity('file.search', { phase: 'succeeded', target });
+          setResult(body);
+        } else {
+          recordActivity('file.search', { phase: 'failed', target, code: unanswered ? 'network-error' : 'search-failed' });
+          setError(body.error);
+        }
+      }
     }, 300);
     return () => { closed = true; clearTimeout(timer); };
   }, [query, scope, browser.id, browser.revision]);

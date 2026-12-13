@@ -17,7 +17,11 @@ reason?, presentation}`, with no conversation id. `status` is
 state:{targetId}}` (a target's or an added folder's id; no state for recent
 sessions in all projects),
 `{viewId:"conversation", state:{agent, id}}` for a conversation (`agent` is `claude`, `codex` or `antigravity`), or
-`{viewId:"draft", state:{draftId}}`.
+`{viewId:"draft", state:{draftId}}`. While Relay enables bug recording with an
+authenticated `relay.recording` message (`recording: true`), the screen's v2
+bridge also emits `relay.activity` notes (`name`, `phase`, optional `target` and
+`code` on failure) using only fixed app constants (lower-case identifiers of at most 64 characters; the bridge drops any other note) — never conversation or draft
+ids, paths, titles, prompts or error text — and omits `context`.
 
 Start, from a draft or from **+**, has two outcomes besides success. If Claude
 Code, Codex or Antigravity clearly refuses, nothing exists and the screen shows

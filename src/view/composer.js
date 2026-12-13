@@ -1,5 +1,6 @@
 // Replies and follow-ups for an existing session, with its draft kept in this browser (drafts.js).
 import { AgentMark, api, html, pathOf, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { agentTarget, recordActivity } from './bridge.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
 
@@ -48,9 +49,13 @@ function GroupReply({ group, session, app }) {
     if (!complete || sending || sent) return;
     if (attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
     setSending(true);
-    const { ok, body } = await api(`${pathOf(session)}/messages`, { ...attempt.current, answerTo: group.id });
+    recordActivity('question.reply', { phase: 'started', target: 'group' });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/messages`, { ...attempt.current, answerTo: group.id });
     setSending(false);
-    if (ok) setSent(true);
+    if (ok) {
+      recordActivity('question.reply', { phase: 'succeeded', target: 'group' });
+      setSent(true);
+    } else recordActivity('question.reply', { phase: 'failed', target: 'group', code: unanswered ? 'network-error' : 'reply-failed' });
     setError(ok ? '' : body.error || 'Delivery was not confirmed. Check the conversation before trying again.');
     app.refresh();
     app.reloadBar();
@@ -86,7 +91,12 @@ export function FollowUp({ approval, session, app, dismissed }) {
   const submit = async (dismiss) => {
     if (busy || notice || (!dismiss && !text.trim())) return;
     setBusy(true);
-    const { ok, body } = await api(`${pathOf(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
+    const activity = dismiss ? 'question.dismiss' : 'question.reply';
+    const target = agentTarget(session.conversation?.agent);
+    recordActivity(activity, { phase: 'started', target });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
+    if (ok) recordActivity(activity, { phase: 'succeeded', target });
+    else recordActivity(activity, { phase: 'failed', target, code: unanswered ? 'network-error' : 'request-failed' });
     if (ok && dismiss) dismissed('Question dismissed.');
     else if (ok) setNotice('Reply submitted.');
     else setError(body.error || 'The question could not be updated.');
@@ -212,7 +222,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const selectFiles = (added) => {
     if (sending || !added.length) return;
     const result = addFiles(files, [...added], session.attachmentLimits);
-    if (result.error) return setError(result.error);
+    if (result.error) {
+      recordActivity('attachment.add', { phase: 'failed', code: 'limit-exceeded' });
+      return setError(result.error);
+    }
+    recordActivity('attachment.add', { phase: 'succeeded' });
     setFiles(result.files);
     setError('');
   };
@@ -222,8 +236,12 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (resuming || sending) return;
     setResuming(true);
     const confirmed = staleOffer === 'resume';
+    const target = confirmed ? 'clear-stale' : 'resume';
     setOffer(null);
-    const { ok, body } = await api(`${pathOf(session)}/resume`, confirmed ? { clearStaleClaim: true } : {});
+    recordActivity('session.resume', { phase: 'started', target });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/resume`, confirmed ? { clearStaleClaim: true } : {});
+    if (ok) recordActivity('session.resume', { phase: 'succeeded', target });
+    else recordActivity('session.resume', { phase: 'failed', target, code: body.staleClaim ? 'stale-claim' : unanswered ? 'network-error' : 'resume-failed' });
     if (!mounted.current) { app.reloadBar(); return; }
     if (!ok && body.staleClaim) offerClear('resume', body.error);
     else setError(ok ? '' : body.error || 'Claude Code did not resume this conversation.');
@@ -236,6 +254,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
     setOffer(null);
+    const target = agentTarget(session.conversation?.agent);
+    recordActivity('message.send', { phase: 'started', target });
     // A retry uses the same request ID until the draft or delivery choice changes.
     const requestId = startSend(path, { text, answerTo });
     // A text-only send leaves the editor open, so clear only the submitted text.
@@ -250,6 +270,9 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       catch (error) { outcome = { ok: false, body: { error: error.message }, read: true }; }
     }
     outcome ??= await api(`${path}/messages`, payload);
+    if (outcome.ok) recordActivity('message.send', { phase: 'succeeded', target });
+    else recordActivity('message.send', { phase: 'failed', target, code: outcome.read ? 'file-read-failed'
+      : outcome.body.staleClaim ? 'stale-claim' : outcome.unanswered ? 'network-error' : 'send-failed' });
     if (!settleSend(path, outcome, { text: sent, files: sentFiles })) app.reloadBar();
   };
   // `failure`: what to show for a send that failed; the draft keeps it until its text changes or another send starts.
@@ -354,13 +377,18 @@ function SettingsMenu({ session, app, onStaleClaim }) {
   const retainable = typeof session.keepRunningWhenIdle === 'boolean', retentionNote = session.keepRunningUnavailable;
   if (!models.length && !efforts.length && !permissionModes.length && !retainable && !retentionNote)
     return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
+  const SETTING_TARGETS = { model: 'model', effort: 'effort', permissionMode: 'permission-mode', keepRunningWhenIdle: 'keep-running' };
   const change = async (key, value) => {
     setSaving({ key, value });
     setError('');
+    const target = SETTING_TARGETS[key];
+    recordActivity('session.setting', { phase: 'started', target });
     const retention = key === 'keepRunningWhenIdle';
-    const { ok, body } = retention
+    const { ok, body, unanswered } = retention
       ? await api(`${pathOf(session)}/keep-running`, { enabled: value })
       : await api(`${pathOf(session)}/settings`, { [key]: value });
+    if (ok) recordActivity('session.setting', { phase: 'succeeded', target });
+    else recordActivity('session.setting', { phase: 'failed', target, code: body.staleClaim ? 'stale-claim' : unanswered ? 'network-error' : 'setting-failed' });
     // A stale record: the composer's Resume offers to clear it; the setting is chosen again after the resume.
     if (!ok && body.staleClaim) onStaleClaim(body.error);
     setError(ok ? '' : body.staleClaim ? 'Resume below offers to clear a stale record first. Once the conversation runs, change the setting again.'

@@ -1,6 +1,7 @@
 // Session identity and actions shared by the workbench header and conversation composer.
 // Stop results belong to one navigation lifetime; confirmation also expires when its run no longer applies.
 import { api, html, pathOf, StatusBadge, useEffect, useRef, useState } from './ui.js';
+import { agentTarget, recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 
 export function useSessionStop(path, session, app) {
@@ -28,9 +29,13 @@ export function useSessionStop(path, session, app) {
   const confirm = async () => {
     if (!pending || current.current !== pending.owner || pending.owner.pending !== pending) return;
     const owner = pending.owner;
+    const target = agentTarget(session?.conversation?.agent);
     owner.pending = null; owner.submitting = true;
     setConfirmation(null);
-    const { ok, body } = await api(`${pending.endpoint}/stop`, {});
+    recordActivity('session.stop', { phase: 'started', target });
+    const { ok, body, unanswered } = await api(`${pending.endpoint}/stop`, {});
+    if (ok) recordActivity('session.stop', { phase: 'succeeded', target });
+    else recordActivity('session.stop', { phase: 'failed', target, code: unanswered ? 'network-error' : 'stop-failed' });
     if (current.current !== owner) return;
     owner.submitting = false;
     setFailure(ok ? null : { owner, message: body.error });
@@ -68,7 +73,10 @@ function Namesakes({ session, app }) {
   const stop = async (namesake) => {
     setConfirming(null);
     setStopping(namesake.id);
-    const { ok, body } = await api(`${pathOf({ conversation: { agent: 'claude', id: namesake.id } })}/stop`, {});
+    recordActivity('session.stop', { phase: 'started', target: 'namesake' });
+    const { ok, body, unanswered } = await api(`${pathOf({ conversation: { agent: 'claude', id: namesake.id } })}/stop`, {});
+    if (ok) recordActivity('session.stop', { phase: 'succeeded', target: 'namesake' });
+    else recordActivity('session.stop', { phase: 'failed', target: 'namesake', code: unanswered ? 'network-error' : 'stop-failed' });
     setStopping(null);
     setError(ok ? '' : body.error || 'The session was not stopped.');
     app.refresh();
@@ -129,7 +137,10 @@ function NotWaiting({ session, app }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const set = async () => {
     setSaving(true);
-    const { ok, body } = await api(`${pathOf(session)}/not-waiting`, { asked: session.asked });
+    recordActivity('session.not-waiting', { phase: 'started' });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/not-waiting`, { asked: session.asked });
+    if (ok) recordActivity('session.not-waiting', { phase: 'succeeded' });
+    else recordActivity('session.not-waiting', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
     setSaving(false);
     setError(ok ? '' : body.error || 'The choice could not be saved.');
     // Show the conversation as it is now: it may have asked something new since this snapshot.
@@ -162,12 +173,17 @@ function SessionName({ session, app, onTitle }) {
     event.preventDefault();
     if (saving || !name.trim()) return;
     setSaving(true);
-    const { ok, body } = await api(`${pathOf(session)}/rename`, { title: name });
+    recordActivity('session.rename', { phase: 'started' });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/rename`, { title: name });
     if (ok) {
+      recordActivity('session.rename', { phase: 'succeeded' });
       app.reloadBar();
       await app.refresh();
       close();
-    } else setError(body.error || 'The name could not be saved.');
+    } else {
+      recordActivity('session.rename', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
+      setError(body.error || 'The name could not be saved.');
+    }
     setSaving(false);
   };
   return html`<form class="rename-session" onSubmit=${save} onKeyDown=${(event) => {

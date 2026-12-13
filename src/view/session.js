@@ -1,5 +1,6 @@
 // The conversation pane: one session (conversation and composer), the new-session composer, or a draft.
 import { AGENT_NAMES, AgentMark, api, html, useEffect, useState } from './ui.js';
+import { agentTarget, recordActivity } from './bridge.js';
 import { Conversation } from './conversation.js';
 import { Composer } from './composer.js';
 import { useHoldReload, useReloadState } from './refresh.js';
@@ -55,7 +56,8 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes, permissionMode?}
   const chosenAgent = workspace?.agents.includes(settings.agent) ? settings.agent : workspace?.agents[0];
   const loadChoices = async (agent) => {
-    const { ok, body } = await api(`/api/choices/${agent}`);
+    const { ok, body, unanswered } = await api(`/api/choices/${agent}`);
+    if (!ok) recordActivity('choices.load', { phase: 'failed', target: agentTarget(agent), code: unanswered ? 'network-error' : 'load-failed' });
     setChoices((all) => ({ ...all, [agent]: ok ? body : null }));
   };
   useEffect(() => {
@@ -91,20 +93,25 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const start = async (trustDirectory) => {
     setBusy(true);
     setTrust(null);
+    const target = agentTarget(chosenAgent);
+    recordActivity('session.start', { phase: 'started', target });
     const selection = { agent: chosenAgent, worktree: folder,
       ...(chosenModel ? { model: chosenModel.id } : {}), ...(chosenEffort ? { effort: chosenEffort } : {}),
       ...(chosenPermission ? { permissionMode: chosenPermission } : {}) };
     const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
-    const { body } = await api('/api/sessions', { targetId, ...selection, ...named, text, trustDirectory });
+    const { body, unanswered } = await api('/api/sessions', { targetId, ...selection, ...named, text, trustDirectory });
     setBusy(false);
     // A conversation opens when it started. Otherwise the text stays here with the reason.
     if (!body.agent) {
       if (body.trustDirectory) {
+        recordActivity('session.start', { phase: 'failed', target, code: 'trust-required' });
         setError('');
         return setTrust({ folder, directory: body.trustDirectory });
       }
+      recordActivity('session.start', { phase: 'failed', target, code: unanswered ? 'network-error' : 'start-failed' });
       return setError(body.error || 'The session was not started.');
     }
+    recordActivity('session.start', { phase: 'succeeded', target });
     unstarted.delete(targetId);
     try { localStorage.setItem(storageKey, JSON.stringify(selection)); }
     catch { /* The session still opens when the browser cannot save preferences. */ }
@@ -148,8 +155,14 @@ export function DraftView({ app, draft, barOpen }) {
   const act = async (action, trustDirectory) => {
     setDirectory(null);
     setBusy(true);
-    const { body } = await api(`/api/drafts/${encodeURIComponent(draft.draftId)}/${action}`, action === 'start' ? { text, trustDirectory } : {});
+    const activity = action === 'start' ? 'draft.start' : 'draft.discard';
+    const target = agentTarget(draft.agent);
+    recordActivity(activity, { phase: 'started', target });
+    const { ok, body, unanswered } = await api(`/api/drafts/${encodeURIComponent(draft.draftId)}/${action}`, action === 'start' ? { text, trustDirectory } : {});
     setBusy(false);
+    if (body.trustDirectory) recordActivity(activity, { phase: 'failed', target, code: 'trust-required' });
+    else if (!ok) recordActivity(activity, { phase: 'failed', target, code: unanswered ? 'network-error' : 'request-failed' });
+    else recordActivity(activity, { phase: 'succeeded', target });
     setError(body.error || '');
     setDirectory(body.trustDirectory);
     if (body.draft) app.showDraft(body.draft);

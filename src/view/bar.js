@@ -1,5 +1,6 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
+import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 import { AGENT_NAMES, AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
 import { workspaceActivity } from './workspace-activity.js';
@@ -120,14 +121,16 @@ function WeeklyUsage({ visible }) {
   const [usage, setUsage] = useReloadState('weekly-usage', () => null);
   useEffect(() => {
     if (!open || !visible) return;
-    let closed = false, loading = false, timer;
+    let closed = false, loading = false, failed = false, timer;
     async function refresh() {
       if (document.hidden || loading) return;
       clearTimeout(timer);
       loading = true;
-      const { ok, body } = await api('/api/usage');
+      const { ok, body, unanswered } = await api('/api/usage');
       loading = false;
       if (closed) return;
+      if (ok) failed = false;
+      else if (!failed) failed = recordActivity('usage.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
       // A failed read keeps the last reading, except an account still being checked, which nothing will check until the
       // next ask: it and, with no reading yet, every account show Unavailable.
       setUsage((kept) => ok ? body : Object.fromEntries(Object.entries(kept ?? Object.fromEntries(Object.keys(AGENT_NAMES)
@@ -140,7 +143,11 @@ function WeeklyUsage({ visible }) {
   }, [open, visible]);
 
   return html`<section class="usage">
-    <button type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+    <button type="button" aria-expanded=${open} onClick=${() => {
+      const next = !open;
+      setOpen(next);
+      recordActivity('usage.toggle', { phase: 'succeeded', target: next ? 'open' : 'closed' });
+    }}>
       <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
     ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<div class="usage-meters">${Object.keys(usage)
       .filter((agent) => agent !== 'updating').map((agent) => {

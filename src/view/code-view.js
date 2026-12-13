@@ -9,7 +9,9 @@ import { EditorState, EditorView, keymap, lineNumbers, highlightActiveLine, high
 function language(file) {
   const ext = file.split('.').at(-1).toLowerCase();
   if (['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx'].includes(ext)) return javascript({ typescript: ['ts', 'tsx'].includes(ext), jsx: ['jsx', 'tsx'].includes(ext) });
-  return ({ json, py: python, html: htmlLanguage, css, md: markdown, rs: rust }[ext])?.() ?? [];
+  // Own keys only: a file named `constructor` or `__proto__` has no language.
+  const languages = { json, py: python, html: htmlLanguage, css, md: markdown, rs: rust };
+  return Object.hasOwn(languages, ext) ? languages[ext]() : [];
 }
 const highlighting = HighlightStyle.define([
   { tag: tags.keyword, color: 'var(--code-keyword)' },

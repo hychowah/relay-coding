@@ -3,7 +3,8 @@
 // - `connectCodex`: the shared app-server, the daemon the Codex app and CLI share (`codex app-server daemon`). Its
 //   socket comes from `codex app-server daemon version`, and must be a socket of this user's in a folder no one else
 //   can write; Codex speaks in WebSocket text frames there. This module may start the daemon, in a scope of its own so
-//   it outlives this app's service; it never stops, restarts, updates or configures it.
+//   it outlives this app's service; it never stops, restarts, updates or configures it. `openCodexSocket` connects to
+//   a socket the caller already knows (the coding mailbox's), with the same check, and never starts the daemon.
 // - `spawnCodex`: a short-lived private `codex app-server` on stdio, one message a line, for questions that need no
 //   conversation (the model list, account usage). It starts no daemon and loads no conversation.
 import { execFile } from "node:child_process";
@@ -81,6 +82,14 @@ export async function connectCodex(codexPath: string, handlers: Handlers, { star
     socket = await daemonSocket(codexPath);
   }
   if (!socket) throw new RpcUnavailable(start ? "Codex's shared app-server could not be started" : "Codex's shared app-server is not running");
+  return openCodexSocket(socket, handlers);
+}
+
+/**
+ * Opens a connection to Codex's shared app-server at `socket` and initializes it, only when the socket (after its
+ * links) is this user's, reachable by no one else, in a folder only this user can write; else RpcUnavailable.
+ */
+export async function openCodexSocket(socket: string, handlers: Handlers): Promise<CodexChannel> {
   const path = await checkedSocket(socket).catch(() => { throw new RpcUnavailable("Codex's app-server socket is not private to this user"); });
   const ws = new WebSocket(`ws+unix://${path}:/`);
   await new Promise<void>((opened, failed) => {

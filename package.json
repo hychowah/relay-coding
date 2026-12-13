@@ -10,9 +10,9 @@
     "prestart": "node build.ts",
     "start": "node src/server.ts",
     "pretest": "node build.ts",
-    "test": "node --test tests/*.test.ts",
+    "test": "node --test tests/*.test.ts && npm --prefix packages/coding-mailbox test",
     "precheck": "node build.ts",
-    "check": "tsc",
+    "check": "tsc && npm --prefix packages/coding-mailbox run check",
     "pretest:browser": "node build.ts",
     "test:browser": "node --test tests/browser/*.test.ts"
   },

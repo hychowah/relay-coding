@@ -2,9 +2,13 @@
 
 This project connects Relay to Claude Code, Codex and Antigravity. Relay core holds no coding-specific code;
 keep all of it here. See `docs/` for settings, the screen and the protocol
-surface.
+surface. It also holds the coding mailbox (`packages/coding-mailbox/`), which has
+rules of its own (below).
 
 ## Boundaries to keep
+
+These govern the app: everything in `src/` (the server, the screen and the PTY
+hosts). The coding mailbox follows its own section.
 
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, resumes or stops a run or changes a setting. No Relay
@@ -238,6 +242,46 @@ surface.
 - Keep machine paths, addresses and personal details out of tracked files.
   `targets.json`, `data/` and `build/` stay local.
 
+## Coding mailbox
+
+`packages/coding-mailbox/` is a stdio MCP server that coding agents launch
+themselves, apart from the app. It keeps notes between agents in a private
+SQLite mailbox, and its `send_to_session` (or its helper
+`session-message.ts`, run from an agent's shell) delivers a message into
+another agent's conversation by id, as a user message prefixed "Sent by
+<agent> session <id>". Only an agent's call does this, never a Relay operation.
+It may resume a stopped conversation to deliver, unless the call asks for
+live-only delivery.
+
+- Claude Code: delivery goes only through `deliver` in
+  `src/claude/claude-delivery.ts`, the operation the screen's send uses, with
+  the same rules: a resume without the message, delivery only to the worker the
+  resume confirmed, one restart of an idle worker on an earlier build (also
+  for live-only delivery, as the screen's Send does), and a message never sent
+  twice by one call. Its sends are not queued with the screen's for the same
+  conversation (a known gap). The mailbox reads its sender from the environment
+  at start, then drops the providers' session variables (`CLAUDECODE`,
+  `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_THREAD_ID`,
+  `ANTIGRAVITY_CONVERSATION_ID`), so the `claude` commands it runs are not part
+  of the sender's session.
+- Codex: delivery goes only through `src/codex/codex-delivery.ts`. It connects
+  to the socket the mailbox names (`CODING_MAILBOX_CODEX_SOCKET`, else under
+  `$CODEX_HOME`) only after the app's private-socket check, and never starts
+  the daemon. A conversation a Codex program has loaded takes the message as it
+  is, with its own settings. One no Codex program has loaded is loaded only in
+  the policy its rollout last recorded, mapped as the app maps it
+  (`fromRecord`); where the app would load it in another policy or have the
+  user choose a mode first, nothing is sent. Codex's own requests go
+  unanswered.
+- Antigravity: the mailbox runs `agy --input-format stream-json` (not
+  `agy acp`, and without `--dangerously-skip-permissions`) in a worker process
+  of its own per conversation, and agy's own prompts decide approvals.
+- Its code reaches `src/` only through those two delivery modules, and nothing
+  in `src/` imports it (the structure check enforces both).
+- Its tests use the repository's stand-ins only (`tests/claude-stand-in.ts`,
+  `tests/codex-stand-in.ts`, a stand-in `agy`). Never run its live test
+  (`CODEX_MAILBOX_LIVE=1`) or point it at a real session without the user.
+
 ## Working rules
 
 - Read [the architecture map](docs/architecture.md) before adding code and use
@@ -257,6 +301,7 @@ surface.
   GitHub. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,
   settings in `docs/setup.md` and test and verification notes in
   `docs/development.md`.
-- Run `npm test` and `npm run check` before handing work over.
+- Run `npm test` and `npm run check` before handing work over. Both also run
+  the coding mailbox's own tests and type check.
 - After merging a worktree's branch into `main`, remove the merged worktree
   and tell its session agent the merge is complete. Include the merge commit.

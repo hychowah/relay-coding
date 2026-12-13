@@ -2,7 +2,7 @@ import { openMailbox } from "./private-store.ts";
 import { isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { messageBody, sendToSession, sessionInput } from "./session-message.ts";
+import { dropSessionMarkers, messageBody, sendToSession, sessionInput } from "./session-message.ts";
 import { z } from "zod";
 
 // One stdio process per client. Only the launch configuration selects the store and endpoints.
@@ -12,6 +12,10 @@ if (process.argv.length !== 5 || !isAbsolute(directory) || !label.safeParse(self
     !label.safeParse(peer).success || self === peer) {
   throw new Error("Use mailbox-mcp.ts <absolute private mailbox directory> <your label> <peer label> with distinct labels.");
 }
+
+// Claude Code names its session only in the environment it launches this server with.
+const claudeSender = process.env.CLAUDE_CODE_SESSION_ID;
+dropSessionMarkers();
 
 const db = openMailbox(directory);
 db.exec(`
@@ -74,7 +78,7 @@ if (supportsSessions) {
     annotations: { destructiveHint: false, idempotentHint: false },
   }, async (input, extra) => {
     const sender = self === "codex" ? extra._meta?.threadId : self === "antigravity"
-      ? extra._meta?.["antigravity.google/conversation_id"] : process.env.CLAUDE_CODE_SESSION_ID;
+      ? extra._meta?.["antigravity.google/conversation_id"] : claudeSender;
     return result(await sendToSession(sender, input, self, directory));
   });
 }

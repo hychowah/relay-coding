@@ -1,48 +1,20 @@
-// Load Relay from its installed checkout, independently of the caller's working directory.
-import { isAbsolute, join } from "node:path";
-import { pathToFileURL } from "node:url";
+// A mailbox message into a Claude Code conversation, through the app's own delivery operation, as the screen sends.
+import { deliver, NoTranscript, NoWorker, UnconfirmedSend } from "../../../src/claude/claude-delivery.ts";
 
+/**
+ * Delivers to a running background worker. With `resume`, a conversation that Claude Code's list shows stopped is
+ * resumed under its own id first, without the message, and the message goes only to the worker that resume confirmed.
+ * Either way an idle worker left on an earlier Claude Code build is restarted once, as the screen's Send does.
+ */
 export async function deliverToClaude(recipient: string, messageId: string, text: string, resume: boolean) {
-  let submitted = false;
   try {
-    const configured = process.env.CODING_MAILBOX_RELAY_DIR;
-    if (configured && !isAbsolute(configured)) throw new Error("CODING_MAILBOX_RELAY_DIR must be an absolute path.");
-    const src = configured ? pathToFileURL(join(configured, "src") + "/") : new URL("../../../src/", import.meta.url);
-    const relay = await import(new URL("claude/claude.ts", src).href);
-    const cli = process.env.CLAUDE_PATH || "claude";
-    const receipt = { method: "none", resultingSessionId: null, outcome: "refused" };
-    async function send(confirmed?: { pid: number }) {
-      try {
-        await relay.send(cli, recipient, receipt, { text, confirmed });
-      } catch (error) {
-        submitted = error instanceof relay.UnconfirmedSend;
-        throw error;
-      }
-    }
-    try {
-      await send();
-    } catch (error) {
-      // Relay returns this roster refusal before it opens the delivery socket.
-      if (submitted || receipt.method !== "none" || !(error instanceof Error) ||
-          !error.message.startsWith("No running worker was found.")) throw error;
-      if (!resume) throw new Error("No running Claude worker. Live-only delivery was requested.", { cause: error });
-      const [transcript, files] = await Promise.all([
-        import(new URL("claude/claude-transcript.ts", src).href),
-        import(new URL("transcripts.ts", src).href),
-      ]);
-      const places: string[] = await transcript.places(recipient);
-      const [latest] = await files.present(places.map(path => ({ id: recipient, path })));
-      const saved = latest && await transcript.describe(latest.path, latest.size);
-      if (!saved?.folder) throw new Error("No saved Claude conversation found for this session ID.");
-      const confirmed = await relay.resume(cli, recipient, saved.folder);
-      await send(confirmed);
-    }
-    submitted = true;
-    if (receipt.resultingSessionId !== recipient || !["queued", "sent"].includes(receipt.outcome)) {
-      throw new Error("Relay did not confirm the requested recipient.");
-    }
-    return { delivery: receipt.outcome };
+    const { status } = await deliver(process.env.CLAUDE_PATH || "claude", recipient, { text, resume: resume ? "if-stopped" : "never" });
+    return { delivery: status };
   } catch (error) {
-    throw new Error(`${submitted ? "delivery_unknown" : "delivery_failed"} for ${recipient} (message ${messageId}): ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    const reason = error instanceof NoTranscript ? "No saved Claude conversation found for this session ID."
+      : error instanceof NoWorker && !resume ? "No running Claude worker. Live-only delivery was requested."
+      : error instanceof Error ? error.message : String(error);
+    const status = error instanceof UnconfirmedSend ? "delivery_unknown" : "delivery_failed";
+    throw new Error(`${status} for ${recipient} (message ${messageId}): ${reason}`, { cause: error });
   }
 }

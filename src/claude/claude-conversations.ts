@@ -2,6 +2,7 @@ import type { AgentConversations, ConversationPage, Listed, SessionActivity } fr
 import { oneLine, stillAsks, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
+import { conversationContext, deliver } from "./claude-delivery.ts";
 import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { keepRunningState, savedSelections, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
@@ -14,7 +15,7 @@ import { listingCache, page, present, replyRevision, watchTranscript, type Listi
 const SENDS_KEPT = 64;
 
 type SettingOutcome = { kind: "applied" } | { kind: "missing" } | { kind: "unavailable"; reason: string };
-type SendOutcome = { kind: "accepted"; delivery: Awaited<ReturnType<typeof claudeCode.send>> } | { kind: "question-closed" | "unconfirmed"; reason: string };
+type SendOutcome = { kind: "accepted"; delivery: Awaited<ReturnType<typeof deliver>> } | { kind: "question-closed" | "unconfirmed"; reason: string };
 
 function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
   return blocked ? "Finish the Claude Code prompt before changing model or effort."
@@ -61,9 +62,6 @@ interface Transcript extends Conversation {
 /** Every root transcript that exists, newest first. */
 const transcriptFiles = async () => present(await claudeTranscript.files());
 
-/** The newest transcript of a conversation whose id the caller has checked. */
-const find = async (id: string) => (await present((await claudeTranscript.places(id)).map((path) => ({ id, path }))))[0];
-
 /** A conversation's folder, start and title, or none for a subagent's. */
 async function describe(file: TranscriptFile) {
   const about = await claudeTranscript.describe(file.path, file.size);
@@ -80,14 +78,6 @@ function conversation(file: TranscriptFile, about: { folder: string; title: stri
 // The position of Claude Code's latest reply names the reply that asks. Only its next reply changes it: Claude Code
 // also appends titles, costs, modes and summaries to an idle transcript.
 const claudeAsk = (replyRevision: number) => `reply:${replyRevision}`;
-
-/** The folder for a resume and the transcript turn needed to check a direct reply. */
-async function sendContext(id: string, answering: boolean) {
-  const file = await find(id);
-  const about = file && await describe(file);
-  if (!file || !about) return;
-  return { folder: about.folder, questionTurn: answering ? claudeTranscript.questionTurn((await page(file, () => claudeTranscript.decoder())).entries) : undefined };
-}
 
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
 
@@ -126,28 +116,18 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   }
 
   // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
-  // The user's Resume and send (`resume`) first resumes a stopped conversation without the message. The message
-  // goes only through the socket, to the worker the resume confirmed; a copy or a failed resume sends nothing.
-  // A send that the daemon refuses because an idle worker runs an earlier Claude Code build restarts it the same way.
+  // The user's Resume and send (`resume`) first resumes a stopped conversation without the message; a plain Send
+  // never resumes one. `deliver` (claude-delivery.ts) decides the rest, also the restart of an idle worker left on an
+  // earlier Claude Code build.
   // `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
   function send(id: string, requestId: string, { text, answerTo, files, resume, clearStaleClaim }:
     { text: string; answerTo?: string; files: MessageFile[]; resume?: boolean; clearStaleClaim?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
-    const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, async (receipt) => {
-      const context = await sendContext(id, !!answerTo);
-      if (!context) throw new Error("this conversation has no transcript here");
-      const deliver = (confirmed?: claudeCode.Running) => claudeCode.send(claudePath, id, receipt, { text, answerTo,
-        questionTurn: context.questionTurn, attachments: files.length ? { root: attachmentRoot, files } : undefined, confirmed });
-      try {
-        return await deliver(resume ? await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim }) : undefined);
-      } catch (error) {
-        // Claude Code was updated under an idle worker: restart it once on the current build, then deliver to it.
-        if (!(error instanceof claudeCode.SkewedWorker) || !error.restartable) throw error;
-        return deliver(await claudeCode.restartOnCurrentBuild(claudePath, id, context.folder));
-      }
-    })).then<SendOutcome, SendOutcome>(
+    const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, (receipt) => deliver(claudePath, id, { text, answerTo,
+      resume: resume ? "first" : "never", clearStaleClaim, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt },
+    ))).then<SendOutcome, SendOutcome>(
       (delivery) => ({ kind: "accepted", delivery }),
       (error) => {
         if (error instanceof claudeCode.UnconfirmedSend) return { kind: "unconfirmed", reason: error.message };
@@ -176,7 +156,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
    */
   function resume(id: string, clearStaleClaim = false): Promise<{ kind: "running" } | { kind: "missing" }> {
     return inTurn(id, async () => {
-      const context = await sendContext(id, false);
+      const context = await conversationContext(id, false);
       if (!context) return { kind: "missing" as const };
       await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim });
       return { kind: "running" as const };
@@ -193,7 +173,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
    */
   function setSetting(id: string, setting: ClaudeSetting): Promise<SettingOutcome> {
     return inTurn(id, async () => {
-      const context = await sendContext(id, false);
+      const context = await conversationContext(id, false);
       if (!context) return { kind: "missing" };
       const worker = await claudeCode.resume(claudePath, id, context.folder);
       // `claude attach` takes the short id, so it must reach this conversation's own worker, as a send does.
@@ -272,7 +252,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
     async read(id) {
       const asked: Promise<claudeCode.Roster> = claudeCode.roster(claudePath).catch(() => new Map());
-      const file = await find(id);
+      const file = await claudeTranscript.newest(id);
       const about = file && await describe(file);
       if (!file || !about) return;
       // The page keeps its entries' own type, which answering a question prompt needs.
@@ -286,7 +266,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     },
 
     async history(id, before) {
-      const file = await find(id);
+      const file = await claudeTranscript.newest(id);
       const about = file && await describe(file);
       if (!file || !about || before >= file.size) return;
       const { entries, before: earlier } = await page(file, () => claudeTranscript.decoder(attachmentRoot), { before });
@@ -297,7 +277,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     // The saved settings' watch starts first, then the watch of the tool permission request held for the screen, so
     // the transcript watch's first call also covers a change made meanwhile.
     watch: (id, onChange) => watchAll([() => watchSavedSelections(claudePath, id, onChange), () => permissions.watch(id, onChange),
-      () => watchTranscript(async () => (await find(id))?.path, onChange)]),
+      () => watchTranscript(async () => (await claudeTranscript.newest(id))?.path, onChange)]),
   };
 
   return { ...conversations, send, resume, stop, setSetting };

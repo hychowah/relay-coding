@@ -191,24 +191,10 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
     return opening;
   }
 
-  const refusedAs = (error: unknown) =>
-    error instanceof RpcRefused && /active writer/i.test(error.message) ? new RpcRefused(ACTIVE_WRITER, error.code) : error;
-
-  async function loaded(rpc: CodexChannel, id: string) {
-    let cursor: string | null = null;
-    do {
-      const page: { data?: unknown[]; nextCursor?: string | null } = await rpc.request("thread/loaded/list", { cursor, limit: 200 });
-      if (page.data?.includes(id)) return true;
-      cursor = page.nextCursor ?? null;
-    } while (cursor);
-    return false;
-  }
-
   /** Joins the conversation, so this connection hears of it, loading it in `policy()` when no Codex program has it loaded. */
   async function joinThread(rpc: CodexChannel, id: string, policy: LoadPolicy) {
     if (joined.has(id)) return;
-    const params = await loaded(rpc, id) ? { threadId: id, excludeTurns: true } : { threadId: id, excludeTurns: true, ...await policy() };
-    const answer: any = await rpc.request("thread/resume", params).catch((error) => { throw refusedAs(error); });
+    const answer = await resumeThread(rpc, id, await loaded(rpc, id) ? undefined : await policy());
     joined.add(id);
     const status = activityOf(answer?.thread?.status);
     if (status) thread(id).status = status;
@@ -337,6 +323,50 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       void connection?.then((rpc) => rpc.close(), () => {});
     },
   };
+}
+
+const refusedAs = (error: unknown) =>
+  error instanceof RpcRefused && /active writer/i.test(error.message) ? new RpcRefused(ACTIVE_WRITER, error.code) : error;
+
+/** Whether a Codex program has the conversation loaded on Codex's shared app-server. */
+async function loaded(rpc: CodexChannel, id: string) {
+  let cursor: string | null = null;
+  do {
+    const page: { data?: unknown[]; nextCursor?: string | null } = await rpc.request("thread/loaded/list", { cursor, limit: 200 });
+    if (page.data?.includes(id)) return true;
+    cursor = page.nextCursor ?? null;
+  } while (cursor);
+  return false;
+}
+
+/** `thread/resume`: joins a loaded conversation as it is, or loads one in `policy`. Answers Codex's answer. */
+function resumeThread(rpc: CodexChannel, id: string, policy: Policy | undefined): Promise<any> {
+  return rpc.request("thread/resume", { threadId: id, excludeTurns: true, ...policy }).catch((error) => { throw refusedAs(error); });
+}
+
+/**
+ * One text message on a connection the caller opened and closes, for the coding mailbox: a conversation a Codex
+ * program has loaded takes it as it is, with its own settings, and this connection does not join it; one no Codex
+ * program has loaded is loaded first in `policy()`, only when the caller gives one. Answers the id of the turn it
+ * started. As `send`: RpcUnconfirmed only when Codex gave no clear answer to the message itself, which it may have
+ * taken (it keeps every copy, so it is never sent again); any other failure means nothing was sent.
+ */
+export async function sendOnce(rpc: CodexChannel, id: string, { text, messageId }: { text: string; messageId: string },
+  policy: LoadPolicy | undefined): Promise<string> {
+  try {
+    if (!await loaded(rpc, id)) {
+      if (!policy) throw new RpcUnavailable("No Codex program has this conversation loaded, and live-only delivery was requested");
+      const answer = await resumeThread(rpc, id, await policy());
+      if (answer?.thread?.id !== id) throw new RpcUnavailable("Codex did not confirm the requested session");
+    }
+  } catch (error) {
+    // Nothing of the message has been written yet, however the step before it ended.
+    throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error;
+  }
+  const answer: any = await rpc.request("turn/start", { threadId: id, clientUserMessageId: messageId, input: [{ type: "text", text, text_elements: [] }] })
+    .catch((error) => { throw refusedAs(error); });
+  if (typeof answer?.turn?.id !== "string") throw new RpcUnconfirmed("Codex did not name the turn it started");
+  return answer.turn.id;
 }
 
 // Codex's thread status as the screen's activity; nothing for a thread no Codex program has loaded.

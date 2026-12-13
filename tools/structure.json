@@ -5,7 +5,9 @@
     "src/**/*.ts",
     "src/**/*.js",
     "src/**/*.css",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "packages/coding-mailbox/src/**/*.ts",
+    "packages/coding-mailbox/tests/**/*.ts"
   ],
   "exclude": [],
   "maxLines": 800,
@@ -121,6 +123,28 @@
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?(?:claude|codex|antigravity)/",
       "why": "The peer is shared by every agent that speaks JSON-RPC and knows no method, handshake or agent, so it stays below the agent folders.",
       "fix": "Keep the agent's methods, handshake and outcomes' meaning in its own folder (such as codex/codex-rpc.ts), and pass the peer only a link, handlers and a name.",
+      "allow": []
+    },
+    {
+      "name": "The coding mailbox reaches the app only through the delivery modules",
+      "files": [
+        "packages/coding-mailbox/src/**/*.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"']\\.\\./(?!\\.\\./\\.\\./src/(?:claude/claude-delivery|codex/codex-delivery)\\.ts[\"'])",
+      "why": "The mailbox runs in each agent's own process, outside the app's queue and checks; the delivery modules hold the one way a message reaches a Claude Code or Codex conversation, so a change there reaches both.",
+      "fix": "Import ../../../src/claude/claude-delivery.ts or ../../../src/codex/codex-delivery.ts, and export what the mailbox needs from there.",
+      "allow": []
+    },
+    {
+      "name": "The app does not import the coding mailbox",
+      "files": [
+        "build.ts",
+        "src/**/*.ts",
+        "src/**/*.js"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)+(?:[^\"']*/)?packages/",
+      "why": "The mailbox is a separate stdio package that coding agents launch; the app runs without it.",
+      "fix": "Keep what both need in the app's delivery modules, which the mailbox imports.",
       "allow": []
     }
   ]

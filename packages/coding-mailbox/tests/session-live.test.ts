@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -29,7 +29,7 @@ stream_max_retries = 0
 [mcp_servers.coding_mailbox]
 command = ${JSON.stringify(process.execPath)}
 args = ${JSON.stringify([server, join(root, "mail"), "codex", "claude"])}
-env = { CODING_MAILBOX_CODEX_SOCKET = ${JSON.stringify(path)} }
+env = { CODING_MAILBOX_CODEX_SOCKET = ${JSON.stringify(path)}, CODEX_HOME = ${JSON.stringify(root)} }
 [projects.${JSON.stringify(root)}]
 trust_level = "trusted"
 `;
@@ -51,6 +51,8 @@ trust_level = "trusted"
     assert.ok(attempt < 100 && daemon.exitCode === null, log);
     await delay(50);
   }
+  // The mailbox connects only to a socket closed to others, as the app does.
+  chmodSync(path, 0o600);
 
   async function startClient() {
     const socket = new WebSocket("ws://localhost", { createConnection: () => connect(path) });

@@ -13,7 +13,10 @@ tree.
 `npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
 app server and daemon socket, a stand-in `agy` (`tests/agy-stand-in.ts`, as `agy acp`, `agy models` and agy's `/usage`) and
 a synthetic agy store; the terminal tests run a real `/bin/sh` in a temporary
-folder. `npm run check` runs the type check. Both build the screen first.
+folder. `npm run check` runs the type check. Both build the screen first. Both then run the coding mailbox's own
+(`packages/coding-mailbox`, whose dependencies need `npm ci` there once): its tests, against the same stand-in
+`claude` command and daemon (`tests/claude-stand-in.ts`) and Codex app-server, and its type check, which also checks
+the app code it imports.
 
 `npm run test:browser` runs the browser regressions in headless Chromium
 against the same local stand-ins, with a stand-in shell that notes each process it starts. Install its
@@ -67,6 +70,17 @@ Claude Code's own session list failed and a **Resume** on the real screen failed
 such as break-it-on-purpose checks, go one after another for the same reason.
 
 ## What is verified
+
+The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for
+Claude Code, through the app's own `deliver` with the stand-in `claude` command and daemon (a running worker, live-only
+delivery refused for a parked job, a parked job resumed then sent to once, an idle worker on an earlier build
+restarted once, a lost acknowledgement, a conversation with no transcript, and the environment its `claude` commands
+get); for Codex, with the stand-in app-server (a loaded conversation sent to without a load, a stopped one loaded in its
+recorded policy, refusals for a policy that cannot be passed on, for none recorded and for no rollout, a lost answer,
+and a socket open to others or in a folder others can write). That Claude Code's commands behave the same without the
+sender's session variables (the list is `SESSION_MARKERS` in the mailbox's `session-message.ts`) as the app's service
+runs them is assumed from the service, which never has them; no real Claude Code was asked. The mailbox's live Codex test
+(`CODEX_MAILBOX_LIVE=1`) has not run since the mailbox checks the socket and loads in the recorded policy.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs. Antigravity's reading is parsed
 from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand

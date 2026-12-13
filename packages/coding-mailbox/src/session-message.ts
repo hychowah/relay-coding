@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import WebSocket from "ws";
 import { z } from "zod";
 import { deliverToAntigravity } from "./antigravity-delivery.ts";
 import { deliverToClaude } from "./claude-delivery.ts";
+import { deliverToCodex as codexDelivery, RpcUnconfirmed } from "../../../src/codex/codex-delivery.ts";
 
 const sessionId = z.uuid().transform(id => id.toLowerCase());
 export const messageBody = z.string().min(1).max(4000)
@@ -28,6 +27,17 @@ export const sessionInput = z.strictObject({
 });
 const script = fileURLToPath(import.meta.url);
 
+/**
+ * The variables by which a provider tells its own child processes which session they run in. The mailbox reads its
+ * sender from them once, at start, then removes them from its own environment, so the commands it runs for a
+ * recipient (`claude agents --json`, `claude --bg --resume`, `claude stop`, `agy`) do not run as part of the
+ * sender's session; the app's service, whose commands these are, never has them.
+ */
+const SESSION_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
+export function dropSessionMarkers() {
+  for (const name of SESSION_MARKERS) delete process.env[name];
+}
+
 export async function sendToSession(senderId: unknown, input: z.input<typeof sessionInput>, senderProvider: Provider = "codex", directory?: string) {
   const sender = sessionId.parse(senderId, { error: () => `${names[senderProvider]} did not supply a valid sender session ID.` });
   const { sessionId: recipient, provider, body, inReplyTo, resume } = sessionInput.parse(input);
@@ -47,54 +57,20 @@ export async function sendToSession(senderId: unknown, input: z.input<typeof ses
   return { status: "accepted", messageId, senderProvider, sender, recipientProvider: provider, recipient, ...details };
 }
 
-function deliverToCodex(recipient: string, messageId: string, text: string, resume: boolean) {
+/**
+ * Codex's shared app-server at the mailbox's socket, checked as the app checks it. A conversation a Codex program has
+ * loaded keeps its own settings; with `resume`, a stopped one loads in the policy its rollout last recorded, or
+ * nothing is sent.
+ */
+async function deliverToCodex(recipient: string, messageId: string, text: string, resume: boolean) {
   const home = process.env.CODEX_HOME ?? join(homedir(), ".codex");
   const path = process.env.CODING_MAILBOX_CODEX_SOCKET ?? join(home, "app-server-control", "app-server-control.sock");
-  const socket = new WebSocket("ws://localhost", { createConnection: () => connect(path), perMessageDeflate: false });
-  // A transport failure after turn/start was written cannot prove rejection.
-  let submitted = false;
-  return new Promise<{ turnId: string }>((resolve, reject) => {
-    function fail(reason: string, definite = false) {
-      const status = submitted && !definite ? "delivery_unknown" : "delivery_failed";
-      reject(new Error(`${status} for ${recipient} (message ${messageId}): ${reason}`));
-    }
-    socket.on("error", error => fail(error.message));
-    socket.on("close", () => fail("Codex closed the connection."));
-    socket.on("open", () => socket.send(JSON.stringify({
-      id: 1, method: "initialize", params: { clientInfo: { name: "coding-mailbox", version: "1.0.0" } },
-    })));
-    socket.on("message", raw => {
-      try {
-        const response = JSON.parse(raw.toString());
-        if (response.method || ![1, 2, 3, 4].includes(response.id)) return;
-        if (response.error) {
-          // Only this refusal proves the initial turn never reached the addressed thread.
-          if (response.id === 3 && resume && response.error.message === `thread not found: ${recipient}`) {
-            submitted = false;
-            socket.send(JSON.stringify({ id: 2, method: "thread/resume", params: { threadId: recipient } }));
-            return;
-          }
-          return fail(response.error.message, true);
-        }
-        if (response.id === 1 || response.id === 2) {
-          if (response.id === 1) socket.send(JSON.stringify({ method: "initialized" }));
-          else if (response.result?.thread?.id !== recipient) return fail("Codex did not confirm the requested session.", true);
-          submitted = true;
-          socket.send(JSON.stringify({ id: response.id === 1 ? 3 : 4, method: "turn/start", params: {
-            threadId: recipient, clientUserMessageId: messageId, input: [{ type: "text", text, text_elements: [] }],
-          } }));
-        } else if (submitted && typeof response.result?.turn?.id === "string") {
-          resolve({ turnId: response.result.turn.id });
-        } else {
-          fail("Unexpected Codex response.");
-        }
-      } catch (error) {
-        fail(String(error));
-      }
-    });
-    const timeout = setTimeout(() => { fail("Timed out waiting for Codex."); socket.terminate(); }, 15_000);
-    socket.once("close", () => clearTimeout(timeout));
-  }).finally(() => socket.terminate());
+  try {
+    return { turnId: await codexDelivery(path, recipient, { text, messageId, resume }) };
+  } catch (error) {
+    const status = error instanceof RpcUnconfirmed ? "delivery_unknown" : "delivery_failed";
+    throw new Error(`${status} for ${recipient} (message ${messageId}): ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
 }
 
 if (import.meta.main) {
@@ -111,6 +87,7 @@ if (import.meta.main) {
     if (!values.from && hosts.length > 1) throw new Error("Multiple providers are present. Select this shell’s provider with --from.");
     const from = providerName.parse(values.from ?? hosts[0] ?? "codex");
     const sender = identities[from];
+    dropSessionMarkers();
     let body = "";
     for await (const chunk of process.stdin.setEncoding("utf8")) {
       body += chunk;

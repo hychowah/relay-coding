@@ -328,6 +328,8 @@ export async function pendingPrompt(id: string, running: Running | undefined, qu
 }
 
 export class UnconfirmedSend extends Error {}
+/** Claude Code's fresh list shows no worker for the conversation; nothing was written. */
+export class NoWorker extends Error {}
 /**
  * The daemon refused a new turn, before delivery, because this worker runs another Claude Code build. `restartable`:
  * an idle worker that this send did not just resume, which the send may stop and resume once.
@@ -346,7 +348,7 @@ const submittedQuestions = new Map<string, string>();
 async function workerForSend(claudePath: string, conversationId: string, answerTo?: string, questionTurn?: string) {
   const workers = await roster(claudePath, true);
   const running = workers.get(conversationId);
-  if (!running) throw new Error("No running worker was found. Use Resume and send to start it again. Your draft is still here");
+  if (!running) throw new NoWorker("No running worker was found. Use Resume and send to start it again. Your draft is still here");
   const how = standing(running, conversationId);
   if (how === "unclear") throw new Error("Claude Code could not uniquely identify this background session");
   if (how === "terminal") throw new Error("it runs in a terminal; to type here, run /bg in it");
@@ -383,7 +385,7 @@ export async function send(claudePath: string, conversationId: string, receipt: 
   if (staged && (reply === "unavailable" || reply === "skewed")) await discardAttachments(staged.directory);
   if (answerTo && (reply === "ok" || reply === "unconfirmed")) submittedQuestions.set(conversationId, answerTo);
   if (reply === "ok") {
-    const status = !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
+    const status: "queued" | "sent" = !answerTo && (running.busy || running.blocked) ? "queued" : "sent";
     receipt.resultingSessionId = conversationId;
     receipt.outcome = status;
     return { status, ...(staged ? { attachmentId: staged.id } : {}) };

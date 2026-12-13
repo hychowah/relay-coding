@@ -7,7 +7,7 @@ import type { AgentConversations, Listed, SessionActivity } from "../agent-conve
 import { oneLine, stillAsks, watchAll } from "../agent-shared.ts";
 import { pageBlocks, type Entry, type Request } from "../blocks.ts";
 import type { MessageFile } from "../config.ts";
-import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode } from "./codex.ts";
+import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode, type Policy } from "./codex.ts";
 import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
@@ -74,6 +74,18 @@ async function codexLatest(id: string) {
   return file && about ? { folder: about.folder, ...await codexTranscript.latest(file.path, file.size) } : undefined;
 }
 
+/**
+ * The policy a conversation no Codex program has loaded loads in, as its rollout last recorded it (`fromRecord`):
+ * `load`, never looser than recorded; `refused`, why this app cannot pass it on as it is; or `unrecorded`, with the
+ * conversation's folder when it has a rollout here, when the rollout records none.
+ */
+export async function recordedPolicy(id: string): Promise<{ load: Policy } | { refused: string } | { unrecorded: true; folder?: string }> {
+  const latest = await codexLatest(id);
+  const recorded = latest?.policy && fromRecord(latest.policy);
+  if (recorded) return "refused" in recorded ? { refused: recorded.refused } : { load: recorded.load };
+  return { unrecorded: true, ...(latest ? { folder: latest.folder } : {}) };
+}
+
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
 /** What a listing keeps of a rollout beside its description: its turn and open follow-up questions, once read. */
 interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
@@ -89,11 +101,10 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   // listings, described again when Codex's own title changes.
   const listing = listingCache<About, Kept>();
   const loadPolicy = (id: string): LoadPolicy => async () => {
-    const latest = await codexLatest(id);
-    const recorded = latest?.policy && fromRecord(latest.policy);
-    if (recorded && "refused" in recorded) throw new RpcUnavailable(recorded.refused);
-    if (recorded) return recorded.load;
-    return PERMISSION_MODES[(latest && await workspaceMode(latest.folder)) ?? DEFAULT_MODE].policy;
+    const recorded = await recordedPolicy(id);
+    if ("refused" in recorded) throw new RpcUnavailable(recorded.refused);
+    if ("load" in recorded) return recorded.load;
+    return PERMISSION_MODES[(recorded.folder !== undefined && await workspaceMode(recorded.folder)) || DEFAULT_MODE].policy;
   };
 
   /**

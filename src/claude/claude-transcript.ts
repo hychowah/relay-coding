@@ -9,6 +9,7 @@ import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { claudeModelId } from "./claude.ts";
 import { CONVERSATION_ID } from "../config.ts";
 import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
+import { present } from "../transcripts.ts";
 
 const projects = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
 
@@ -25,6 +26,9 @@ export async function places(id: string) {
   const root = projects();
   return (await readdir(root).catch(() => [])).map((project) => join(root, project, `${id}.jsonl`));
 }
+
+/** The newest transcript of a checked conversation id, if one exists. */
+export const newest = async (id: string) => (await present((await places(id)).map((path) => ({ id, path }))))[0];
 
 /**
  * A conversation's folder, start and title: a title line anywhere in the first and last windows, the last one

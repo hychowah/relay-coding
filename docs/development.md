@@ -69,6 +69,10 @@ same machine: at a load of about 34, with several suites and a 12-process browse
 Claude Code's own session list failed and a **Resume** on the real screen failed with it. Repeated whole-suite runs,
 such as break-it-on-purpose checks, go one after another for the same reason.
 
+The README's two pictures (`docs/images/desktop.png` and `phone.png`) are remade with `node tools/screenshots.ts`, after
+`npm run build`. It starts the app on the same stand-ins and synthetic data as the tests, in a temporary folder, and
+hides that folder's path in the picture; it is not part of `npm test`. Run it only when the 1-minute load is below about 8.
+
 ## What is verified
 
 The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for

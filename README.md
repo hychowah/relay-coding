@@ -7,6 +7,10 @@ Claude Code sessions run as Claude Code's own background sessions. Codex
 conversations go through Codex's own shared app-server. Antigravity (`agy`)
 conversations go through `agy acp`, one process per conversation.
 
+![The screen on a desktop: the sidebar lists sessions from Claude Code, Codex and Antigravity, and one conversation is open with its tool steps, a Markdown reply and the composer.](docs/images/desktop.png)
+
+<img src="docs/images/phone.png" alt="The same conversation on a phone: one header row, the request, tool steps and the reply, and a Message button for the composer." width="300">
+
 ## What it does
 
 - **Drafts, then you start.** The Relay agent can list your repositories and

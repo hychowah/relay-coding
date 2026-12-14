@@ -15,7 +15,7 @@ import { listingCache, page, present, replyRevision, watchTranscript, type Trans
 export interface AntigravityConversations extends AgentConversations {
   /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
       failure means. */
-  send(id: string, message: { text: string; requestId: string }): Promise<void>;
+  send(id: string, message: Parameters<AntigravityAcp["send"]>[1]): Promise<void>;
   /** The user's mode or model (null: stop choosing one) for a conversation agy lists with a transcript here, from its
       next prompt; "missing" otherwise. See AntigravityAcp.setSettings for when it is refused. */
   setSettings(id: string, change: SettingsChange): Promise<"done" | "missing" | { refused: string }>;
@@ -72,6 +72,7 @@ function rowOf(summary: agy.Summary, file: TranscriptFile, prompt: string, reply
 export function createAntigravityConversations(root: string, acp: AntigravityAcp, models: AntigravityModels,
   workspaceMode: (folder: string) => Promise<string | undefined>): AntigravityConversations {
   const listing = listingCache<About>();
+  const decode = () => agy.decoder(acp.attachmentRoot);
   // A conversation in agy's list with its transcript here, or nothing. A list that cannot be read is not taken for one
   // without the conversation.
   async function find(id: string) {
@@ -96,9 +97,9 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
         return { id: file.id, lastWriteAt: file.mtime, look: async (accept: (folder: string) => boolean) => {
           const listed = accept(summary.folder);
           if (!listed && !mayRun) return;
-          const entry = await described(file, () => agy.describe(file.path, file.size));
+          const entry = await described(file, () => agy.describe(file.path, file.size, acp.attachmentRoot));
           if (!entry) return;
-          return { row: rowOf(summary, file, entry.about.prompt, listed ? await replyRevision(entry, file, agy.decoder) ?? 0 : 0,
+          return { row: rowOf(summary, file, entry.about.prompt, listed ? await replyRevision(entry, file, decode) ?? 0 : 0,
             activityOf(summary, file, acp.live(file.id))), listed };
         } };
       }), ...(unreadable ? { warning: UNREADABLE } : {}) };
@@ -111,7 +112,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const found = await find(id);
       if (!found) return;
       const { summary, file } = found, live = acp.live(id);
-      const [newest, about, workspace] = await Promise.all([page(file, agy.decoder), agy.describe(file.path, file.size),
+      const [newest, about, workspace] = await Promise.all([page(file, decode), agy.describe(file.path, file.size, acp.attachmentRoot),
         workspaceMode(summary.folder)]);
       const listed = rowOf(summary, file, about.prompt, newest.replyRevision, activityOf(summary, file, live));
       const next = acp.next(id, workspace), catalog = catalogOf(models.kept());
@@ -129,7 +130,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
     async history(id, before) {
       const found = await find(id);
       if (!found || before >= found.file.size) return;
-      const { entries, before: earlier } = await page(found.file, agy.decoder, { before });
+      const { entries, before: earlier } = await page(found.file, decode, { before });
       return { blocks: pageBlocks(entries, found.summary.folder).blocks, before: earlier };
     },
 

@@ -1,7 +1,7 @@
 // Antigravity conversations driven through `agy acp`, against the stand-in `agy` (tests/agy-stand-in.ts) and the
 // synthetic agy store only (tests/fixture.ts `antigravityStore`); no real agy runs.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,7 +20,7 @@ async function setUp(t: { after: (fn: () => unknown) => void }, waits = WAITS) {
   mkdirSync(folder);
   const agy = await standInAgy(t, dir, store);
   const runs = new AntigravityRuns(data);
-  const acp = createAntigravityAcp({ command: agy.command, root, runs, waits });
+  const acp = createAntigravityAcp({ command: agy.command, attachmentRoot: join(data, "antigravity-attachments"), root, runs, waits });
   // Every process ends, and the app has seen it end, before the folder goes.
   t.after(async () => {
     acp.close();
@@ -258,19 +258,23 @@ test("a prompt agy refuses after the confirmation wait ran out is written again 
   existing(ID);
   const prompt = agy.answers["session/prompt"];
   agy.answers["session/prompt"] = () => HOLD;
-  const press = () => acp.send(ID, { text: "Late", requestId: "r1" }, place());
+  const files = [{ filename: "notes.txt", mimeType: "text/plain", size: 1, content: "YQ==" }];
+  const press = () => acp.send(ID, { text: "Late", requestId: "r1", files }, place());
   await assert.rejects(press(), RpcUnconfirmed);
   await assert.rejects(press(), RpcUnconfirmed);
   assert.equal(prompts(), 1);
+  assert.equal(readdirSync(acp.attachmentRoot).length, 1);
   // agy took nothing of it.
   agy.finish(new StandInError("too late"));
   await turnEnded(ID);
+  assert.deepEqual(readdirSync(acp.attachmentRoot), []);
   agy.answers["session/prompt"] = prompt;
   await press();
   assert.equal(prompts(), 2);
   await turnEnded(ID);
   await press();
   assert.equal(prompts(), 2);
+  assert.equal(readdirSync(acp.attachmentRoot).length, 1);
 });
 
 test("a request agy asks with no turn open, or while a send resumes, holds the send back before its prompt", async (t) => {
@@ -364,7 +368,7 @@ test("a run mark is set while this app's process runs and cleared at its end, an
   const reloaded = new AntigravityRuns(data);
   assert.equal(reloaded.get(OTHER)?.processSince, undefined);
   assert.ok(reloaded.get(OTHER)!.endedAt! >= before);
-  const restarted = createAntigravityAcp({ command: agy.command, root: join(data, "unused"), runs: reloaded, waits: WAITS });
+  const restarted = createAntigravityAcp({ command: agy.command, attachmentRoot: join(data, "antigravity-attachments"), root: join(data, "unused"), runs: reloaded, waits: WAITS });
   assert.deepEqual(restarted.live(OTHER), { requests: new Map(), ownEndedAt: reloaded.get(OTHER)!.endedAt });
 });
 

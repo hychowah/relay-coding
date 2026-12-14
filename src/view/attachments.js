@@ -40,7 +40,7 @@ function AttachmentChip({ file, remove, disabled }) {
 }
 
 /**
- * The form's Attach, paste and tray for `files`, which the form owns. Without `limits` the agent takes no files, so
+ * The form's Attach, paste and tray for `files`, which the form owns. While the form loads `limits`,
  * there is no Attach and pasting is left to the text box. While `disabled` (a send or Start under way) nothing is added.
  */
 export function useAttachments({ files, setFiles, limits, disabled, setError }) {

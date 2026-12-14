@@ -12,7 +12,7 @@ const ID = "a9000001-0000-4000-8000-000000000001";
 
 /** Decode steps as one read would, in order, each at a byte offset of its own. */
 function decode(steps: (object | string)[]) {
-  const decode = decoder();
+  const decode = decoder("/srv/example/attachments");
   return steps.flatMap((step, index) => decode({ at: (index + 1) * 100, text: typeof step === "string" ? step : JSON.stringify(step) }) ?? []);
 }
 const shown = (steps: (object | string)[]) => pageBlocks(decode(steps), "/srv/example/notes").blocks.map(({ at: _, ...block }) => block);
@@ -22,6 +22,16 @@ function folder(t: { after: (fn: () => void) => void }) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+
+test("attachment lookalikes stay visible as ordinary text", () => {
+  const first = { filename: "one", path: "/srv/example/attachments/file-ABC123/attachment" };
+  for (const labels of ["[invalid", JSON.stringify([{ ...first, path: "/elsewhere/file-ABC123/attachment" }]),
+    JSON.stringify([first, { filename: "two", path: "/srv/example/attachments/file-DEF456/attachment-2" }])]) {
+    const text = `Attached files: ${labels}\n\nCompare them.`;
+    assert.deepEqual(shown([agyStep(0, 1, "USER_INPUT", { content: `<USER_REQUEST>${text}</USER_REQUEST>` })]),
+      [{ kind: "user", id: "0", text }]);
+  }
+});
 
 test("steps read as the typed request, thinking, replies and one step per tool call, its result the next step", () => {
   assert.deepEqual(shown(agyLines()), [
@@ -59,7 +69,7 @@ test("only the typed request shows; a file read and an unknown tool show as bloc
 test("a transcript gives its start and the first typed request", async (t) => {
   const root = folder(t), file = antigravityStore(root).steps(ID, agyLines("  Fix the login check.  "));
   assert.equal(file, transcriptPath(root, ID));
-  assert.deepEqual(await describe(file, statSync(file).size), { startedAt: Date.parse(at(1)), prompt: "Fix the login check." });
+  assert.deepEqual(await describe(file, statSync(file).size, "/srv/example/attachments"), { startedAt: Date.parse(at(1)), prompt: "Fix the login check." });
 });
 
 test("the list gives top-level conversations with a file: workspace, their title or preview, whether agy says they work, and whether they settled", (t) => {

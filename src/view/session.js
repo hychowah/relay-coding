@@ -49,7 +49,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   const [name, setName] = useReloadState(`new:${targetId}:name`, () => kept.name ?? '');
   const [error, setError] = useReloadState(`new:${targetId}:error`, () => ''), [busy, setBusy] = useState(false);
   const [trust, setTrust] = useState(null);
-  // Files for the first message, as the composer's Attach and paste take them, for an agent that takes files.
+  // Files for the first message, as the composer's Attach and paste take them.
   const [files, setFiles] = useState(() => kept.files ?? []);
   useHoldReload(!!files.length);
   const storageKey = `coding-sessions:new-session:${targetId}`;
@@ -95,17 +95,15 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     pill(label, value, [...(defaultLabel ? [{ id: '', label: defaultLabel }] : []), ...options], onChange);
   const branch = (tree) => tree.branch || tree.folder.split('/').at(-1);
   const runsIn = workspace.worktrees.find((tree) => tree.folder === folder);
-  // Antigravity takes no files, so its form has no Attach; files chosen for another agent stay for it.
-  const limits = list.attachmentLimits, attached = limits ? files : [];
-  const attachments = useAttachments({ files: attached, setFiles, limits, disabled: busy, setError });
+  const attachments = useAttachments({ files, setFiles, limits: list.attachmentLimits, disabled: busy, setError });
   const start = async (trustDirectory) => {
     setBusy(true);
     setTrust(null);
     const target = agentTarget(chosenAgent);
     recordActivity('session.start', { phase: 'started', target });
     let encoded;
-    if (attached.length) {
-      try { encoded = await readFiles(attached); }
+    if (files.length) {
+      try { encoded = await readFiles(files); }
       catch (failure) {
         setBusy(false);
         recordActivity('session.start', { phase: 'failed', target, code: 'file-read-failed' });

@@ -2,13 +2,14 @@
 // `antigravityStore`) and driven through the stand-in `agy acp` (tests/agy-stand-in.ts); no real agy runs.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MODE_CHOICES } from "../src/antigravity/antigravity-acp.ts";
 import { HOLD, MODELS_LISTING, OBSERVED_MODELS_LISTING, StandInError } from "./agy-stand-in.ts";
 import { agyLines, agyStep, antigravityStore, at, claudeAgents, claudeLines, gitTarget, setup, transcript, updateStream } from "./fixture.ts";
 
+const attachmentLimits = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
 const ID = { working: "a9100001-0000-4000-8000-000000000001", quiet: "a9100002-0000-4000-8000-000000000002",
   untitled: "a9100003-0000-4000-8000-000000000003", listedOnly: "a9100004-0000-4000-8000-000000000004",
   elsewhere: "a9100005-0000-4000-8000-000000000005", longCommand: "a9100007-0000-4000-8000-000000000007" };
@@ -77,9 +78,7 @@ test("a snapshot shows agy's steps as blocks and the mode of its next send, and 
   ]);
   const { replyRevision, ...rest } = session;
   assert.ok(replyRevision > 0);
-  // agy takes text only here, so the screen gets no file limits and shows no Attach.
-  assert.equal("attachmentLimits" in session, false);
-  assert.deepEqual(rest, { conversation: { agent: "antigravity", id: ID.working }, title: "Agy's title", agent: "antigravity",
+  assert.deepEqual(rest, { attachmentLimits, conversation: { agent: "antigravity", id: ID.working }, title: "Agy's title", agent: "antigravity",
     agentName: "Antigravity", folder: repo, branch: "main", worktree: repo, targetId: "repo", startedAt: Date.parse(at(1)), status: "idle",
     model: null, effort: null, permissionMode: "default", choices: { models: [], efforts: [], permissionModes: MODE_CHOICES },
     settingsNote: SETTINGS_NOTE + OWN_MODEL_NOTE });
@@ -243,7 +242,81 @@ test("a Relay draft may choose Antigravity and starts only on the screen's Start
   assert.equal((await snapshot(started.draft.conversation.id)).session.permissionMode, "plan");
 });
 
-test("a send is confirmed, refused or unconfirmed with the draft kept; files, commands and Claude Code's fields are refused; one send at a time", async (t) => {
+test("Antigravity stages the first request and file-only follow-ups, with native blocks when advertised", async (t) => {
+  const { dir, agy, post, repo, send, snapshot } = await driven(t);
+  const root = join(dir, "data", "antigravity-attachments");
+  const notes = { filename: 'a"@b.txt', mimeType: "text/plain", content: Buffer.alloc(300_000, 65).toString("base64") };
+  const image = { filename: "shot.png", mimeType: "image/png", content: "YWJj" };
+  const audio = { filename: "voice.wav", mimeType: "audio/wav", content: "ZA==" };
+  const pdf = { filename: "paper.pdf", mimeType: "application/pdf", content: "ZQ==" };
+  const video = { filename: "clip.mp4", mimeType: "video/mp4", content: "Zg==" };
+  agy.answers.initialize = () => ({ protocolVersion: 1, agentInfo: { version: "1.5.27" },
+    agentCapabilities: { promptCapabilities: { image: true, audio: true, embeddedContext: true } } });
+  const response = await post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo,
+    text: "Compare them.", permissionMode: "default", files: [notes, image, audio, pdf, video] });
+  assert.equal(response.status, 200);
+  const { id } = await response.json();
+  const first = agy.sent("session/prompt")[0].prompt, folder = join(root, readdirSync(root)[0]!);
+  assert.equal(readFileSync(join(folder, "attachment.txt")).toString("base64"), notes.content);
+  assert.deepEqual(first.slice(1), [{ type: "image", data: image.content, mimeType: image.mimeType },
+    { type: "audio", data: audio.content, mimeType: audio.mimeType },
+    { type: "resource", resource: { uri: "file://" + join(folder, "attachment-4.pdf"), mimeType: pdf.mimeType, blob: pdf.content } },
+    { type: "resource", resource: { uri: "file://" + join(folder, "attachment-5.mp4"), mimeType: video.mimeType, blob: video.content } }]);
+  const { session, blocks } = await snapshot(id);
+  assert.equal(session.title, "Compare them.");
+  assert.equal(blocks[0].text, "Compare them.");
+  assert.deepEqual(blocks[0].filenames, [notes.filename, image.filename, audio.filename, pdf.filename, video.filename]);
+  const requestId = randomUUID();
+  for (let i = 0; i < 2; i++) assert.equal((await send(id, "", requestId, { files: [notes] })).status, 200);
+  assert.equal(agy.sent("session/prompt").length, 2);
+  assert.equal(readdirSync(root).length, 2);
+  const last = (await snapshot(id)).blocks.at(-1);
+  assert.deepEqual([last.text, last.filenames], ["", [notes.filename]]);
+  assert.equal((await post(`/api/conversations/antigravity/${id}/messages`,
+    { text: "Review.", requestId: "x".repeat(300_000), files: [notes] })).status, 413);
+
+  for (const [version, embeddedContext] of [["1.5.26", true], ["1.5.27", false]] as const) {
+    agy.answers.initialize = () => ({ protocolVersion: 1, agentInfo: { version },
+      agentCapabilities: { promptCapabilities: { embeddedContext } } });
+    assert.equal((await post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo,
+      text: "Review.", permissionMode: "default", files: [pdf, video] })).status, 200);
+    const parts = agy.sent("session/prompt").at(-1).prompt;
+    assert.equal(parts.length, 1);
+    assert.match(parts[0].text, /paper\.pdf.*clip\.mp4/);
+  }
+});
+
+test("Antigravity keeps path references on uncertain delivery, cleans up refusals and restages only on a safe retry", async (t) => {
+  const { dir, agy, send, start, store, post, repo } = await driven(t);
+  const root = join(dir, "data", "antigravity-attachments");
+  const files = [{ filename: "shot.png", mimeType: "image/png", content: "YWJj" }];
+  const prompt = agy.answers["session/prompt"];
+  agy.answers["session/prompt"] = () => { throw new StandInError("refused"); };
+  assert.equal((await post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo,
+    text: "Check.", permissionMode: "default", files })).status, 502);
+  assert.deepEqual(readdirSync(root), []);
+  agy.answers["session/prompt"] = prompt;
+  const id = await start(), key = randomUUID();
+  const press = () => send(id, "Review.", key, { files });
+  agy.answers["session/prompt"] = () => { throw new StandInError("refused"); };
+  assert.equal((await press()).status, 502);
+  assert.deepEqual(readdirSync(root), []);
+  agy.answers["session/prompt"] = () => HOLD;
+  assert.equal((await press()).status, 502);
+  const sent = agy.sent("session/prompt").at(-1).prompt;
+  assert.equal(sent.length, 1);
+  const path = join(root, readdirSync(root)[0]!, "attachment.png");
+  assert.ok(sent[0].text.includes(JSON.stringify(path)));
+  assert.equal(readFileSync(path, "utf8"), "abc");
+  assert.equal((await press()).status, 502);
+  store.typed(id, sent[0].text);
+  assert.equal((await press()).status, 200);
+  assert.equal(agy.sent("session/prompt").length, 4);
+  assert.equal(readdirSync(root).length, 1);
+  agy.finish();
+});
+
+test("a send is confirmed, refused or unconfirmed with the draft kept; invalid files, commands and Claude Code's fields are refused; one send at a time", async (t) => {
   const { agy, store, start, send, methods } = await driven(t);
   const id = await start();
   assert.equal(agy.spawns.length, 1);
@@ -254,8 +327,8 @@ test("a send is confirmed, refused or unconfirmed with the draft kept; files, co
 
   const prompts = () => agy.sent("session/prompt").length, before = prompts();
   for (const [text, extra, error] of [
-    ["Look.", { files: [{ filename: "a.txt", mimeType: "text/plain", content: "YQ==" }] }, "Antigravity takes text only here."],
-    ["Yes", { answerTo: "a".repeat(64) }, "Antigravity takes text only here."], ["Go on.", { resume: true }, "Antigravity takes text only here."],
+    ["Look.", { files: [{ filename: "../a.txt", mimeType: "text/plain", content: "YQ==" }] }, "Invalid attachment name or file type."],
+    ["Yes", { answerTo: "a".repeat(64) }, "Antigravity messages cannot answer a question or request a resume."], ["Go on.", { resume: true }, "Antigravity messages cannot answer a question or request a resume."],
     ["  /swarm go", {}, "Type Antigravity's commands in agy itself."]] as const) {
     const refused = await send(id, text, randomUUID(), extra);
     assert.deepEqual([refused.status, await refused.json()], [400, { error }]);
@@ -428,11 +501,11 @@ test("choices answer agy's entries as models with their own efforts; when agy ca
   const listed = await driven(t);
   const choices = async (app: typeof listed) => (await app.request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.deepEqual(await choices(listed), { models: SPLIT, efforts: [],
-    permissionModes: MODE_CHOICES, permissionMode: "default" });
+    permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits });
 
   const failing = await driven(t);
   failing.agyModels.commands[MODELS_COMMAND] = () => ({ stdout: "", code: 1 });
-  assert.deepEqual(await choices(failing), { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default" });
+  assert.deepEqual(await choices(failing), { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits });
   const plus = await failing.post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: failing.repo, text: "Go",
     permissionMode: "default", model: FLASH });
   const unlisted = { error: "Antigravity's models could not be listed." };

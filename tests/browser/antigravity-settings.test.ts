@@ -119,3 +119,19 @@ test('a page read before agy\'s model list arrived, as every open page is right 
   await model.waitFor();
   assert.deepEqual(await model.locator('option').allInnerTexts(), ['Keep Antigravity’s current model', ...MODELS]);
 });
+
+test('Antigravity shows the files sent from + and from the composer without a caption', { timeout: 20_000 }, async (t) => {
+  const { page, show } = await opened(t);
+  await show();
+  await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+  const notes = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') };
+  await page.locator('.start-form input[type=file]').setInputFiles(notes);
+  await page.getByRole('textbox', { name: 'Request', exact: true }).fill('Review these.');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const names = page.locator('.user .attached-name');
+  await names.getByText('notes.txt').waitFor();
+  await page.locator('.composer input[type=file]').setInputFiles({ ...notes, name: 'more.txt' });
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await names.getByText('more.txt').waitFor();
+  assert.deepEqual(await names.allTextContents(), ['notes.txt', 'more.txt']);
+});

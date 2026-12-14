@@ -167,7 +167,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
   assert.deepEqual(claudeAgents.ran(), []);
 });
 
-test("+ gives the first message its files as each agent's send does, and refuses files for Antigravity", async (t) => {
+test("+ gives the first message its files as each agent's send does", async (t) => {
   const { codex, post, request, dir } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex", "antigravity"] }]);
   t.after(() => writeFileSync(claudeAgents.list, "[]"));
   claudeAgents.ran();
@@ -177,9 +177,9 @@ test("+ gives the first message its files as each agent's send does, and refuses
   const picture = { filename: "shot.png", mimeType: "image/png", content: Buffer.from("png").toString("base64") };
   const staged = (agent: string) => existsSync(join(data, `${agent}-attachments`)) ? readdirSync(join(data, `${agent}-attachments`)) : [];
 
-  // The + form's Attach takes the composer's limits, only for an agent that takes files.
+  // The + form's Attach takes the composer's limits.
   const choices = async (agent: string) => (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
-  assert.equal((await choices("antigravity")).attachmentLimits, undefined);
+  assert.deepEqual((await choices("antigravity")).attachmentLimits, (await choices("claude")).attachmentLimits);
 
   // Claude Code: the staged files' references, then the request, as the one prompt of its start.
   const claude = await create({ agent: "claude", files: [notes] });
@@ -213,9 +213,9 @@ test("+ gives the first message its files as each agent's send does, and refuses
   assert.equal((await create({ agent: "codex", files: [notes] })).status, 502);
   assert.equal(staged("codex").length, 1);
 
-  // Antigravity takes none, and files are checked as a message's are; nothing starts.
+  // Files are checked as a message's are; nothing starts.
   for (const [fields, error] of [
-    [{ agent: "antigravity", permissionMode: "default", files: [notes] }, "Antigravity takes no files."],
+    [{ agent: "antigravity", permissionMode: "default", files: [{ ...notes, filename: "../a" }] }, "Invalid attachment name or file type."],
     [{ agent: "claude", files: [{ ...notes, filename: "a/b" }] }, "Invalid attachment name or file type."],
     [{ agent: "claude", files: [{ ...notes, content: "" }] }, "A file is empty or its contents are invalid."],
     [{ agent: "claude", files: "notes.txt" }, "Attach up to 10 files."],

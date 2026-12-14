@@ -2,6 +2,14 @@
 
 See the [architecture map](architecture.md) for where code belongs.
 
+## Antigravity attachments
+
+The stand-in tests check staged file references, native media blocks, the caption and filenames in history,
+and cleanup and retries after refusal or an uncertain send. The browser tests use the synthetic store.
+Consumption by live agy and how it records a mixed-media prompt are unverified. The driver uses the
+[ACP content formats](https://agentclientprotocol.com/protocol/v1/content) and the
+[agy 1.5.27 media changes](https://antigravity.google/docs/changelog/?tab=cli).
+
 ## Checks
 
 Install the repository's pre-commit hook once per clone with
@@ -23,7 +31,7 @@ against the same local stand-ins, with a stand-in shell that notes each process 
 browser once with `npx playwright install chromium`. This separate suite covers
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
 terminal lifetime, composer attachments, an unsent draft kept per conversation in this browser, across another session, a send still out (also cut off by a reload), a reload, a day's expiry, a failed Claude Code list and its conversation stopping (`tests/browser/composer-drafts.test.ts`; the record's rules, with a stand-in `localStorage`, in `tests/composer-drafts.test.ts` in the default suite), resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
-transcript appears after the session starts, naming one from **+**, picking the agent from the **+** form's cards, its **Attach** sending files with the request (none for Antigravity), stopping another session listed under its name,
+transcript appears after the session starts, naming one from **+**, picking the agent from the **+** form's cards, its **Attach** sending files with the request for all three agents, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 an Antigravity conversation's **Model** and **Effort** menus, in the **+** form and the composer, an effort change
 and a model change that keeps or changes the effort, **Keep Antigravity’s current model** taking the **Effort** menu away, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),

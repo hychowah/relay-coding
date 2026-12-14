@@ -88,12 +88,14 @@
 //   since this app holds no prompt for it. Watching the page while agy works in the background would confirm it.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { discardAttachments, stageAttachments, type Staged } from "../attachments.ts";
 import { cardOf, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";
-import { agentEnvironment, CONVERSATION_ID, userEnvironment, type StartOutcome } from "../config.ts";
+import { agentEnvironment, CONVERSATION_ID, userEnvironment, type MessageFile, type StartOutcome } from "../config.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, RpcUnconfirmed, type Link, type Peer, type RequestId } from "../json-rpc.ts";
 import type { AntigravityRuns } from "../store.ts";
 import { watchTranscript } from "../transcripts.ts";
-import { summaries, transcriptPath, transcriptSize, typedSince } from "./antigravity-transcript.ts";
+import { attachedText, summaries, transcriptPath, transcriptSize, typedSince } from "./antigravity-transcript.ts";
 
 /** The permission modes this app offers for Antigravity. Each is agy's session mode, sent before every prompt;
     Always proceed is agy's own `--dangerously-skip-permissions`, given when the process starts. */
@@ -133,11 +135,12 @@ export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
 export type SettingsChange = { mode: Mode } | { model: string | null; over?: string | undefined };
 
 export interface AntigravityAcp {
+  readonly attachmentRoot: string;
   /** A new conversation in `folder`, in `settings.mode`, and in `settings.model` when given (agy's own default
       otherwise), with the user's first message. Its id is agy's session id, and the mode and model are recorded once
       agy names it. Refused: nothing was created, or agy refused the mode, the model or the message (its process then
       ends). Unknown: the message was written and is not confirmed. */
-  start(folder: string, text: string, settings: { mode: Mode; model?: string }): Promise<StartOutcome>;
+  start(folder: string, text: string, settings: { mode: Mode; model?: string; files?: MessageFile[] }): Promise<StartOutcome>;
   /**
    * The user's message. One send per conversation at a time, from its start until agy answers its prompt or the
    * process ends. It starts and resumes a process when none runs, using `place()`: the folder, and the workspace's
@@ -152,7 +155,7 @@ export interface AntigravityAcp {
    * held, agy too old or unreadable, start or resume refused, the mode, the model or the prompt refused). Throws
    * RpcUnconfirmed when the message was written and is not confirmed.
    */
-  send(id: string, message: { text: string; requestId: string }, place: Place): Promise<void>;
+  send(id: string, message: { text: string; requestId: string; files?: MessageFile[] }, place: Place): Promise<void>;
   /** Ends the turn this app's process runs: session/cancel, then the held requests answered as cancelled (the
       user's Stop), then the process ended if agy has not answered the prompt within 10 s. RpcUnavailable when no
       process of this app's runs a turn for the conversation. */
@@ -233,6 +236,7 @@ interface Form { key: string; otherKey?: string; choices: { label: string; value
 interface Proc {
   peer: AcpChannel; link: Link; kill: (signal: NodeJS.Signals) => void;
   id?: string; // the conversation, once bound
+  media: { image: boolean; audio: boolean; embedded: boolean };
   skips: boolean; // started with --dangerously-skip-permissions (Always proceed)
   state: "running" | "retiring" | "ended";
   held: Map<string, Approval | Question>;
@@ -250,8 +254,21 @@ type Prompt = "open" | "answered" | "refused" | "lost";
 // under way, and the facts of its last write: the baseline, the prompt's fate and agy's refusal.
 interface SendRecord { key?: string; text: string; pending?: Promise<void>; baseline?: number; prompt?: Prompt; refusal?: RpcRefused }
 
-export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
-  { command: string; root: string; runs: AntigravityRuns; waits?: Waits }): AntigravityAcp {
+// Only include native blocks the process advertised. agy added embedded video and PDF in 1.5.27.
+// Other files travel by staged path alone. A rejected media prompt gets no automatic retry.
+function mediaBlocks(media: Proc["media"], staged?: Staged) {
+  const blocks: object[] = [];
+  for (const { mimeType, content, path } of staged?.files ?? []) {
+    if (media.image && mimeType.startsWith("image/")) blocks.push({ type: "image", mimeType, data: content });
+    else if (media.audio && mimeType.startsWith("audio/")) blocks.push({ type: "audio", mimeType, data: content });
+    else if (media.embedded && (mimeType === "application/pdf" || mimeType.startsWith("video/")))
+      blocks.push({ type: "resource", resource: { uri: pathToFileURL(path).href, mimeType, blob: content } });
+  }
+  return blocks;
+}
+
+export function createAntigravityAcp({ command, root, attachmentRoot, runs, waits = WAITS }:
+  { command: string; root: string; attachmentRoot: string; runs: AntigravityRuns; waits?: Waits }): AntigravityAcp {
   const conversations = new Map<string, Conversation>(), procs = new Set<Proc>(), listeners = new Map<string, Set<() => void>>();
   const records = new Map<string, SendRecord>(), settled = new Set<string>();
   let closing = false;
@@ -294,6 +311,9 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
       throw new RpcUnavailable(typeof version === "string"
         ? `Antigravity ${version.slice(0, 40)} is older than 1.5.10, the first version this app drives` : "This app could not read Antigravity's version");
     }
+    const caps = answer?.agentCapabilities?.promptCapabilities;
+    proc.media = { image: caps?.image === true, audio: caps?.audio === true,
+      embedded: caps?.embeddedContext === true && recent(version, [1, 5, 27]) };
     return proc;
   }
 
@@ -443,7 +463,7 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
    * process ended with nothing of its text typed, or when the wait for its confirmation ran out. The turn stays open
    * until agy answers the prompt or the process ends.
    */
-  async function write(id: string, record: SendRecord, prepare: () => Promise<Proc>): Promise<void> {
+  async function write(id: string, record: SendRecord, prepare: () => Promise<Proc>, files: MessageFile[] = []): Promise<void> {
     // Everything up to `known.turn = turn` runs before the first await, so the turn is open from the call on:
     // setSettings' flip guard relies on it to refuse while a send starts or resumes its process, and start relies on
     // it to open the turn right after `bind`, with no gap for a flip.
@@ -461,23 +481,31 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
       turn.end();
       changed(id);
     };
-    let proc: Proc, baseline: number;
+    let proc: Proc, baseline: number, staged: Staged | undefined;
     try {
       proc = await prepare();
+      if (files.length) staged = await stageAttachments(attachmentRoot, files);
       baseline = await transcriptSize(root, id);
       if (proc.state !== "running" || !proc.link.open()) throw new RpcUnavailable("Antigravity's process ended before the message was written");
       if (proc.held.size) throw new RpcUnavailable(HELD); // asked while it resumed
     } catch (error) {
       close();
+      if (staged) await discardAttachments(staged.directory);
       throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error;
     }
-    const answer = proc.peer.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: record.text }] }, { wait: null });
+    if (staged) record.text = attachedText(staged, record.text);
+    const prompt = [{ type: "text", text: record.text }, ...mediaBlocks(proc.media, staged)];
+    const answer = proc.peer.request("session/prompt", { sessionId: id, prompt }, { wait: null });
     Object.assign(record, { baseline, prompt: "open", refusal: undefined });
     turn.startedAt = Date.now();
     changed(id);
-    void answer.then(() => { record.prompt = "answered"; }, (error) => {
-      if (error instanceof RpcRefused) Object.assign(record, { prompt: "refused", refusal: error });
-      else record.prompt = "lost";
+    // The prompt may settle after the screen's wait ends. Keep only the directory for cleanup, never the bytes.
+    const directory = staged?.directory;
+    const settled = answer.then(() => { record.prompt = "answered"; }, async (error) => {
+      if (!(error instanceof RpcRefused)) { record.prompt = "lost"; return; }
+      if (directory && !await typedSince(root, id, baseline, record.text).catch(() => true))
+        await discardAttachments(directory);
+      Object.assign(record, { prompt: "refused", refusal: error });
     }).finally(() => {
       keep(record);
       close();
@@ -501,16 +529,19 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
       });
       const timer = setTimeout(() => finish(new RpcUnconfirmed(`Antigravity did not confirm it within ${waits.confirm / 1000} seconds`)), waits.confirm);
       void watchTranscript(async () => transcriptPath(root, id), look).then((stop) => { if (done) stop(); else stopWatch = stop; });
-      answer.then(look, look); // after the handler above has recorded the prompt's fate
+      void settled.then(look); // after the handler above has recorded the prompt's fate
     });
   }
 
   // A press of a send seen before, by `stateOf`: sent; unconfirmed; or written once more when nothing of it reached agy.
-  async function again(id: string, record: SendRecord, place: Place) {
+  async function again(id: string, record: SendRecord, place: Place, text: string, files?: MessageFile[]) {
     const state = await stateOf(id, record);
     if (state === "sent") return;
     if (state === "unconfirmed") throw new RpcUnconfirmed("Antigravity has not confirmed the earlier send of this message");
-    return write(id, record, () => ready(id, place));
+    // The previous attempt took nothing. Restage from this press, never cache the upload in SendRecord.
+    record.text = text;
+    record.prompt = undefined;
+    return write(id, record, () => ready(id, place), files);
   }
 
   // Keeps a send record whose prompt is no longer open among the settled ones, the oldest dropped past SENDS_KEPT.
@@ -542,7 +573,8 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
   }
 
   return {
-    async start(folder, text, { mode, model }) {
+    attachmentRoot,
+    async start(folder, text, { mode, model, files }) {
       let proc: Proc, id: unknown;
       try {
         proc = await launch(folder, mode);
@@ -573,7 +605,7 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
         await write(conversationId, record, async () => {
           await configure(proc, conversationId);
           return proc;
-        });
+        }, files);
       } catch (error) {
         if (error instanceof RpcUnconfirmed) return { kind: "unknown", reason: error.message };
         retire(proc);
@@ -582,12 +614,12 @@ export function createAntigravityAcp({ command, root, runs, waits = WAITS }:
       return { kind: "started", conversationId };
     },
 
-    send(id, { text, requestId }, place) {
+    send(id, { text, requestId, files }, place) {
       const key = JSON.stringify([id, requestId]), known = records.get(key);
-      if (known) return known.pending ?? track(known, again(id, known, place));
+      if (known) return known.pending ?? track(known, again(id, known, place, text, files));
       const record: SendRecord = { key, text };
       records.set(key, record);
-      return track(record, write(id, record, () => ready(id, place)));
+      return track(record, write(id, record, () => ready(id, place), files));
     },
 
     async stop(id) {
@@ -697,11 +729,11 @@ async function within(settled: Promise<unknown>, ms: number) {
   return intime;
 }
 
-function recent(version: unknown) {
+function recent(version: unknown, minimum = OLDEST_VERSION) {
   const match = typeof version === "string" && /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(version);
   if (!match) return false;
   const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const order = parts.map((part, index) => Math.sign(part - OLDEST_VERSION[index])).find((sign) => sign !== 0) ?? 0;
+  const order = parts.map((part, index) => Math.sign(part - minimum[index])).find((sign) => sign !== 0) ?? 0;
   return order > 0 || order === 0 && !match[4];
 }
 

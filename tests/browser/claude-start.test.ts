@@ -94,7 +94,7 @@ test('the + form picks its agent from cards, and only Claude Code takes a name',
   assert.equal((await sent).postDataJSON().agent, 'codex');
 });
 
-test('the + form attaches files for Claude Code and Codex and sends them with the request; Antigravity has no Attach', { timeout: 20_000 }, async (t) => {
+test('the + form attaches files for all three agents and sends them with the request', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['claude', 'codex', 'antigravity'] }]);
   const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(7_000);
@@ -116,10 +116,10 @@ test('the + form attaches files for Claude Code and Codex and sends them with th
   await tray.getByRole('button', { name: 'Remove plan.md', exact: true }).click();
   assert.deepEqual(await tray.locator('.attached-name').allTextContents(), ['notes.txt']);
 
-  // Antigravity takes no files: no Attach and no tray; the files stay for the other agents.
+  // The same files stay visible when switching agents.
   await agents.getByRole('button', { name: 'Antigravity', exact: true }).click();
-  await attach.waitFor({ state: 'detached' });
-  assert.equal(await tray.count(), 0);
+  await attach.waitFor();
+  assert.deepEqual(await tray.locator('.attached-name').allTextContents(), ['notes.txt']);
   await agents.getByRole('button', { name: 'Codex', exact: true }).click();
   await attach.waitFor();
   assert.deepEqual(await tray.locator('.attached-name').allTextContents(), ['notes.txt']);

@@ -264,11 +264,10 @@ the page draws the server's snapshots.
   each workspace while you open other sessions or views in the same tab: **+**
   brings them back until Start creates the session. Closing or reloading the
   tab forgets them, except that a reload for a new build keeps the form on screen.
-- **Files.** For Claude Code and Codex, the **+** form's **Attach** (or a pasted
-  screenshot) adds files to the first message, as **Attachments** describes below:
-  the same limits, and the same private copies and references. Antigravity takes no
-  files, so its form has no **Attach**; files chosen for another agent wait there. A
-  Start the agent refused deletes the copies, and the form keeps the files for the
+- **Files.** For all three agents, choose **Attach** or paste a screenshot on the **+**
+  form to include files with the first request. The request still needs text.
+  The same files stay selected when you switch agents. If the agent refuses to
+  start, the app deletes the copies and the form keeps the files for the
   next Start. Chosen files last only while the tab is open; a deployment refresh
   waits for them.
 - **Name.** For Claude Code, the **+** form's optional session name becomes the
@@ -294,7 +293,12 @@ the page draws the server's snapshots.
   per message in `codex-attachments/` under its data directory and sends Codex
   their paths, each image also as an image. For a Claude Code background conversation, the
   app saves private copies in one folder per message in `claude-attachments/`
-  under its data directory and sends a reference to each to the selected worker. Files from accepted or unconfirmed sends stay on disk
+  under its data directory and sends a reference to each to the selected worker.
+  For Antigravity, the app saves copies in `antigravity-attachments/` and sends
+  their paths and filenames. It also sends images and audio directly when agy
+  advertises support, and embeds PDFs and video when agy supports embedded
+  context on version 1.5.27 or later. Reading a path may require your approval.
+  Files from accepted or unconfirmed sends stay on disk
   for 7 days so queued turns can read them later; the app deletes older ones
   when it starts and once a day. Earlier messages still show the filenames. If Claude is waiting for an answer,
   attachments go in a separate follow-up.
@@ -421,8 +425,8 @@ the page draws the server's snapshots.
     **Start**. **Send** continues one. This app runs `agy acp` for it, one process
     per conversation it acts on, in the conversation's folder; the process closes
     about 10 minutes after the last turn, once agy's list shows nothing of the
-    conversation still running in the background. A message is text only: no
-    attachments (the composer shows no **Attach** for it), and text starting with `/` (agy's own commands) is refused.
+    conversation still running in the background. You can attach files as described above.
+    Text starting with `/` (agy's own commands) is refused, including a file caption.
   - **Model and Effort.** The **Model** and **Effort** menus, in the **+** form and
     in the composer's settings menu, show agy's own list as models and their
     efforts: "Gemini 4 Neon (XHigh)" is the model Gemini 4 Neon with the effort

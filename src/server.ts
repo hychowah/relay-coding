@@ -27,7 +27,7 @@ import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityMo
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
-import { agentNames, CONVERSATION_ID, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
+import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { withSendLog } from "./send-log.ts";
@@ -66,14 +66,9 @@ function homeLabel(folder: string) {
 // One message's files. `message()` is the check; the screen gets these in a snapshot and a new session's choices only
 // to avoid a wasted upload.
 const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
-// The limits the screen's Attach and paste need, in a snapshot and a new session's choices, and whether
-// `POST /api/sessions` takes files: only for an agent that takes files.
-function attachmentLimits(agent: Agent) {
-  switch (agent) {
-    case "claude": case "codex": return { attachmentLimits: ATTACHMENT_LIMITS };
-    case "antigravity": return {};
-    default: return noCase(agent);
-  }
+// Only the files get the larger allowance on starts and sends. This also bounds retained request IDs.
+function oversized({ files: _, ...fields }: Record<string, unknown>) {
+  return Buffer.byteLength(JSON.stringify(fields)) > BODY_BYTES;
 }
 const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
 const screenLimit = limit(BODY_BYTES),
@@ -164,9 +159,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
-    // A new session from "+" may come with files for any agent; its route refuses them for an agent that takes none.
-    const acceptsFile = c.req.method === "POST" && (/^\/api\/conversations\/(?:claude|codex)\/[^/]+\/messages$/.test(c.req.path)
-      || c.req.path === "/api/sessions");
+    // Every driven agent takes files on + and on messages.
+    const acceptsFile = c.req.method === "POST" && (c.req.path === "/api/sessions"
+      || isDriven(/^\/api\/conversations\/([^/]+)\/[^/]+\/messages$/.exec(c.req.path)?.[1]));
     return (acceptsFile ? messageLimit : screenLimit)(c, next);
   });
   // JSON answers only: event streams and the terminal's output must reach the page as they are written. Its answers
@@ -202,7 +197,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
   // in the chosen mode, then gets the text; a new `agy acp` process creates one in the chosen mode, then gets the text.
-  // Files from "+" go with the first message as each agent's send stages them; agy takes none.
+  // Files from "+" go with the first message as each agent's send stages them.
   // Each reason is a sentence the screen shows.
   async function start(target: Target, agent: DrivenAgent, directory: string, text: string,
     choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}, files: MessageFile[] = []) {
@@ -212,7 +207,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "claude": outcome = await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode,
         ...(files.length ? { attachments: { root: attachmentRoot, files } } : {}) }); break;
       case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode, files }); break;
-      case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model }); break;
+      case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model, files }); break;
       default: return noCase(agent);
     }
     if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}.` };
@@ -283,9 +278,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // A new session from "+" uses the chosen worktree and settings.
   app.post("/api/sessions", async (c) => {
     const input = await body(c);
-    // The route takes the larger limit for its files; everything else stays within the screen's own limit.
-    const { files: _, ...fields } = input;
-    if (Buffer.byteLength(JSON.stringify(fields)) > BODY_BYTES) return c.json({ error: "The request is too large." }, 413);
+    if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
     const target = typeof input.targetId === "string" ? findWorkspace(input.targetId) : undefined;
     if (!target) return c.json({ error: "Unknown workspace." }, 400);
     const agent = input.agent as DrivenAgent;
@@ -293,10 +286,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
     if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
-    // The request's files, checked as a message's are; Antigravity takes none.
+    // The request's files, checked as a message's are.
     let files: MessageFile[] = [];
     if (input.files !== undefined) {
-      if (!attachmentLimits(agent).attachmentLimits) return c.json({ error: `${agentNames[agent]} takes no files.` }, 400);
       const parsed = message(c, input);
       if (parsed instanceof Response) return parsed;
       files = parsed.files;
@@ -529,18 +521,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const agent = c.req.param("agent") as DrivenAgent;
     switch (agent) {
       case "claude": return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS,
-        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default, ...attachmentLimits(agent) });
+        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default, attachmentLimits: ATTACHMENT_LIMITS });
       case "codex": {
         let models: CodexModel[];
         try { models = await codex.models(); }
         catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
         return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, ...attachmentLimits(agent) });
+          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, attachmentLimits: ATTACHMENT_LIMITS });
       }
       case "antigravity": {
         const models = await antigravityModels.list().catch(() => []);
         return c.json({ models: catalogOf(models).models, efforts: [],
-          permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default });
+          permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default, attachmentLimits: ATTACHMENT_LIMITS });
       }
       default: return noCase(agent);
     }
@@ -581,7 +573,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
-      agent, agentName: agentNames[agent], ...attachmentLimits(agent),
+      agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
       folder: listed.folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       startedAt: opened.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
@@ -666,8 +658,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The screen supplies bytes and names. The agent adapter supplies the paths.
   function message(c: Context, input: Record<string, unknown>): Response | { text: string; files: MessageFile[] } {
     const text = typed(input.text);
-    if (typeof input.text === "string" && Buffer.byteLength(input.text) > BODY_BYTES)
-      return c.json({ error: "The message text is too large." }, 413);
     // A page from before several files would otherwise send the caption without its file, and holding a file keeps it
     // from reloading.
     if (input.file !== undefined)
@@ -698,6 +688,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   app.post(`${CONVERSATION}/messages`, async (c) => {
     const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
+    if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
     const parsed = message(c, input);
     if (parsed instanceof Response) return parsed;
     const { text, files } = parsed;
@@ -722,10 +713,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     switch (agent) {
       case "codex": return confirmed("codex", () => codexConversations.send(id, { text, files, requestId }));
       case "antigravity":
-        if (files.length || input.answerTo !== undefined || input.resume !== undefined || input.clearStaleClaim !== undefined)
-          return c.json({ error: "Antigravity takes text only here." }, 400);
+        if (input.answerTo !== undefined || input.resume !== undefined || input.clearStaleClaim !== undefined)
+          return c.json({ error: "Antigravity messages cannot answer a question or request a resume." }, 400);
         if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
-        return confirmed("antigravity", () => antigravityConversations.send(id, { text, requestId }));
+        return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId }));
       case "claude": {
         const answerTo = input.answerTo;
         if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
@@ -965,14 +956,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const settings = loadSettings();
   // A staged file is needed until the turn that takes the message reads it.
-  for (const agent of ["claude", "codex"] as const) keepAttachmentsPruned(agentAttachmentRoot(settings.dataDir, agent));
+  for (const agent of DRIVEN_AGENTS) keepAttachmentsPruned(agentAttachmentRoot(settings.dataDir, agent));
   const codex = createCodex(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"));
   // Claude Code's PermissionRequest hook connects here (docs/setup.md). Startup fails when it cannot listen.
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
   // Antigravity keeps its conversations here and names no variable to move it.
   const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
   // A process starts only on a user's start or send on the screen.
-  const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot, runs: new AntigravityRuns(settings.dataDir) });
+  const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot,
+    attachmentRoot: agentAttachmentRoot(settings.dataDir, "antigravity"), runs: new AntigravityRuns(settings.dataDir) });
   // Runs `agy models` at start and for the + form, a settings change and a page's choices, at most once every ten
   // minutes, and keeps the last good list and usage reading in the data folder.
   const antigravityModels = createAntigravityModels({ command: settings.agyPath, kept: new AntigravityKept(settings.dataDir) });

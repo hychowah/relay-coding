@@ -72,7 +72,8 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   t.after(() => claudePermissions.close());
   // agy acp, as the stand-in, typing each prompt into the synthetic store's transcript; it waits less than the product.
   const antigravityRoot = join(dir, "antigravity"), agy = await standInAgy(t, dir, { typed: (id, text) => agyTyped(antigravityRoot, id, text) });
-  const antigravity = createAntigravityAcp({ command: agy.command, root: antigravityRoot, runs: new AntigravityRuns(join(dir, "data")),
+  const antigravity = createAntigravityAcp({ command: agy.command, root: antigravityRoot,
+    attachmentRoot: join(dir, "data", "antigravity-attachments"), runs: new AntigravityRuns(join(dir, "data")),
     waits: { confirm: 500, stop: 300, idle: 60_000 } });
   t.after(async () => { antigravity.close(); await Promise.all(agy.spawns.map((spawn) => spawn.exited)); });
   // `agy models` and agy's usage, as a stand-in of its own, so their runs stay apart from the `agy acp` processes a test

@@ -34,6 +34,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { stagedFolder, type Staged } from "../attachments.ts";
 import { outputText, type Entry, type Part } from "../blocks.ts";
 import { CONVERSATION_ID } from "../config.ts";
 import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
@@ -118,8 +119,34 @@ export async function typedSince(root: string, id: string, offset: number, text?
   return false;
 }
 
+// Keep a reference in the typed step even when agy also takes a native media block. Confirmation
+// compares the complete text. History recovers the labels without opening paths from a transcript.
+const ATTACHED = "Attached files: ";
+export function attachedText(staged: Staged, caption: string) {
+  const labels = staged.files.map(({ filename, path }) => ({ filename, path }));
+  const references = JSON.stringify(labels).replaceAll("@", "\\u0040").replaceAll("<", "\\u003c");
+  return ATTACHED + references + (caption ? "\n\n" + caption : "");
+}
+
+function displayed(root: string, text: string) {
+  if (!text.startsWith(ATTACHED)) return { text };
+  const end = text.indexOf("\n\n");
+  const labels = parse(text.slice(ATTACHED.length, end < 0 ? undefined : end));
+  if (!Array.isArray(labels)) return { text };
+  const filenames: string[] = [];
+  let id: string | undefined;
+  for (const file of labels) {
+    if (typeof file?.filename !== "string" || typeof file.path !== "string") return { text };
+    const folder = stagedFolder(root, file.path, filenames.length);
+    if (!folder || (id && id !== folder)) return { text };
+    id = folder;
+    filenames.push(file.filename);
+  }
+  return id ? { text: end < 0 ? "" : text.slice(end + 2), attachment: { id, filenames } } : { text };
+}
+
 /** A conversation's start and first prompt, from the first window of its transcript. */
-export async function describe(path: string, size: number) {
+export async function describe(path: string, size: number, attachmentRoot: string) {
   let startedAt = 0, prompt = "";
   for (const { text } of await lines(path, 0, Math.min(size, WINDOW))) {
     const step = parse(text);
@@ -127,7 +154,8 @@ export async function describe(path: string, size: number) {
     if (step?.type === "USER_INPUT") prompt ||= typed(step.content);
     if (startedAt && prompt) break;
   }
-  return { startedAt, prompt };
+  const shown = displayed(attachmentRoot, prompt);
+  return { startedAt, prompt: shown.text || shown.attachment?.filenames.join(", ") || "" };
 }
 
 // agy wraps what the user typed in <USER_REQUEST>, beside blocks of its own (metadata, settings changes), which are
@@ -166,7 +194,7 @@ function reportBody(message: string) {
  * reply and its tool calls; the call k of planner step n is taken to be answered by step n+1+k, a GENERIC step
  * (observed for k = 0 only; see the header), so ids come from step indexes and stay the same on every page. A result agy left RUNNING (a background task) shows as its content.
  */
-export function decoder() {
+export function decoder(attachmentRoot: string) {
   return ({ text }: Line): Entry | undefined => {
     const step = parse(text), index = step?.step_index;
     if (!Number.isSafeInteger(index)) return;
@@ -174,7 +202,7 @@ export function decoder() {
     switch (step.type) {
       case "USER_INPUT": {
         const said = typed(step.content);
-        return said ? entry([{ type: "user", id: `${index}`, text: said }]) : undefined;
+        return said ? entry([{ type: "user", id: `${index}`, ...displayed(attachmentRoot, said) }]) : undefined;
       }
       case "PLANNER_RESPONSE": {
         const reply = typeof step.content === "string" ? step.content.trim() : "";

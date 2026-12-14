@@ -1,4 +1,4 @@
-// A message's files, staged where the agent that gets the message can read them, for Claude Code and Codex alike. Each
+// A message's files, staged where the agent that gets the message can read them, for all three agents. Each
 // agent has its own root in the data folder; each message gets one private folder there, `file-XXXXXX/` (0700), its
 // id. Its files (0600) are `attachment.ext`, `attachment-2.ext` … in the user's order, keeping a short extension of
 // the uploaded name, else the image type's. Each agent writes its own reference text from the staged paths.

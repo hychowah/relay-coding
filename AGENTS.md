@@ -130,6 +130,9 @@ hosts). The coding mailbox follows its own section.
     it is refused while that process runs a turn (a send under way included) or
     holds a request. A model or effort change worked out from the recorded model
     is refused when that record changed meanwhile.
+  - Files for a start or send use the shared private staging and expiry rules. Give agy
+    the staged paths in the text and native media only when supported. Confirm
+    against the complete prompt text. Never retry automatically without the files.
   - One send at a time per conversation, from its start until agy answers its
     prompt. A message counts as sent only once agy wrote it to its transcript with the
     same text, or answered its prompt.
@@ -177,9 +180,9 @@ hosts). The coding mailbox follows its own section.
   target or an added folder), for the folder browser an absolute path (it lists
   only subfolder names), for adding a folder an existing directory, resolved,
   a conversation id that is a UUID, text that
-  is not blank (the body limit bounds it) and, sent to a Claude Code
+  is not blank (optional on a follow-up with files) and, sent to a Claude Code
   conversation, does not start with `/` or `!`, sent to or starting an
-  Antigravity one, does not start with `/` (and a send comes without files, a
+  Antigravity one, does not start with `/` (and a send comes without a
   question to answer or a resume),
   for **+** and settings to an Antigravity conversation, a model from agy's list
   as split into models and efforts (for settings, or null for agy's own) and an
@@ -188,8 +191,7 @@ hosts). The coding mailbox follows its own section.
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself), for **+** a permission
-  mode from the chosen agent's list and files checked as a message's (none for
-  Antigravity), and for a diff a file
+  mode from the chosen agent's list and files checked as a message's, and for a diff a file
   in that worktree's current change list. Code browsing checks the workspace and
   fresh worktree (or added non-Git folder), normalized relative file/folder path
   and bounded search query here too, and the terminal that worktree, a size

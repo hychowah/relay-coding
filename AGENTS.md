@@ -136,6 +136,11 @@ hosts). The coding mailbox follows its own section.
   - One send at a time per conversation, from its start until agy answers its
     prompt. A message counts as sent only once agy wrote it to its transcript with the
     same text, or answered its prompt.
+  - A queued message is the user's send delayed and may start an `agy acp`
+    process. Hold up to ten text messages per conversation. Only a normal turn
+    end advances the queue. Stop, interruption or failed or uncertain delivery
+    halts it and keeps pending text. Never send twice. A restart clears the queue.
+    Stop also cancels a direct Send still being prepared.
   - A message is never written twice by this app: not by a resume, a restart or a
     retry. A second press of the same send is written again only after that send's
     process ended with nothing typed after it.

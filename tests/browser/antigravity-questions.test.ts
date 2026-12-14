@@ -67,3 +67,60 @@ test('an agy question that takes only its options shows why a typed answer is re
   await until(() => fixture.agy.responses.length === 1, 'agy to get the decline');
   assert.deepEqual(fixture.agy.responses[0].result, { action: 'decline' });
 });
+
+test('Queue keeps follow-ups through reload, separate from a pending question', { timeout: 30_000 }, async (t) => {
+  const { fixture, page } = await asked(t, 'default', true);
+  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('Check <b>before</b> sending');
+  await page.getByRole('button', { name: 'Queue', exact: true }).click();
+  const queue = page.locator('.message-queue');
+  await queue.getByText('Check <b>before</b> sending').waitFor();
+  assert.equal(await message.inputValue(), '');
+  await page.reload();
+  await chooseWorkspace(page, 'Repo');
+  await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await page.locator('.session-row .session').filter({ hasText: 'Asks a question' }).click();
+  await queue.getByText('Check <b>before</b> sending').waitFor();
+  await message.fill('Discard');
+  await message.press('Enter');
+  await queue.getByText('Discard').waitFor();
+  await message.fill('/command');
+  await message.press('Enter');
+  const warning = page.getByText("Type Antigravity's commands in agy itself.");
+  await warning.waitFor();
+  await queue.locator('li').filter({ hasText: 'Discard' }).getByRole('button', { name: 'Remove' }).click();
+  await queue.getByText('Discard').waitFor({ state: 'detached' });
+  assert.ok(await warning.isVisible());
+  assert.equal(await message.inputValue(), '/command');
+  assert.equal(fixture.agy.responses.length, 0);
+  assert.equal(fixture.agy.sent('session/prompt').length, 2);
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await until(() => fixture.agy.responses.length === 1, 'the answer');
+  fixture.agy.finish();
+  await queue.waitFor({ state: 'detached' });
+  assert.equal(fixture.agy.sent('session/prompt').at(-1).prompt[0].text, 'Check <b>before</b> sending');
+});
+
+test('Stop is available before a direct prompt is written and leaves the draft', { timeout: 30_000 }, async (t) => {
+  const { fixture, page } = await asked(t, 'default', true);
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await until(() => fixture.agy.responses.length === 1, 'the answer');
+  fixture.agy.finish();
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await send.waitFor();
+  let release!: () => void;
+  const preparing = new Promise<void>((done) => { release = done; });
+  fixture.agy.answers['session/set_mode'] = async () => { await preparing; return {}; };
+  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('Keep this draft');
+  await send.click();
+  try {
+    await until(() => fixture.agy.sent('session/set_mode').length === 3, 'direct send preparation');
+    await page.locator('.header-stop').click();
+    await Promise.all([page.waitForResponse('**/stop'),
+      page.getByRole('dialog').getByRole('button', { name: 'Stop run', exact: true }).click()]);
+  } finally { release(); }
+  await page.getByText(/The send was stopped/).waitFor();
+  assert.equal(await message.inputValue(), 'Keep this draft');
+  assert.equal(fixture.agy.sent('session/prompt').length, 2);
+});

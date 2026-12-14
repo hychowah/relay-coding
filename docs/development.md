@@ -35,6 +35,7 @@ transcript appears after the session starts, naming one from **+**, picking the 
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 an Antigravity conversation's **Model** and **Effort** menus, in the **+** form and the composer, an effort change
 and a model change that keeps or changes the effort, **Keep Antigravity’s current model** taking the **Effort** menu away, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
+queueing and removing Antigravity messages across reloads while a question waits (only the stand-in and synthetic store, including the assumed `end_turn` result),
 an Antigravity question answered from its card with a chosen option in Default and Always proceed, a typed answer
 refused when the question takes only its options, and **Dismiss** (`tests/browser/antigravity-questions.test.ts`, against the
 stand-in `agy` and a question shaped as hapi's 1.5.3 recording),
@@ -162,6 +163,10 @@ records and row statuses, and no conversation text:
   Which confirmation fired (the typed step with equal text, or the prompt's answer) was not recorded.
 - At 04:01:15, about 40 seconds after the conversation's last write (04:00:35), its row showed idle and not active:
   no other-program state after this app's own turn at that moment. The first seconds after the turn were not looked at.
+  Queued delivery checks the row immediately after each `end_turn`. Only the stand-in has verified the
+  assumption that the row is idle or its working timestamp is at or before this app’s turn end.
+  A newer working row stops the queue because another program may be active. To check the timing on
+  a real run, observe whether two queued messages both start in order without the other-program notice.
 - Two more sends to it, at 04:01:57 and 04:02:22, are logged as sent, and between them one Stop, at 04:02:00, is
   logged `"event":"antigravity-stop"` with "agy answered the cancel": the cancel ended the running turn three seconds
   after its send, with no hard stop, and the follow-up after it was confirmed.

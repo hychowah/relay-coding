@@ -15,7 +15,7 @@ import { listingCache, page, present, replyRevision, watchTranscript, type Trans
 export interface AntigravityConversations extends AgentConversations {
   /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
       failure means. */
-  send(id: string, message: Parameters<AntigravityAcp["send"]>[1]): Promise<void>;
+  send(id: string, message: Parameters<AntigravityAcp["send"]>[1]): ReturnType<AntigravityAcp["send"]>;
   /** The user's mode or model (null: stop choosing one) for a conversation agy lists with a transcript here, from its
       next prompt; "missing" otherwise. See AntigravityAcp.setSettings for when it is refused. */
   setSettings(id: string, change: SettingsChange): Promise<"done" | "missing" | { refused: string }>;
@@ -47,14 +47,14 @@ const otherProgram = (summary: agy.Summary, file: TranscriptFile, live: Antigrav
 
 /**
  * The rule for what an Antigravity conversation is doing, the same for its row, the workspace counts and its page: a
- * held question waits and asks; a held approval waits; a turn of this app's process runs; otherwise it runs while
+ * held question waits and asks; a held approval waits; a send in preparation or a turn runs; otherwise it runs while
  * another program does (`otherProgram`), else it is idle.
  */
 function activityOf(summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined): SessionActivity {
   const requests = [...live?.requests.values() ?? []];
   if (requests.some((request) => request.followUp)) return { status: "waiting", asking: true };
   if (requests.length) return { status: "waiting" };
-  return { status: live?.turnStartedAt || otherProgram(summary, file, live) ? "running" : "idle" };
+  return { status: live?.preparing || live?.turnStartedAt || otherProgram(summary, file, live) ? "running" : "idle" };
 }
 
 // Its row: agy's title, else its first prompt, bounded as every agent's title is.
@@ -123,7 +123,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
         model: parts?.model ?? next.model ?? null, effort: parts?.effort ?? null, permissionMode: next.mode,
         choices: { models: catalog.models.map(({ id, label }) => ({ id, label })),
           efforts: catalog.models.find((model) => model.id === parts?.model)?.efforts ?? [], permissionModes: MODE_CHOICES },
-        own: { settingsNote: SETTINGS_NOTE + (next.model === undefined ? OWN_MODEL_NOTE : "") } };
+        own: { ...(live?.messageQueue ? { messageQueue: live.messageQueue } : {}), settingsNote: SETTINGS_NOTE + (next.model === undefined ? OWN_MODEL_NOTE : "") } };
       return { listed, startedAt: about.startedAt, before: newest.before, page: shown };
     },
 
@@ -141,12 +141,14 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       ...agy.databaseFiles(root).map((path) => () => watchTranscript(async () => path, onChange)),
       () => watchTranscript(async () => agy.transcriptPath(root, id), onChange)]),
 
-    async send(id, message) {
-      const found = await find(id);
-      if (!found) throw new RpcUnavailable("This conversation has no transcript here");
-      const { summary, file } = found;
-      if (otherProgram(summary, file, acp.live(id))) throw new RpcUnavailable(OTHER_PROGRAM);
-      return acp.send(id, message, async () => ({ folder: summary.folder, workspaceMode: await workspaceMode(summary.folder) }));
+    send(id, message) {
+      return acp.send(id, message, async () => {
+        const found = await find(id);
+        if (!found) throw new RpcUnavailable("This conversation has no transcript here");
+        const { summary, file } = found;
+        if (otherProgram(summary, file, acp.live(id))) throw new RpcUnavailable(OTHER_PROGRAM);
+        return async () => ({ folder: summary.folder, workspaceMode: await workspaceMode(summary.folder) });
+      });
     },
 
     async setSettings(id, change) {

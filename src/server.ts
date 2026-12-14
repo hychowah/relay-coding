@@ -696,12 +696,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const agent = c.req.param("agent") as DrivenAgent;
     // Codex and agy say whether they took a message, which is never sent twice: an unclear one asks the user to check
     // first, and every failure keeps the draft.
-    const confirmed = (method: "codex" | "antigravity", deliver: () => Promise<void>) => withSendLog(id, async (receipt) => {
+    const confirmed = (method: "codex" | "antigravity", deliver: () => Promise<void | "queued">) => withSendLog(id, async (receipt) => {
       try {
         receipt.method = method;
         receipt.resultingSessionId = id;
         receipt.outcome = "unconfirmed";
-        await deliver();
+        if (await deliver() === "queued") {
+          receipt.outcome = "queued";
+          return c.json({ status: "queued" });
+        }
         receipt.outcome = "sent";
         return c.json({});
       } catch (error) {
@@ -826,6 +829,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       });
       default: return noCase(agent);
     }
+  });
+  app.post(`${CONVERSATION}/withdraw`, async (c) => {
+    const { requestId } = await body(c);
+    if (c.req.param("agent") !== "antigravity" || typeof requestId !== "string")
+      return c.json({ error: "Expected an Antigravity follow-up ID." }, 400);
+    return antigravity.withdraw(c.req.param("id")!, requestId)
+      ? c.json({ ok: true }) : c.json({ error: "This message is no longer waiting." }, 409);
   });
   // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
   // runs) and the conversation stays.

@@ -463,11 +463,18 @@ the page draws the server's snapshots.
     ends anything it still runs in the background. That change is refused while
     agy works on a turn of this app's, a message is being sent, or an approval or
     question waits: let the turn end, or stop it, first.
-  - **One send at a time.** A send counts until agy answers it. A quick follow-up
-    is refused ("Antigravity is still on this conversation's last message…") until
-    agy answers the previous one, and while an approval or question waits; the
-    composer keeps your draft. A message counts as sent once agy writes it to its
-    transcript with the same text, or answers it. When agy confirms neither within
+  - **Queue** (or Enter) holds up to ten follow-ups while Antigravity works here,
+    including while it waits for an answer. Answer questions and approvals on their
+    cards. Queue text only. To attach files, wait until the turn ends.
+    Each follow-up starts after the previous turn finishes normally, with
+    the settings in effect then. Use **Remove** to drop a waiting message.
+    The queue continues when you leave or reload the page. Restarting the server
+    clears it. **Stop**, a failed delivery or an uncertain one halts the queue.
+    Copy any text you want to keep before removing stopped entries. Check the
+    transcript before sending again if delivery was uncertain.
+  - **One send at a time.** Queueing confirms a place in line. A message counts
+    as sent once agy writes it to its transcript with the same text, or answers
+    it. For an immediate send, when agy confirms neither within
     30 seconds, the composer says Antigravity did not confirm the message, keeps the
     draft, and asks you to check the conversation before sending it again. Pressing
     send again with the same draft never writes it again while the first send may
@@ -486,7 +493,7 @@ the page draws the server's snapshots.
     allows it once, never always. A question shows its choices; **Send reply**
     answers it, and **Dismiss** declines it. Nothing answers them but you; **Stop**
     cancels them.
-  - **Stop** cancels the turn this app's process runs. If agy keeps working, the
+  - **Stop** cancels a send still being prepared or the turn this app's process runs. If agy keeps working, the
     process ends after 10 seconds, and the next **Send** resumes the conversation.
   - **Restarts.** Restarting this app ends a running Antigravity turn. agy's list
     may still say the conversation works; that status predates the end this app

@@ -277,6 +277,11 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .permission-request ul { padding-left: 20px; }
 .permission-request .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
+.message-queue { max-height: 18vh; overflow: auto; overflow-wrap: anywhere; padding: 6px 10px; font-size: 13px; }
+.message-queue ol { margin: 4px 0; padding-left: 22px; }
+.message-queue li { display: list-item; clear: both; padding-block: 4px; }
+.message-queue li span { white-space: pre-wrap; }
+.message-queue button { float: right; margin-left: 8px; }
 .composer-area { padding: 8px 0 12px; }
 .composer-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 22px; }
 .composer-meta .context { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }

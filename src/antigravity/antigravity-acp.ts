@@ -12,7 +12,7 @@
 //
 // Nothing here writes a message twice on its own: a send is written once more only at the user's next press of it, and
 // only when nothing of it reached agy. A send counts as sent only once agy wrote a typed step with the same text after
-// the send's baseline, or answered its prompt; a send written and not confirmed is unconfirmed, and its draft stays. One
+// the send's baseline, or answered its prompt. An uncertain send keeps its text in the draft or queue. One
 // rule (`stateOf`) reads a send's facts for its own outcome and for a press of it again. Requests agy asks this process
 // for its conversation are held until the user answers one, the user's Stop cancels them, or the process ends, when
 // they are dropped unanswered. Any other request of agy's gets method not found, never an allow or accept.
@@ -83,6 +83,9 @@
 //   this app's own turn. Seen: the row was idle and not active about 40 seconds after the last write, so no
 //   other-program state then. Not seen: the first seconds after the turn; if the other-program notice shows then, agy
 //   writes that time later than assumed.
+// - Assumed (stand-in only): immediately after end_turn the row is idle or its working timestamp is no
+//   later than ownEndedAt. A newer working row stops queued delivery as another program's turn. Sending
+//   two queued messages in a real conversation would check this first instant after each reply.
 // - Assumed: agy starts a turn only for a prompt: it starts none on its own (a wakeup or a background task finishing)
 //   inside this app's process. A turn it did start so would show on the page as another program's, with Stop hidden,
 //   since this app holds no prompt for it. Watching the page while agy works in the background would confirm it.
@@ -118,10 +121,15 @@ export const MODE_CHOICES = Object.entries(MODES).map(([id, { label }]) => ({ id
     an exit or a service restart, which the run records outlive (a run mark left over at load becomes its end). agy
     marks the conversation idle in its list a few seconds after it answers a prompt, which this time lets the
     conversations module allow for (see the Assumed list above). */
-export interface AntigravityLive { turnStartedAt?: number; requests: Map<string, Request>; ownEndedAt?: number }
+export interface AntigravityLive {
+  preparing?: true;
+  messageQueue?: { queued: { requestId: string; text: string }[]; sending?: string; error?: string };
+  turnStartedAt?: number; requests: Map<string, Request>; ownEndedAt?: number;
+}
 
-/** Where a conversation runs when a send must start its process: its folder, and its workspace's mode, unchecked. */
-export type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
+/** Recheck the conversation before each prompt. Only a new process needs the workspace lookup. */
+type Guard = () => Promise<Place>;
+type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
 
 /**
  * Antigravity conversations driven through `agy acp`: one child process per conversation this app acts on. A process
@@ -143,7 +151,8 @@ export interface AntigravityAcp {
   start(folder: string, text: string, settings: { mode: Mode; model?: string; files?: MessageFile[] }): Promise<StartOutcome>;
   /**
    * The user's message. One send per conversation at a time, from its start until agy answers its prompt or the
-   * process ends. It starts and resumes a process when none runs, using `place()`: the folder, and the workspace's
+   * process ends. During a turn it accepts up to ten text messages as "queued". Before each delivery
+   * guard() rechecks ownership and supplies a place if a process needs starting: the folder and the workspace's
    * mode, from which `next` gives the mode of a conversation with none recorded, which is then recorded. It is
    * confirmed when agy writes a typed step whose text equals the text sent after the send's baseline, or when agy
    * answers the prompt.
@@ -151,12 +160,14 @@ export interface AntigravityAcp {
    * again: confirmed means sent; a prompt still open, or a process that ended after agy typed something else, means
    * unconfirmed. Only when nothing of it reached agy (agy refused its prompt, or its process ended with no typed step
    * after its baseline) is the text written once more, as the user's own resend.
-   * Throws RpcUnavailable or RpcRefused when nothing reached agy (another send under way, a turn open, a request
+   * Throws RpcUnavailable or RpcRefused when nothing reached agy (a full or stopped queue, files while busy, a request
    * held, agy too old or unreadable, start or resume refused, the mode, the model or the prompt refused). Throws
    * RpcUnconfirmed when the message was written and is not confirmed.
    */
-  send(id: string, message: { text: string; requestId: string; files?: MessageFile[] }, place: Place): Promise<void>;
-  /** Ends the turn this app's process runs: session/cancel, then the held requests answered as cancelled (the
+  send(id: string, message: { text: string; requestId: string; files?: MessageFile[] }, guard: Guard): Promise<void | "queued">;
+  /** Remove a waiting or halted entry. A send already in progress needs Stop. */
+  withdraw(id: string, requestId: string): boolean;
+  /** Halt the queue and cancel preparation, or end a running turn with session/cancel, then the held requests answered as cancelled (the
       user's Stop), then the process ended if agy has not answered the prompt within 10 s. RpcUnavailable when no
       process of this app's runs a turn for the conversation. */
   stop(id: string): Promise<void>;
@@ -215,6 +226,7 @@ const COMMAND_KEYS = new Set(["CommandLine", "Cwd", "toolSummary"]);
 const QUESTION_KEYS = new Set(["type", "title", "description", "oneOf"]);
 
 const BUSY = "Antigravity is still on this conversation's last message. Wait for it, or stop it, before sending another";
+const HALTED = "Queue stopped. Copy any messages you want to keep before removing them.";
 const UNSAVED = "This app could not save its record of this conversation's run";
 const HELD = "Antigravity is waiting for an answer in this conversation. Answer it before sending another message";
 const NO_TURN = "No turn of this app's runs in this conversation";
@@ -246,13 +258,16 @@ interface Proc {
 }
 // A conversation's open turn: from a send's start until agy answers its prompt or the process ends. `startedAt` is the
 // prompt's write; `ended` settles when the turn ends.
-interface Turn { startedAt?: number; ended: Promise<void>; end: () => void }
-interface Conversation { proc?: Proc; turn?: Turn; lastTurnEndedAt?: number }
+interface Turn { record: SendRecord; interrupted?: boolean; startedAt?: number; ended: Promise<void>; end: () => void }
+interface Conversation {
+  proc?: Proc; turn?: Turn; lastTurnEndedAt?: number;
+  messageQueue?: { queued: (SendRecord & { requestId: string; guard: Guard })[]; error?: string };
+}
 /** A prompt's fate: open, answered by agy, refused by agy (it took nothing), or lost when the process ended after the write. */
 type Prompt = "open" | "answered" | "refused" | "lost";
 // One send, under its key (conversation and request id; none for a start's first message): the text, a press of it
 // under way, and the facts of its last write: the baseline, the prompt's fate and agy's refusal.
-interface SendRecord { key?: string; text: string; pending?: Promise<void>; baseline?: number; prompt?: Prompt; refusal?: RpcRefused }
+interface SendRecord { key?: string; text: string; pending?: Promise<void | "queued">; baseline?: number; prompt?: Prompt; refusal?: RpcRefused }
 
 // Only include native blocks the process advertised. agy added embedded video and PDF in 1.5.27.
 // Other files travel by staged path alone. A rejected media prompt gets no automatic retry.
@@ -274,6 +289,11 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
   let closing = false;
   const conversation = (id: string) => conversations.get(id) ?? conversations.set(id, {}).get(id)!;
   const changed = (id: string | undefined) => { if (id) for (const listener of listeners.get(id) ?? []) listener(); };
+
+  // A send reserves its turn before checking the destination, even for an unknown UUID.
+  function forgetEmpty(id: string, known: Conversation) {
+    if (!known.turn && !known.proc && !known.messageQueue && known.lastTurnEndedAt === undefined) conversations.delete(id);
+  }
 
   // The one rule for the mode and model a conversation's next prompt runs with (see `next` on the interface).
   function next(id: string, workspaceMode?: string): { mode: Mode; model?: string } {
@@ -404,7 +424,9 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
   // Prepares a running process to take the conversation's next prompt; the caller holds its turn. One this app is
   // ending is waited for (`gone`); with none running, one is started and resumes the conversation, bound before the
   // resume.
-  async function ready(id: string, place: Place) {
+  async function ready(id: string, guard: Guard) {
+    const place = await guard();
+    if (conversation(id).turn?.interrupted) throw new RpcUnavailable("The send was stopped");
     let proc = conversations.get(id)?.proc;
     if (proc && proc.state !== "running") {
       await gone(proc);
@@ -469,16 +491,33 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     // it to open the turn right after `bind`, with no gap for a flip.
     if (closing) throw new RpcUnavailable(CLOSING);
     const known = conversation(id);
-    if (known.turn) throw new RpcUnavailable(BUSY);
+    if (known.turn) throw new RpcUnavailable("A send is already in progress");
     if (known.proc?.held.size) throw new RpcUnavailable(HELD);
     let end!: () => void;
-    const turn: Turn = { ended: new Promise<void>((done) => { end = done; }), end: () => end() };
+    const turn: Turn = { record, ended: new Promise<void>((done) => { end = done; }), end: () => end() };
     known.turn = turn;
-    const close = () => {
+    changed(id);
+    const close = (completed = false) => {
       if (known.turn !== turn) return;
       known.turn = undefined;
       if (turn.startedAt && record.prompt !== "refused") known.lastTurnEndedAt = Date.now(); // a turn agy took
       turn.end();
+      const queue = known.messageQueue;
+      forgetEmpty(id, known);
+      if (queue && !queue.error) {
+        if (!completed || turn.interrupted || closing) queue.error = HALTED;
+        else {
+          // Reserve the next turn before its ownership check awaits anything.
+          const head = queue.queued[0];
+          void track(head, write(id, head, () => ready(id, head.guard))).catch((error) => {
+            if (queue.queued[0] !== head) return;
+            queue.error = error instanceof RpcUnconfirmed
+              ? "Delivery uncertain. Check the conversation before sending again."
+              : "Queue stopped. " + (error as Error).message;
+            changed(id);
+          });
+        }
+      }
       changed(id);
     };
     let proc: Proc, baseline: number, staged: Staged | undefined;
@@ -487,6 +526,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       if (files.length) staged = await stageAttachments(attachmentRoot, files);
       baseline = await transcriptSize(root, id);
       if (proc.state !== "running" || !proc.link.open()) throw new RpcUnavailable("Antigravity's process ended before the message was written");
+      if (turn.interrupted) throw new RpcUnavailable("The send was stopped");
       if (proc.held.size) throw new RpcUnavailable(HELD); // asked while it resumed
     } catch (error) {
       close();
@@ -495,20 +535,34 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     }
     if (staged) record.text = attachedText(staged, record.text);
     const prompt = [{ type: "text", text: record.text }, ...mediaBlocks(proc.media, staged)];
-    const answer = proc.peer.request("session/prompt", { sessionId: id, prompt }, { wait: null });
+    const answer = proc.peer.request<{ stopReason?: string }>("session/prompt", { sessionId: id, prompt }, { wait: null });
     Object.assign(record, { baseline, prompt: "open", refusal: undefined });
     turn.startedAt = Date.now();
     changed(id);
     // The prompt may settle after the screen's wait ends. Keep only the directory for cleanup, never the bytes.
     const directory = staged?.directory;
-    const settled = answer.then(() => { record.prompt = "answered"; }, async (error) => {
+    // Confirmation can precede the end of the turn. Only the latter releases the next entry.
+    const confirmed = () => {
+      const queue = known.messageQueue;
+      if (queue?.queued[0] !== record) return;
+      queue.queued.shift();
+      if (queue.error) queue.error = HALTED; // a late confirmation clears only this entry
+      if (!queue.queued.length) known.messageQueue = undefined;
+      changed(id);
+    };
+    let completed = false;
+    const settled = answer.then((result) => {
+      record.prompt = "answered";
+      completed = result?.stopReason === "end_turn";
+      confirmed();
+    }, async (error) => {
       if (!(error instanceof RpcRefused)) { record.prompt = "lost"; return; }
       if (directory && !await typedSince(root, id, baseline, record.text).catch(() => true))
         await discardAttachments(directory);
       Object.assign(record, { prompt: "refused", refusal: error });
     }).finally(() => {
       keep(record);
-      close();
+      close(completed);
       heard(proc);
       arm(proc);
     });
@@ -519,8 +573,14 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
         done = true;
         clearTimeout(timer);
         stopWatch?.();
-        if (error) failed(error);
-        else sent();
+        if (error) {
+          turn.interrupted = true;
+          if (known.turn === turn && known.messageQueue && !known.messageQueue.error) {
+            known.messageQueue.error = HALTED;
+            changed(id);
+          }
+          failed(error);
+        } else { confirmed(); sent(); }
       };
       const look = () => void stateOf(id, record).then((state) => {
         if (state === "sent") finish();
@@ -533,15 +593,18 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     });
   }
 
-  // A press of a send seen before, by `stateOf`: sent; unconfirmed; or written once more when nothing of it reached agy.
-  async function again(id: string, record: SendRecord, place: Place, text: string, files?: MessageFile[]) {
-    const state = await stateOf(id, record);
-    if (state === "sent") return;
-    if (state === "unconfirmed") throw new RpcUnconfirmed("Antigravity has not confirmed the earlier send of this message");
-    // The previous attempt took nothing. Restage from this press, never cache the upload in SendRecord.
-    record.text = text;
-    record.prompt = undefined;
-    return write(id, record, () => ready(id, place), files);
+  // New presses and safe retries make the same decision. Waiting records retain neither files
+  // nor the request body. They stay outside the settled-record eviction list until dispatched.
+  async function admit(id: string, record: SendRecord, requestId: string, guard: Guard, files?: MessageFile[]) {
+    const known = conversations.get(id);
+    if (!known?.turn) return write(id, record, () => ready(id, guard), files);
+    if (files?.length) throw new RpcUnavailable("Attach files once the turn ends");
+    if (known.turn.interrupted || known.messageQueue?.error) throw new RpcUnavailable(known.messageQueue ? HALTED : BUSY);
+    const queue = known.messageQueue ??= { queued: [] };
+    if (queue.queued.length >= 10) throw new RpcUnavailable("The queue is full");
+    queue.queued.push(Object.assign(record, { requestId, guard }));
+    changed(id);
+    return "queued" as const;
   }
 
   // Keeps a send record whose prompt is no longer open among the settled ones, the oldest dropped past SENDS_KEPT.
@@ -558,7 +621,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
   }
 
   // A press's outcome on its record. A record never written is dropped when its press is refused.
-  function track(record: SendRecord, outcome: Promise<void>) {
+  function track(record: SendRecord, outcome: Promise<void | "queued">) {
     const key = record.key!;
     record.pending = outcome;
     settled.delete(key);
@@ -567,7 +630,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     }).finally(() => {
       if (record.pending !== outcome) return;
       record.pending = undefined;
-      keep(record);
+      if (record.prompt !== undefined) keep(record);
     });
     return outcome;
   }
@@ -614,17 +677,51 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       return { kind: "started", conversationId };
     },
 
-    send(id, { text, requestId, files }, place) {
-      const key = JSON.stringify([id, requestId]), known = records.get(key);
-      if (known) return known.pending ?? track(known, again(id, known, place, text, files));
-      const record: SendRecord = { key, text };
-      records.set(key, record);
-      return track(record, write(id, record, () => ready(id, place), files));
+    async send(id, { text, requestId, files }, guard) {
+      const key = JSON.stringify([id, requestId]), prior = records.get(key);
+      const queue = conversations.get(id)?.messageQueue;
+      const waiting = queue?.queued.find((item) => item.requestId === requestId);
+      if (waiting) {
+        if (queue?.error || waiting.text !== text || files?.length) throw new RpcUnavailable("Check the queued message first");
+        return "queued";
+      }
+      if (!prior) {
+        const record: SendRecord = { key, text };
+        records.set(key, record);
+        return track(record, admit(id, record, requestId, guard, files));
+      }
+      if (prior.pending) return prior.pending;
+      return track(prior, stateOf(id, prior).then((state) => {
+        if (state === "sent") return;
+        if (state === "unconfirmed") throw new RpcUnconfirmed("Antigravity has not confirmed the earlier send of this message");
+        // Nothing reached agy. Restage from this press, never cache the upload in SendRecord.
+        prior.text = text;
+        prior.prompt = undefined;
+        return admit(id, prior, requestId, guard, files);
+      }));
+    },
+
+    withdraw(id, requestId) {
+      const known = conversations.get(id), queue = known?.messageQueue;
+      if (!known || !queue) return false;
+      const entry = queue.queued.find((item) => item.requestId === requestId);
+      if (!entry || entry === known.turn?.record) return false;
+      queue.queued.splice(queue.queued.indexOf(entry), 1);
+      if (!queue.queued.length) known.messageQueue = undefined;
+      if (entry.prompt === undefined) records.delete(entry.key!);
+      forgetEmpty(id, known);
+      changed(id);
+      return true;
     },
 
     async stop(id) {
       const known = conversations.get(id), proc = known?.proc, turn = known?.turn;
-      if (!proc || proc.state !== "running" || !turn?.startedAt) throw new RpcUnavailable(NO_TURN);
+      if (!turn) throw new RpcUnavailable(NO_TURN);
+      turn.interrupted = true;
+      if (known?.messageQueue) known.messageQueue.error = HALTED;
+      changed(id);
+      if (!turn.startedAt) return;
+      if (!proc || proc.state !== "running") throw new RpcUnavailable(NO_TURN);
       proc.peer.notify("session/cancel", { sessionId: id });
       for (const held of [...proc.held.values()])
         respond(proc, held, held.kind === "approval" ? { outcome: { outcome: "cancelled" } } : { action: "cancel" });
@@ -701,8 +798,14 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     live(id) {
       const known = conversations.get(id);
       const ends = [known?.lastTurnEndedAt, runs.get(id)?.endedAt].filter((at) => at !== undefined);
-      if (!known?.proc && !known?.turn && !ends.length) return;
+      const queue = known?.messageQueue;
+      if (!known?.proc && !known?.turn && !ends.length && !queue) return;
       return { ...(known?.turn?.startedAt ? { turnStartedAt: known.turn.startedAt } : {}),
+        ...(known?.turn && !known.turn.startedAt ? { preparing: true as const } : {}),
+        ...(queue ? { messageQueue: {
+          queued: queue.queued.map(({ text, requestId }) => ({ text, requestId })),
+          sending: queue.queued.find((entry) => entry === known?.turn?.record)?.requestId, error: queue.error,
+        } } : {}),
         requests: new Map([...known?.proc?.held.values() ?? []].map(({ request }) => [request.requestId, request])),
         ...(ends.length ? { ownEndedAt: Math.max(...ends) } : {}) };
     },

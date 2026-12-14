@@ -156,7 +156,16 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const promptChanged = !files.length && !!text && draftQuestion !== question?.id;
   const closedQuestion = promptChanged && !question;
   // Resume and send: a stopped Claude Code conversation is resumed only when this send asks for it, and the server delivers only after the resume is confirmed. Resume alone sends nothing.
-  const stopped = session.status === 'stopped', queues = claude && session.status === 'running';
+  const stopped = session.status === 'stopped';
+  const pending = session.messageQueue;
+  const queueAgy = session.conversation?.agent === 'antigravity' && (session.status === 'running' || !!session.turnStartedAt);
+  const queues = queueAgy || (claude && session.status === 'running');
+  const remove = async (requestId) => {
+    const { ok, body } = await api(`${path}/withdraw`, { requestId });
+    if (!mounted.current) return;
+    if (!ok) setError(body.error);
+    app.refresh();
+  };
   const resumable = claude && stopped, [resuming, setResuming] = useState(false);
   // When Claude Code would answer a resume with a copy because of a stale record, the button the user pressed becomes
   // a confirmation ('resume' or 'send') for about 10 seconds. Only a click on it confirms; Enter never does.
@@ -241,7 +250,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setFiles([]);
     setOpen(false);
     app.sent();
-    setQueued(body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
+    setQueued(claude && body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     app.refresh();
@@ -266,6 +275,14 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
       <button type="button" class="ghost composer-fold" onClick=${() => setOpen(false)}>Hide</button>
     </div>
+    ${pending && html`<div class="message-queue" role="status">
+      <strong>${pending.error ? 'Stopped' : 'Queued'} (${pending.queued.length})</strong>
+      ${pending.error && html`<span class="error"> ${pending.error}</span>`}
+      <ol>${pending.queued.map(({ requestId, text }) => html`<li key=${requestId}>
+        <button class="ghost" type="button" disabled=${pending.sending === requestId}
+          onClick=${() => remove(requestId)}>${pending.sending === requestId ? 'Sending…' : 'Remove'}</button>
+        <span>${text}</span></li>`)}</ol>
+    </div>`}
     ${blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
@@ -273,7 +290,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!files.length}
         onPaste=${attachments.onPaste} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
-        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
+        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
         aria-label="Message"></textarea>
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
@@ -291,7 +308,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     </div>` : html`<p class="quiet">${session.cannotSend}</p>`}
     ${!session.cannotSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
-      : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to send · Shift+Enter for a new line</span>`}</div>`}
+      : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to ${queueAgy ? 'queue' : 'send'} · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
       : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}
     <button type="button" class=${asking ? 'composer-unfold primary' : 'composer-unfold'} onClick=${unfold}>

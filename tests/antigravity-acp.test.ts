@@ -30,7 +30,7 @@ async function setUp(t: { after: (fn: () => unknown) => void }, waits = WAITS) {
   });
   // A conversation agy already has, in its list and with a transcript.
   const existing = (id: string) => { store.conversation(id, { workspace: folder }); store.steps(id, agyLines()); };
-  const place = (workspaceMode?: string) => async () => ({ folder, workspaceMode });
+  const place = (workspaceMode?: string) => async () => async () => ({ folder, workspaceMode });
   const prompts = () => agy.sent("session/prompt").length;
   // A send is confirmed by its typed step before agy answers its prompt, and its turn runs until then.
   const turnEnded = (id: string) => until(() => !acp.live(id)?.turnStartedAt, "the turn to end");
@@ -201,15 +201,17 @@ test("a refused prompt was not sent, an exit after the write is unconfirmed, one
   agy.answers["session/prompt"] = () => HOLD;
   const open = acp.send(ID, { text: "Two", requestId: "r2" }, place());
   await until(() => prompts() === 3, "the prompt");
-  await assert.rejects(acp.send(ID, { text: "Three", requestId: "r3" }, place()), RpcUnavailable);
+  assert.equal(await acp.send(ID, { text: "Three", requestId: "r3" }, place()), "queued");
   await agy.exit();
   await assert.rejects(open, RpcUnconfirmed);
   await until(() => !acp.live(ID)?.turnStartedAt, "the turn to end");
 
+  assert.ok(acp.live(ID)?.messageQueue?.error);
+  assert.ok(acp.withdraw(ID, "r3"));
   agy.answers["session/resume"] = () => HOLD;
   const resuming = acp.send(ID, { text: "Four", requestId: "r4" }, place());
   await until(() => agy.sent("session/resume").length === 2, "the second resume");
-  await assert.rejects(acp.send(ID, { text: "Five", requestId: "r5" }, place()), RpcUnavailable);
+  assert.equal(await acp.send(ID, { text: "Five", requestId: "r5" }, place()), "queued");
   await agy.exit();
   await assert.rejects(resuming, RpcUnavailable);
   assert.equal(prompts(), 3);

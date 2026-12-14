@@ -346,7 +346,8 @@ test("a send is confirmed, refused or unconfirmed with the draft kept; invalid f
     + "within 0.5 seconds). Check the conversation before sending it again." }]);
   const busy = await send(id, "Another one.");
   assert.equal(busy.status, 502);
-  assert.match((await busy.json()).error, /^The message was not sent: Antigravity is still on this conversation's last message/);
+  assert.equal((await busy.json()).error, "The message was not sent: Antigravity is still on this conversation's last message. "
+    + "Wait for it, or stop it, before sending another.");
   assert.equal(prompts(), before + 2);
   store.typed(id, "Did this arrive?");
   agy.finish();
@@ -405,8 +406,8 @@ test("approvals and questions agy asks show on the page, waiting, and are answer
   const first = await asked("session/request_permission", command);
   assert.equal(first.session.status, "waiting");
   assert.deepEqual(first.step.approval, { requestId: first.step.approval.requestId, state: "pending", asks: `ls\n\nin ${repo}` });
-  const refusedSend = await send(id, "Meanwhile.");
-  assert.equal(refusedSend.status, 502);
+  const queued = await send(id, "Meanwhile.");
+  assert.deepEqual(await queued.json(), { status: "queued" });
   assert.equal(responses(), 0, "nothing answers it but the user");
   const approve = (step: any, decision: string) => post(`${path(id)}/approvals/${step.approval.requestId}`, { decision });
   assert.deepEqual([(await approve(first.step, "always")).status], [400]);
@@ -839,4 +840,148 @@ test("a followed agy conversation changes when this app's process holds a reques
   assert.deepEqual(await quietThen(() => agy.ask("session/request_permission", { sessionId: id, toolCall: { toolCallId: "call-1", title: "ls",
     kind: "execute", rawInput: { CommandLine: "ls" } }, options: [{ optionId: "once", name: "Allow", kind: "allow_once" }] })), changed);
   assert.deepEqual(await quietThen(() => { void agy.exit(); }), changed);
+});
+
+test("busy sends wait for prompt completion, in order, with removal, deduplication and no competing send", async (t) => {
+  const { agy, store, start, send, snapshot, path, post } = await driven(t);
+  const id = await start();
+  const prompts = () => agy.sent("session/prompt").map((p) => p.prompt[0].text);
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  assert.equal((await send(id, "First")).status, 200);
+  const second = randomUUID(), removed = randomUUID();
+  const queue = (text: string, key: string = randomUUID()) => send(id, text, key);
+  assert.equal((await queue("/command")).status, 400);
+  assert.deepEqual(await (await queue("Second", second)).json(), { status: "queued" });
+  assert.deepEqual(await (await queue("Second", second)).json(), { status: "queued" });
+  assert.equal((await queue("Remove", removed)).status, 200);
+  assert.equal((await queue("Third")).status, 200);
+  assert.equal((await post(path(id) + "/withdraw", { requestId: removed })).status, 200);
+  const files = [{ filename: "note.txt", mimeType: "text/plain", content: "YQ==" }];
+  const refused = await send(id, "File", randomUUID(), { files });
+  assert.equal(refused.status, 502);
+  assert.match((await refused.json()).error, /Attach files once the turn ends/);
+  assert.deepEqual((await snapshot(id)).session.messageQueue.queued.map((m: any) => m.text), ["Second", "Third"]);
+  assert.equal(prompts().length, 2);
+  agy.finish();
+  await until(() => prompts().at(-1) === "Second");
+  await until(async () => (await snapshot(id)).session.messageQueue?.queued.length === 1);
+  assert.deepEqual(await (await queue("Second", second)).json(), {});
+  assert.equal(prompts().length, 3);
+  agy.finish();
+  await until(() => prompts().at(-1) === "Third");
+  await until(async () => !(await snapshot(id)).session.messageQueue);
+  assert.deepEqual(prompts().slice(1), ["First", "Second", "Third"]);
+  agy.finish();
+});
+
+test("interruption or a failed destination or delivery check leaves follow-ups recoverable", async (t) => {
+  const { agy, store, start, send, snapshot, path, post, repo } = await driven(t);
+  for (const reason of ["stop", "max_tokens", "exit", "refusal", "other"]) {
+    const id = await start();
+    agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+    await send(id, "Working");
+    for (const text of ["Next", "Last"]) assert.equal((await send(id, text, randomUUID())).status, 200);
+    const before = agy.sent("session/prompt").length;
+    if (reason === "stop") assert.equal((await post(path(id) + "/stop", {})).status, 200);
+    if (reason === "max_tokens") agy.finish(reason);
+    if (reason === "other") {
+      store.conversation(id, { workspace: repo, working: true, modified: Date.now() + 10_000 });
+      agy.finish();
+    }
+    if (reason === "exit") await agy.exit();
+    if (reason === "refusal") {
+      agy.answers["session/prompt"] = () => { throw new StandInError("refused"); };
+      agy.finish();
+    }
+    await until(async () => (await snapshot(id)).session.messageQueue?.error);
+    const queue = (await snapshot(id)).session.messageQueue;
+    assert.deepEqual(queue.queued.map((m: any) => m.text), ["Next", "Last"]);
+    assert.equal(agy.sent("session/prompt").length, before + Number(reason === "refusal"));
+    agy.answers["session/prompt"] = (params) => { store.typed(params.sessionId, params.prompt[0].text); return { stopReason: "end_turn" }; };
+  }
+});
+
+test("ten follow-ups fit and removing one frees a place", async (t) => {
+  const { agy, store, start, send, snapshot, post, path } = await driven(t);
+  const id = await start();
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  await send(id, "Working");
+  const queue = () => send(id, "Next", randomUUID());
+  for (let n = 0; n < 10; n++) assert.equal((await queue()).status, 200);
+  const full = (await snapshot(id)).session.messageQueue;
+  assert.equal((await queue()).status, 502);
+  assert.deepEqual((await snapshot(id)).session.messageQueue, full);
+  assert.equal((await post(path(id) + "/withdraw", { requestId: full.queued[0].requestId })).status, 200);
+  assert.equal((await queue()).status, 200);
+});
+
+test("a late end_turn after an unconfirmed send cannot release a queued follow-up", async (t) => {
+  const { agy, start, send, snapshot } = await driven(t);
+  const id = await start();
+  agy.answers["session/prompt"] = () => HOLD;
+  const pending = send(id, "Working");
+  await until(() => agy.sent("session/prompt").length === 2);
+  assert.equal((await send(id, "Wait", randomUUID())).status, 200);
+  assert.equal((await pending).status, 502);
+  agy.finish();
+  await until(async () => (await snapshot(id)).session.messageQueue?.error);
+  assert.equal(agy.sent("session/prompt").length, 2);
+});
+
+test("the conversation stays running and Stop prevents a queued prompt during configuration", async (t) => {
+  const { agy, store, start, send, snapshot, post, path } = await driven(t);
+  const id = await start();
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  await send(id, "Working");
+  const key = randomUUID();
+  await send(id, "Next", key);
+  let release!: () => void;
+  const configuring = new Promise<void>((done) => { release = done; });
+  agy.answers["session/set_mode"] = async () => { await configuring; return {}; };
+  agy.finish();
+  await until(() => agy.sent("session/set_mode").length === 3);
+  const session = (await snapshot(id)).session;
+  assert.equal(session.status, "running");
+  assert.equal(session.messageQueue.sending, key);
+  assert.equal((await post(path(id) + "/stop", {})).status, 200);
+  release();
+  await until(async () => !(await snapshot(id)).session.messageQueue.sending);
+  assert.equal(agy.sent("session/prompt").length, 2);
+});
+
+test("Stop is available during direct Send preparation and prevents the write", async (t) => {
+  const { agy, start, send, snapshot, post, path } = await driven(t);
+  const id = await start();
+  let release!: () => void;
+  const configuring = new Promise<void>((done) => { release = done; });
+  agy.answers["session/set_mode"] = async () => { await configuring; return {}; };
+  const pending = send(id, "Direct");
+  await until(() => agy.sent("session/set_mode").length === 2);
+  const { session } = await snapshot(id);
+  assert.equal(session.status, "running");
+  assert.equal(session.turnStartedAt, undefined);
+  assert.equal((await post(path(id) + "/stop", {})).status, 200);
+  release();
+  assert.equal((await pending).status, 502);
+  assert.equal(agy.sent("session/prompt").length, 1);
+});
+
+test("late confirmation clears the timed-out queue head but leaves later messages stopped", async (t) => {
+  const { agy, store, start, send, snapshot } = await driven(t);
+  const id = await start(), key = randomUUID();
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  await send(id, "Direct");
+  await send(id, "Late", key);
+  await send(id, "Last");
+  agy.answers["session/prompt"] = () => HOLD;
+  agy.finish();
+  await until(async () => (await snapshot(id)).session.messageQueue?.error);
+  store.typed(id, "Late");
+  agy.finish();
+  await until(async () => (await snapshot(id)).session.status === "idle");
+  const { messageQueue } = (await snapshot(id)).session;
+  assert.ok(messageQueue.error);
+  assert.deepEqual(messageQueue.queued.map((message: any) => message.text), ["Last"]);
+  assert.deepEqual(await (await send(id, "Late", key)).json(), {});
+  assert.equal(agy.sent("session/prompt").length, 3);
 });

@@ -118,11 +118,11 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.getByRole('button', { name: 'Code only', exact: true }).click();
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
-    await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
+    await page.locator('.details-card dd').filter({ hasText: conversationId }).waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
     await page.getByRole('button', { name: 'Build', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
-    await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
+    await page.locator('.details-card dd').filter({ hasText: nativeId }).waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
   });
   // A plain unroute while a canned conversation's handler still awaits route.fetch() lets that read through to the
@@ -276,10 +276,26 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await unrouteWhenDone();
   });
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
-  await page.locator('.session-id code').waitFor();
-  assert.equal(await page.locator('.session-id code').innerText(), nativeId);
-  assert.equal(await page.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
-  assert.ok((await page.locator('.session-id').boundingBox())!.y > (await page.locator('.workbench-header h1').boundingBox())!.y);
+  // The session's details open in a card below the title while the pointer rests on it, the ID first and selectable.
+  const sessionId = page.locator('.workbench-header .details-card dd').first();
+  await sessionId.waitFor({ state: 'attached' });
+  assert.equal(await sessionId.isVisible(), false);
+  await page.locator('.workbench-header h1').hover();
+  await sessionId.waitFor();
+  assert.equal(await sessionId.innerText(), nativeId);
+  assert.equal(await sessionId.evaluate((element) => getComputedStyle(element).userSelect), 'text');
+  assert.ok((await sessionId.boundingBox())!.y > (await page.locator('.workbench-header h1').boundingBox())!.y);
+  await page.mouse.move(0, 0);
+  await sessionId.waitFor({ state: 'hidden' });
+  // The copy button copies the title and the details as labelled lines.
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { (window as unknown as { copied: string }).copied = text; }; });
+  await page.getByRole('button', { name: 'Copy session details', exact: true }).click();
+  await page.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+  const copied = (await page.evaluate(() => (window as unknown as { copied: string }).copied)).split('\n');
+  assert.equal(copied[0], 'Browser session');
+  assert.ok(copied.includes(`Codex session ID: ${nativeId}`), JSON.stringify(copied));
+  assert.ok(copied.some((line) => /^Branch: \S/.test(line)) && copied.some((line) => /^Directory: \//.test(line)));
+  await page.getByRole('button', { name: 'Copy session details', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.getByRole('button', { name: 'Build', exact: true }).click();
   await t.test('one compact header retains identity and controls through all layouts', async () => {
@@ -288,8 +304,9 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       await page.getByRole('button', { name: mode, exact: true }).click();
       assert.equal(await page.locator('.main header').count(), 1);
       assert.equal(await header.locator('h1').innerText(), 'Browser session');
-      assert.equal(await header.locator('.session-id code').innerText(), nativeId);
-      assert.ok(await header.getByRole('button', { name: 'Rename in this app', exact: true }).isVisible());
+      assert.equal(await header.locator('.details-card dd').first().textContent(), nativeId);
+      assert.ok(await header.getByRole('button', { name: 'Rename Browser session', exact: true }).isVisible());
+      assert.ok(await header.getByRole('button', { name: 'Copy session details', exact: true }).isVisible());
       const control = header.getByRole('button', { name: mode, exact: true });
       const description = ({ Chat: 'Conversation', Build: 'Code + conversation', 'Code only': 'Files + terminal' } as Record<string, string>)[mode];
       assert.equal(await control.getAttribute('title'), description);
@@ -323,7 +340,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       await page.waitForTimeout(1100);
       await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'b'.repeat(64) } }), { times: 1 });
       await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
-      await page.locator('.session-id code').waitFor();
+      await page.locator('.details-card dd').first().waitFor({ state: 'attached' });
       assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
       assert.equal(await message.inputValue(), draft);
       assert.equal(await page.getByRole('button', { name: 'Sessions 2', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -373,7 +390,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
   await page.locator('.cm-content').waitFor();
   assert.match(await page.locator('.code-context').innerText(), /Code:\s*fix-x/);
-  assert.match(await page.locator('.session-location').innerText(), /Session:.*main/);
+  assert.equal(await page.locator('.details-card dt').filter({ hasText: /^Branch$/ }).locator('+ dd').textContent(), 'main');
   assert.ok((await page.locator('.code-context').innerText()).includes(fix));
   assert.equal(await message.inputValue(), draft);
   assert.ok(await page.locator('.cm-scroller').evaluate((element) => element.scrollTop) > 1000);
@@ -465,11 +482,23 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     // Its turn starts again.
     browserSession(root, false);
     const header = page.locator('.workbench-header');
-    await header.getByRole('button', { name: 'Rename in this app', exact: true }).click();
+    // The title is the rename control: an unchanged name sends nothing, Escape keeps the old name, Enter saves the new one.
+    const renames: string[] = [];
+    page.on('request', (request) => { if (request.url().endsWith('/rename')) renames.push(request.url()); });
+    await header.getByRole('button', { name: 'Rename Browser session', exact: true }).click();
+    const field = page.getByRole('textbox', { name: 'Session name', exact: true });
+    await field.press('Enter');
+    await header.getByRole('button', { name: 'Rename Browser session', exact: true }).waitFor();
+    assert.deepEqual(renames, []);
+    await header.getByRole('button', { name: 'Rename Browser session', exact: true }).click();
+    await field.fill('Not kept');
+    await field.press('Escape');
+    await header.getByRole('button', { name: 'Rename Browser session', exact: true }).waitFor();
+    await header.getByRole('button', { name: 'Rename Browser session', exact: true }).click();
     const title = 'A long session title about readable documentation and a compact conversation header';
-    await page.getByRole('textbox', { name: 'Session name', exact: true }).fill(title);
-    await header.getByRole('button', { name: 'Save', exact: true }).click();
-    await header.getByRole('heading', { name: title, exact: true }).waitFor();
+    await field.fill(title);
+    await field.press('Enter');
+    await header.getByRole('button', { name: `Rename ${title}`, exact: true }).waitFor();
     await page.locator('.session-row .session').filter({ hasText: title }).waitFor({ state: 'attached' });
     assert.equal(await message.inputValue(), draft);
     await page.getByRole('button', { name: 'Chat', exact: true }).click();
@@ -486,13 +515,15 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.ok(sidebarButton.x + sidebarButton.width <= heading.x);
     assert.ok(heading.x + heading.width <= stop.x);
     assert.ok((await header.boundingBox())!.height <= 50);
-    assert.equal(await header.locator('.session-id').isVisible(), false);
+    assert.equal(await header.locator('.session-details').isVisible(), false);
+    assert.equal(await header.getByRole('button', { name: 'Copy session details', exact: true }).isVisible(), false);
     // Ask agent opened the composer, so a phone still shows the draft rather than its folded button.
     assert.ok(await message.isVisible());
     // The toggle opens the session's details and the layout controls.
     await details.click();
-    assert.equal(await header.locator('.session-id code').innerText(), nativeId);
-    assert.equal(await header.locator('.session-id').evaluate((element) => getComputedStyle(element).userSelect), 'text');
+    assert.equal(await header.locator('.details-card dd').first().innerText(), nativeId);
+    assert.equal(await header.locator('.details-card dd').first().evaluate((element) => getComputedStyle(element).userSelect), 'text');
+    assert.ok(await header.getByRole('button', { name: 'Copy session details', exact: true }).isVisible());
     await header.getByRole('button', { name: /Review changes/ }).waitFor();
     assert.ok((await header.boundingBox())!.height <= 200);
     for (const label of ['Chat', 'Build', 'Code only', 'Terminal']) {
@@ -503,10 +534,11 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     }
     await details.click();
     await page.setViewportSize({ width: 1500, height: 950 });
-    await header.getByRole('button', { name: 'Rename in this app', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Session name', exact: true }).fill('Browser session');
-    await header.getByRole('button', { name: 'Save', exact: true }).click();
-    await header.getByRole('heading', { name: 'Browser session', exact: true }).waitFor();
+    // Leaving the field saves too.
+    await header.getByRole('button', { name: `Rename ${title}`, exact: true }).click();
+    await field.fill('Browser session');
+    await header.getByRole('button', { name: 'Build', exact: true }).focus();
+    await header.getByRole('button', { name: 'Rename Browser session', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Build', exact: true }).click();
     const stopDialog = page.getByRole('dialog', { name: 'Stop the current run?' });
     const stopRequests: string[] = [];
@@ -554,7 +586,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await Promise.all([page.waitForRequest(stopPath), confirmStop()]);
     await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
-    await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
+    await page.locator('.details-card dd').filter({ hasText: conversationId }).waitFor({ state: 'attached' });
     await Promise.all([page.waitForResponse(stopPath), releaseLate()]);
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     assert.equal(await page.getByText('Stale Stop response', { exact: true }).count(), 0);
@@ -564,15 +596,15 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   browserSession(fix, true);
   transcript(dir, 'codex', conversationId, lines.map((line, index) => index ? line : { ...line, payload: { ...line.payload, cwd: fix } }), Date.now());
   await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
-  await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
+  await page.locator('.details-card dd').filter({ hasText: nativeId }).waitFor({ state: 'attached' });
   await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
-  await page.locator('.session-id code').filter({ hasText: conversationId }).waitFor();
+  await page.locator('.details-card dd').filter({ hasText: conversationId }).waitFor({ state: 'attached' });
   await page.getByRole('button', { name: 'Build', exact: true }).click();
   await page.locator('.terminal-dock-bar code').filter({ hasText: 'fix-x' }).waitFor();
   await openTerminal();
   await shellsAre({ opened: 4, live: 1 });
   await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
-  await page.locator('.session-id code').filter({ hasText: nativeId }).waitFor();
+  await page.locator('.details-card dd').filter({ hasText: nativeId }).waitFor({ state: 'attached' });
   await shellsAre({ opened: 4, live: 1 });
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   await page.getByRole('textbox', { name: 'Request', exact: true }).waitFor();

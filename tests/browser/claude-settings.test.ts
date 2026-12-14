@@ -36,13 +36,14 @@ test('the header shows a Claude Code session\'s model and thinking effort, the l
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');
   await page.getByRole('button', { name: 'Sessions 4', exact: true }).click();
-  const settings = page.locator('.session-heading .session-model');
+  // The model and effort rows of the session's details card, as one line.
+  const settings = () => page.locator('.session-heading .details-card dl').evaluate((list) => [...list.querySelectorAll('dt')]
+    .filter((term) => /model|effort/i.test(term.textContent!)).map((term) => `${term.textContent}: ${term.nextElementSibling!.textContent}`).join(' · '));
   const shown = async (title: string, expected: string) => {
     await page.locator('.session-row .session').filter({ hasText: title }).click();
     await page.locator('.session-heading h1').getByText(title, { exact: true }).waitFor();
-    const words = expected.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    await settings.filter({ hasText: new RegExp(words.join('\\s+')) }).waitFor();
-    assert.equal((await settings.innerText()).replace(/\s+/g, ' ').trim(), expected);
+    for (let i = 0; i < 100 && await settings() !== expected; i++) await page.waitForTimeout(50);
+    assert.equal(await settings(), expected);
   };
   await shown('Replied', 'Last used model: claude-sonnet-4-6 · Thinking effort: Unavailable');
   await shown('Nothing known', 'Model: Unavailable · Thinking effort: Unavailable');

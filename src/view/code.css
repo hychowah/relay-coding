@@ -4,12 +4,29 @@
 .workbench-header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .workbench-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .session-heading { flex: 1 1 440px; min-width: 0; }
-.session-heading h1 { flex: 1; min-width: 140px; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-heading h1 { flex: 0 1 auto; min-width: 0; margin: 0 0 0 -6px; font-size: 17px; }
 .session-heading .title-row { gap: 6px; }
 .session-heading .header-stop { margin-left: auto; }
 .session-heading button { font-size: 11px; padding: 4px 7px; }
-.session-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 2px; font-size: 11px; }
-.session-location, .session-model { overflow-wrap: anywhere; }
+/* The title is the rename button; the details card opens below it while the title or the copy button is pointed at or
+   focused, on a wide screen. A phone shows the same card's contents in the header once the heading is open. */
+.title-wrap { flex: 1; min-width: 140px; position: relative; display: flex; align-items: center; gap: 2px; }
+.session-heading .title-button { display: block; max-width: 100%; padding: 2px 6px; border: none; border-radius: 6px;
+  font: inherit; color: inherit; background: none; cursor: text; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-heading .title-button:hover { background: var(--raised); }
+.session-heading .copy-details { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 6px; }
+.title-wrap .rename-session { flex: 1; min-width: 0; }
+.title-wrap .rename-session input { margin-left: -6px; padding: 2px 6px; font-size: 17px; font-weight: 600; border-color: var(--accent); }
+.session-details { display: none; position: absolute; top: 100%; left: -6px; z-index: 6; padding-top: 6px; width: min(560px, 80vw); font-size: 12px; }
+.details-card { padding: 10px 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px -14px rgba(0, 0, 0, 0.5); }
+.details-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+.details-card dt { color: var(--muted); white-space: nowrap; }
+.details-card dd { min-width: 0; margin: 0; overflow-wrap: anywhere; user-select: text; }
+.details-card p { margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; }
+@media (min-width: 761px) {
+  .title-wrap :is(h1:hover, h1:focus-within, .copy-details:hover, .copy-details:focus-visible) ~ .session-details,
+  .session-details:hover { display: block; }
+}
 .session-stop-error { margin: 4px 0 0; font-size: 12px; }
 .session-namesakes { flex-basis: 100%; margin-top: 4px; }
 .session-namesakes .warning { margin: 0 0 4px; color: var(--danger); }
@@ -135,7 +152,10 @@
   .workbench-header .session-heading, .session-heading .title-row,
   .workbench-header:has(.session-heading) .workbench-controls { display: contents; }
   .workbench-header:has(.session-heading) > .show-bar { align-self: center; min-width: 32px; min-height: 32px; padding: 0; font-size: 16px; }
-  .session-heading h1 { order: 1; flex: 1 1 0; min-width: 0; font-size: 15px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .title-wrap { display: contents; }
+  .session-heading .copy-details { order: 6; }
+  .session-heading h1 { order: 1; flex: 1 1 0; min-width: 0; font-size: 15px; }
+  .session-heading .title-button { -webkit-tap-highlight-color: transparent; }
   .session-heading .title-row > .badge { order: 2; margin-left: auto; }
   .session-heading .header-stop { order: 3; margin: 0; }
   .session-heading .details-toggle { order: 4; display: grid; place-items: center; min-width: 36px; min-height: 32px; padding: 0; }
@@ -143,12 +163,14 @@
   .session-heading .title-row > :is(.ghost, .error), .workbench-header:has(.session-heading) .review-changes { order: 6; }
   .workbench-header:has(.session-heading) .review-changes { margin-left: auto; }
   .session-heading .rename-session { order: 6; flex-basis: 100%; }
-  .session-details { order: 7; flex-basis: 100%; margin: 0; }
+  .session-details { order: 7; display: block; position: static; flex-basis: 100%; width: auto; margin: 0; padding: 0; }
+  .details-card { padding: 0; background: none; border: 0; box-shadow: none; }
+  .details-card p { display: none; }
+  .session-namesakes { order: 7; }
   .workbench-header:has(.session-heading) .view-modes { order: 8; }
   .session-stop-error { order: 9; flex-basis: 100%; }
   .workbench-header:has(.session-heading) .code-context { order: 10; }
-  .session-heading:not(.open) :is(.title-row > .ghost, .session-details > :not(.session-namesakes)),
-  .session-heading:not(.open) .session-details:not(:has(> .session-namesakes)),
+  .session-heading:not(.open) :is(.title-row > .ghost, .copy-details, .session-details),
   .workbench-header:has(.session-heading:not(.open)) :is(.view-modes, .review-changes, .code-context) { display: none; }
   .workbench-controls { width: 100%; }
   .workbench-controls > button { margin-left: auto; font-size: 11px; }

@@ -1,5 +1,5 @@
 // Replies and follow-ups for an existing session, with its draft kept in this browser (drafts.js).
-import { AgentMark, api, html, pathOf, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { AgentMark, api, html, pathOf, permissionLabel, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
@@ -349,7 +349,7 @@ function SettingsMenu({ session, app, onStaleClaim }) {
         : !options.some((option) => option.id === value) ? html`<option value=${value} disabled>${value}</option>` : ''}
       ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
     </select></label>` : '';
-  const mode = permissionModes.find((option) => option.id === session.permissionMode)?.label ?? session.permissionMode;
+  const mode = permissionLabel(session);
   const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : '')].filter(Boolean).join(' · ');
   const note = saving ? 'Applying setting…' : session.settingsUnavailable || session.settingsNote
     || (resumes ? 'Changing model or effort resumes Claude Code without sending a message.' : '');

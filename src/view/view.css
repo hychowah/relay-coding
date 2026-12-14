@@ -170,10 +170,15 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .usage-meter small, .usage .read-at { font-size: 11px; line-height: 1.4; }
 .usage-meter progress { width: 100%; height: 6px; margin: 0; accent-color: var(--accent); }
 .usage p { margin: 0 4px 8px; }
+.usage-summary { list-style: none; margin: 0; padding: 0 4px 10px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; font-size: 12px; }
+.usage-summary li { display: grid; gap: 4px; min-width: 0; }
+.usage-summary .figure { display: flex; align-items: center; gap: 6px; font: 12px/1.5 var(--mono); }
+.usage-summary .mark { width: auto; }
+.usage-bar { display: block; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.usage-bar > span { display: block; height: 100%; background: var(--accent); }
 
 /* The session */
 .session-view { display: flex; flex-direction: column; height: 100%; }
-.session-id { margin-top: 2px; font-size: 12px; overflow-wrap: anywhere; user-select: text; }
 .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rename-session { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
 .rename-session input { min-width: 0; max-width: 100%; flex: 1 1 14em; font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }

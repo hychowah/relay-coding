@@ -82,10 +82,18 @@ agy.steps(agyId, [
 
 const shot = async (page: Page, name: string) => { await page.screenshot({ path: join(out, name) }); };
 const origin = 'https://coding.example.test';
+// Weekly usage comes from the agents' own CLIs, which the stand-ins do not report, so the pictures get a canned reading.
+const day = 24 * 60 * 60_000;
+const usage = {
+  claude: { usedPercent: 34, resetsAt: now + 3 * day },
+  codex: { usedPercent: 12, resetsAt: now + 5 * day },
+  antigravity: { groups: [{ name: 'Gemini Models', windows: [{ window: 'weekly', usedPercent: 58, resetsAt: now + 2 * day }] }] },
+};
 const open = async (page: Page, local: string) => {
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    if (url.pathname === '/api/usage') return route.fulfill({ json: usage });
     await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
   });
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent('https://relay.test')}`);

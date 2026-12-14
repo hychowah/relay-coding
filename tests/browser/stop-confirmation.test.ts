@@ -151,11 +151,11 @@ test('another session under a Claude Code conversation\'s name stops only after 
   await page.locator('.session-row .session').filter({ hasText: 'orchestrator-a' }).click();
 
   // The header names what other sessions reach it by, and the other session listed under that name.
-  await page.locator('.session-details .session-id').filter({ hasText: 'Claude Code name:' })
-    .getByText('orchestrator-a', { exact: true }).waitFor();
+  await page.locator('.details-card dt').filter({ hasText: 'Claude Code name' }).waitFor({ state: 'attached' });
+  await page.locator('.details-card dd').getByText('orchestrator-a', { exact: true }).waitFor({ state: 'attached' });
   const namesakes = page.locator('.session-namesakes');
   await namesakes.getByText(copy.slice(0, 8), { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Rename in this app', exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Rename / }).waitFor();
   const dialog = page.getByRole('dialog', { name: `Stop session ${copy.slice(0, 8)}?` });
   await namesakes.getByRole('button', { name: 'Stop', exact: true }).click();
   await dialog.waitFor();

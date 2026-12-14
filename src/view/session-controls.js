@@ -1,6 +1,6 @@
 // Session identity and actions shared by the workbench header and conversation composer.
 // Stop results belong to one navigation lifetime; confirmation also expires when its run no longer applies.
-import { api, html, pathOf, StatusBadge, useEffect, useRef, useState } from './ui.js';
+import { api, html, pathOf, permissionLabel, StatusBadge, useEffect, useRef, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 
@@ -98,36 +98,78 @@ function Namesakes({ session, app }) {
 }
 
 export function SessionHeading({ session, app, busy, stop, stopError }) {
-  // A phone shows only the title row until the user opens the rest, the header's layout controls included (code.css).
-  // Wider layouts always show everything and hide the toggle.
-  const [open, setOpen] = useState(false), toggleButton = useRef(null);
-  const toggle = () => setOpen(!open);
-  // The title opens the details only where the toggle shows, so a click on a wide screen changes nothing.
-  const tapTitle = () => { if (toggleButton.current?.getClientRects().length) toggle(); };
+  // A wide screen shows the session's details in a card while the pointer rests on the title or the copy button, or
+  // either has keyboard focus. A phone shows only the title row until the user opens the details with the toggle, which
+  // also shows the header's layout controls (code.css). The title is the rename control at every width.
+  const [open, setOpen] = useState(false);
+  const rows = detailRows(session);
   return html`<div class=${open ? 'session-heading open' : 'session-heading'}>
-    <div class="title-row"><${SessionName} session=${session} app=${app} onTitle=${tapTitle} /><${StatusBadge} session=${session} />
+    <div class="title-row">
+      <div class="title-wrap">
+        <${SessionName} session=${session} app=${app} />
+        <${CopyDetails} text=${[session.title || 'Untitled session', ...rows.map(([key, value]) => `${key}: ${value}`)].join('\n')} />
+        <div class="session-details"><div class="details-card">
+          <dl>${rows.map(([key, value]) => html`<dt>${key}</dt><dd><code>${value}</code></dd>`)}</dl>
+          <p class="quiet">Click the title to rename it · the copy button copies these details</p>
+        </div></div>
+      </div>
+      <${StatusBadge} session=${session} />
       ${session.asked && html`<${NotWaiting} key=${pathOf(session)} session=${session} app=${app} />`}
       ${busy && !session.cannotSend && html`<button type="button" class="header-stop" onClick=${stop}>Stop</button>`}
-      <button type="button" class="icon details-toggle" ref=${toggleButton} aria-expanded=${open} aria-label="Session details"
-        title=${open ? 'Hide session details' : 'Show session details'} onClick=${toggle}><span class="chevron" aria-hidden="true"></span></button>
+      <button type="button" class="icon details-toggle" aria-expanded=${open} aria-label="Session details"
+        title=${open ? 'Hide session details' : 'Show session details'} onClick=${() => setOpen(!open)}><span class="chevron" aria-hidden="true"></span></button>
     </div>
-    <div class="session-details">
-      <span class="session-id quiet">${session.agentName} session ID: <code>${session.conversation.id}</code></span>
-      ${session.claudeName && html`<span class="session-id quiet" title="Other Claude Code sessions reach it by this name">Claude Code name: <code>${session.claudeName}</code></span>`}
-      <span class="session-location quiet" title=${session.folder}>Session: <code>${session.branch || 'no branch'}</code> / ${session.folder.split('/').filter(Boolean).at(-1) ?? ''}</span>
-      ${session.agent === 'claude' && html`<${ClaudeSettings} session=${session} />`}
-      ${session.namesakes && html`<${Namesakes} key=${pathOf(session)} session=${session} app=${app} />`}
-    </div>
+    ${session.namesakes && html`<${Namesakes} key=${pathOf(session)} session=${session} app=${app} />`}
     ${stopError && html`<p class="error session-stop-error" role="status">${stopError}</p>`}
   </div>`;
 }
 
-// A Claude Code session's model and thinking effort, as the server chose them for the header (`claudeSettings`).
-function ClaudeSettings({ session }) {
-  const { model, effort, lastUsed } = session.claudeSettings ?? {};
-  const shown = (value) => value === 'default' ? 'Default' : value || 'Unavailable';
-  return html`<span class="session-model quiet">${lastUsed ? 'Last used model' : 'Model'}: <code>${shown(model)}</code>${' '}
-    · Thinking effort: <code>${shown(effort)}</code></span>`;
+// The session's details as label and value pairs, in the order the card and the copied text show them. A Claude Code
+// session's model and thinking effort are those the server chose for the header (`claudeSettings`); another agent's
+// show only when its page names them.
+function detailRows(session) {
+  const rows = [[`${session.agentName} session ID`, session.conversation.id]];
+  if (session.claudeName) rows.push(['Claude Code name', session.claudeName]);
+  rows.push(['Branch', session.branch || 'no branch'], ['Directory', session.folder]);
+  if (session.agent === 'claude') {
+    const { model, effort, lastUsed } = session.claudeSettings ?? {};
+    const shown = (value) => value === 'default' ? 'Default' : value || 'Unavailable';
+    rows.push([lastUsed ? 'Last used model' : 'Model', shown(model)], ['Thinking effort', shown(effort)]);
+  } else {
+    if (session.model) rows.push(['Model', session.model]);
+    if (session.effort) rows.push(['Thinking effort', session.effort]);
+  }
+  if (session.permissionMode) rows.push(['Permission', permissionLabel(session)]);
+  return rows;
+}
+
+// Copies the session's title and details as text. A page served over plain HTTP has no clipboard API, so it falls back
+// to the browser's copy command on a hidden text field.
+function CopyDetails({ text }) {
+  const [result, setResult] = useState(null), timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch {
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.setAttribute('readonly', '');
+      field.style.cssText = 'position: fixed; opacity: 0';
+      document.body.append(field);
+      field.select();
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      field.remove();
+    }
+    setResult(ok ? 'copied' : 'failed');
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setResult(null), 1500);
+  };
+  const tip = result === 'copied' ? 'Copied' : result === 'failed' ? 'Could not copy' : 'Copy session details';
+  return html`<button type="button" class="ghost copy-details" aria-label=${tip} title=${tip} onClick=${copy}>
+    ${result === 'copied'
+      ? html`<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l4 4 8-9" /></svg>`
+      : html`<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2" /><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" /></svg>`}
+  </button>`;
 }
 
 // A conversation left asking something: a Codex question, or a Claude Code reply that asks. The user sets
@@ -152,29 +194,32 @@ function NotWaiting({ session, app }) {
     ${error && html`<span class="error" role="alert">${error}</span>`}`;
 }
 
-function SessionName({ session, app, onTitle }) {
+// The title is a button that turns into a field: Enter or leaving the field saves, Escape keeps the old name.
+// A conversation keeps its name only in this app; Claude Code and Codex keep their own.
+function SessionName({ session, app }) {
   const [name, setName] = useReloadState(`${pathOf(session)}:name`, () => null);
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
-  const input = useRef(null), renameButton = useRef(null);
+  const input = useRef(null), titleButton = useRef(null), settled = useRef(false);
   const editing = name !== null;
   useEffect(() => {
-    if (editing) { input.current.focus(); input.current.select(); }
+    if (editing) { settled.current = false; input.current.focus(); input.current.select(); }
   }, [editing]);
   const close = () => {
+    settled.current = true;
     setName(null);
     setError('');
-    requestAnimationFrame(() => renameButton.current?.focus());
+    requestAnimationFrame(() => titleButton.current?.focus());
   };
-  // A conversation keeps its name only in this app; Claude Code and Codex keep their own.
-  // A tap on the title opens the heading's details too; the toggle beside it is the control for keyboards and readers.
-  if (!editing) return html`<h1 title=${session.title} onClick=${onTitle}>${session.title || 'Untitled session'}</h1>
-    <button type="button" class="ghost" ref=${renameButton} onClick=${() => setName(session.title || '')}>Rename in this app</button>`;
-  const save = async (event) => {
-    event.preventDefault();
-    if (saving || !name.trim()) return;
+  if (!editing) return html`<h1 title=${session.title}><button type="button" class="title-button" ref=${titleButton}
+    aria-label=${`Rename ${session.title || 'Untitled session'}`} onClick=${() => setName(session.title || '')}>${session.title || 'Untitled session'}</button></h1>`;
+  const save = async () => {
+    if (settled.current || saving) return;
+    if (!name.trim() || name.trim() === (session.title || '').trim()) return close();
+    settled.current = true;
     setSaving(true);
     recordActivity('session.rename', { phase: 'started' });
     const { ok, body, unanswered } = await api(`${pathOf(session)}/rename`, { title: name });
+    setSaving(false);
     if (ok) {
       recordActivity('session.rename', { phase: 'succeeded' });
       app.reloadBar();
@@ -182,19 +227,17 @@ function SessionName({ session, app, onTitle }) {
       close();
     } else {
       recordActivity('session.rename', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
+      settled.current = false;
       setError(body.error || 'The name could not be saved.');
     }
-    setSaving(false);
   };
-  return html`<form class="rename-session" onSubmit=${save} onKeyDown=${(event) => {
-    if (event.key === 'Escape' && !saving) close();
-  }}>
+  return html`<form class="rename-session" onSubmit=${(event) => { event.preventDefault(); save(); }}>
     <input ref=${input} aria-label="Session name" value=${name} maxLength="200" disabled=${saving}
-      onInput=${(event) => setName(event.target.value)} />
-    <button type="submit" disabled=${saving || !name.trim()}>${saving ? 'Saving…' : 'Save'}</button>
-    <button type="button" disabled=${saving} onClick=${close}>Cancel</button>
+      onInput=${(event) => setName(event.target.value)} onBlur=${save}
+      onKeyDown=${(event) => { if (event.key === 'Escape' && !saving) { event.stopPropagation(); close(); } }} />
+    ${saving ? html`<span class="quiet" role="status">Saving…</span>` : ''}
     ${error ? html`<span class="error" role="alert">${error}</span>` : ''}
-    <span class="rename-hint quiet">Shown only in this app.${session.claudeName
+    <span class="rename-hint quiet">Enter saves, Escape cancels. Shown only in this app.${session.claudeName
       ? html` Other Claude Code sessions still reach it as <code>${session.claudeName}</code>.` : ''}</span>
   </form>`;
 }

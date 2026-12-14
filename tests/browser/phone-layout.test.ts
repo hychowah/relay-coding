@@ -74,19 +74,26 @@ test('a phone shows the session title row and a message button until the user op
 
   // The heading is one row: the title, its status and the details toggle.
   const header = page.locator('.workbench-header');
-  const toggle = header.getByRole('button', { name: 'Session details' });
+  const toggle = header.getByRole('button', { name: 'Session details', exact: true });
   const hiddenUntilOpen = [header.locator('.session-details'), header.getByRole('group', { name: 'Layout' }),
-    header.getByRole('button', { name: /Review changes/ }), header.getByRole('button', { name: 'Rename' })];
+    header.getByRole('button', { name: /Review changes/ }), header.getByRole('button', { name: 'Copy session details' })];
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   for (const hidden of hiddenUntilOpen) assert.equal(await hidden.isVisible(), false);
   const folded = (await header.boundingBox())!.height;
   assert.ok(folded < 50, `the folded heading is ${folded}px tall`);
-  // A tap on the title opens the rest; the toggle closes it again.
-  await header.locator('h1').tap();
+  // The toggle opens the rest and closes it again.
+  await toggle.tap();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   for (const shown of hiddenUntilOpen) await shown.waitFor();
   await toggle.tap();
   for (const hidden of hiddenUntilOpen) await hidden.waitFor({ state: 'hidden' });
+  // A tap on the title renames the session; Escape keeps its name and the heading stays folded.
+  await header.getByRole('button', { name: 'Rename Phone session', exact: true }).tap();
+  const field = page.getByRole('textbox', { name: 'Session name', exact: true });
+  await field.waitFor();
+  await field.press('Escape');
+  await header.getByRole('button', { name: 'Rename Phone session', exact: true }).waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
 
   // The composer folds behind a button. Opening it focuses the message box; Hide folds it with the draft kept.
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -122,12 +129,13 @@ test('a phone shows the session title row and a message button until the user op
   // A wider screen shows the whole heading and composer, without either toggle.
   await page.setViewportSize({ width: 1000, height: 800 });
   await message.waitFor();
+  assert.equal(await header.locator('.session-details').isVisible(), false);
+  await header.locator('h1').hover();
   await header.locator('.session-details').waitFor();
   assert.equal(await toggle.isVisible(), false);
   assert.equal(await unfold.isVisible(), false);
   assert.equal(await page.getByRole('button', { name: 'Hide', exact: true }).isVisible(), false);
-  // There the title is not a toggle: the heading is still folded at phone width again.
-  await header.locator('h1').click();
+  // The card there is not the phone's fold: the heading is still folded at phone width again.
   await page.setViewportSize({ width: 412, height: 860 });
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   await header.locator('.session-details').waitFor({ state: 'hidden' });

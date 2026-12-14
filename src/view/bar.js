@@ -121,14 +121,14 @@ function Activity({ id, tally, label, compact = false }) {
     ${tally.finished ? html`<span class="badge finished">✓${tally.finished}</span>` : ''}</span>`;
 }
 
-// Read account usage while the expanded panel is visible in the sidebar. The panel keeps its last reading, also while
-// closed and across a deployment reload, and shows it until a new one arrives. A reading the server is updating is
-// asked for again shortly.
+// Read account usage while the sidebar shows. Closed, the panel shows each platform's weekly figure in one row; open, the
+// full list. It keeps its last reading, across a deployment reload too, and shows it until a new one arrives. A reading
+// the server is updating is asked for again shortly.
 function WeeklyUsage({ visible }) {
   const [open, setOpen] = useState(false);
   const [usage, setUsage] = useReloadState('weekly-usage', () => null);
   useEffect(() => {
-    if (!open || !visible) return;
+    if (!visible) return;
     let closed = false, loading = false, failed = false, timer;
     async function refresh() {
       if (document.hidden || loading) return;
@@ -148,7 +148,7 @@ function WeeklyUsage({ visible }) {
     refresh();
     document.addEventListener('visibilitychange', refresh);
     return () => { closed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [open, visible]);
+  }, [visible]);
 
   return html`<section class="usage">
     <button type="button" aria-expanded=${open} onClick=${() => {
@@ -157,6 +157,9 @@ function WeeklyUsage({ visible }) {
       recordActivity('usage.toggle', { phase: 'succeeded', target: next ? 'open' : 'closed' });
     }}>
       <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
+    ${!open && usage && html`<ul class="usage-summary" aria-label="Weekly usage by platform">${Object.keys(usage)
+      .filter((agent) => agent !== 'updating').map((agent) => html`<${UsageSummary} key=${agent} agent=${agent} reading=${usage[agent]} />`)}</ul>`}
+    ${!open && !usage && html`<p role="status">Checking limits…</p>`}
     ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<ul class="usage-platforms" aria-label="Weekly usage by platform">${Object.keys(usage)
       .filter((agent) => agent !== 'updating').map((agent) => {
         const name = AGENT_NAMES[agent] ?? agent, reading = usage[agent];
@@ -175,6 +178,27 @@ function WeeklyUsage({ visible }) {
           <${Meter} name=${name} label=${name} week=${reading?.pending ? undefined : reading} checking=${!!reading?.pending} heading /></li>`;
       })}</ul>`)}
   </section>`;
+}
+
+// One platform's weekly figure in the closed panel: its mark, the percentage used and a bar, with the reset time
+// as the tooltip. An account whose limits come in groups shows its most used group's weekly window.
+function UsageSummary({ agent, reading }) {
+  const name = AGENT_NAMES[agent] ?? agent;
+  let week = reading?.pending ? undefined : reading, group = '';
+  if (reading?.groups) {
+    const weeks = reading.groups.flatMap((entry) => entry.windows.filter((window) => window.window === 'weekly')
+      .map((window) => ({ ...window, group: entry.name })));
+    week = weeks.reduce((most, window) => !most || window.usedPercent > most.usedPercent ? window : most, null);
+    group = week?.group ?? '';
+  }
+  const figure = reading?.pending ? 'Checking…' : week ? week.usedPercent + '%' : 'Unavailable';
+  const label = [name, group].filter(Boolean).join(' ');
+  const tip = [name, group, reading?.pending ? 'Checking…' : !week ? 'Unavailable' : week.resetsAt && `Resets ${when(week.resetsAt)}`,
+    reading?.readAt && `Read ${when(reading.readAt)}`].filter(Boolean).join(' · ');
+  return html`<li title=${tip}>
+    <span class="figure" role="img" aria-label=${`${label} ${week ? week.usedPercent + '% used' : figure}`}><${AgentMark} agent=${agent} />${week ? figure : '–'}</span>
+    <span class="usage-bar" aria-hidden="true"><span style=${{ width: `${Math.min(100, Math.max(0, week?.usedPercent ?? 0))}%` }}></span></span>
+  </li>`;
 }
 
 const when = (at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });

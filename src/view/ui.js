@@ -125,6 +125,9 @@ export async function api(path, body) {
 const MARKS = { claude: '✱', codex: '>_', antigravity: '▲' };
 /** Each agent's name, as the screen shows it where the server gives none. */
 export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+// A session's permission mode as its agent's choices name it, else as recorded.
+export const permissionLabel = (session) => session.choices?.permissionModes?.find((option) => option.id === session.permissionMode)?.label
+  ?? session.permissionMode;
 export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(MARKS, agent) ? agent : 'claude'}" aria-hidden="true">${MARKS[agent] ?? MARKS.claude}</span>`;
 
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',

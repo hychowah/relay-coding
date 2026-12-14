@@ -31,16 +31,20 @@ hover explanations and accessible descriptions explain each layout.
 Switching sidebar tabs switches between these single-pane layouts too. **Build**
 keeps both panes visible and remembers either sidebar choice. Browsing a worktree
 selects Files and reveals code, except in **Terminal**, which keeps the layout and offers that worktree's shell. Sidebar changes keep unstarted session/draft forms visible.
-One shared header holds the session title, status, Rename, Stop,
-layout controls and Review changes. The full selectable session ID stays below
-the title. Session branch/folder details remain labeled; when the code browser
-points elsewhere, a separate **Code:** label shows that worktree's branch and path.
+One shared header holds the session title, a copy button, status, Stop,
+layout controls and Review changes. Point at the title or the copy button (or
+focus either) to see the session's details in a card below it: the full,
+selectable session ID, its Claude Code name, branch, directory, model, thinking
+effort and permission mode, as far as they are known. The copy button copies the
+title and those details as text. When the code browser points elsewhere, a
+separate **Code:** label shows that worktree's branch and path.
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
 On smaller screens, Build stacks code above the conversation.
 
 On a phone (760 px wide or less) the header is one row: the sidebar button, the
-title, its status, **Stop** while it runs and a toggle. Tap the title or the toggle
-to show the rest of the header, layout controls included; errors and a warning about
+title, its status, **Stop** while it runs and a toggle. Tap the toggle to show the
+session's details, the copy button and the rest of the header, layout controls
+included; tapping the title renames the session. Errors and a warning about
 other sessions under the same Claude Code name show either way. The composer folds
 behind a small button at the bottom right, so the conversation fills the screen.
 The button reads **Reply** while Claude Code asks something, **Draft** when the
@@ -167,11 +171,12 @@ the page draws the server's snapshots.
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Pins are kept in this
   app’s data folder.
-- **Rename in this app** in the session header saves a display name in this
+- **Rename** a session by clicking its title in the session header: Enter or
+  clicking elsewhere saves, Escape keeps the old name. The name is saved in this
   app's data folder only; Claude Code and Codex keep their own names.
 - **Claude Code name.** Other Claude Code sessions reach a session only by the
   name in Claude Code's list, never by its ID. For a running Claude Code
-  conversation the header shows that name beside the session ID. The app cannot
+  conversation the header's details show that name below the session ID. The app cannot
   change it for a session that already exists; name a new one in the **+** form.
 - **Other sessions under the same name.** When other running Claude Code sessions
   share the conversation's Claude Code name, the header says so: while they run,
@@ -179,8 +184,7 @@ the page draws the server's snapshots.
   status. **Stop** on a background one asks for confirmation, then stops that
   session; its conversation is kept. One running in a terminal is stopped there.
 - **Stop** asks for confirmation, including the composer's Stop buttons and Escape shortcut. Cancel keeps the run and your draft.
-- The session header shows the full, selectable session ID.
-- **Model and thinking effort.** For a Claude Code session the header shows
+- **Model and thinking effort.** For a Claude Code session the header's details show
   **Model** and **Thinking effort**: a background job's saved model or effort,
   or **Default** when the job saved the agent's own default. With no model from these, it shows the
   model of the latest reply as **Last used model**.
@@ -219,15 +223,18 @@ the page draws the server's snapshots.
   motion is enabled. Collapse **Worktrees** to give the session list more room.
 - **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn.
 - **Last use** is a conversation's transcript's last write.
-- Open **Weekly usage** at the foot of the sidebar to see the percentage used and
+- **Weekly usage** at the foot of the sidebar shows, while closed, one row with each platform's mark, its weekly
+  percentage and a bar; point at one for its next reset and, for a saved reading, when it was read (for Antigravity,
+  its most used group's figure, named).
+  Open it to see the percentage used and
   the next reset in local time for each CLI account on the app server, one row per platform with its mark.
   Antigravity's row lists each group of models agy names (such as Gemini Models) under its name, with the weekly
   figure as its meter, then its reset and the 5-hour figure in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
   **Checking…** until it arrives a few seconds later. After the app restarts, the last reading from before
   the restart (at most a day old) shows at once, with **Read** and the time it was read when that is over five
   minutes ago, until the new one arrives a few seconds later. A failed new reading shows **Unavailable**. The panel
-  keeps showing its last reading, also after it is closed or the screen reloads for a new build, and checks again
-  every two minutes while visible. When the server is reading again, the new reading follows a few seconds later.
+  keeps showing its last reading, also after the screen reloads for a new build, and checks again
+  every two minutes while the sidebar shows, open or closed. When the server is reading again, the new reading follows a few seconds later.
   It uses Claude Code’s `get_usage` control request, Codex’s `account/rateLimits/read` and agy’s `/usage`
   command (`agy --output-format json -p /usage`, which starts no conversation). The server reads each at most once a
   minute. A missing weekly window, unsupported CLI or failed CLI read shows **Unavailable** for that agent (for an

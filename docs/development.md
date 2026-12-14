@@ -31,10 +31,11 @@ an Antigravity question answered from its card with a chosen option in Default a
 refused when the question takes only its options, and **Dismiss** (`tests/browser/antigravity-questions.test.ts`, against the
 stand-in `agy` and a question shaped as hapi's 1.5.3 recording),
 a phone's folded header and composer, with **Reply** for a Claude Code question (`tests/browser/phone-layout.test.ts`),
+the session header's title as the rename control (Enter, Escape, leaving the field, an unchanged name sending nothing), its details card and its copy button's text (`tests/browser/code-browser.test.ts`, `tests/browser/phone-layout.test.ts`),
 the **Terminal** layout opening the worktree's one shell only when chosen, kept by **Code only**, offering it instead of opening one after another worktree is chosen in the sidebar or the workspace picker, after All projects, on coming back and after a deployment reload, each shell in its worktree's folder, **Open a new shell** after `exit`, **Files** keeping the layout, a file opened from the sidebar's explorer or search showing in **Code only**, and **Code only** with no worktree (`tests/browser/terminal-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
-and the Weekly usage panel keeping its reading, also when the server does not answer, asking again soon after
+and the Weekly usage panel reading while the sidebar shows, its closed one-row summary per platform (Antigravity's most used group, the reset in the tooltip), keeping its reading, also when the server does not answer, asking again soon after
 an `updating` answer, and drawing every account the reading has, one row per platform with its mark, Antigravity with one meter per group (with canned
 `/api/usage` answers, Antigravity's **Checking…** row included; the server's shared reading, agy's `/usage` read at
 most once a minute in a slot of its own that no answer waits for, a held agy delaying nothing, are tested in
@@ -200,7 +201,7 @@ driver's header):
 10. A change to or from Always proceed ends this app's `agy acp` for the conversation when one runs (the next one has
     the flag, or not), and a send right after it is confirmed. It is refused while a turn runs or a request is held;
     with no process running it is only recorded.
-11. Open **Weekly usage**: Antigravity shows **Checking…** (or, after a restart, its saved groups with **Read** and a
+11. Look at **Weekly usage** (closed or open): Antigravity shows **Checking…** (or, after a restart, its saved groups with **Read** and a
     time), then its groups a few seconds later, and the service journal shows one
     `"event":"antigravity-usage"` line with a `groups` count at most once a minute. A `failed` line names why agy's
     `/usage` could not be read under the service.

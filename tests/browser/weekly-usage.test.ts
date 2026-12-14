@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { parent, setup } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
-test('Weekly usage keeps its last reading on screen and takes the one the server was updating', { timeout: 20_000 }, async (t) => {
+test('Weekly usage reads while the sidebar shows, keeps its last reading on screen and takes the one the server was updating', { timeout: 20_000 }, async (t) => {
   const { app } = await setup(t);
   const { page, local } = await servedPage(t, app);
   page.setDefaultTimeout(5_000);
@@ -23,13 +23,22 @@ test('Weekly usage keeps its last reading on screen and takes the one the server
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   const panel = page.getByRole('button', { name: /Weekly usage/ });
   const claude = page.locator('.usage-row').filter({ hasText: 'Claude Code' });
+  // Closed, the panel shows each platform's figure in one row, with its reset time as the tooltip.
+  const summary = page.locator('.usage-summary');
+  await summary.getByRole('img', { name: 'Claude Code 10% used', exact: true }).waitFor();
+  assert.equal(await summary.getByRole('img', { name: 'Codex Unavailable', exact: true }).count(), 1);
+  assert.deepEqual(await summary.locator('li').evaluateAll((items) => items.map((item) => item.getAttribute('title'))),
+    ['Claude Code', 'Codex · Unavailable']);
+  // Opened, it shows the full list from the same reading.
   await panel.click();
   await claude.getByText('10% used', { exact: true }).waitFor();
   assert.equal(await page.locator('.usage-row').filter({ hasText: 'Codex' }).getByText('Unavailable', { exact: true }).count(), 1);
-  // Closed and opened again, the panel shows the last reading while it asks for a new one.
+  assert.equal(await summary.count(), 0);
+  assert.equal(asked, 1);
+  // A screen shown again shows the last reading while it asks for a new one.
+  const showAgain = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const again = page.waitForRequest('**/api/usage');
-  await panel.click();
-  await panel.click();
+  await showAgain();
   await again;
   assert.equal(await claude.getByText('10% used', { exact: true }).count(), 1);
   assert.equal(await page.getByText('Checking limits…').count(), 0);
@@ -39,8 +48,7 @@ test('Weekly usage keeps its last reading on screen and takes the one the server
   assert.equal(asked, 3);
   // A server that does not answer leaves the last reading in place.
   const failed = page.waitForResponse('**/api/usage');
-  await panel.click();
-  await panel.click();
+  await showAgain();
   await failed;
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   assert.equal(await claude.getByText('25% used', { exact: true }).count(), 1);
@@ -65,12 +73,17 @@ test('Weekly usage draws every account the reading has, one row per platform wit
   await page.route('**/api/usage', (route) => route.fulfill({ json: answers[Math.min(asked++, answers.length - 1)] }));
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   const panel = page.getByRole('button', { name: /Weekly usage/ });
+  // Closed, Antigravity shows its most used group's weekly figure, named with its reset time in the tooltip.
+  const shown = await page.evaluate((at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), resets);
+  const summary = page.locator('.usage-summary');
+  await summary.getByRole('img', { name: 'Antigravity Gemini Models 1% used', exact: true }).waitFor();
+  assert.equal(await summary.locator('li').nth(2).getAttribute('title'), `Antigravity · Gemini Models · Resets ${shown}`);
+  assert.deepEqual(await summary.locator('.mark').allTextContents(), ['✱', '>_', '▲']);
   await panel.click();
   const groups = page.locator('.usage-groups').filter({ hasText: 'Antigravity' });
   const gemini = groups.locator('.usage-meter').filter({ hasText: 'Gemini Models' });
   await gemini.getByText('1% used', { exact: true }).waitFor();
   assert.equal(await gemini.getByRole('progressbar', { name: 'Antigravity Gemini Models weekly usage' }).count(), 1);
-  const shown = await page.evaluate((at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), resets);
   assert.equal(await gemini.getByText(`Resets ${shown} · 5-hour: 40% used`, { exact: true }).count(), 1);
   // Each platform is a row of the list, marked as the sidebar marks its sessions.
   const list = page.getByRole('list', { name: 'Weekly usage by platform' });
@@ -81,8 +94,7 @@ test('Weekly usage draws every account the reading has, one row per platform wit
     await other.getByText('5-hour: 0% used', { exact: true }).count()], [1, 0, 1]);
   assert.equal(await page.locator('.usage-platforms > .usage-row').filter({ hasText: 'Codex' }).getByText('Unavailable', { exact: true }).count(), 1);
   // Antigravity unavailable is a row like the others.
-  await panel.click();
-  await panel.click();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const unavailable = page.locator('.usage-platforms > .usage-row:not(.usage-groups)').filter({ hasText: 'Antigravity' });
   await unavailable.getByText('Unavailable', { exact: true }).waitFor();
   assert.equal(await page.locator('.usage-groups').count(), 0);
@@ -153,6 +165,9 @@ test('Weekly usage shows a saved Antigravity reading with when it was read, unti
   let asked = 0;
   await page.route('**/api/usage', (route) => route.fulfill({ json: answers[Math.min(asked++, answers.length - 1)] }));
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  // Closed, the saved reading's tooltip says when it was read.
+  await page.locator('.usage-summary').getByRole('img', { name: 'Antigravity Gemini Models 3% used', exact: true }).waitFor();
+  assert.match((await page.locator('.usage-summary li').nth(2).getAttribute('title'))!, /^Antigravity · Gemini Models · Read \S/);
   await page.getByRole('button', { name: /Weekly usage/ }).click();
   const group = page.locator('.usage-groups .usage-meter').filter({ hasText: 'Gemini Models' });
   await group.getByText('3% used', { exact: true }).waitFor();

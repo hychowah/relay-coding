@@ -215,7 +215,14 @@ function Activity({ session, blocks }) {
   }, [status]);
   if (session.asking) return html`<p class="activity waiting">Waiting for your reply</p>`;
   if (status === 'waiting' || session.permissionRequest) return html`<p class="activity waiting">Waiting for your approval</p>`;
-  if (status === 'blocked') return (session.prompt?.question || session.prompt?.group) && !session.cannotSend ? '' : html`<p class="activity waiting">${session.prompt?.reason || 'Claude Code is waiting for input.'}</p>`;
+  if (status === 'blocked') {
+    if ((session.prompt?.question || session.prompt?.group) && !session.cannotSend) return '';
+    return html`<div class="activity waiting"><div>
+      <div>${session.prompt?.reason || 'Claude Code is waiting for input.'}</div>
+      <div class="quiet">${session.cannotSend ? 'Answer in the terminal running Claude Code.'
+        : html`Answer in Claude Code. Queue only sends a follow-up. In Terminal, find this session with <code>claude agents</code>, then run <code>claude attach ID</code> with its short ID.`}</div>
+    </div></div>`;
+  }
   if (status === 'stopped') return html`<p class="activity quiet">Not running</p>`;
   if (status !== 'running') {
     const reply = blocks.findLast((block) => block.kind !== 'user')?.at;

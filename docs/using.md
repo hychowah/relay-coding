@@ -198,12 +198,17 @@ the page draws the server's snapshots.
   or in the project's local settings. Requests that subagents make side by side
   show one at a time, in the order they came, and a new card's buttons answer
   only after a second. Claude Code's own prompt stays open in
-  the session meanwhile (`claude attach`, or the Terminal dock), and whichever
-  answers first decides; the card then goes. Without the hook, or for an
-  interactive session, the screen shows the prompt's text and it is answered in
-  Claude Code. A question is answered in the composer (see below), and a plan in
-  Claude Code. A card waits as long as the hook's `timeout` (an hour in the
-  setup example).
+  the session meanwhile. Whichever answers first decides and the card goes.
+  A card waits as long as the hook's `timeout` (an hour in the setup example).
+
+  If you see **Paused at a prompt** and only a line like “approve Entering
+  worktree”, the screen has no request it can answer. **Queue** sends a
+  follow-up for later. For a background session, open **Terminal**, run
+  `claude agents` to find the session, then run `claude attach ID` with its
+  short ID. Check the prompt and answer there. For an interactive session,
+  answer in its original terminal. Setting up the hook helps with future tool
+  requests. Plans still need an answer in Claude Code. The composer handles
+  supported questions (see below).
 - **Session status.** The sidebar shows Working, Waiting for your reply, Needs approval,
   Paused at a prompt, Idle or Stopped. A pending approval takes priority over
   a question or ongoing work. An idle session shows **Unread reply** until you

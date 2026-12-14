@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { roster } from '../../src/claude/claude.ts';
 import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, recentConversation, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
@@ -26,6 +27,33 @@ async function openLoginFix(t: { after: (fn: () => unknown) => void }, app: { fe
   return { page, frame, origin };
 }
 
+for (const kind of ['background', 'interactive']) {
+  test(`a worktree prompt without a held request explains where to answer (${kind})`, { timeout: 20_000 }, async (t) => {
+    const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+    const id = '33333333-3333-4333-8333-333333333333', short = id.slice(0, 8);
+    transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+    writeFileSync(claudeAgents.list, JSON.stringify([{ kind, id: short, sessionId: id, pid: process.pid,
+      status: 'waiting', state: 'blocked', waitingFor: 'permission prompt' }]));
+    t.after(() => writeFileSync(claudeAgents.list, '[]'));
+    // The stand-in list is cached across tests, including the other kind of worker.
+    await roster(claudeAgents.command, true);
+    const job = join(dir, 'claude', 'jobs', short);
+    mkdirSync(job, { recursive: true });
+    writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, tempo: 'blocked', needs: 'approve Entering worktree' }));
+
+    const { frame } = await openLoginFix(t, app);
+    const activity = frame.locator('.activity.waiting');
+    if (kind === 'background') {
+      await frame.getByText('approve Entering worktree', { exact: true }).waitFor();
+      assert.match(await activity.innerText(), /with claude agents, then run claude attach ID with its short ID/);
+    } else {
+      await activity.getByText('Answer in the terminal running Claude Code.').waitFor();
+      assert.doesNotMatch(await activity.innerText(), /claude attach|Queue/);
+    }
+    assert.equal(await frame.getByRole('region', { name: 'Permission request' }).count(), 0);
+  });
+}
+
 test('a tool permission request held for the screen shows its input as text and Approve answers it', { timeout: 20_000 }, async (t) => {
   const { app, dir, permissionSocket, claudePermissions } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = '33333333-3333-4333-8333-333333333333';
@@ -40,6 +68,7 @@ test('a tool permission request held for the screen shows its input as text and 
   const { frame } = await openLoginFix(t, app);
   const card = frame.getByRole('region', { name: 'Permission request' });
   await card.getByText('Claude Code asks to use Bash.').waitFor();
+  assert.doesNotMatch(await frame.locator('.activity.waiting').innerText(), /claude attach/);
   assert.equal(await card.locator('pre').textContent(), JSON.stringify({ command }, null, 2));
   assert.equal(await card.locator('img').count(), 0);
   assert.deepEqual(await card.locator('li').allTextContents(),

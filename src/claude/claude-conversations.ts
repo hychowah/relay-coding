@@ -204,11 +204,11 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
   // A listed transcript's row for the sidebar, described through this listing's cache.
   async function look(file: TranscriptFile, running: claudeCode.Roster, described: Listing<About>,
-    accept?: (folder: string) => boolean) {
+    accept: (folder: string) => boolean) {
     const entry = await described(file, () => describe(file));
     if (!entry) return;
     const { about } = entry;
-    const listed = !!accept?.(about.folder);
+    const listed = accept(about.folder);
     if (!listed && !running.has(file.id)) return;
     const readReply = () => replyRevision(entry, file, () => claudeTranscript.decoder());
     // Only an asking conversation needs its reply here, to tell whether the user set that reply aside.
@@ -245,8 +245,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const [files, running] = await Promise.all([transcriptFiles(),
         claudeCode.roster(claudePath).then((map) => ({ map }), () => ({ map: new Map() as claudeCode.Roster, failed: true }))]);
       const described = listing(files);
-      return { candidates: files.map((file) => ({ id: file.id, lastWriteAt: file.mtime, mayRun: running.map.has(file.id),
-          look: (accept?: (folder: string) => boolean) => look(file, running.map, described, accept) })),
+      return { candidates: files.map((file) => ({ id: file.id, lastWriteAt: file.mtime,
+          look: (accept: (folder: string) => boolean) => look(file, running.map, described, accept) })),
         ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
     },
 

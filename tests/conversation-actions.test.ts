@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -301,6 +302,14 @@ test("a Codex conversation no Codex program has loads in the policy its rollout 
   // No settings recorded: the workspace's own mode.
   assert.equal((await send(conversation(join(dir, "repo")))).status, 200);
   assert.deepEqual(resumed(), { threadId: resumed().threadId, excludeTurns: true, approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" });
+  // A workspace removed from the picker still governs sends from Recent sessions.
+  assert.equal((await post("/api/workspaces/repo/remove", {})).status, 200);
+  const later = join(dir, "repo-later");
+  execFileSync("git", ["-C", join(dir, "repo"), "worktree", "add", "-q", "-b", "later", later], { stdio: "pipe" });
+  const hidden = conversation(later);
+  await request("/api/sessions");
+  assert.equal((await send(hidden)).status, 200);
+  assert.deepEqual([resumed().threadId, resumed().sandbox], [hidden, "read-only"]);
   // Recorded settings go back as recorded, in a mode this app has no name for too.
   assert.equal((await send(conversation(join(dir, "repo"), [{ timestamp: at(5), type: "turn_context", payload: { approval_policy: "untrusted",
     approvals_reviewer: "user", sandbox_policy: { type: "workspace-write" } } }]))).status, 200);

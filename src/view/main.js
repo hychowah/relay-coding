@@ -18,7 +18,7 @@ import { restored, watchVersion } from './refresh.js';
 
 const narrow = matchMedia('(max-width: 760px)');
 const state = {
-  workspaces: [], // [{id, name, agents, added?}]: configured targets, then the folders the user added
+  workspaces: [], // [{id, name, agents, added?}]: visible targets and added folders in menu order
   space: 'all', // a target id, or 'all' for recent sessions in all projects
   bar: null, barError: '',
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
@@ -135,6 +135,8 @@ const readBar = oneAtATime(async () => {
   }
   barFailed = false;
   observe(body, space);
+  const order = new Map(body.workspaceOrder.map((id, index) => [id, index]));
+  state.workspaces.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
   // A listing with a warning could not tell which Claude Code conversations run, so it shows them stopped.
   if (!body.warning) for (const session of barSessions(body)) noteStatus(pathOf(session), session.status);
   const current = barSessions(body).find((session) => pathOf(session) === opened());

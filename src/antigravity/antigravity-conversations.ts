@@ -93,8 +93,8 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       return { candidates: files.map((file) => {
         const summary = byId.get(file.id)!, live = acp.live(file.id);
         const mayRun = activityOf(summary, file, live).status !== "idle";
-        return { id: file.id, lastWriteAt: file.mtime, mayRun, look: async (accept?: (folder: string) => boolean) => {
-          const listed = !!accept?.(summary.folder);
+        return { id: file.id, lastWriteAt: file.mtime, look: async (accept: (folder: string) => boolean) => {
+          const listed = accept(summary.folder);
           if (!listed && !mayRun) return;
           const entry = await described(file, () => agy.describe(file.path, file.size));
           if (!entry) return;

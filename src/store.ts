@@ -233,12 +233,26 @@ export class AntigravityKept {
  */
 export class FolderStore {
   private readonly file: string;
+  private readonly hiddenFile: string;
+  private hidden: string[];
   private readonly folders: { id: string; name: string; directory: string }[] = [];
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.hiddenFile = join(dataDir, "hidden-targets.json");
+    this.hidden = existsSync(this.hiddenFile) ? JSON.parse(readFileSync(this.hiddenFile, "utf8")) : [];
     this.file = join(dataDir, "folders.json");
     if (existsSync(this.file)) this.folders.push(...JSON.parse(readFileSync(this.file, "utf8")));
+  }
+
+  /** Removing a configured target changes its menu visibility only. Its configuration still governs sends. */
+  visible(id: string) { return !this.hidden.includes(id); }
+
+  setVisible(id: string, visible: boolean) {
+    if (this.visible(id) === visible) return;
+    const hidden = visible ? this.hidden.filter((entry) => entry !== id) : [...this.hidden, id];
+    save(this.hiddenFile, hidden);
+    this.hidden = hidden;
   }
 
   list(): Target[] {

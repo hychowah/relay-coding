@@ -141,7 +141,48 @@ test("an added folder joins the workspace menu until removed, and Relay operatio
   assert.equal((await post(`/api/workspaces/${workspace.id}/remove`, {})).status, 200);
   assert.ok(!(await menu()).some((entry: { id: string }) => entry.id === workspace.id));
   assert.ok(existsSync(join(dir, "one", "site")));
-  for (const id of [workspace.id, "notes"]) assert.equal((await post(`/api/workspaces/${id}/remove`, {})).status, 404);
+  for (const id of [workspace.id, "unknown"]) assert.equal((await post(`/api/workspaces/${id}/remove`, {})).status, 404);
+});
+
+test("a configured workspace can leave the menu and return with its settings without changing Relay", async (t) => {
+  const { request, post, call, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = randomUUID();
+  transcript(dir, "codex", id, codexIn(id, join(dir, "repo-fix-x")));
+  const menu = async () => (await (await request("/api/workspaces")).json()).workspaces;
+  const original = (await menu()).find((item: any) => item.id === "repo");
+  const saved = () => new FolderStore(join(dir, "data")).visible("repo");
+  const session = async () => (await (await request(`/api/conversations/codex/${id}`)).json()).session;
+  assert.equal((await session()).targetId, "repo");
+  assert.equal((await post("/api/workspaces/repo/remove", {})).status, 200);
+  assert.equal((await post("/api/workspaces/repo/remove", {})).status, 404);
+  assert.equal(saved(), false);
+  assert.ok(!(await menu()).some((item: any) => item.id === "repo"));
+  assert.equal((await session()).targetId, undefined);
+  const listing = await (await request("/api/sessions")).json();
+  assert.deepEqual(listing.activity, []);
+  assert.deepEqual(listing.workspaceOrder, ["notes", "planner"]);
+  assert.ok((await call("sessions.targets", {})).result.data.targets.some((item: any) => item.id === "repo"));
+  symlinkSync(join(dir, "repo"), join(dir, "alias"));
+  const restored = await (await post("/api/workspaces", { folder: join(dir, "alias") })).json();
+  assert.deepEqual(restored.workspace, original);
+  assert.ok(saved());
+  assert.equal((await session()).targetId, "repo");
+  assert.equal((await (await request("/api/workspaces/repo")).json()).permissionMode, "acceptEdits");
+});
+
+test("workspaces sharing a folder sort together, count activity once and restore independently", async (t) => {
+  const { request, post, dir } = await setup(t, (dir) => {
+    const repo = gitTarget(dir);
+    return [repo, { ...repo, id: "second", name: "Second" }];
+  });
+  const id = randomUUID();
+  transcript(dir, "codex", id, codexIn(id, join(dir, "repo-fix-x")));
+  const listing = await (await request("/api/sessions")).json();
+  assert.deepEqual(listing.workspaceOrder, ["repo", "second", "notes", "planner"]);
+  assert.deepEqual(counts(listing), { repo: { id: "repo", working: 1, waiting: 0 } });
+  assert.equal((await post("/api/workspaces/repo/remove", {})).status, 200);
+  const restored = await (await post("/api/workspaces", { folder: join(dir, "repo") })).json();
+  assert.equal(restored.workspace.id, "repo");
 });
 
 test("+ in an added folder starts in that folder or a worktree git reports for it, and lists its sessions", async (t) => {
@@ -163,7 +204,8 @@ test("+ in an added folder starts in that folder or a worktree git reports for i
   assert.deepEqual([repo.worktrees.map((tree: { branch: string }) => tree.branch), shown(repo)], [["main", "fix-x"], [ids[0]]]);
   assert.deepEqual([folder.folder, folder.worktrees, shown(folder)], [plain, [], [ids[1]]]);
 
-  assert.deepEqual(await workspace(repoId + "?sessions=only"), { sessions: repo.sessions, activity: repo.activity });
+  assert.deepEqual(await workspace(repoId + "?sessions=only"), {
+    sessions: repo.sessions, activity: repo.activity, workspaceOrder: [plainId, repoId, "notes", "planner"] });
 
   claudeAgents.ran();
   const create = (targetId: string, worktree: string) => post("/api/sessions", { targetId, agent: "claude", worktree, text: "Fix x." });
@@ -294,6 +336,17 @@ test("activity finds a worktree made after the workspace was listed, and skips m
   assert.deepEqual(counts(await (await request("/api/sessions")).json()), { repo: { id: "repo", working: 2, waiting: 0 } });
 });
 
+test("a finished session in a new worktree moves its workspace up on refresh", async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  await request("/api/sessions");
+  const later = join(dir, "repo-later");
+  execFileSync("git", ["-C", join(dir, "repo"), "worktree", "add", "-q", "-b", "later", later], { stdio: "pipe" });
+  transcript(dir, "claude", randomUUID(), claudeLines.map((line) => ({ ...line, cwd: later })));
+  const listing = await (await request("/api/sessions")).json();
+  assert.deepEqual(listing.activity, []);
+  assert.deepEqual(listing.workspaceOrder, ["repo", "notes", "planner"]);
+});
+
 test("a live folder that fits no workspace lists the worktrees again at most once a minute", async (t) => {
   const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -326,6 +379,7 @@ test("an old Codex question counts where the sidebar shows it, and not where new
   for (const path of ["/api/sessions", `/api/workspaces/${workspace.id}?sessions=only`]) {
     const body = await (await request(path)).json();
     assert.deepEqual([shownQuestion(body), counts(body)], [false, {}], path);
+    assert.deepEqual(body.workspaceOrder, [workspace.id, "repo", "notes", "planner"], path);
   }
   const repo = await (await request("/api/workspaces/repo?sessions=only")).json();
   assert.deepEqual([shownQuestion(repo), counts(repo)], [true, { repo: { id: "repo", working: 0, waiting: 1 } }]);
@@ -364,7 +418,7 @@ test("a sidebar refresh reads only the transcripts that changed, whichever works
   assert.ok(first.opened.length > 0);
   // Nothing changed: the refresh opens no transcript, not even the subagent's, which it never shows.
   assert.deepEqual(await listing(repo), { ids: own, opened: [] });
-  // The other workspace's listing stops at its 30 rows, and Repo's next listing still has what its own listing read.
+  // The other workspace shows 30 rows, and Repo's next listing still has what its own listing read.
   assert.equal((await listing(elsewhere)).ids.length, 30);
   assert.deepEqual(await listing(repo), { ids: own, opened: [] });
   // A rollout written since is read again, and only that one.

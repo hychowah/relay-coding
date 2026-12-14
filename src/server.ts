@@ -33,7 +33,7 @@ import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, 
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import * as codeBrowser from "./code-browser.ts";
-import { activityByWorkspace, createSessionList, listed, type Row } from "./session-list.ts";
+import { createSessionList, listed } from "./session-list.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
 
 // This file tells the agents it starts, sends to, stops and answers apart with switch statements over the agent, each
@@ -115,13 +115,15 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
   const attachmentRoot = agentAttachmentRoot(dataDir, "claude");
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
-  const workspaces = () => [...targets, ...folders.list()];
+  const allWorkspaces = () => [...targets, ...folders.list()];
+  const workspaces = () => allWorkspaces().filter((target) => folders.visible(target.id));
   const findWorkspace = (id: string) => workspaces().find((target) => target.id === id);
   const isAdded = (target: Target) => !targets.includes(target);
   // Each target's real folder, so adding it through a symlink or a trailing slash answers the target itself.
-  const realFolders = new Map(targets.map((target): [string, Target] => {
-    try { return [realpathSync(target.directory), target]; } catch { return [resolve(target.directory), target]; }
-  }));
+  const realFolders = targets.map((target) => {
+    try { return { directory: realpathSync(target.directory), target }; }
+    catch { return { directory: resolve(target.directory), target }; }
+  });
   app.use(async (c, next) => {
     // Only this app's own names, which closes DNS-rebinding paths to Start.
     if (!hosts.includes(new URL(c.req.url).host)) return c.text("Unknown host.", 421);
@@ -353,15 +355,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
     antigravity: antigravityConversations } satisfies Record<Agent, AgentConversations>;
-  const sessions = createSessionList(agents, pins, names);
+
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
+  const workspaceTrees = (target: Target, trees: Worktree[]) =>
+    !isAdded(target) || trees.some((tree) => tree.folder === target.directory) ? trees : [];
   async function treesOf(target: Target): Promise<Worktree[]> {
     if (!isAdded(target)) return worktrees(target);
-    const trees = await worktrees(target).catch(() => []);
-    return trees.some((tree) => tree.folder === target.directory) ? trees : [];
+    return workspaceTrees(target, await worktrees(target).catch(() => []));
   }
-  const foldersOf = (target: Target, trees: Worktree[]) => trees.length ? trees.map((tree) => tree.folder) : [target.directory];
+  const foldersOf = (target: Target, trees: Worktree[]) =>
+    isAdded(target) && !trees.length ? [target.directory] : trees.map((tree) => tree.folder);
   // The workspace menu shows each folder under its name, a folder in the home folder as `~/…`; the screen alone sees it.
   const entry = (target: Target) => ({ id: target.id, name: target.name, folderLabel: homeLabel(target.directory), agents: target.agents,
     ...(isAdded(target) ? { added: true } : {}) });
@@ -387,9 +391,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (typeof folder === "string" && isAbsolute(folder))
       directory = await realpath(folder).then(async (path) => (await stat(path)).isDirectory() ? path : "", () => "");
     if (!directory) return c.json({ error: "Not an existing folder." }, 400);
-    return c.json({ workspace: entry(realFolders.get(directory) ?? folders.add(directory, workspaces().map((target) => target.name))) });
+    const matches = realFolders.filter((entry) => entry.directory === directory);
+    const target = (matches.find((entry) => !folders.visible(entry.target.id)) ?? matches.at(-1))?.target;
+    if (target) folders.setVisible(target.id, true);
+    return c.json({ workspace: entry(target ?? folders.add(directory, allWorkspaces().map((target) => target.name))) });
   });
-  app.post("/api/workspaces/:id/remove", (c) => folders.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "Not an added folder." }, 404));
+  app.post("/api/workspaces/:id/remove", (c) => {
+    const target = findWorkspace(c.req.param("id"));
+    if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    if (isAdded(target)) folders.remove(target.id);
+    else folders.setVisible(target.id, false);
+    return c.json({ ok: true });
+  });
   app.get("/api/workspaces/:targetId", async (c) => {
     const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
@@ -398,8 +411,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const branches = new Map(foldersOf(target, trees).map((folder) =>
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
-        const { rows, counted, warning } = await sessions((folder) => branches.has(folder));
-        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.folder) })), activity: await activityOf(counted),
+        const { rows, activity, workspaceOrder, warning } = await sessions((folder) => branches.has(folder));
+        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.folder) })), activity, workspaceOrder,
           ...(warning ? { warning } : {}) };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
@@ -468,37 +481,33 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // repository's project. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
     try {
-      const { rows, counted, warning } = await sessions();
+      const { rows, activity, workspaceOrder, warning } = await sessions();
       const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
       for (const row of rows) {
         const project = projectOf(row.folder);
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
         groups.get(project)!.sessions.push(listed(row));
       }
-      return c.json({ groups: [...groups.values()], activity: await activityOf(counted), ...(warning ? { warning } : {}) });
+      return c.json({ groups: [...groups.values()], activity, workspaceOrder, ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });
-  // For the workspace menu, with each sidebar listing: which sessions in each workspace are working or waiting for the
-  // user, by workspace id and opaque session key only. Placed by the worktrees git last listed, which a live folder they lack lists again.
-  // Each refresh reads the listings once for all folders, since one git cannot list is asked again each time.
-  const activityOf = (rows: Row[]) => activityByWorkspace(rows, async (folders) => {
-    await relistFor(workspaces(), folders);
-    const listed = await listings();
-    return new Map(folders.flatMap((folder) => {
-      const id = placeIn(listed, folder)?.target.id;
-      return id ? [[folder, id] as const] : [];
-    }));
+  // Both sidebar views use the same worktree listing for the activity badges and the menu order.
+  const sessions = createSessionList(agents, pins, names, async (sessionFolders) => {
+    // A hidden target's new worktrees still need its permission mode on a later send.
+    await relistFor(allWorkspaces(), sessionFolders);
+    const listed = await listings(workspaces());
+    return listed.map(({ target, trees }) => ({ id: target.id, folders: foldersOf(target, trees) }));
   });
 
   // The workspace and worktree a session's folder belongs to, from the worktrees git last listed for each
   // workspace, wherever they are, so a snapshot or a send does not run git. An added folder that is not one of
   // its repository's worktrees has none.
-  const listings = () => Promise.all(workspaces().map(async (target) => ({ target, trees: await knownWorktrees(target) })));
-  async function placeOf(folder: string) { return placeIn(await listings(), folder); }
+  const listings = (spaces: Target[]) => Promise.all(spaces.map(async (target) => ({ target, trees: workspaceTrees(target, await knownWorktrees(target)) })));
+  async function placeOf(folder: string) { return placeIn(await listings(allWorkspaces()), folder); }
   function placeIn(listed: { target: Target; trees: Worktree[] }[], folder: string) {
     for (const { target, trees } of listed) {
-      if (isAdded(target) && !trees.some((tree) => tree.folder === target.directory)) {
+      if (isAdded(target) && !trees.length) {
         if (folder === target.directory) return { target, worktree: folder, branch: "", hasGit: false };
         continue;
       }
@@ -568,7 +577,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
     const { listed, page } = opened;
-    const place = await placeOf(listed.folder);
+    const place = placeIn(await listings(workspaces()), listed.folder);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),

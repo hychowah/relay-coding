@@ -137,6 +137,15 @@ them, with that warning, and the workspace stays available for browsing.
 
 ## Workspaces
 
+**Open workspace…** lists the workspace with the latest session update first.
+An update in any worktree counts. Workspaces with no sessions come last.
+The order refreshes with the sidebar and keeps your selection.
+
+Use **✕** then **Confirm** to remove any workspace from the menu. Its files and
+sessions stay in place. Configured targets remain available to Relay and keep
+their settings. To restore a workspace, use **Choose a folder…** and pick its
+folder again.
+
 **+** starts a session in an existing worktree, or in an added folder outside Git.
 Its form shows the workspace's agents as cards to pick from, then one composer card:
 for Claude Code an optional session name, the request, the settings as pills
@@ -148,8 +157,7 @@ the menu says how many of its sessions are working and how many wait for you, an
 without asking for you, until you show that workspace; the closed picker sums the
 other workspaces. A listing whose `warning` says it could not tell which sessions run
 raises no mark, and the marks stay in this browser across reloads. A workspace with none of these shows its folder there
-instead, one in your home folder as `~/…`. **✕** then **Confirm**
-in the workspace menu forgets it. A click anywhere else on this screen closes the open
+instead, one in your home folder as `~/…`. A click anywhere else on this screen closes the open
 workspace menu, and that click still does what it would have done. The server owns the
 session model: its readers turn Claude Code's and Codex's transcripts into blocks, and
 the page draws the server's snapshots.

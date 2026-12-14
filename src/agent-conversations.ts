@@ -9,9 +9,8 @@ export interface SessionActivity {
 /** What each agent answers about its conversations. server.ts holds one entry per agent in its agents table, the only
     place that picks an agent. Start, send and stop are not here; they still branch on the agent in server.ts. */
 export interface AgentConversations {
-  /** Every conversation the sidebar may show, in any order, each with when it was last written and whether it may run
-      or ask now wherever it is. Reads no transcript. `warning`: agent state that could not be read; the candidates
-      that could be read still come. Throws nothing. */
+  /** Every conversation the sidebar may show, in any order, each with when it was last written. Reads no transcript.
+      `warning`: agent state that could not be read; the candidates that could be read still come. Throws nothing. */
   candidates(): Promise<{ candidates: Candidate[]; warning?: string }>;
   /** The conversation's snapshot parts: its row, its start, the agent's page and the position before that page.
       Undefined when it could not be found here. May throw `Unreadable` (agent-shared.ts) when agent state it needs
@@ -27,11 +26,11 @@ export interface AgentConversations {
 
 /** One conversation as the sidebar orders and cuts it, read without opening its transcript. */
 export interface Candidate {
-  id: string; lastWriteAt: number; mayRun: boolean;
-  /** Its row. `accept` is given while the sidebar still lists by folder, and `listed` says whether it took this folder.
+  id: string; lastWriteAt: number;
+  /** Report the folder of every root conversation to `accept` for menu ordering. `listed` says whether it took this folder.
       A row not listed comes back only while it runs or asks (it counts in its workspace's activity). A row the sidebar
       never shows (a subagent's) never comes back. */
-  look(accept?: (folder: string) => boolean): Promise<{ row: Listed; listed: boolean } | undefined>;
+  look(accept: (folder: string) => boolean): Promise<{ row: Listed; listed: boolean } | undefined>;
 }
 
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with

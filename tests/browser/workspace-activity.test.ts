@@ -62,6 +62,35 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
   return { page, frame, dir, added, failures, picker, choose, refresh, setRewrite: (change: (body: any) => any) => { rewrite = change; } };
 }
 
+test('the picker follows session writes without changing selection and removes configured workspaces', async (t) => {
+  const { frame, page, dir, added: { other }, choose, refresh, failures } = await openScreen(t, ['other']);
+  const write = (folder: string, at: number) =>
+    transcript(dir, 'claude', randomUUID(), claudeLines.map((line) => ({ ...line, cwd: folder })), at);
+  const now = Date.now();
+  write(join(dir, 'repo'), now - 3000);
+  write(other.folder, now - 2000);
+  await choose('Repo');
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).waitFor();
+  await openWorkspaceMenu(frame);
+  const names = frame.locator('.menu .space-name');
+  assert.deepEqual(await names.allTextContents(), ['other', 'Repo', 'Notes site', 'Planner']);
+  await frame.getByRole('button', { name: /Open workspace/ }).click();
+  write(join(dir, 'repo-fix-x'), now);
+  await refresh();
+  await openWorkspaceMenu(frame);
+  assert.deepEqual(await names.allTextContents(), ['Repo', 'other', 'Notes site', 'Planner']);
+  assert.equal(await frame.locator('.menu [aria-current]').getAttribute('aria-label'), 'Repo');
+  const remove = frame.locator('.menu li').filter({ hasText: 'Repo' }).locator('.remove');
+  await remove.click();
+  await frame.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await remove.waitFor({ state: 'detached' });
+  assert.equal(await frame.locator('.menu [aria-current]').getAttribute('aria-label'), 'other');
+  await page.reload();
+  await openWorkspaceMenu(frame);
+  assert.ok(!(await names.allTextContents()).includes('Repo'));
+  assert.deepEqual(failures, []);
+});
+
 test('the workspace menu shows which workspaces have an agent working or waiting, and the others\' folders', { timeout: 30_000 }, async (t) => {
   const long = 'a-folder-name-too-long-for-the-sidebar';
   const { frame, dir, added: { added, [long]: wide }, failures, picker, choose } = await openScreen(t, ['added', long]);

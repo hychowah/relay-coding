@@ -114,7 +114,16 @@ server's own platform gets the executor from that install; for another, put the 
 screen names the missing folder. A Codex update copies the new executor at the next connection. That folder,
 and each folder above it up to and including the home folder, must be the user's own and closed to others'
 writes. Where the user's umask is `002` (user private groups), an existing `~/.cache` is often group-writable:
-`chmod go-w ~/.cache` on the device.
+`chmod go-w ~/.cache` on the device. The first copy is about 78 MB (Codex 0.177.3 for Linux x86_64), which
+takes minutes over a slow link.
+
+A Windows machine is not a device yet, but its WSL can be one: a Linux device reached through the machine's
+own OpenSSH. Install `openssh-server` in the WSL distribution with its `ssh` units masked (nothing listens),
+and a root-owned script there that runs `mkdir -p /run/sshd` and then `/usr/sbin/sshd -i` with key sign-in
+only, for that user only and no forwarding. Put this server's key in the WSL user's `authorized_keys`, then
+give the device an alias in `~/.ssh/config` whose `ProxyCommand` is `ssh <windows-alias> "wsl.exe -u root -e
+<that script>"`, with `HostKeyAlias` and `User` set, and its host key (read over the Windows connection) in
+`known_hosts`. Windows OpenSSH then starts WSL's `sshd` for each connection.
 
 Codex for a device runs as a private `codex app-server` of this app's own, with the user's Codex home and
 sign-in and the device's executor as its only environment. Nothing of Codex's settings that would run on this

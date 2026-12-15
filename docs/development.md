@@ -170,6 +170,15 @@ With the user, never in an automated test, and on a disposable workspace (not a 
 
 Record which steps passed, the Codex version, and the device's platform here.
 
+- 2026-12-15, Codex 0.177.3, Ubuntu 26.04 x86_64 under WSL on a Windows machine, reached through Windows
+  OpenSSH and a per-connection `sshd -i` (the WSL route in `docs/setup.md`), over Tailscale. Steps 1–3
+  passed through the app's own modules: the worker was copied (78 MB, about 200 s over that link) into a
+  folder of mode 700, the device connected, and worktrees, a folder, a file's text, name and text search,
+  the change list and a command all answered from the device; a second connection reused the copy (about
+  13 s to connect, from the SSH connections through that chain). Found there: the executor reports its
+  version as `"0.0.0"` (unknown), which the worker first refused as another release. Steps 4–10 (a Codex
+  conversation there) are not run yet.
+
 ## What is verified
 
 The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for

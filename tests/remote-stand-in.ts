@@ -38,6 +38,8 @@ export function standInDevices(dir: string, devices: Record<string, Partial<Stan
   for (const [name, device] of Object.entries(devices)) {
     const home = join(root, name, "home"), workspace = join(root, name, "ws");
     mkdirSync(home, { recursive: true }); mkdirSync(workspace, { recursive: true });
+    // A home folder others cannot write to, as a real one is, whatever the umask of whoever runs the tests.
+    chmodSync(home, 0o755);
     resolved[name] = { home, workspace, ...device };
   }
   const save = () => writeFileSync(config, JSON.stringify(resolved));
@@ -77,7 +79,8 @@ child.on("exit", (code, signal) => process.exit(code ?? 255));
   const appServerLog = join(root, "app-server.log");
   writeFileSync(appServerLog, "");
   writeFileSync(join(release, "bin", "codex"), deviceCodexScript(appServerLog));
-  writeFileSync(join(release, "bin", "codex-exec-server"), execServerScript(WORKER_VERSION));
+  // Codex 0.177.3's standalone executor reports its version as unknown, "0.0.0" (seen on a real device).
+  writeFileSync(join(release, "bin", "codex-exec-server"), execServerScript("0.0.0"));
   chmodSync(join(release, "bin", "codex"), 0o755);
   chmodSync(join(release, "bin", "codex-exec-server"), 0o755);
   // The sandbox helper Codex ships beside its executor on Linux, copied and checked with it.

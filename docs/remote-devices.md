@@ -49,6 +49,8 @@ file's SHA-256 (the executor's, and for Linux that of the `bwrap` beside it, whi
 there) is checked on the device before it is moved into place and before every start. That folder, and each
 folder above it up to the home folder, must be the user's own and closed to others' writes, checked at the
 copy and at every start, so no other user of the device can swap a file between its check and its start.
+The executor's own answer to `initialize` must name that version or `0.0.0`, which Codex 0.177.3's standalone
+build reports (seen on a real device); the SHA-256 check is what ties the file to the main server's Codex.
 
 **SSH is the user's own OpenSSH.** A device names an alias from `~/.ssh/config` (or `user@host`), never
 from the browser. Every connection is `ssh -T -x -a` with `BatchMode=yes`, `StrictHostKeyChecking=yes`,

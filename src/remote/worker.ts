@@ -351,8 +351,10 @@ export function createWorker(context: WorkerContext, device: Device): Worker {
       await link.closed;
       throw state.state === "disconnected" || state.state === "connecting" ? failure("incompatible", "The device's worker did not start") : failure(state.state, state.reason ?? "");
     }
+    // The executor names its release, or "0.0.0" when its build does not know it (Codex 0.177.3's standalone package, as
+    // seen on a real device); the SHA-256 check before every start already ties the file to this computer's Codex.
     const version = answer?.environmentInfo?.executorVersion;
-    if (typeof answer?.sessionId !== "string" || (version !== undefined && version !== build.version)) {
+    if (typeof answer?.sessionId !== "string" || (version !== undefined && version !== "0.0.0" && version !== build.version)) {
       link.terminate();
       throw failure("incompatible", `The device's worker is not Codex ${build.version}'s`);
     }

@@ -238,10 +238,16 @@ test("a command on a device returns all its output, or fails where the device co
     { code: null, stdout: "", stderr: "", truncated: true });
 });
 
-test("a worker of another Codex version is refused with what to do", { skip }, async (t) => {
+test("a worker naming another Codex version is refused with what to do; one naming this computer's connects", { skip }, async (t) => {
   const { request, stand } = await withDevices(t, { a: {} }, () => [workspace("arm", "a")]);
   repository(stand.devices.a.workspace, "readme\n");
+  // One naming this computer's release connects. One saying "0.0.0" (unknown), as Codex 0.177.3's does, is the
+  // stand-in every other device test connects to.
   const executor = join(stand.codexPath, "..", "codex-exec-server");
+  writeFileSync(executor, execServerScript(WORKER_VERSION));
+  chmodSync(executor, 0o755);
+  const { trees: named } = await reopen(t, stand);
+  assert.equal((await named("a", REMOTE_WORKSPACE))[0].branch, "main");
   writeFileSync(executor, execServerScript("0.1.0"));
   chmodSync(executor, 0o755);
   const answer = await request("/api/workspaces/arm");

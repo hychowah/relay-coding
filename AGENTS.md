@@ -11,7 +11,8 @@ These govern the app: everything in `src/` (the server, the screen and the PTY
 hosts). The coding mailbox follows its own section.
 
 - Only the user's action on this app's own screen starts a session, sends a
-  message, answers an approval, resumes or stops a run or changes a setting. No Relay
+  message, answers an approval, resumes or stops a run, saves a design version or
+  changes a setting. No Relay
   operation and no presentation intent may do any of these.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
@@ -238,6 +239,14 @@ hosts). The coding mailbox follows its own section.
   within bounds and keys as text. File reads and search never follow symlinks,
   expose Git metadata or read Claude's daemon control key,
   including their hard links. Exclude their configured paths even when absent.
+  The app's one write into a worktree is the user's **Save version** on this
+  app's own screen, on this computer only. It creates `.design/` and
+  `.design/.versions/` if absent and one new `<id>.html` and `<id>.json` pair
+  under a generated id, through folders opened one by one without following
+  links and files created exclusively. On failure it cleans up only files
+  it just created. It never overwrites or deletes existing files, stages,
+  commits or writes elsewhere. No Relay operation, view context or device
+  reaches it.
   Display lookups, such as a session's
   workspace and branch, may use the last listing. The modules behind it trust
   their input.

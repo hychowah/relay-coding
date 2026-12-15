@@ -1,7 +1,8 @@
 # Relay coding sessions
 
 A Relay app for running coding agents — **Claude Code**, **Codex** and **Antigravity** — from
-one screen, with a read-only code browser beside the conversation.
+one screen, with a code browser beside the conversation. The browser reads files
+and writes only new design snapshots when you choose **Save version**.
 
 Claude Code sessions run as Claude Code's own background sessions. Codex
 conversations go through Codex's own shared app-server. Antigravity (`agy`)

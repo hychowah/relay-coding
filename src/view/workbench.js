@@ -3,6 +3,7 @@
 import { html, lazy, onDevice, useEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
+import { VersionDialog } from './design-versions.js';
 import { CodePane } from './code-browser.js';
 
 // xterm loads only when the user first opens a terminal.
@@ -48,6 +49,9 @@ function TerminalDock({ root, full, start }) {
 export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const root = browser.root;
+  // A later workspace presentation or file refresh must not replace the editor or redirect a save.
+  const [design, setDesign] = useState(null);
+  const openVersions = (file, snapshot) => setDesign({ root, file, snapshot });
   // The user's terminal is a shell on this computer, so a worktree on another device has none.
   const shell = root && !onDevice(root.folder);
   // `focus` is the Chat layout's id, kept so a reload from an earlier build restores it. Terminal with no worktree to
@@ -78,20 +82,22 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
         onClick=${() => { if (name === 'terminal') setShellFor(browser.id); onModeChange(name); recordActivity('layout.select', { phase: 'succeeded', target: name }); }}>
         <span class=${`layout-icon layout-${name}`} aria-hidden="true">${name === 'terminal' ? '>_' : html`<i></i><i></i>`}</span>
         <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
-      ${root && !special && html`<button type="button" class="design-button" aria-pressed=${shown === 'build' && browser.pane === 'design'}
-        onClick=${() => { browser.update({ pane: 'design' }); onModeChange('build'); recordActivity('design.open', { phase: 'succeeded' }); }}>Design</button>`}
+      ${root && !special && html`<button type="button" class="design-button" aria-label="Design" aria-pressed=${shown === 'build' && browser.pane === 'design'}
+        onClick=${() => { browser.update({ pane: 'design' }); onModeChange('build'); recordActivity('design.open', { phase: 'succeeded' }); }}>Design${browser.discovery?.files.length ? html` <span class="count">${browser.discovery.files.length}</span>` : browser.discovery?.latest ? ' •' : '' }</button>`}
       ${root?.git && html`<button type="button" class="review-changes" onClick=${() => { browser.update({ pane: 'changes' }); onModeChange('build'); recordActivity('changes.review', { phase: 'succeeded' }); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
       </div>
       ${differentRoot && html`<div class="code-context branch-label"><span>Code:</span><code>${root.branch || 'Files'}</code>
         <span class="code-folder">${root.folder}</span><small>Review changes applies here</small></div>`}
     </header>
     <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
-      <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />
+      <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk}
+        openVersions=${openVersions} editingDesign=${!!design} />
         ${shell && html`<${TerminalDock} key=${browser.id} root=${root} full=${shown === 'terminal'} start=${shown === 'terminal' && shellFor === browser.id} />`}</div>
       <${ResizeHandle} label="Conversation width" value=${width} onChange=${setWidth} min=${300} max=${900} reverse />
       <section class="chat-panel" hidden=${shown === 'code' || shown === 'terminal'} aria-label="Agent conversation">
         ${children}
       </section>
     </div>
+    ${design && html`<${VersionDialog} ...${design} close=${() => setDesign(null)} />`}
   </div>`;
 }

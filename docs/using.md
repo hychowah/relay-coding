@@ -12,7 +12,8 @@ the request as its first message.
 
 ## Layout
 
-The screen combines a read-only code browser with coding sessions. Select a workspace
+The screen combines coding sessions with a code browser. Its only write is
+**Save version**, which adds a design snapshot on this computer. Select a workspace
 (a configured target, or a folder added through **Open workspace… › Choose a folder…**)
 and a worktree to browse files without opening a session. The left sidebar switches
 between **Files** and **Sessions**; code and diffs open in center tabs, with the selected
@@ -96,22 +97,25 @@ headings, lists, tables and code blocks. **Source** shows their read-only text;
 search results with line numbers always open Source. Preview and Source keep
 separate reading positions. HTML is escaped, images appear as alt text, and relative
 links stay text; external HTTP(S) and mail links remain clickable. A search jump
-is applied once, so later scrolling is preserved on deployment reload. There are no file writes, staging, accept or
-revert controls. Unsupported languages remain plain text.
+is applied once, so later scrolling is preserved on deployment reload. The file browser cannot edit the source, stage, accept or revert changes. Unsupported languages remain plain text.
 
 ## Preview a UI design
 
-Open a session in the worktree you want to use, then choose **Design** to see open
-and changed HTML files beside chat. On a phone, expand the session header first.
-To start a mockup, choose **Add design brief to draft**. Describe the screen you
-want, review the draft and send it. A new mockup appears in the list when Git
-reports the file. For ignored files or folders outside Git, open the file from
-**Files** and choose **Preview**.
+Put a standalone HTML file such as `.design/index.html` in the worktree.
+**Design** shows the number found, including in subfolders, even when Git ignores
+the folder. Open **Design** to see the first preview beside chat. Use the file
+menu to switch designs. With only saved versions, the latest one appears instead.
+On a phone, expand the session header first.
 
-Choose a design to preview it. **Fit** uses the pane width. **Phone** (390 px),
+In a matching session, **Add design brief to draft** asks the agent for a new
+file under `.design/`. Describe the screen, review the draft and send it.
+Scroll below the preview to find the brief, version trees and other open or
+changed HTML files.
+
+**Fit** uses the pane width. **Phone** (390 px),
 **Tablet** (768 px) and **Desktop** (1440 px) set the layout width and scale down
-to fit. The preview reads the latest file about every five seconds while the page
-is visible. **Source** shows the read-only HTML. **Request changes** adds the file
+to fit. While the page is visible, Design checks for file changes about every
+five seconds. **Source** shows the read-only HTML. **Request changes** adds the file
 name and preview width to your draft in a matching session. Finish the instruction
 and press Send when ready.
 
@@ -120,6 +124,35 @@ sandbox supports native controls such as checkboxes and expandable sections.
 Scripts, form submissions and linked resources such as images, fonts and stylesheets
 are blocked. Files with a meta refresh redirect open only as source or diff.
 Chat snippets stay in the conversation.
+
+For a larger design, keep templates and styles in separate source files, for
+example under `.design/src/`. Have the agent generate one self-contained
+`.design/index.html` after edits. The app previews and versions the resulting
+HTML. It runs no build and does not include the source files in a snapshot.
+
+### Branch a design
+
+Choose **Versions** on a preview or HTML file to capture its current contents.
+Name the version and choose **Save version**. By default a new snapshot branches
+from the latest available version of that file. **Parent** changes the branch
+without replacing your draft. **Use open file** brings back the captured HTML
+after you inspect a different version.
+
+To start from scratch, enter a name under **Version trees** and choose **New
+design**. The name identifies a tree under `.design/` and the screen adds
+`.html` if needed. Write or paste HTML, choose **Preview**, name the version and
+save it. This creates a snapshot only. **Copy HTML** lets you take it elsewhere.
+
+Select any version to see it again. **Edit HTML** changes a copy. Save twice
+from the same starting point to create two branches. Save before reloading.
+
+On local Linux and WSL the app saves up to 500 snapshots per worktree, each
+up to 512 KiB. Other hosts support preview only. On another device,
+Design shows working files and skips version history. Each save adds an HTML file
+and JSON metadata under `.design/.versions/`. Keep those files together to
+preserve the tree. The original HTML can change or disappear independently.
+Saving never stages files or commits to Git. Git can see the files unless
+you ignore `.design/` or just `.design/.versions/`.
 
 ## Search
 
@@ -210,7 +243,8 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Deployment refresh.** Open screens check the running version every 15 seconds
   and when they return to the foreground. A new build reloads the screen and
   restores its workspace, open view, worktree filter, code tabs, pane layout and unsent text.
-  Reload waits for screen writes, selected attachments, live terminal streams and
+  Reload waits for screen writes, selected attachments, unsaved design edits or
+  version names, live terminal streams and
   a conversation reading position that depends on a fetched page.
   Restarting this app ends any terminal's shell; the refreshed screen leaves the terminal closed until you select Terminal again. Screens that predate this
   feature need one manual refresh to pick it up.

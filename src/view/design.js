@@ -1,23 +1,62 @@
-// Designs use only the worktree's checked file snapshots. Chat and tool output stay in the conversation.
+// Worktree files and standalone versions share the same preview isolation. Chat stays in the conversation.
 import { useMemo } from './preact.js';
-import { html, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, html, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 
 export const isDesign = (file) => /\.html?$/i.test(file);
-const brief = 'Create a responsive UI mockup in a new standalone HTML file in this worktree. Use inline CSS and inline SVG, without JavaScript or external resources. Design the following screen: ';
+const brief = 'Create a responsive UI mockup in a new standalone HTML file under .design/ in this worktree. Use inline CSS and inline SVG, without JavaScript or external resources. Design the following screen: ';
 
-export function DesignList({ browser, canAsk, onAsk }) {
+export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
   const changed = browser.changed.filter((change) => change.status !== 'deleted').map((change) => change.file);
-  const files = [...new Set([...browser.tabs, ...changed].filter(isDesign))];
+  const files = [...new Set([...browser.tabs, ...changed].filter((file) => isDesign(file) && !file.startsWith('.design/')))];
+  const [choice, setChoice] = useState('');
+  const designs = browser.discovery?.files ?? [];
+  const active = designs.includes(choice) ? choice : designs[0];
   return html`<section class="design-list">
-    <div><h2>UI designs</h2>
-      <p class="quiet">Preview a standalone HTML file beside the conversation. Open a file from Files or ask the agent to create one.</p>
+    ${active && html`<${DiscoveredPreview} key=${active} browser=${browser} file=${active} choose=${setChoice}
+      canAsk=${canAsk} onAsk=${onAsk} openVersions=${openVersions} />`}
+    <div class="design-library"><h2>UI designs</h2>
+      <p class="quiet">Put standalone HTML in <code>.design/</code> to preview it here automatically.</p>
+      ${browser.discovery?.error && html`<p class="error">${browser.discovery.error}</p>`}
+      ${browser.discovery?.truncated && html`<p class="quiet">Only some designs could be listed.</p>`}
       ${canAsk && html`<button class="primary" type="button" onClick=${() => onAsk(brief)}>Add design brief to draft</button>`}
+      ${children}
       <h3>Open and changed HTML files</h3>
       ${browser.error && html`<p class="error">${browser.error}</p>`}
-      ${!files.length && html`<p class="quiet">No designs here yet.</p>`}
+      ${!files.length && html`<p class="quiet">No other HTML files open or changed.</p>`}
       ${files.map((file) => html`<button class="design-file" key=${file} type="button"
         onClick=${() => browser.open(file, undefined, 'preview')}><code>${file}</code><span>Preview →</span></button>`)}
     </div>
+  </section>`;
+}
+
+// Read the selected design only when its revision changes. For hosts without timestamps,
+// fall back to the discovery tick. Keep the previous document mounted while loading.
+function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions }) {
+  const [doc, setDoc] = useState(null);
+  const revision = browser.discovery.revisions?.[file] ?? browser.discovery;
+  const pending = useRef(null), loaded = useRef(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (pending.current || loaded.current === revision) return;
+    const controller = pending.current = new AbortController();
+    api(browser.url('text', { path: file }), undefined, controller.signal).then(({ ok, body }) => {
+      pending.current = null;
+      if (controller.signal.aborted) return;
+      if (ok) loaded.current = revision;
+      setDoc(ok ? body : { unavailable: body.error });
+    });
+  }, [browser.discovery]);
+  return html`<section class="discovered-design">
+    <div class="version-bar">
+      <select aria-label="Design file" value=${file} onChange=${(event) => choose(event.target.value)}>
+        ${browser.discovery.files.map((name) => html`<option value=${name}>${name}</option>`)}
+      </select>
+      ${!onDevice(browser.root.folder) && html`<button type="button" disabled=${typeof doc?.text !== 'string'}
+        onClick=${() => openVersions(file, doc.text)}>Versions</button>`}
+      <button type="button" onClick=${() => browser.open(file, null, 'code')}>Source</button>
+    </div>
+    ${doc?.text !== undefined ? html`<${DesignPreview} file=${file} text=${doc.text} canAsk=${canAsk} onAsk=${onAsk} />`
+      : html`<p class="quiet explorer-note" role="status">${doc?.unavailable || 'Loading design…'}</p>`}
   </section>`;
 }
 

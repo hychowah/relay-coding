@@ -93,7 +93,7 @@ async function sha256(path: string) {
 }
 
 /** A file's metadata on the device, never following a symbolic link. */
-export interface RemoteMetadata { isDirectory: boolean; isFile: boolean; isSymlink: boolean; size: number }
+export interface RemoteMetadata { isDirectory: boolean; isFile: boolean; isSymlink: boolean; size: number; modifiedAtMs?: number }
 /**
  * A program's end on the device: its exit code (null when it was killed) and its bounded output; `truncated` when a
  * partial run was stopped at its bounds.
@@ -238,7 +238,8 @@ function channelOver(peer: Peer, down: () => DeviceUnavailable): WorkerChannel {
         const results: unknown[] = Array.isArray(answer?.results) ? answer.results : [];
         for (let index = 0; index < Math.min(100, paths.length - from); index++) {
           const entry: any = results[index], meta = entry?.Ok ?? entry?.ok;
-          found.push(meta && typeof meta === "object" ? { isDirectory: !!meta.isDirectory, isFile: !!meta.isFile, isSymlink: !!meta.isSymlink, size: Number(meta.size) || 0 } : undefined);
+          found.push(meta && typeof meta === "object" ? { isDirectory: !!meta.isDirectory, isFile: !!meta.isFile, isSymlink: !!meta.isSymlink, size: Number(meta.size) || 0,
+            modifiedAtMs: Number.isFinite(meta.modifiedAtMs) ? meta.modifiedAtMs : undefined } : undefined);
         }
       }
       return found;

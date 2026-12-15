@@ -52,11 +52,16 @@ function workerFiles(worker: WorkerChannel, git: Git): BrowserFiles {
   return {
     isLink: async (path) => (await worker.metadata(path)).isSymlink,
     canonical: (path) => worker.canonical(path),
-    async list(path, limit) {
+    async list(path, limit, revisionFor) {
       const kept = (await worker.readDirectory(path)).slice(0, limit);
       // The worker's listing follows links, so each entry is looked at again without following one.
       const own = await worker.metadataBatch(kept.map((entry) => posix.join(path, entry.name)));
-      return kept.map((entry, index) => ({ name: entry.name, kind: kindOf(own[index]) }));
+      return kept.map(({ name }, index) => {
+        const info = own[index], kind = kindOf(info);
+        const revision = kind === "file" && revisionFor?.(name) && info?.modifiedAtMs !== undefined
+          ? `${info.size}:${info.modifiedAtMs}` : undefined;
+        return { name, kind, revision };
+      });
     },
     async read(path, limit, recheck) {
       const info = await worker.metadata(path);
@@ -108,7 +113,7 @@ function hostOn(device: Device, worker: Worker): WorkspaceHost {
       const channel = await worker.channel(), path = pathOf(folder), info = await channel.metadata(path);
       return info.isDirectory && !info.isSymlink && await channel.canonical(path) === path;
     },
-    directory: async (root, path) => codeBrowser.directory(await files(), pathOf(root), path),
+    directory: async (root, path, revisionFor) => codeBrowser.directory(await files(), pathOf(root), path, revisionFor),
     fileText: async (root, path) => codeBrowser.fileText(await files(), pathOf(root), path),
     search: async (root, query, mode, inGit) => codeBrowser.search(await files(), pathOf(root), query, mode, inGit),
   };

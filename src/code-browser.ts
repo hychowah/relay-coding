@@ -10,10 +10,12 @@ import { basename, dirname, join, posix, resolve } from "node:path";
 import { DeviceUnavailable, readFailure } from "./devices.ts";
 import { localGit, type Git } from "./workspace.ts";
 
-const FILE_BYTES = 512 * 1024, ENTRY_LIMIT = 2_000, SCAN_LIMIT = 10_000, MATCH_LIMIT = 200, SEARCH_MS = 5_000, TEXT_BYTES = 16 * 1024 * 1024;
+export const ENTRY_LIMIT = 2_000, FILE_BYTES = 512 * 1024;
+const SCAN_LIMIT = 10_000, MATCH_LIMIT = 200, SEARCH_MS = 5_000, TEXT_BYTES = 16 * 1024 * 1024;
 const safe = (file: string) => !file.split('/').some((part) => part === '.git' || part === '..' || !part);
 interface FileIdentity { dev: number; ino: number }
 export interface Protection { protectedFiles: { paths: string[]; identity: FileIdentity | null }[] }
+type DirectoryEntry = { name: string; kind: EntryKind; revision?: string };
 export type EntryKind = 'file' | 'directory' | 'link' | 'unavailable';
 
 /**
@@ -26,7 +28,7 @@ export interface BrowserFiles {
   /** `path` with every link resolved. */
   canonical(path: string): Promise<string>;
   /** At most `limit` of a folder's entries, each with its own kind. */
-  list(path: string, limit: number): Promise<{ name: string; kind: EntryKind }[]>;
+  list(path: string, limit: number, revisionFor?: (name: string) => boolean): Promise<DirectoryEntry[]>;
   /**
    * A regular file's first `limit` + 1 bytes; "too large" when it is known to be larger; "protected" for a file the
    * browser never shows. `recheck` answers the path again, after the file is opened or read; a file that is not the
@@ -80,11 +82,18 @@ export function localFiles(protectedPaths: () => string[]): BrowserFiles {
   return {
     isLink: async (path) => (await lstat(path)).isSymbolicLink(),
     canonical: (path) => realpath(path),
-    async list(path, limit) {
-      const entries: { name: string; kind: EntryKind }[] = [];
+    async list(path, limit, revisionFor) {
+      const entries: DirectoryEntry[] = [];
       for await (const item of await opendir(path)) {
         if (entries.length === limit) break;
-        entries.push({ name: item.name, kind: item.isSymbolicLink() ? 'link' : item.isDirectory() ? 'directory' : item.isFile() ? 'file' : 'unavailable' });
+        const entry: DirectoryEntry = { name: item.name, kind: item.isSymbolicLink() ? 'link' : item.isDirectory() ? 'directory' : item.isFile() ? 'file' : 'unavailable' };
+        if (entry.kind === 'file' && revisionFor?.(entry.name)) {
+          const file = join(path, entry.name);
+          const info = await lstat(file).catch(() => null);
+          if (info?.isFile() && !isProtected(await (scope ??= protection(protectedPaths())), file, info))
+            entry.revision = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+        }
+        entries.push(entry);
       }
       return entries;
     },
@@ -130,11 +139,11 @@ async function locate(files: BrowserFiles, root: string, file: string) {
 }
 
 /** One directory, at most 2,000 entries. Links are listed as unavailable; .git is never listed. */
-export async function directory(files: BrowserFiles, root: string, folder: string) {
+export async function directory(files: BrowserFiles, root: string, folder: string, revisionFor?: (name: string) => boolean) {
   try {
     const path = await locate(files, root, folder);
     // One past the limit shows the listing was cut, and one more stands in for `.git`.
-    const all = (await files.list(path, ENTRY_LIMIT + 2)).filter((entry) => entry.name !== '.git');
+    const all = (await files.list(path, ENTRY_LIMIT + 2, revisionFor)).filter((entry) => entry.name !== '.git');
     await locate(files, root, folder);
     const entries = all.slice(0, ENTRY_LIMIT);
     entries.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name));

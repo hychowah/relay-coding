@@ -1,8 +1,9 @@
 // Worktree-owned navigation survives session changes. Every request captures its root; late replies cannot
 // replace the next worktree. Only relative paths and UI preferences are retained, never file contents.
-import { api, DiffView, html, lazy, Markdown, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, DiffView, html, lazy, Markdown, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { preserveScroll, useReloadState } from './refresh.js';
+import { SavedDesigns } from './design-versions.js';
 import { DesignList, DesignPreview, isDesign } from './design.js';
 import { Changes } from './changes.js';
 
@@ -19,6 +20,7 @@ export function useCodeBrowser(root) {
   const [saved, setSaved] = useReloadState('code-browser', () => ({}));
   const [contents, setContents] = useState(null), [changed, setChanged] = useState([]), [error, setError] = useState('');
   const [jump, setJump] = useState(null); // A consumed navigation intent, never a reload preference.
+  const [discovery, setDiscovery] = useState(null);
   const [revision, refresh] = useState(0);
   const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, modes: {}, pane: 'files' };
   const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...all[id] ?? current, ...patch } }));
@@ -31,6 +33,22 @@ export function useCodeBrowser(root) {
   const base = root && `/api/workspaces/${encodeURIComponent(root.targetId)}`;
   const url = (what, params = {}) => `${base}/browser/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
   const gitUrl = (what, params = {}) => `${base}/worktrees/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
+  // Discovery never opens a tab or changes the user's layout. Keep it independent of file loading.
+  useEffect(() => {
+    if (!root) return;
+    let closed = false, loading = false;
+    const scan = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      const { ok, body } = await api(url('designs'));
+      loading = false;
+      if (!closed) setDiscovery({ id, files: ok ? body.files : [], revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: ok ? '' : body.error });
+    };
+    scan();
+    const timer = setInterval(scan, 5000);
+    document.addEventListener('visibilitychange', scan);
+    return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', scan); };
+  }, [id, revision]);
   const open = (file, line, requestedMode) => {
     // Line navigation always reveals source; each tab otherwise retains its presentation.
     const mode = line ? 'code' : requestedMode ?? modeOf(current.modes, file);
@@ -55,7 +73,7 @@ export function useCodeBrowser(root) {
       loading = true;
       const [files, doc] = await Promise.all([
         root.git ? api(gitUrl('changes')) : Promise.resolve({ ok: true, body: { changes: [] } }),
-        current.active ? api(diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active })) : Promise.resolve(null),
+        current.pane !== 'design' && current.active ? api(diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active })) : Promise.resolve(null),
       ]);
       loading = false;
       if (closed) return;
@@ -68,14 +86,14 @@ export function useCodeBrowser(root) {
     const timer = setInterval(load, 5_000);
     document.addEventListener('visibilitychange', load);
     return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', load); };
-  }, [id, current.active, diff, revision]);
+  }, [id, current.active, current.pane === 'design', diff, revision]);
   const remember = (file, position) => setSaved((all) => {
     const previous = all[id];
     return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: { ...previous.positions?.[file], ...position } } } } : all;
   });
   // A deployment can restore a checkpoint from before Design, when only changes had a separate view.
   const pane = current.pane ?? (current.review ? 'changes' : 'files');
-  return { root, id, ...current, pane, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
+  return { root, id, ...current, discovery: discovery?.id === id ? discovery : null, pane, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
     consumeJump: () => setJump(null), contents: contents?.root === id && contents.file === current.active && contents.diffMode === diff ? contents : null,
     changed, error, revision, url, update, open, close, remember, refresh: () => {
       refresh((value) => value + 1);
@@ -162,7 +180,7 @@ function MarkdownPreview({ identity, text, position, remember }) {
     <${Markdown} text=${text} document=${true} /></article>`;
 }
 
-export function CodePane({ browser, canAsk, onAsk }) {
+export function CodePane({ browser, canAsk, onAsk, openVersions, editingDesign }) {
   const { active, contents, root } = browser;
   const previewable = isMarkdown(active) || isDesign(active);
   if (!root) return html`<div class="code-empty"><span class="code-empty-icon">⌘</span><h2>Browse your code</h2><p>Select a workspace to explore its files.</p></div>`;
@@ -170,10 +188,14 @@ export function CodePane({ browser, canAsk, onAsk }) {
     <div class="file-tabs" aria-label="Open files">${browser.tabs.map((file) => html`<div class="file-tab ${active === file ? 'current' : ''}" key=${file}>
       <button type="button" title=${file} aria-pressed=${active === file} onClick=${() => browser.open(file)}>${file.split('/').at(-1)}</button>
       <button type="button" aria-label=${`Close ${file}`} onClick=${() => browser.close(file)}>×</button></div>`)}</div>
-    ${browser.pane === 'design' ? html`<${DesignList} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />`
+    ${browser.pane === 'design' ? html`<${DesignList} key=${browser.id} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} openVersions=${openVersions}>
+        ${!onDevice(root.folder) && html`<${SavedDesigns} root=${root} latest=${browser.discovery?.latest} openVersions=${openVersions} editingDesign=${editingDesign} />`}
+      </${DesignList}>`
       : browser.pane === 'changes' ? html`<${Changes} changes=${browser.changed} error=${browser.error} open=${browser.open} />`
-      : !active ? html`<div class="code-empty"><span class="code-empty-icon">{ }</span><h2>${root.branch || 'Files'}</h2><p>Open a file from the sidebar, or search this worktree.</p><small>Read only · Your files stay unchanged</small></div>`
+      : !active ? html`<div class="code-empty"><span class="code-empty-icon">{ }</span><h2>${root.branch || 'Files'}</h2><p>Open a file from the sidebar, or search this worktree.</p><small>${onDevice(root.folder) ? 'Read only' : 'Only Save version adds files to this worktree.'}</small></div>`
       : html`<div class="breadcrumbs"><span>${active.split('/').join(' › ')}</span><span class="spacer"></span>
+          ${isDesign(active) && !onDevice(root.folder) && !active.split('/').includes('.versions') && html`<button type="button" disabled=${typeof contents?.text !== 'string'}
+            onClick=${() => openVersions(active, contents.text)}>Versions</button>`}
           ${previewable && html`<button type="button" aria-pressed=${browser.mode === 'preview'} onClick=${() => browser.setMode('preview')}>Preview</button>`}
           <button type="button" aria-pressed=${browser.mode === 'code'} onClick=${() => browser.setMode('code')}>${previewable ? 'Source' : 'Code'}</button>
           ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${browser.diff} onClick=${() => browser.setMode('diff')}>Diff</button>`}</div>

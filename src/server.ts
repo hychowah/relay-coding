@@ -31,6 +31,8 @@ import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
+import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
+import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import { createSessionList, listed } from "./session-list.ts";
@@ -75,6 +77,7 @@ function oversized({ files: _, ...fields }: Record<string, unknown>) {
   return Buffer.byteLength(JSON.stringify(fields)) > BODY_BYTES;
 }
 const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "The request is too large." }, 413) });
+const designLimit = limit(6 * DESIGN_BYTES + BODY_BYTES); // JSON can escape each byte as six characters.
 const screenLimit = limit(BODY_BYTES),
   messageLimit = limit(BODY_BYTES + 4 * Math.ceil(ATTACHMENT_LIMITS.messageBytes / 3) + ATTACHMENT_LIMITS.files * 1024);
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
@@ -171,6 +174,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
+    if (c.req.method === "POST" && /^\/api\/workspaces\/[^/]+\/designs$/.test(c.req.path)) return designLimit(c, next);
     // Every driven agent takes files on + and on messages.
     const acceptsFile = c.req.method === "POST" && (c.req.path === "/api/sessions"
       || isDriven(/^\/api\/conversations\/([^/]+)\/[^/]+\/messages$/.exec(c.req.path)?.[1]));
@@ -466,14 +470,61 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!await host.isRoot(folder)) return { refused: "The workspace folder has moved or become a symbolic link.", status: 404 as const };
     return { root: folder, git: trees.length > 0, host };
   }
+  // HTML snapshots are submitted by the screen. Only the checked worktree and generated version id
+  // determine where a save goes. The design name is a label, never a write path.
+  app.on(["GET", "POST"], "/api/workspaces/:targetId/designs", async (c) => {
+    const target = findWorkspace(c.req.param("targetId"));
+    if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    const saving = c.req.method === "POST";
+    const { file, title, parent, source } = saving ? await body(c) : c.req.query();
+    const version = c.req.query("version");
+    if ((saving || file !== undefined || version !== undefined) && !designName(file))
+      return c.json({ error: "Choose a relative HTML file name." }, 400);
+    if (version !== undefined && (!/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version))))
+      return c.json({ error: "Invalid design version." }, 400);
+    try {
+      const checked = await worktreeRoot(target, c.req.query("worktree"));
+      if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
+      const { host, root } = checked;
+      if (saving) {
+        if (!host.saveVersion) return c.json({ error: "This worktree supports preview only." }, 403);
+        if (typeof file !== "string" || !versionTitle(title) || !parentId(parent)
+          || typeof source !== "string" || !source.trim() || /[\0\ud800-\udfff]/u.test(source))
+          return c.json({ error: "Use a version name of 1–100 characters, a valid parent and nonempty HTML." }, 400);
+        if (Buffer.byteLength(source) > DESIGN_BYTES) return c.json({ error: "A design must fit in 512 KiB." }, 413);
+        const saved = await addVersion(host, root, { file, parent, title: title.trim() }, source);
+        if (saved.busy) return c.json({ error: "Another save is in progress." }, 409);
+        if (saved.full) return c.json({ error: "The design archive is full (up to 500 versions per worktree)." }, 409);
+        return saved.version ? c.json(saved, 201)
+          : c.json({ error: "The tree changed. Choose a parent to save your draft.", versions: saved.versions }, 409);
+      }
+      const { versions: all } = await history(host, root);
+      if (typeof file !== "string") {
+        const designs = new Map<string, { file: string; count: number; latest?: number }>();
+        for (const { file, id, missing } of all) {
+          const design = designs.get(file);
+          designs.set(file, { file, count: (design?.count ?? 0) + 1, latest: missing ? design?.latest : id });
+        }
+        return c.json({ designs: [...designs.values()], writable: !!host.saveVersion });
+      }
+      const versions = all.filter((v) => v.file === file);
+      if (version === undefined) return c.json({ versions, writable: !!host.saveVersion });
+      if (!versions.some((v) => !v.missing && v.id === Number(version))) return c.json({ error: "Unknown design version." }, 404);
+      const { text, unavailable } = await readVersion(host, root, Number(version));
+      return text !== undefined ? c.json({ source: text }) : c.json({ error: unavailable }, 404);
+    } catch (error) {
+      return c.json(unreachable(error) ?? { error: "Design history is unavailable. Check .design and its permissions." }, 502);
+    }
+  });
   // File browsing is screen-only. Paths are normalized relative names, never paths provided by a session or Relay.
-  app.get("/api/workspaces/:targetId/browser/:what{directory|text|search}", async (c) => {
+  app.get("/api/workspaces/:targetId/browser/:what{directory|text|search|designs}", async (c) => {
     const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     try {
       const checked = await worktreeRoot(target, c.req.query("worktree")), what = c.req.param("what");
       if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
       const { root, host } = checked;
+      if (what === "designs") return c.json(await discoverDesigns(host, root));
       if (what === "search") {
         const query = c.req.query("q") ?? "", mode = c.req.query("mode");
         if (!query.trim() || query.length > 200 || /[\x00-\x1f]/.test(query) || !["names", "text"].includes(mode ?? ""))

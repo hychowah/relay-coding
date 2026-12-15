@@ -6,6 +6,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as codeBrowser from "./code-browser.ts";
+import { saveLocalVersion } from "./design-versions.ts";
 import type { Target } from "./config.ts";
 import type { Diff } from "./diff.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
@@ -15,6 +16,8 @@ export interface WorkspaceHost {
   readonly device?: string;
   /** Whether the user's terminal opens in its folders: a shell on this computer. */
   readonly terminal: boolean;
+  /** Only a host with exclusive, no-follow creation of a new snapshot can save. */
+  readonly saveVersion?: typeof saveLocalVersion;
   /**
    * The worktrees git lists now in the target's folder, main first; throws a phrase safe to show. With `quiet`, a
    * device answers what it last listed instead of connecting, else the target's folder as its main worktree.
@@ -29,7 +32,7 @@ export interface WorkspaceHost {
   lastChange(folder: string): Promise<number>;
   /** Whether `folder` is still itself: a folder, its own canonical path, not a symbolic link. */
   isRoot(folder: string): Promise<boolean>;
-  directory(root: string, path: string): ReturnType<typeof codeBrowser.directory>;
+  directory(root: string, path: string, revisionFor?: (name: string) => boolean): ReturnType<typeof codeBrowser.directory>;
   fileText(root: string, path: string): ReturnType<typeof codeBrowser.fileText>;
   search(root: string, query: string, mode: "names" | "text", git: boolean): ReturnType<typeof codeBrowser.search>;
 }
@@ -38,6 +41,7 @@ export interface WorkspaceHost {
 export function localHost(protectedPaths: () => string[]): WorkspaceHost {
   return {
     terminal: true,
+    saveVersion: process.platform === "linux" ? saveLocalVersion : undefined,
     worktrees: (target) => worktrees(target),
     known: (target) => knownWorktrees(target),
     changes: (folder) => changes(folder),
@@ -48,7 +52,7 @@ export function localHost(protectedPaths: () => string[]): WorkspaceHost {
     },
     lastChange: (folder) => lastChange(folder),
     isRoot: async (folder) => await realpath(folder) === folder,
-    directory: (root, path) => codeBrowser.directory(codeBrowser.localFiles(protectedPaths), root, path),
+    directory: (root, path, revisionFor) => codeBrowser.directory(codeBrowser.localFiles(protectedPaths), root, path, revisionFor),
     fileText: (root, path) => codeBrowser.fileText(codeBrowser.localFiles(protectedPaths), root, path),
     search: (root, query, mode, git) => codeBrowser.search(codeBrowser.localFiles(protectedPaths), root, query, mode, git),
   };

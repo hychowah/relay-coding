@@ -274,3 +274,23 @@ async function reopen(t: { after: (fn: () => void) => void }, stand: ReturnType<
   const trees = (id: string, directory: string) => remote.host(id)!.worktrees({ id: "w", name: "w", directory, agents: [] } as unknown as Target);
   return { remote, trees };
 }
+
+test("a device reports design revisions without opening its archive", { skip }, async (t) => {
+  const { request, post, route, stand } = await withDevices(t, { a: {} }, () => [workspace("arm", "a")]);
+  const root = stand.devices.a.workspace, worktree = `a:${REMOTE_WORKSPACE}`;
+  repository(root, "workspace");
+  const archive = join(root, ".design", ".versions");
+  mkdirSync(archive, { recursive: true });
+  const file = ".design/ui.html", url = "/api/workspaces/arm/designs?" + new URLSearchParams({ worktree });
+  writeFileSync(join(archive, "1.json"), JSON.stringify({ file, title: "Prior", parent: null, created: 1 }));
+  writeFileSync(join(archive, "1.html"), "Previous");
+  const scan = async () => (await request(route("arm", "designs", { worktree }))).json();
+  assert.deepEqual(await scan(), { files: [], truncated: false });
+  writeFileSync(join(root, file), "Working");
+  const listing = await scan();
+  assert.deepEqual(listing.files, [file]);
+  assert.match(listing.revisions[file], /^7:\d+$/);
+  assert.deepEqual(await (await request(url)).json(), { designs: [], writable: false });
+  assert.equal((await post(url, { file, parent: null, title: "Blocked", source: "New" })).status, 403);
+  assert.ok(!stand.workerCalls("a").some((call) => call.path?.includes(".versions")));
+});

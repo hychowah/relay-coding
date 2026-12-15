@@ -6,7 +6,7 @@ import { api, html, oneAtATime, pathOf, render } from './ui.js';
 import { useCodeBrowser } from './code-browser.js';
 import { ResizeHandle, Workbench } from './workbench.js';
 import { useReloadState } from './refresh.js';
-import { Bar } from './bar.js';
+import { Bar, useBarSwipe } from './bar.js';
 import { observe } from './workspace-activity.js';
 import { noteStatus } from './drafts.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
@@ -249,6 +249,7 @@ const app = {
 function App() {
   const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
   const path = opened();
+  const swipe = useBarSwipe(narrow.matches && !barOpen, app.toggleBar);
   const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
   const [mode, setMode] = useReloadState('code-layout-mode', () => 'build');
   const [sidebarSection, setSidebarSection] = useReloadState('code-sidebar-section', () => 'files');
@@ -290,7 +291,7 @@ function App() {
     <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${barBrowser} section=${section} onSectionChange=${chooseSection} />
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
-    <main class="main" inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} mode=${mode} onModeChange=${setMode}
+    <main class="main" ...${swipe} inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} mode=${mode} onModeChange=${setMode}
       sessionHeader=${session && html`<${SessionHeading} key=${path} session=${session} app=${app} busy=${busy} stop=${stop} stopError=${stopError} />`}
       special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}

@@ -41,7 +41,8 @@ separate **Code:** label shows that worktree's branch and path.
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
 On smaller screens, Build stacks code above the conversation.
 
-On a phone (760 px wide or less) the header is one row: the sidebar button, the
+On a phone (760 px wide or less), swipe right across the conversation or tap the
+sidebar button to open the sidebar. The header fits on one row with the sidebar button, the
 title, its status, **Stop** while it runs and a toggle. Tap the toggle to show the
 session's details, the copy button and the rest of the header, layout controls
 included; tapping the title renames the session. Errors and a warning about

@@ -36,6 +36,43 @@ async function openOnPhone(t: { after: (fn: () => unknown) => void }, app: Hono,
   return { page, failures };
 }
 
+test('a right swipe opens the phone sidebar without taking over scrolling', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const reply = 'A long reply to scroll through.\n\n'.repeat(80) + '    ' + 'wide '.repeat(100);
+  transcript(dir, 'claude', idle, [{ type: 'ai-title', aiTitle: 'Swipe', sessionId: 'x' },
+    said('a1', 1, 'assistant', [{ type: 'text', text: reply }])].map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  const { page, failures } = await openOnPhone(t, app, 'Swipe');
+  const chat = page.locator('.conversation');
+  await chat.locator('p').last().waitFor();
+  const client = await page.context().newCDPSession(page);
+  async function swipe(x: number, dx: number, dy: number, y = 360) {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  const code = chat.locator('pre');
+  const y = await code.evaluate(el => {
+    el.scrollLeft = 300;
+    const box = el.getBoundingClientRect();
+    return box.y + box.height / 2;
+  });
+  assert.equal(await code.evaluate(el => el.scrollLeft), 300);
+  await swipe(100, 180, 0, y);
+  await page.waitForFunction(() => document.querySelector('.conversation pre')!.scrollLeft < 300);
+  assert.equal(await page.locator('main').evaluate(el => el.hasAttribute('inert')), false);
+
+  const before = await chat.evaluate(el => el.scrollTop);
+  await swipe(100, 80, 200);
+  await page.waitForFunction(top => document.querySelector('.conversation')!.scrollTop < top, before);
+  await swipe(260, -160, 0);
+  await swipe(100, 25, 0);
+  assert.equal(await page.locator('main').evaluate(el => el.hasAttribute('inert')), false);
+  await swipe(100, 180, 10);
+  await page.locator('.bar-open .hide-bar').waitFor();
+  assert.equal(await page.locator('main').evaluate(el => el.hasAttribute('inert')), true);
+  assert.deepEqual(failures, []);
+});
+
 test('a phone offers Reply for Claude Code\'s questions and opens on their choices', { timeout: 30_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo');

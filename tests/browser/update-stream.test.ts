@@ -155,3 +155,60 @@ test('a reload checkpoint saved on a hapi session opens the home view', { timeou
   assert.equal(await page.evaluate(() => history.state), null);
   assert.deepEqual(failures, []);
 });
+
+test('switching sessions bypasses a stalled read and an interrupted response can be retried in the same tab', { timeout: 30_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const first = '66666666-6666-4666-8666-666666666666', second = '77777777-7777-4777-8777-777777777777';
+  for (const [id, title] of [[first, 'First session'], [second, 'Second session']]) {
+    transcript(dir, 'claude', id, [{ type: 'ai-title', aiTitle: title, sessionId: id }, ...claudeLines.slice(1)]
+      .map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  }
+  const screen = await serveScreen(t, app, () => {});
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  page.setDefaultTimeout(4_000);
+  await page.clock.install();
+  // Keep the stream from triggering additional refreshes during the test.
+  await page.route('**/api/events', (route) => route.abort());
+  await page.route('**/api/conversations/claude/' + first, () => {});
+  await page.route('**/api/conversations/claude/' + second, (route) =>
+    route.fulfill({ contentType: 'application/json', body: '{"session":' }), { times: 1 });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(screen);
+  await chooseWorkspace(page, 'Repo');
+  await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
+  const rows = page.locator('.session-row .session');
+  const pending = page.waitForRequest('**/api/conversations/claude/' + first);
+  await rows.filter({ hasText: 'First session' }).click();
+  await pending;
+  await rows.filter({ hasText: 'Second session' }).click();
+  const retry = page.getByRole('button', { name: 'Retry loading session' });
+  await page.getByText('The session could not be read.', { exact: true }).waitFor();
+  await retry.click();
+  await page.locator('.user').getByText('Fix the login check.', { exact: true }).waitFor();
+  // Staying on the stalled session also gives the user a way out.
+  const stalled = page.waitForRequest('**/api/conversations/claude/' + first);
+  await rows.filter({ hasText: 'First session' }).click();
+  await stalled;
+  await page.clock.fastForward(15_001);
+  await retry.waitFor();
+  // Retry must replace the pending read immediately. Its own late answer is still useful.
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => { release = resolve; });
+  const replacement = page.waitForRequest('**/api/conversations/claude/' + first);
+  await page.route('**/api/conversations/claude/' + first, async (route) => {
+    await slow;
+    await route.continue();
+  }, { times: 1 });
+  await retry.click();
+  await page.getByText('Loading the session…', { exact: true }).waitFor();
+  await replacement;
+  await page.clock.fastForward(15_001);
+  await retry.waitFor();
+  release();
+  await page.locator('.user').getByText('Fix the login check.', { exact: true }).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.deepEqual(errors, []);
+});

@@ -70,7 +70,7 @@ function context() {
 // may say so. So while it works and the page is visible, it is read every 5 s, as often as the server asks
 // Claude Code which conversations run, until it is idle or stopped or another view opens.
 const WORKING = ['running', 'waiting', 'blocked'];
-let recheck;
+let recheck, snapshotRequest;
 const loadSnapshot = oneAtATime(async () => {
   clearTimeout(recheck);
   await readSnapshot();
@@ -85,11 +85,18 @@ let snapshotFailed = false;
 async function readSnapshot() {
   const path = opened();
   if (!path) return;
-  const { ok, body, unanswered } = await api(path);
-  if (path !== opened()) return;
-  if (!ok) {
+  const request = snapshotRequest = new AbortController();
+  // A slow read can still succeed. Only navigation and an explicit retry supersede it.
+  const warning = setTimeout(() => {
+    if (request === snapshotRequest) update({ snapshotError: 'The session is taking longer than usual to load.' });
+  }, 15_000);
+  const { ok, body, unanswered } = await api(path, undefined, request.signal);
+  clearTimeout(warning);
+  if (request !== snapshotRequest || path !== opened()) return;
+  snapshotRequest = null;
+  if (!ok || !body?.session) {
     if (!snapshotFailed) snapshotFailed = recordActivity('conversation.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
-    return update({ snapshotError: body.error || 'The session could not be read.' }); // the last snapshot stays
+    return update({ snapshotError: body?.error || 'The session could not be read.' }); // the last snapshot stays
   }
   snapshotFailed = false;
   // The open session's title and running state also show in the bar, without reloading it.
@@ -120,14 +127,20 @@ function followed() {
 }
 
 const barSessions = (bar = state.bar) => !bar ? [] : bar.groups ? bar.groups.flatMap((group) => group.sessions) : bar.sessions;
-let barLoading = false, fullBarRequested = false, barFailed = false;
+let barRequest, fullBarRequested = false, barFailed = false;
 const readBar = oneAtATime(async () => {
   const space = state.space;
-  barLoading = true;
+  const controller = new AbortController();
+  barRequest = { space, controller };
   const rowsOnly = space !== 'all' && !!state.bar && !fullBarRequested;
   fullBarRequested = false;
-  const { ok, body, unanswered } = await api(space === 'all' ? '/api/sessions' : `/api/workspaces/${encodeURIComponent(space)}${rowsOnly ? '?sessions=only' : ''}`);
-  barLoading = false;
+  const path = space === 'all' ? '/api/sessions' : `/api/workspaces/${encodeURIComponent(space)}${rowsOnly ? '?sessions=only' : ''}`;
+  // Allow for browser connection queues and sequential Git and agent lookups.
+  const timeout = setTimeout(() => controller.abort(), 60_000);
+  const { ok, body, unanswered } = await api(path, undefined, controller.signal);
+  clearTimeout(timeout);
+  if (barRequest?.controller !== controller) return;
+  barRequest = null;
   if (space !== state.space || (rowsOnly && !state.bar)) return;
   if (!ok) {
     if (!barFailed) barFailed = recordActivity('workspace.load', { phase: 'failed', target: space === 'all' ? 'all' : 'workspace', code: unanswered ? 'network-error' : 'load-failed' });
@@ -144,9 +157,16 @@ const readBar = oneAtATime(async () => {
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
   update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, warning: body.warning } : body, barError: '' });
 });
-const loadBar = () => { fullBarRequested = true; return readBar(); };
+const loadBar = () => {
+  if (barRequest && barRequest.space !== state.space) {
+    barRequest.controller.abort();
+    barRequest = null;
+  }
+  fullBarRequested = true;
+  return readBar();
+};
 // Conversations can change without an event, even while a different one is open.
-const refreshRows = () => { if (state.barOpen && !document.hidden && !barLoading) readBar(); };
+const refreshRows = () => { if (state.barOpen && !document.hidden && !barRequest) readBar(); };
 setInterval(refreshRows, 15_000);
 
 function go(route, patch = {}) {
@@ -156,7 +176,13 @@ function go(route, patch = {}) {
   // Opening a view keeps the code pane's worktree, and so its terminal. Choosing a workspace or worktree, or a
   // presented home view of another workspace, changes it; an opened session or conversation aligns it once its
   // snapshot arrives.
-  if (opened() !== before) { snapshotFailed = false; Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '' }); }
+  if (opened() !== before) {
+    // A stalled read must release the queue immediately, even if the user switches back before it settles.
+    snapshotRequest?.abort();
+    snapshotRequest = null;
+    snapshotFailed = false;
+    Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '' });
+  }
   if (narrow.matches) state.barOpen = false;
   updates.follow(followed());
   draw();
@@ -232,6 +258,12 @@ const app = {
   showDraft: (draft) => go({ view: 'draft', draftId: draft.draftId, draft }),
   sent: () => update({ notice: '', files: [], text: '' }),
   refresh: loadSnapshot,
+  retrySnapshot() {
+    snapshotRequest?.abort();
+    snapshotRequest = null;
+    update({ snapshotError: '' });
+    return loadSnapshot();
+  },
   // After the user's own start, send or stop.
   reloadBar: loadBar,
   toggleBar() {

@@ -172,6 +172,9 @@ the page draws the server's snapshots.
   a conversation reading position that depends on a fetched page.
   Restarting this app ends any terminal's shell; the refreshed screen leaves the terminal closed until you select Terminal again. Screens that predate this
   feature need one manual refresh to pick it up.
+- **Loading a session.** Switching sessions cancels the previous read. If the
+  session takes longer than 15 seconds, you can keep waiting or choose **Retry loading session**
+  to start a fresh read. Retry is also available after a failed read. It never resends a message.
 - **Live updates.** A screen that is shown keeps one update stream open, and a screen in a background tab keeps
   none; it reads what it shows again when it returns. A browser opens at most six connections to this app for all
   its tabs, and each shown screen and each open terminal holds one, so keep at most five of them open at once, or

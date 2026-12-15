@@ -10,13 +10,15 @@ export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="b
 
 export function SessionView({ app, snapshot, error, notice, text, files, barOpen, busy, stop }) {
   useHoldReload(!!files?.length && !snapshot);
+  const retry = error && html`<button type="button" onClick=${app.retrySnapshot}>Retry loading session</button>`;
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${error ? 'error' : 'quiet'} role="status">${error || 'Loading the session…'}</p>
+    ${retry}
     ${notice && html`<p class="quiet" role="status">${notice}</p>`}</div>`;
   const { session, blocks } = snapshot;
   return html`<div class="session-view">
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
-    ${error ? html`<p class="error line" role="status">${error}</p>` : ''}
+    ${error ? html`<p class="error line" role="status">${error} ${retry}</p>` : ''}
     <${Conversation} snapshot=${snapshot} app=${app} />
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFiles=${files} />
   </div>`;

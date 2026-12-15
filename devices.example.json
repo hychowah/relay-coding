@@ -1,0 +1,13 @@
+[
+  {
+    "id": "robot-01",
+    "name": "Robot 01",
+    "ssh": "robot-01",
+    "agents": ["codex"]
+  },
+  {
+    "id": "macbook",
+    "name": "MacBook",
+    "ssh": "macbook"
+  }
+]

@@ -37,14 +37,25 @@ export async function titles() {
   return titles;
 }
 
-/** A conversation's folder, start and title (Codex's own name, else its first prompt); none for a subagent's. */
+/**
+ * The client name this app's private app-server for a device's conversations initializes with (codex-remote.ts).
+ * Codex records it as a new conversation's `originator`, so a rollout itself shows that the conversation ran on
+ * another device, even where this app's record of which device is missing (the coding mailbox, a lost data folder).
+ */
+export const DEVICE_CLIENT = "relay_coding_sessions_device";
+
+/**
+ * A conversation's folder, start and title (Codex's own name, else its first prompt), and whether it ran on another
+ * device (`onDevice`); none for a subagent's.
+ */
 export async function describe(path: string, size: number, name: string | undefined) {
-  let folder = "", startedAt = 0, prompt = "";
+  let folder = "", startedAt = 0, prompt = "", onDevice = false;
   for (const { text } of await lines(path, 0, Math.min(size, WINDOW))) {
     const record = parse(text), payload = record?.payload;
     if (record?.type === "session_meta") {
       if (payload?.source?.subagent !== undefined || payload?.parent_thread_id) return;
       folder ||= typeof payload?.cwd === "string" ? payload.cwd : "";
+      onDevice ||= payload?.originator === DEVICE_CLIENT;
       startedAt ||= Date.parse(payload?.timestamp ?? record.timestamp) || 0;
     } else if (record?.type === "response_item" && payload?.type === "message" && payload.role === "user" && !prompt) {
       const said = (Array.isArray(payload.content) ? payload.content : []).map((part: any) => typeof part?.text === "string" ? part.text : "").join(" ").trim();
@@ -52,7 +63,19 @@ export async function describe(path: string, size: number, name: string | undefi
     }
     if (folder && prompt) break;
   }
-  return folder ? { folder, startedAt, title: name || prompt.slice(0, 80) || basename(folder) } : undefined;
+  return folder ? { folder, startedAt, title: name || prompt.slice(0, 80) || basename(folder), onDevice } : undefined;
+}
+
+/**
+ * Whether a rollout, a subagent's included (Codex gives a subagent its parent's originator), records this app's device
+ * client as its originator.
+ */
+export async function originatedOnDevice(path: string, size: number) {
+  for (const { text } of await lines(path, 0, Math.min(size, WINDOW))) {
+    const record = parse(text);
+    if (record?.type === "session_meta") return record.payload?.originator === DEVICE_CLIENT;
+  }
+  return false;
 }
 
 /** Whether the latest turn works, is over, or waits for the answer to a question call. */

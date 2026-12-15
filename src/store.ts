@@ -60,6 +60,40 @@ function save(file: string, value: unknown) {
   renameSync(file + ".tmp", file);
 }
 
+/** A conversation's device and its folder there (docs/remote-devices.md). */
+export interface DeviceBinding { device: string; folder: string }
+
+/**
+ * The device each Codex conversation this app started on another device runs on, and its folder there, by Codex's
+ * thread id. Codex's rollouts record the folder but not the device, so this file is what keeps a conversation on its
+ * device across reloads, restarts and resumes. A binding is written before the conversation's first message and never
+ * changed or removed; a conversation without one is this computer's.
+ */
+export class DeviceBindings {
+  private readonly file: string;
+  private bindings: Record<string, DeviceBinding>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "remote-conversations.json");
+    this.bindings = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+  }
+
+  get(id: string): DeviceBinding | undefined { return Object.hasOwn(this.bindings, id) ? this.bindings[id] : undefined; }
+
+  /** Binds a new conversation; a conversation already bound elsewhere is refused. Saved before it returns. */
+  bind(id: string, binding: DeviceBinding) {
+    const known = this.get(id);
+    if (known) {
+      if (known.device === binding.device && known.folder === binding.folder) return;
+      throw new Error("This conversation already runs on another device");
+    }
+    const bindings = { ...this.bindings, [id]: { device: binding.device, folder: binding.folder } };
+    save(this.file, bindings);
+    this.bindings = bindings;
+  }
+}
+
 /** The sidebar's pins, by conversation. */
 export class ConversationPins {
   private readonly file: string;

@@ -132,6 +132,9 @@ export async function api(path, body, signal) {
 }
 
 const MARKS = { claude: '✱', codex: '>_', antigravity: '▲' };
+// A folder on another device is `<device>:<path>` (devices.ts, docs/api.md); one on this computer is an absolute path.
+export const onDevice = (folder) => !!folder && !folder.startsWith('/');
+
 /** Each agent's name, as the screen shows it where the server gives none. */
 export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 // A session's permission mode as its agent's choices name it, else as recorded.

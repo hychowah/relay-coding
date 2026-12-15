@@ -83,6 +83,93 @@ The README's two pictures (`docs/images/desktop.png` and `phone.png`) are remade
 `npm run build`. It starts the app on the same stand-ins and synthetic data as the tests, in a temporary folder, and
 hides that folder's path in the picture; it is not part of `npm test`. Run it only when the 1-minute load is below about 8.
 
+## Remote devices
+
+`tests/remote-devices.test.ts` and `tests/remote-codex.test.ts` run against stand-ins only
+(`tests/remote-stand-in.ts`): a stand-in `ssh` that refuses a call without this app's fixed options and runs
+each device's command in bubblewrap, with that device's own home and workspace mounted at the same paths
+(`/srv/home`, `/srv/robot/ws`), so two devices share every path and differ only in what they hold; a stand-in
+`codex-exec-server` copied through the real deploy path; and a stand-in for Codex's private app-server that
+reaches its executor only through `CODEX_EXEC_SERVER_URL` and refuses a thread or turn that does not name the
+device's environment. The tests skip themselves where bubblewrap cannot mount (`devicesSupported`), so a
+hand-back that touches `src/remote/` or `src/codex/codex-remote.ts` reports that they ran with none skipped.
+
+Verified only against those stand-ins: the devices file and targets on devices; two devices with the same
+workspace path kept apart in listings, reads, search, changes, diffs, conversations and edits; refusals for an
+unverified host key, a failed sign-in and an unreachable device, with nothing read or run on this computer
+instead; a conversation bound to a device that no longer allows Codex refused; symbolic links, `.git`, paths
+outside the worktree, large and binary files refused there; the executor and its `bwrap` copied once, each
+checked by SHA-256 on the device before every start, and refused once changed; a program's output read whole
+across reads, refused when the executor dropped part of it, and a text search past its bound answered with its
+first matches, marked truncated; a worker of another Codex version refused with what to do; a Codex
+conversation started, edited, run and reviewed on its device, resumed there after a restart, with its device's
+environment on every thread and turn and the shared app-server untouched; approvals answered only for their
+own conversation and device; an unclear send not repeated; files, other agents, the coding mailbox, a
+conversation with no binding and `environments.toml` refused; a Relay draft started on its device only by the
+user's Start; a device's app-server started in its own folder with no setting of this app's and no `CODEX_`
+variable but `CODEX_HOME`, with Codex's local features and `notify` off and each MCP server of the user's
+settings disabled by name, a server added later refused and then disabled, and a project's `.codex` settings
+or a Codex that keeps its features on refused before anything starts; the servers `config.toml` names disabled
+from the first start and a managed one from the second; features as Codex resolves them (a profile turning one
+on, one Codex does not list) and an answer in another form refused; a device folder whose path is on this
+computer too, or in a Git repository here, refused before `thread/start`; that app-server running in an empty
+folder outside the data folder, and started again for changed settings only while none of its conversations is
+in a turn or being sent (a turn Codex has not answered for, or not yet reported), and never for a project's
+settings; a check that fails refusing the message, never reporting it as perhaps sent; the bridge refusing
+Codex's reconnections after a failed link until the user's next action, and holding the device's output while
+Codex stops reading, with nothing lost; a worker folder that others can write to refused.
+
+Read in Codex 0.177.3's source and not yet run against a real Codex or device: that `CODEX_EXEC_SERVER_URL`
+gives the app-server no local environment; that the executor's `--listen stdio` protocol and its file and
+process calls are as `src/remote/worker.ts` speaks them (the stand-in executor numbers output, the exit
+and the close as Codex's `local_process.rs` does); that `thread/start` and `turn/start` take
+`environments`; that the `-c` overrides in `src/codex/codex-remote.ts` switch off each MCP server, the features
+named there and `notify`, that `config/read` reports them and `experimentalFeature/list` the features as
+resolved (profile, older names and overrides, without a project), and that neither starts anything; that
+`thread/start` with a folder records the trust of the Git checkout around it, else the folder, as found on this
+computer's disk (`resolve_root_git_project_for_trust`); that the client name is recorded
+as the rollout's `originator`; and that Codex's sandbox on the device finds the `bwrap` copied beside the
+executor. Not known: whether `thread/start` accepts a folder that exists only on the device, whether an
+interrupt reaches a command running there, and whether Codex reads Git metadata for a turn on this
+computer.
+
+### Manual check against a real device
+
+With the user, never in an automated test, and on a disposable workspace (not a robot's running software):
+
+1. On the device: a user account with `sh`, `git` and `sha256sum` (or `shasum`), and an SSH key from this
+   server's user in its `authorized_keys`. Check `ssh <alias> true` once by hand and verify the host key.
+2. Add the device to `devices.json` with `"agents": ["codex"]` and a target with `"device"` on a throwaway
+   Git repository there. For a device of another platform, put the matching release's executor in
+   `data/workers/<version>/<target>/` first. Restart the service (it ends background Claude Code sessions;
+   wait until they are idle).
+3. Open the workspace: the device shows Connected, the worktree's files and **Review changes** match the
+   device. `~/.cache/relay-coding/codex-exec-server/` on the device holds one folder, mode 700.
+4. Start Codex there with: "Create hello.txt containing hi, run `uname -a` and `git status`, then stop."
+   Check that `uname` names the device, that `hello.txt` is on the device and not on this server, and
+   that **Review changes** shows it.
+5. Ask for a command that needs approval (in `default` mode, one writing outside the workspace); answer it
+   on the conversation's page. Reload the page and send a follow-up; restart the service and send another.
+   Each runs on the device.
+6. Stop the device's SSH server (or block it) and send: the screen refuses with the device's reason, and
+   nothing runs on this server. Remove the host key from `known_hosts` and open the workspace: it says the
+   host key is not verified.
+7. Check that the device received no Codex sign-in: `~/.codex` there does not exist or holds nothing from
+   this server.
+8. With the MCP servers of this server's `~/.codex/config.toml` configured as usual, start a conversation on
+   the device and check on this server that none of them started for it (`ps` shows no new server process
+   whose parent is the device's `codex app-server`), and that the app-server's command line carries
+   `mcp_servers={"<name>"={enabled=false},…}` for each. Ask Codex in it which MCP tools it has: none. Also
+   check whether an app-server starts MCP servers before any thread: right after the device's app-server
+   starts (before a conversation is sent), `ps` shows no MCP server process under it.
+9. Check the device's `codex app-server` environment on this server (`/proc/<pid>/environ`): no `CODING_`
+   setting, no `CODEX_` variable but `CODEX_HOME` and `CODEX_EXEC_SERVER_URL`, and its working folder
+   (`/proc/<pid>/cwd`) is an empty `relay-coding-codex-<uid>` folder under `$XDG_RUNTIME_DIR` or `/tmp`.
+10. After the conversation's start, look in `~/.codex/config.toml` for a `projects."<device folder>"` entry, and
+   record whether Codex wrote one.
+
+Record which steps passed, the Codex version, and the device's platform here.
+
 ## What is verified
 
 The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for

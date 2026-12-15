@@ -25,6 +25,8 @@ conversations go through `agy acp`, one process per conversation.
   changes in any worktree, without opening a session. Select code and choose
   **Ask agent** to quote it in your next message.
 - **A terminal when you need one.** Open a shell in any worktree.
+- **Other machines too.** Browse a laptop's or robot's workspace over SSH, and let Codex work there
+  while its sign-in and conversations stay on this server.
 
 The agent never acts on its own: only your clicks on this app's screen start,
 send, resume or stop anything.
@@ -48,7 +50,8 @@ Then add the app to Relay's apps file and restart Relay:
 ## Docs
 
 - [Coding mailbox](packages/coding-mailbox/README.md): standalone MCP server for agents to send and reply by session ID, including when the Relay app is closed
-- [Setup](docs/setup.md): settings, targets and remote clients
+- [Setup](docs/setup.md): settings, targets, devices and remote clients
+- [Remote devices](docs/remote-devices.md): how workspaces on other machines work, and what is not built yet
 - [Using the screen](docs/using.md): layouts, sessions, code browser, terminal
 - [Protocol and screen API](docs/api.md): Relay operations and HTTP routes
 - [Development](docs/development.md): tests, checks and what is verified

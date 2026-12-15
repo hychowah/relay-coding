@@ -1,6 +1,7 @@
 node_modules/
 data/
 targets.json
+devices.json
 .env
 *.log
 /build/

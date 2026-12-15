@@ -16,7 +16,9 @@ npm start
 | `CODING_BROWSER_URL` | This app's origin as reached from the user's device: the `browserUrl` in Relay's apps file. Requests must name `127.0.0.1:PORT`, `localhost:PORT` or this origin's host. Not needed when the client uses loopback. |
 | `RELAY_ALLOWED_ORIGINS` | Comma-separated Relay client origins that may show the screen. Defaults to localhost and 127.0.0.1 over HTTP on ports 3210 and 3250. |
 | `CODING_TARGETS_FILE` | Targets file. Defaults to `targets.json`. |
-| `CODING_DATA_DIR` | Folder for drafts, added folders, configured targets hidden from the menu (`hidden-targets.json`), conversation names, conversation pins, set-aside questions, dismissed Codex follow-up questions, attachments for all three agents, the mode and chosen model of each Antigravity conversation this app runs (`antigravity-runs.json`), agy's last good model list and usage reading with when each was read, served after a restart for at most a day (`antigravity-kept.json`, at most 256 KiB, ignored when it cannot be read; nothing of any conversation), and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
+| `CODING_DEVICES_FILE` | Other machines whose workspaces this app reaches over SSH ([Devices](#devices)). Defaults to `devices.json`, read only when it exists. |
+| `CODING_SSH_PATH` | The OpenSSH client for devices. Defaults to `ssh` on `PATH`. |
+| `CODING_DATA_DIR` | Folder for drafts, added folders, configured targets hidden from the menu (`hidden-targets.json`), conversation names, conversation pins, set-aside questions, dismissed Codex follow-up questions, attachments for all three agents, the mode and chosen model of each Antigravity conversation this app runs (`antigravity-runs.json`), agy's last good model list and usage reading with when each was read, served after a restart for at most a day (`antigravity-kept.json`, at most 256 KiB, ignored when it cannot be read; nothing of any conversation), the device each Codex conversation started on another device runs on (`remote-conversations.json`; without it such a conversation is refused, never run here), Codex's executor for other device platforms (`workers/<version>/<target>/`, see [Devices](#devices)), and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
 | `CODEX_PATH` | Codex CLI for Codex conversations, its model list and account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. Conversations go through Codex's shared app-server (`codex app-server daemon`), the one the Codex app and CLI use. When it is not running, the user's first Codex action on the screen starts it with `systemd-run --user --scope` so that it outlives this app's service; the app never stops, restarts or updates it. Its socket must belong to the service's user, in a folder no one else can write. |
 | `AGY_PATH` | The Antigravity command for Antigravity conversations. Defaults to `agy`, found on the service's `PATH`, then in `~/.local/bin`. The user's start or send on the screen runs `agy acp` (with `--dangerously-skip-permissions` only for a conversation in Always proceed) in the conversation's folder, one process per conversation, closed when idle. It gets the service's environment without the settings above, the launcher markers `src/config.ts` lists and npm's `PATH` entries, as the Terminal dock's shell does, with `~/.local/bin` on `PATH`; nothing is set or removed for agy's sign-in (no `GEMINI_FORCE_FILE_STORAGE`, no SSH variables dropped), so agy signs in as it does on its own. The same command lists agy's models: `agy --output-format=json models`, run in the home folder with the same environment, for the + form, a model change and a conversation page's choices, at most once every ten minutes (a minute after a failed read), and reads its account usage: `agy --output-format json -p /usage`, the same way, for Weekly usage, at most once a minute. Needs agy 1.5.10 or later. |
 | `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
@@ -72,6 +74,58 @@ is one of agy's modes, else `default`: `default`, `accept-edits`, `plan` or
 `always-proceed` (agy's own `--dangerously-skip-permissions`; a draft started on
 the screen gets it, but a conversation this app never ran never sends in it). The
 folder is never shown to the agent.
+
+## Devices
+
+A device is another machine with workspaces on it: a laptop, a workstation or a robot. The agents, their
+sign-ins and their conversations stay on this server; on the device, Codex's own executor
+(`codex-exec-server`) reads, writes and runs commands in the workspace. The design and its limits are in
+[remote devices](remote-devices.md). Only Codex runs on a device so far, and only Linux and macOS on x86-64 or
+ARM64 devices.
+
+`devices.json` lists them (copy `devices.example.json`):
+
+```json
+[{ "id": "robot-01", "name": "Robot 01", "ssh": "robot-01", "agents": ["codex"] }]
+```
+
+- `id`: lowercase letters, digits and `-`; not `local`, which is this computer.
+- `ssh`: a host alias from `~/.ssh/config`, or `user@host`. Put ports, keys and jump hosts in the SSH
+  config. The app runs `ssh` with its own fixed options (no forwarding, no agent, no terminal, batch mode)
+  and accepts only a host key already in `known_hosts`: connect once by hand (`ssh robot-01 true`) and check
+  the fingerprint before adding a device.
+- `agents`: what may run there; only `codex` for now, which is also the switch for remote Codex. Without it
+  the device's workspaces are only browsed.
+
+A target on a device names it with `device`; its `directory` is a path on that device, and its `agents` are
+among the device's (empty for a workspace only browsed, which Relay is then not offered):
+
+```json
+{ "id": "robot-arm", "name": "Robot arm", "description": "Arm firmware", "directory": "/home/robot/ws",
+  "agents": ["codex"], "device": "robot-01" }
+```
+
+The device needs `sh`, `git` and `sha256sum` (or `shasum`), and nothing from Codex: no sign-in, no Node.
+The first connection copies Codex's executor into `~/.cache/relay-coding/codex-exec-server/` there, of the
+same version as this server's Codex (a standalone install, the one `codex` resolves to). A device of this
+server's own platform gets the executor from that install; for another, put the same release's
+`bin/codex-exec-server` (and, for Linux, `codex-resources/bwrap`) in
+`data/workers/<version>/<target>/`, for example `data/workers/0.177.3/aarch64-unknown-linux-musl/`. The
+screen names the missing folder. A Codex update copies the new executor at the next connection. That folder,
+and each folder above it up to and including the home folder, must be the user's own and closed to others'
+writes. Where the user's umask is `002` (user private groups), an existing `~/.cache` is often group-writable:
+`chmod go-w ~/.cache` on the device.
+
+Codex for a device runs as a private `codex app-server` of this app's own, with the user's Codex home and
+sign-in and the device's executor as its only environment. Nothing of Codex's settings that would run on this
+server goes with it: MCP servers, plugins, hooks, notify, apps and browser or computer use are switched off
+there, and a conversation is refused while Codex still reports one on (see the
+[decision](remote-devices.md)). A `~/.codex/environments.toml` would override that, so remote Codex refuses to
+start while one exists. At a conversation's start Codex may record its folder as a trusted project in
+`~/.codex/config.toml` (`projects."<path>".trust_level`), from this server's disk. So a device folder whose path
+also exists on this server, or lies in a Git repository (or another project) here, is refused, a `.git` in any
+folder above it up to the root included (a home folder kept in Git, say): give the device's workspace a path
+this server does not have.
 
 ## Add the app to Relay
 

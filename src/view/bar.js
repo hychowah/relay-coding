@@ -81,7 +81,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
         <span class="workspace-name"><span class="picker-label"><${BarIcon} name="folder" /><span class="picker-text">Open workspace…</span>
           <${Activity} compact tally=${elsewhere} label=${space === 'all' ? 'In all workspaces' : 'In other workspaces'} /></span>
           <strong>${workspace?.name ?? 'All projects'}</strong>
-          <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.folder ?? ''}</small></span>
+          <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.device ? `${bar.device.name} · ${bar.folder}` : bar?.folder ?? ''}</small></span>
         <span class="chevron" aria-hidden="true"></span></button>
       <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
     </div>

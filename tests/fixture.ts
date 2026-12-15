@@ -11,12 +11,15 @@ import { parseTargets, type Target } from "../src/config.ts";
 import { createCodingApp } from "../src/server.ts";
 import { listenForClaudePermissions } from "../src/claude/claude-permissions.ts";
 import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore } from "../src/store.ts";
-import { createCodex } from "../src/codex/codex.ts";
+import { createCodex, sharedRuntime } from "../src/codex/codex.ts";
 import { createAntigravityAcp } from "../src/antigravity/antigravity-acp.ts";
 import { createAntigravityModels } from "../src/antigravity/antigravity-models.ts";
 import { standInCodex } from "./codex-stand-in.ts";
 import { standInAgy } from "./agy-stand-in.ts";
 import { claudeAgents, standInDaemon } from "./claude-stand-in.ts";
+import { createRemoteWorkspaces, type RemoteWorkspaces } from "../src/remote/remote-workspace.ts";
+import { codexBuild } from "../src/remote/worker.ts";
+import { createCodexes } from "../src/codex/codex-remote.ts";
 
 export const base = "http://127.0.0.1:3263";
 export const parent = "https://relay.test";
@@ -48,7 +51,8 @@ export function shells(dir: string) {
  * The app over a temporary folder, with stand-ins for every agent. `extraTargets` runs before any store loads, so a test
  * may also seed the data folder there.
  */
-export async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => []) {
+export async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => [],
+  options: { remote?: (dir: string) => RemoteWorkspaces; deviceCodexPath?: () => string } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "coding-sessions-")));
   t.after(() => rmSync(dir, { recursive: true }));
   const extra = extraTargets(dir);
@@ -65,7 +69,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   codex.answers["thread/start"] = () => ({ thread: { id: "019f0000-0000-7000-8000-00000000c0de" } });
   codex.answers["turn/start"] = () => ({ turn: { id: "turn-1" } });
   // The app's Codex client uses the stand-in; `codexPath` stays the usage tests' own `codex-cli`.
-  const codexClient = createCodex(codex.command, join(dir, "data", "codex-attachments"));
+  const codexClient = createCodex(codex.command, sharedRuntime(codex.command, join(dir, "data", "codex-attachments")));
   t.after(() => codexClient.close());
   const permissionSocket = join(dir, "data", "claude-permissions", "hook.sock");
   const claudePermissions = await listenForClaudePermissions(permissionSocket, claudeAgents.command);
@@ -81,11 +85,22 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   mkdirSync(join(dir, "agy-models"));
   const agyModels = await standInAgy(t, join(dir, "agy-models"), { typed: () => {} });
   const antigravityModels = createAntigravityModels({ command: agyModels.command, kept: new AntigravityKept(join(dir, "data")) });
-  const app = createCodingApp({ claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extra],
-    parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
-    pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"), codex: codexClient,
-    antigravityRoot, antigravity, antigravityModels,
-    terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
+  // Other devices, when a test gives them (tests/remote-stand-in.ts), each Codex conversation there through the stand-in
+  // for Codex's private app-server the test names; else none.
+  const build = () => {
+    const remote = options.remote?.(dir) ?? createRemoteWorkspaces([], { sshPath: "ssh", build: () => codexBuild(codex.command, join(dir, "data", "workers")) });
+    const codexes = createCodexes({ local: codexClient, codexPath: options.deviceCodexPath?.() ?? codex.command, dataDir: join(dir, "data"), remote });
+    t.after(() => { remote.close(); codexes.close(); });
+    return createCodingApp({ remote, claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extra],
+      parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
+      pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"),
+      codex: codexes,
+      antigravityRoot, antigravity, antigravityModels,
+      terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
+  };
+  let app = build();
+  // The app again over the same data folder, as after a service restart: this one's device clients stay until the test ends.
+  const restart = () => { app = build(); };
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
     const response = await app.request(path.startsWith("http") ? path : base + path, init);
@@ -112,7 +127,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { app, codex, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket };
+  return { app, codex, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket, restart };
 }
 
 /**

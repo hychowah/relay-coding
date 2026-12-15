@@ -86,6 +86,12 @@ export async function recordedPolicy(id: string): Promise<{ load: Policy } | { r
   return { unrecorded: true, ...(latest ? { folder: latest.folder } : {}) };
 }
 
+/** Whether Codex ran the conversation on another device, as its rollout records (codex-remote.ts, codex-delivery.ts). */
+export async function ranOnDevice(id: string) {
+  const file = await find(id);
+  return !!file && await codexTranscript.originatedOnDevice(file.path, file.size);
+}
+
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
 /** What a listing keeps of a rollout beside its description: its turn and open follow-up questions, once read. */
 interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
@@ -96,7 +102,10 @@ interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
  * Default, only when the rollout records none. One recorded in a way this app cannot pass on as it is is refused.
  */
 export function createCodexConversations(codex: Codex, dismissedFollowUps: DismissedFollowUps, dismissed: DismissedQuestions,
-  workspaceMode: (folder: string) => Promise<PermissionMode | undefined>): CodexConversations {
+  workspaceMode: (folder: string) => Promise<PermissionMode | undefined>,
+  place: (id: string, folder: string, onDevice: boolean) => string): CodexConversations {
+  // A conversation's folder as a place key (devices.ts), where `codex` runs it (codex-remote.ts).
+  const placed = (id: string, about: { folder: string; onDevice: boolean }) => place(id, about.folder, about.onDevice);
   // A sidebar refresh can pass many older rollouts looking for one workspace. Keep only their display metadata between
   // listings, described again when Codex's own title changes.
   const listing = listingCache<About, Kept>();
@@ -104,7 +113,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     const recorded = await recordedPolicy(id);
     if ("refused" in recorded) throw new RpcUnavailable(recorded.refused);
     if ("load" in recorded) return recorded.load;
-    return PERMISSION_MODES[(recorded.folder !== undefined && await workspaceMode(recorded.folder)) || DEFAULT_MODE].policy;
+    return PERMISSION_MODES[(recorded.folder !== undefined && await workspaceMode(place(id, recorded.folder, false))) || DEFAULT_MODE].policy;
   };
 
   /**
@@ -135,7 +144,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     described: Listing<About, Kept>, accept: (folder: string) => boolean) {
     const entry = await described(file, () => describe(file, indexedTitle), indexedTitle);
     if (!entry) return;
-    const { about } = entry;
+    const about = { ...entry.about, folder: placed(file.id, entry.about) };
     const listed = accept(about.folder);
     if (!listed && !mayRun) return;
     // A failed read is kept as nothing, so the next look reads it again.
@@ -185,11 +194,12 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       if (!file || !about) return;
       const newest = await page(file, codexTranscript.decoder);
       const latest = await codexTranscript.latest(file.path, file.size);
-      const listed = conversation(file, about, newest.replyRevision, await codexTranscript.turn(file.path, file.size),
+      const listed = conversation(file, { ...about, folder: placed(id, about) }, newest.replyRevision, await codexTranscript.turn(file.path, file.size),
         latest.followUps.map((question) => question.id));
       const now = activityOf(listed);
+      // The page shows paths in the conversation's folder relative to it, as Codex wrote them on its device.
       return { listed: rowOf(listed, now), startedAt: about.startedAt, before: newest.before,
-        page: await pageOf({ ...listed, entries: newest.entries, latest }, now) };
+        page: await pageOf({ ...listed, folder: about.folder, entries: newest.entries, latest }, now) };
     },
 
     async history(id, before) {

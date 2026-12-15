@@ -1,5 +1,6 @@
-// Codex conversations, through Codex's shared app-server (codex-rpc.ts), as the Codex app and CLI use it. One connection,
-// opened by the first user action that needs one and kept while it lasts. Only a user's action on the screen calls
+// Codex conversations, through an app-server (codex-rpc.ts) as the Codex app and CLI use it: Codex's shared one on this
+// computer (`sharedRuntime`), or a device's own (codex-remote.ts). One connection, opened by the first user action that
+// needs one and kept while it lasts. Only a user's action on the screen calls
 // start, send, stop, setSettings or answer; reading a conversation reads its rollout (codex-transcript.ts) and calls none.
 //
 // A conversation this connection loaded or joined sends it its status, its turns and the approvals Codex asks of it.
@@ -7,10 +8,11 @@
 // connection closes, and answers only accept or decline. It leaves every other request of Codex's unanswered (a
 // question, a permission grant, an MCP elicitation), for the Codex app or CLI to answer, or for Codex's own timeout.
 import { randomUUID } from "node:crypto";
-import { discardAttachments, stageAttachments } from "../attachments.ts";
+import { discardAttachments, stageAttachments, type Staged } from "../attachments.ts";
 import { ASKS_UNSTATED, cardOf, CHANGES_UNSHOWN, type Asks, type Request } from "../blocks.ts";
 import type { CodexModel, MessageFile, StartOutcome } from "../config.ts";
 import { connectCodex, spawnCodex, type CodexChannel } from "./codex-rpc.ts";
+import type { Handlers } from "../json-rpc.ts";
 import type { RecordedPolicy } from "./codex-transcript.ts";
 import { fromPatch, fromStrings, type Diff } from "../diff.ts";
 import type { SessionActivity } from "../agent-conversations.ts";
@@ -128,7 +130,40 @@ const SANDBOX_POLICIES = { "read-only": { type: "readOnly" }, "workspace-write":
 interface Thread { status?: SessionActivity; turnStartedAt?: number; held: Map<string, Held>; changes: Map<string, unknown[]> }
 interface Held { nativeId: RequestId; callId: string; method: string; params: any; request: Request }
 
-export function createCodex(codexPath: string, attachmentRoot: string): Codex {
+/**
+ * Where a Codex client's conversations run: the app-server it talks to, what each new conversation and each turn name
+ * beside Codex's own parameters, and how a message's files reach Codex. `sharedRuntime` is Codex's shared app-server
+ * on this computer; codex-remote.ts gives each device one of its own.
+ */
+export interface CodexRuntime {
+  /** Opens the app-server's channel; without `start`, only one already running, else RpcUnavailable. */
+  connect(handlers: Handlers, start: boolean): Promise<CodexChannel>;
+  /** Settles once what the turns run on answers; throws RpcUnavailable, with the reason, when it cannot be reached. */
+  ready(): Promise<void>;
+  /** What thread/start names for a new conversation in `folder`. */
+  thread(folder: string): object;
+  /** Records a new conversation before its first message; throws when it cannot, and the conversation gets none. */
+  bind(id: string, folder: string): void;
+  /** What every turn/start of conversation `id` names beside its input. */
+  turn(id: string): object;
+  /** Stages a message's files where Codex reads them; throws RpcUnavailable, with why, when they cannot go. */
+  stage(files: MessageFile[]): Promise<Staged>;
+}
+
+/** Codex's shared app-server, started on a user's action; files are staged under `attachmentRoot`. */
+export function sharedRuntime(codexPath: string, attachmentRoot: string): CodexRuntime {
+  return {
+    connect: (handlers, start) => connectCodex(codexPath, handlers, { start }),
+    ready: async () => {},
+    thread: () => ({}),
+    bind() {},
+    turn: () => ({}),
+    stage: (files) => stageAttachments(attachmentRoot, files).catch((error) => { throw new RpcUnavailable(error.message); }),
+  };
+}
+
+/** A Codex client over `runtime`. `codexPath` also lists the models, from a short-lived app-server of its own. */
+export function createCodex(codexPath: string, runtime: CodexRuntime): Codex {
   let connection: Promise<CodexChannel> | undefined;
   let closing = false;
   const threads = new Map<string, Thread>(), joined = new Set<string>(), listeners = new Map<string, Set<() => void>>();
@@ -174,10 +209,10 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
     changed(id);
   }
 
-  /** The shared connection, opened with the daemon started when `start` and it is not running. */
+  /** The connection, opened with the app-server started when `start` and it is not running. */
   function channel(start: boolean) {
     if (closing) return Promise.reject(new RpcUnavailable("Codex is closing"));
-    const opening = connection ??= connectCodex(codexPath, { onNotification, onRequest }, { start }).then((opened) => {
+    const opening = connection ??= runtime.connect({ onNotification, onRequest }, start).then((opened) => {
       void opened.closed.then(() => {
         if (connection !== opening) return;
         connection = undefined;
@@ -203,7 +238,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
   // One message's input: its staged files' paths before the text, and each image also as an image.
   async function input(text: string, files: MessageFile[]) {
     if (!files.length) return { parts: [{ type: "text", text, text_elements: [] }] };
-    const staged = await stageAttachments(attachmentRoot, files).catch((error) => { throw new RpcUnavailable(error.message); });
+    const staged = await runtime.stage(files);
     const lines = staged.files.map(({ filename, path }) => `Attached file ${JSON.stringify(filename)} at ${JSON.stringify(path)}`);
     const images = staged.files.filter((file) => file.mimeType.startsWith("image/")).map(({ path }) => ({ type: "localImage", path }));
     return { directory: staged.directory, parts: [{ type: "text", text: lines.join("\n") + (text ? `\n\n${text}` : ""), text_elements: [] }, ...images] };
@@ -246,10 +281,13 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       // Files staged for a conversation that was not created, or a first message Codex refused, are not read.
       const discard = async () => { if (message.directory) await discardAttachments(message.directory); };
       try {
+        await runtime.ready();
         rpc = await channel(true);
-        const answer: any = await rpc.request("thread/start", { cwd: folder, ...(model ? { model } : {}), ...PERMISSION_MODES[permissionMode].policy });
+        const answer: any = await rpc.request("thread/start", { cwd: folder, ...runtime.thread(folder), ...(model ? { model } : {}), ...PERMISSION_MODES[permissionMode].policy });
         if (typeof answer?.thread?.id !== "string") return { kind: "unknown", reason: "Codex did not name the new conversation" };
         id = answer.thread.id;
+        // Where the conversation runs is recorded before its first message, or it gets none.
+        runtime.bind(id, folder);
       } catch (error) {
         if (error instanceof RpcUnconfirmed) return { kind: "unknown", reason: error.message };
         await discard();
@@ -258,7 +296,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
       // Codex writes nothing of a conversation until its first turn, so a refused first message leaves nothing behind.
       joined.add(id);
       try {
-        await rpc.request("turn/start", { threadId: id, input: message.parts, ...(effort ? { effort } : {}) });
+        await rpc.request("turn/start", { threadId: id, input: message.parts, ...runtime.turn(id), ...(effort ? { effort } : {}) });
       } catch (error) {
         if (!(error instanceof RpcRefused)) return { kind: "unknown", reason: (error as Error).message };
         await discard();
@@ -268,8 +306,10 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
     },
 
     async send(id, { text, files, requestId }, policy) {
-      let rpc: CodexChannel, message: Awaited<ReturnType<typeof input>>;
+      let rpc: CodexChannel, message: Awaited<ReturnType<typeof input>>, turn: object;
       try {
+        turn = runtime.turn(id);
+        await runtime.ready();
         rpc = await channel(true);
         await joinThread(rpc, id, policy);
         message = await input(text, files);
@@ -278,7 +318,7 @@ export function createCodex(codexPath: string, attachmentRoot: string): Codex {
         throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error;
       }
       try {
-        await rpc.request("turn/start", { threadId: id, clientUserMessageId: requestId, input: message.parts });
+        await rpc.request("turn/start", { threadId: id, clientUserMessageId: requestId, input: message.parts, ...turn });
       } catch (error) {
         if (message.directory && !(error instanceof RpcUnconfirmed)) await discardAttachments(message.directory);
         throw refusedAs(error);

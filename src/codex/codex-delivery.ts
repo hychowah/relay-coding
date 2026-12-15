@@ -1,10 +1,11 @@
 // One message into a Codex conversation for the coding mailbox: Codex's shared app-server at the socket the mailbox
 // names, checked as the app checks its own (`openCodexSocket`), and the send sequence the app shares (`sendOnce`). The
 // app's screen sends through codex.ts's client instead, which also follows the conversation and holds its approvals.
-// This never starts the daemon, and leaves every request of Codex's unanswered.
+// This never starts the daemon, and leaves every request of Codex's unanswered. A conversation that runs on another
+// device (codex-remote.ts) is refused, because the shared app-server would run it here.
 import { RpcUnavailable } from "../json-rpc.ts";
 import { sendOnce } from "./codex.ts";
-import { recordedPolicy } from "./codex-conversations.ts";
+import { ranOnDevice, recordedPolicy } from "./codex-conversations.ts";
 import { openCodexSocket, type CodexChannel } from "./codex-rpc.ts";
 
 // The failure a caller tells apart: Codex may have the message. Any other failure sent nothing.
@@ -19,6 +20,8 @@ export { RpcUnconfirmed } from "../json-rpc.ts";
  * the message; it is never sent again.
  */
 export async function deliverToCodex(socket: string, id: string, { text, messageId, resume }: { text: string; messageId: string; resume: boolean }) {
+  // The shared app-server would run it on this computer; the screen's own Codex client for its device sends to it.
+  if (await ranOnDevice(id)) throw new RpcUnavailable("This conversation runs on another device. Send to it from the coding sessions screen");
   const rpc = await withinConnectWait(openCodexSocket(socket, { onNotification() {}, onRequest() {} }));
   try {
     return await sendOnce(rpc, id, { text, messageId }, resume ? () => recordedLoad(id) : undefined);

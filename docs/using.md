@@ -163,6 +163,26 @@ workspace menu, and that click still does what it would have done. The server ow
 session model: its readers turn Claude Code's and Codex's transcripts into blocks, and
 the page draws the server's snapshots.
 
+## Remote devices
+
+A workspace on another device (a laptop, a workstation, a robot; set up in [setup](setup.md#devices)) shows
+its device beside its folder, in the workspace menu (`Robot 01 · /home/robot/ws`) and under its name. Opening
+it connects to the device over SSH; until then nothing reaches the device. Files, search and **Review
+changes** read the device's own worktree, with the same limits as here. Two devices with the same folder are
+two workspaces, and nothing of one shows in the other.
+
+When the device cannot be reached, the workspace says why and what to do: the host key is not verified
+(connect once with `ssh` in a terminal and check the fingerprint), SSH could not sign in, the device could
+not be reached, or its Codex executor does not match this server's Codex (the message names the files it
+needs). Nothing falls back to this computer.
+
+**+** on such a workspace offers only Codex, and only when the device allows it; a workspace only browsed
+says so instead. Codex then reads, edits and runs commands on the device, while its sign-in, its model
+traffic and the conversation stay on this server. The conversation's page and details name the device, and
+it stays on that device across reloads, restarts and resumes. Its approvals are answered only on its own
+page. Files cannot be attached there yet, and the Terminal layout is for workspaces on this computer only.
+A message whose answer did not come back is not sent again: check the conversation first.
+
 ## Sessions in detail
 
 - **Deployment refresh.** Open screens check the running version every 15 seconds

@@ -19,8 +19,9 @@ import { StaleClaim } from "./claude/claude-claims.ts";
 import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
 import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
-import { createCodex, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
+import { createCodex, sharedRuntime, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
+import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
@@ -32,9 +33,12 @@ import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
-import * as codeBrowser from "./code-browser.ts";
 import { createSessionList, listed } from "./session-list.ts";
-import { changes, fileDiff, knownWorktrees, lastChange, relistFor, worktrees, type Change, type Worktree } from "./workspace.ts";
+import { relistFor, type Change, type Worktree } from "./workspace.ts";
+import { localHost } from "./workspace-host.ts";
+import { DeviceUnavailable, deviceOf, LOCAL_DEVICE, placeKey, placeOf as pathOf } from "./devices.ts";
+import { createRemoteWorkspaces, type RemoteWorkspaces } from "./remote/remote-workspace.ts";
+import { codexBuild } from "./remote/worker.ts";
 
 // This file tells the agents it starts, sends to, stops and answers apart with switch statements over the agent, each
 // ending in `default: return noCase(agent)`, which fails the type check for a new member of DrivenAgent, and with the
@@ -94,7 +98,7 @@ export interface CodingAppOptions {
   pins: ConversationPins;
   folders: FolderStore; // the folders the user added on the screen
   codexPath: string; // the Codex command, for account usage
-  codex: Codex; // Codex's shared app-server client
+  codex: Codexes; // Codex here and on each device, every conversation routed to where it runs (codex-remote.ts)
   claudePath: string; // the Claude Code command
   claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
@@ -102,11 +106,18 @@ export interface CodingAppOptions {
   antigravityModels: AntigravityModels; // agy's model list, from `agy models`, and its account usage
   dataDir: string;
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
+  remote: RemoteWorkspaces; // workspaces on other devices (docs/remote-devices.md); none without a devices file
 }
 
 export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot,
-  antigravity, antigravityModels, dataDir, terminal: terminalLaunch }: CodingAppOptions) {
+  antigravity, antigravityModels, dataDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
   const app = new Hono();
+  // The machine a workspace's folders are on (workspace-host.ts): this computer, or the device its target names, which
+  // the targets file was checked to list (config.ts). Every workspace read asks it; nothing falls back to here.
+  const here = localHost(() => [claudeCode.daemonControlKeyPath()]);
+  const hostOf = (target: Target) => target.device ? remote.host(target.device)! : here;
+  // A device that cannot be reached answers with its own reason and how it stands now.
+  const unreachable = (error: unknown) => error instanceof DeviceUnavailable ? { error: `${error.message}.`, device: remote.view(error.device) } : undefined;
   const attachmentRoot = agentAttachmentRoot(dataDir, "claude");
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
@@ -130,7 +141,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
     if (!/\bimmutable\b/.test(c.res.headers.get("Cache-Control") ?? "")) c.header("Cache-Control", "no-store");
   });
 
-  app.route("/_relay", relayRoutes(targets, store));
+  // A workspace on another device with no agent allowed is only browsed, so the Relay agent is not offered it.
+  app.route("/_relay", relayRoutes(targets.filter((target) => target.agents.length), store));
 
   app.get("/_relay/view", (c) => {
     const parent = c.req.query("parentOrigin");
@@ -263,8 +275,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (accepted !== undefined && (draft.agent !== "claude" || typeof accepted !== "string" || !isAbsolute(accepted)))
       return c.json({ error: "Invalid trust directory." }, 400);
     store.update(draft, { status: "starting", request });
-    // A draft starts in its repository's own folder.
-    const result = await start(target, draft.agent, target.directory, request, { name: draft.title, acceptedDirectory: accepted });
+    // A draft starts in its repository's own folder, on its device.
+    const result = await start(target, draft.agent, placeKey(deviceOf(target), target.directory), request, { name: draft.title, acceptedDirectory: accepted });
     if (result.kind === "refused") {
       // Nothing was created, so the draft is ready to start again.
       store.update(draft, { status: "draft" });
@@ -286,7 +298,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
     if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
-    // The request's files, checked as a message's are.
+    // The request's files, checked as a message's are. None goes to another device yet.
     let files: MessageFile[] = [];
     if (input.files !== undefined) {
       const parsed = message(c, input);
@@ -323,7 +335,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     let places: string[];
     try { places = foldersOf(target, await treesOf(target)); }
-    catch (error) { return c.json(failed("The worktrees could not be listed", error), 502); }
+    catch (error) { return c.json(unreachable(error) ?? failed("The worktrees could not be listed", error), 502); }
     if (typeof input.worktree !== "string" || !places.includes(input.worktree)) return c.json({ error: "Not a worktree of this workspace." }, 400);
     const accepted = input.trustDirectory;
     if (accepted !== undefined && (agent !== "claude" || typeof accepted !== "string" || !isAbsolute(accepted)))
@@ -339,7 +351,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const codexConversations = createCodexConversations(codex, dismissedFollowUps, dismissed, async (folder) => {
     const mode = (await placeOf(folder))?.target.permissionMode;
     return isCodexMode(mode) ? mode : undefined;
-  });
+  }, codex.place);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
   const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels,
@@ -352,15 +364,19 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // worktrees has none: its sessions run in the folder itself.
   const workspaceTrees = (target: Target, trees: Worktree[]) =>
     !isAdded(target) || trees.some((tree) => tree.folder === target.directory) ? trees : [];
-  async function treesOf(target: Target): Promise<Worktree[]> {
-    if (!isAdded(target)) return worktrees(target);
-    return workspaceTrees(target, await worktrees(target).catch(() => []));
+  // `quiet`: without connecting to a device (WorkspaceHost.worktrees).
+  async function treesOf(target: Target, quiet = false): Promise<Worktree[]> {
+    const listed = hostOf(target).worktrees(target, quiet);
+    return isAdded(target) ? workspaceTrees(target, await listed.catch(() => [])) : listed;
   }
   const foldersOf = (target: Target, trees: Worktree[]) =>
     isAdded(target) && !trees.length ? [target.directory] : trees.map((tree) => tree.folder);
   // The workspace menu shows each folder under its name, a folder in the home folder as `~/…`; the screen alone sees it.
-  const entry = (target: Target) => ({ id: target.id, name: target.name, folderLabel: homeLabel(target.directory), agents: target.agents,
-    ...(isAdded(target) ? { added: true } : {}) });
+  const entry = (target: Target) => {
+    const device = target.device ? remote.view(target.device) : undefined;
+    return { id: target.id, name: target.name, folderLabel: device ? `${device.name} · ${target.directory}` : homeLabel(target.directory), agents: target.agents,
+      ...(isAdded(target) ? { added: true } : {}), ...(device ? { device: { id: device.id, name: device.name } } : {}) };
+  };
   app.get("/api/workspaces", (c) => c.json({ workspaces: workspaces().map(entry) }));
   // "Choose a folder…": one folder's subfolders, by name only, hidden ones last. It starts at the home folder.
   app.get("/api/folders", async (c) => {
@@ -398,8 +414,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/workspaces/:targetId", async (c) => {
     const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    const host = hostOf(target), rowsOnly = c.req.query("sessions") === "only";
+    const device = () => host.device ? { device: remote.view(host.device) } : {};
     try {
-      const trees = await treesOf(target);
+      // A sidebar status refresh never connects to a device.
+      const trees = await treesOf(target, rowsOnly);
       const branches = new Map(foldersOf(target, trees).map((folder) =>
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
@@ -408,44 +427,44 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           ...(warning ? { warning } : {}) };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
-      if (c.req.query("sessions") === "only") return c.json(await sessionRows());
+      if (rowsOnly) return c.json(await sessionRows());
       // Each worktree's uncommitted work. One that git cannot read shows no counts rather than hiding the workspace.
       const sum = (list: Change[], key: "added" | "removed") => list.reduce((total, change) => total + change[key], 0);
-      const [listing, changed, counts] = await Promise.all([sessionRows(), Promise.all(trees.map((tree) => lastChange(tree.folder))),
-        Promise.all(trees.map((tree) => changes(tree.folder)
+      const [listing, changed, counts] = await Promise.all([sessionRows(),
+        Promise.all(trees.map((tree) => host.lastChange(tree.folder))),
+        Promise.all(trees.map((tree) => host.changes(tree.folder)
           .then((list) => ({ files: list.length, added: sum(list, "added"), removed: sum(list, "removed") }), () => ({}))))]);
-      return c.json({ name: target.name, folder: target.directory, agents: target.agents, permissionMode: target.permissionMode,
+      return c.json({ name: target.name, folder: target.directory, agents: target.agents, permissionMode: target.permissionMode, ...device(),
         worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changed[index], ...counts[index] })), ...listing });
-    } catch (error) { return c.json(failed("The workspace could not be listed", error), 502); }
+    } catch (error) {
+      return c.json({ ...(unreachable(error) ?? failed("The workspace could not be listed", error)), ...device() }, 502);
+    }
   });
   // A worktree's uncommitted changes, or one changed file's diff. The worktree is checked against a fresh
   // `git worktree list` and the file against that worktree's current changes; git runs only on what passes.
   app.get("/api/workspaces/:targetId/worktrees/:what{changes|file}", async (c) => {
     const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
-    const folder = c.req.query("worktree");
+    const folder = c.req.query("worktree"), host = hostOf(target);
     try {
       if (!folder || !(await treesOf(target)).some((tree) => tree.folder === folder)) return c.json({ error: "Not a worktree of this workspace." }, 400);
-      const list = await changes(folder);
+      const list = await host.changes(folder);
       if (c.req.param("what") === "changes") return c.json({ changes: list });
       const change = list.find((entry) => entry.file === c.req.query("file"));
       if (!change) return c.json({ error: "This file has no uncommitted changes." }, 404);
-      const scope = await codeBrowser.readScope(folder, [claudeCode.daemonControlKeyPath()]);
-      const candidate = await stat(join(folder, change.file)).catch(() => null);
-      if (codeBrowser.isProtected(scope, change.file, candidate))
-        return c.json({ error: "This file is not available in the code browser." }, 403);
-      return c.json({ diff: await fileDiff(folder, change) });
-    } catch (error) { return c.json(failed("The changes could not be read", error), 502); }
+      const diff = await host.fileDiff(folder, change);
+      return diff ? c.json({ diff }) : c.json({ error: "This file is not available in the code browser." }, 403);
+    } catch (error) { return c.json(unreachable(error) ?? failed("The changes could not be read", error), 502); }
   });
   // A code pane's root: one of the workspace's folders by a fresh worktree listing (an added folder outside git is
   // its own), and still that real folder, not a symbolic link. Code browsing and the terminal open only in one.
-  // Throws when git or the file system cannot answer.
+  // Throws when git or the file system cannot answer. On another device the same holds there, checked by its worker.
   async function worktreeRoot(target: Target, folder: unknown) {
-    const trees = await treesOf(target);
+    const trees = await treesOf(target), host = hostOf(target);
     if (typeof folder !== "string" || !foldersOf(target, trees).includes(folder))
       return { refused: "Not a worktree of this workspace.", status: 400 as const };
-    if (await realpath(folder) !== folder) return { refused: "The workspace folder has moved or become a symbolic link.", status: 404 as const };
-    return { root: folder, git: trees.length > 0 };
+    if (!await host.isRoot(folder)) return { refused: "The workspace folder has moved or become a symbolic link.", status: 404 as const };
+    return { root: folder, git: trees.length > 0, host };
   }
   // File browsing is screen-only. Paths are normalized relative names, never paths provided by a session or Relay.
   app.get("/api/workspaces/:targetId/browser/:what{directory|text|search}", async (c) => {
@@ -454,20 +473,22 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try {
       const checked = await worktreeRoot(target, c.req.query("worktree")), what = c.req.param("what");
       if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
-      const { root } = checked;
-      const scope = await codeBrowser.readScope(root, [claudeCode.daemonControlKeyPath()]);
+      const { root, host } = checked;
       if (what === "search") {
         const query = c.req.query("q") ?? "", mode = c.req.query("mode");
         if (!query.trim() || query.length > 200 || /[\x00-\x1f]/.test(query) || !["names", "text"].includes(mode ?? ""))
           return c.json({ error: "Search needs 1–200 characters and a names or text scope." }, 400);
-        return c.json(await codeBrowser.search(scope, query, mode as "names" | "text", checked.git));
+        return c.json(await host.search(root, query, mode as "names" | "text", checked.git));
       }
       const path = c.req.query("path") ?? "";
       if (path.length > 4096 || isAbsolute(path) || /[\x00-\x1f\\]/.test(path)
         || (path && path.split("/").some((part) => !part || [".", "..", ".git"].includes(part))) || (what === "text" && !path))
         return c.json({ error: "Not a relative file or folder in this worktree." }, 400);
-      return c.json(what === "directory" ? await codeBrowser.directory(root, path) : await codeBrowser.fileText(scope, path));
-    } catch { return c.json({ error: "This path is unavailable. It may have moved or be a symbolic link." }, 404); }
+      return c.json(what === "directory" ? await host.directory(root, path) : await host.fileText(root, path));
+    } catch (error) {
+      const down = unreachable(error);
+      return down ? c.json(down, 502) : c.json({ error: "This path is unavailable. It may have moved or be a symbolic link." }, 404);
+    }
   });
   // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
   // repository's project. Groups keep the order of their most recent session.
@@ -486,8 +507,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // Both sidebar views use the same worktree listing for the activity badges and the menu order.
   const sessions = createSessionList(agents, pins, names, async (sessionFolders) => {
-    // A hidden target's new worktrees still need its permission mode on a later send.
-    await relistFor(allWorkspaces(), sessionFolders);
+    // A hidden target's new worktrees still need its permission mode on a later send. Only this computer's folders.
+    await relistFor(allWorkspaces().filter((target) => !target.device), sessionFolders.filter((folder) => pathOf(folder).device === LOCAL_DEVICE));
     const listed = await listings(workspaces());
     return listed.map(({ target, trees }) => ({ id: target.id, folders: foldersOf(target, trees) }));
   });
@@ -495,7 +516,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The workspace and worktree a session's folder belongs to, from the worktrees git last listed for each
   // workspace, wherever they are, so a snapshot or a send does not run git. An added folder that is not one of
   // its repository's worktrees has none.
-  const listings = (spaces: Target[]) => Promise.all(spaces.map(async (target) => ({ target, trees: workspaceTrees(target, await knownWorktrees(target)) })));
+  // A listing never connects to a device.
+  const listings = (spaces: Target[]) => Promise.all(spaces.map(async (target) =>
+    ({ target, trees: workspaceTrees(target, await hostOf(target).known(target)) })));
   async function placeOf(folder: string) { return placeIn(await listings(allWorkspaces()), folder); }
   function placeIn(listed: { target: Target; trees: Worktree[] }[], folder: string) {
     for (const { target, trees } of listed) {
@@ -569,12 +592,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
     const { listed, page } = opened;
-    const place = placeIn(await listings(workspaces()), listed.folder);
+    const place = placeIn(await listings(workspaces()), listed.folder), where = pathOf(listed.folder);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
       agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
-      folder: listed.folder, branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
+      folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       startedAt: opened.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
       // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
       ...(page.asked ? { asked: page.asked } : {}),
@@ -714,7 +737,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       }
     });
     switch (agent) {
-      case "codex": return confirmed("codex", () => codexConversations.send(id, { text, files, requestId }));
+      case "codex":
+        return confirmed("codex", () => codexConversations.send(id, { text, files, requestId }));
       case "antigravity":
         if (input.answerTo !== undefined || input.resume !== undefined || input.clearStaleClaim !== undefined)
           return c.json({ error: "Antigravity messages cannot answer a question or request a resume." }, 400);
@@ -924,6 +948,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     const { worktree, cols, rows } = await body(c), size = terminalSize(cols, rows);
     if (!size) return c.json({ error: "A terminal size is 2 to 1000 columns and rows." }, 400);
+    // The user's terminal is a shell on this computer; one on another device is not built yet.
+    if (!hostOf(target).terminal) return c.json({ error: "The terminal is not available for workspaces on another device yet." }, 400);
     let terminal: Terminal;
     try {
       const checked = await worktreeRoot(target, worktree);
@@ -967,7 +993,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const settings = loadSettings();
   // A staged file is needed until the turn that takes the message reads it.
   for (const agent of DRIVEN_AGENTS) keepAttachmentsPruned(agentAttachmentRoot(settings.dataDir, agent));
-  const codex = createCodex(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"));
   // Claude Code's PermissionRequest hook connects here (docs/setup.md). Startup fails when it cannot listen.
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
   // Antigravity keeps its conversations here and names no variable to move it.
@@ -978,7 +1003,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // Runs `agy models` at start and for the + form, a settings change and a page's choices, at most once every ten
   // minutes, and keeps the last good list and usage reading in the data folder.
   const antigravityModels = createAntigravityModels({ command: settings.agyPath, kept: new AntigravityKept(settings.dataDir) });
-  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity, antigravityModels,
+  // Workspaces on other devices, each reached through its worker; nothing connects until the user opens one.
+  const remote = createRemoteWorkspaces(settings.devices, { sshPath: settings.sshPath,
+    build: () => codexBuild(settings.codexPath, join(resolve(settings.dataDir), "workers")) });
+  // Codex here through its shared app-server, and on other devices through a private app-server per device, each
+  // conversation routed to where it runs.
+  const codex = createCodexes({ local: createCodex(settings.codexPath, sharedRuntime(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"))),
+    codexPath: settings.codexPath, dataDir: settings.dataDir, remote });
+  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity, antigravityModels, remote,
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },

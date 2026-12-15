@@ -146,6 +146,16 @@
       "why": "The mailbox is a separate stdio package that coding agents launch; the app runs without it.",
       "fix": "Keep what both need in the app's delivery modules, which the mailbox imports.",
       "allow": []
+    },
+    {
+      "name": "Device code does not import an agent's folder",
+      "files": [
+        "src/remote/**/*.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?(?:claude|codex|antigravity)/",
+      "why": "A device's SSH transport and worker reach the device for every agent and for the code browser; an agent's remote support builds on them, not the other way round.",
+      "fix": "Keep agent-specific remote code in that agent's folder (such as src/codex/codex-remote.ts) and import src/remote/ from there.",
+      "allow": []
     }
   ]
 }

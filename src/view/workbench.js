@@ -1,6 +1,6 @@
 // Layout owns pane sizes and visibility. Session content remains mounted when chat is collapsed;
 // terminal activation is local to the code pane's worktree and is never restored after a reload.
-import { html, lazy, useEffect, useRef, useState } from './ui.js';
+import { html, lazy, onDevice, useEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 import { CodePane } from './code-browser.js';
@@ -48,6 +48,8 @@ function TerminalDock({ root, full, start }) {
 export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const root = browser.root;
+  // The user's terminal is a shell on this computer, so a worktree on another device has none.
+  const shell = root && !onDevice(root.folder);
   // `focus` is the Chat layout's id, kept so a reload from an earlier build restores it. Terminal with no worktree to
   // open a shell in, as after choosing All projects, shows Code only.
   const shown = special ? 'focus' : mode === 'terminal' && !root ? 'code' : mode;
@@ -72,7 +74,7 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
         ['focus', 'Chat', 'Conversation'], ['build', 'Build', 'Code + conversation'], ['code', 'Code only', 'Files + terminal'],
         ['terminal', 'Terminal', 'Your shell in this worktree'],
       ].map(([name, label, description]) => html`<button type="button" aria-label=${label} aria-pressed=${shown === name} aria-describedby=${`layout-${name}`}
-        title=${description} disabled=${special || (name === 'terminal' && !root)}
+        title=${description} disabled=${special || (name === 'terminal' && !shell)}
         onClick=${() => { if (name === 'terminal') setShellFor(browser.id); onModeChange(name); recordActivity('layout.select', { phase: 'succeeded', target: name }); }}>
         <span class=${`layout-icon layout-${name}`} aria-hidden="true">${name === 'terminal' ? '>_' : html`<i></i><i></i>`}</span>
         <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
@@ -83,7 +85,7 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
     </header>
     <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
       <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />
-        ${root && html`<${TerminalDock} key=${browser.id} root=${root} full=${shown === 'terminal'} start=${shown === 'terminal' && shellFor === browser.id} />`}</div>
+        ${shell && html`<${TerminalDock} key=${browser.id} root=${root} full=${shown === 'terminal'} start=${shown === 'terminal' && shellFor === browser.id} />`}</div>
       <${ResizeHandle} label="Conversation width" value=${width} onChange=${setWidth} min=${300} max=${900} reverse />
       <section class="chat-panel" hidden=${shown === 'code' || shown === 'terminal'} aria-label="Agent conversation">
         ${children}

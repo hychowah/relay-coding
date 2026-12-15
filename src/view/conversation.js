@@ -148,7 +148,7 @@ export function Conversation({ snapshot, app }) {
     if (event.deltaY < 0 && event.currentTarget.scrollTop <= 1) showEarlier();
   };
   return html`<div class="conversation" ref=${scroller} onScroll=${onScroll} onWheel=${wheelAtTop}><div class="column">
-    <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · <code>${session.folder}</code></p>
+    <p class="day">${session.startedAt ? new Date(session.startedAt).toLocaleDateString([], { dateStyle: 'medium' }) : ''} · ${session.device ? html`<strong class="device-name">${session.device.name}</strong> ` : ''}<code>${session.folder}</code></p>
     ${(hasHidden || pages.before) && html`<button type="button" class="earlier" aria-disabled=${!hasHidden && pages.loading}
       onClick=${showEarlier}>${hasHidden ? 'Show earlier messages' : pages.loading ? 'Loading earlier messages…' : pages.error ? 'Retry earlier messages' : 'Show earlier messages'}</button>`}
     ${pages.error && html`<p class="earlier error" role="status">${pages.error}</p>`}

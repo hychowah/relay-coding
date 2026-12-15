@@ -130,6 +130,7 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
 function detailRows(session) {
   const rows = [[`${session.agentName} session ID`, session.conversation.id]];
   if (session.claudeName) rows.push(['Claude Code name', session.claudeName]);
+  if (session.device) rows.push(['Device', session.device.name]);
   rows.push(['Branch', session.branch || 'no branch'], ['Directory', session.folder]);
   if (session.agent === 'claude') {
     const { model, effort, lastUsed } = session.claudeSettings ?? {};

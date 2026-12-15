@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createCodex, fromRecord, PERMISSION_MODES, type Codex, type PermissionMode } from "../src/codex/codex.ts";
+import { createCodex, fromRecord, PERMISSION_MODES, sharedRuntime, type Codex, type PermissionMode } from "../src/codex/codex.ts";
 import { createCodexConversations } from "../src/codex/codex-conversations.ts";
 import type { RecordedPolicy } from "../src/codex/codex-transcript.ts";
 import { createConversationFollow } from "../src/conversation-follow.ts";
@@ -29,7 +29,7 @@ async function setUp(t: { after: (fn: () => unknown) => void }, loaded: string[]
   daemon.answers["thread/loaded/list"] = () => ({ data: loaded, nextCursor: null });
   daemon.answers["thread/resume"] = (params) => ({ thread: { id: params.threadId, status: { type: "idle" } } });
   daemon.answers["turn/start"] = () => ({ turn: { id: "turn-1" } });
-  const codex = createCodex(daemon.command, join(dir, "attachments"));
+  const codex = createCodex(daemon.command, sharedRuntime(daemon.command, join(dir, "attachments")));
   t.after(() => codex.close());
   return { dir, daemon, codex, sent: (method: string) => daemon.calls.filter((call) => call.method === method).map((call) => call.params) };
 }
@@ -263,7 +263,7 @@ test("a followed Codex conversation's watches start in order, report its changes
   syncBuiltinESMExports();
   t.after(() => { watched.mock.restore(); syncBuiltinESMExports(); });
   // This app's connection, its watch of a conversation's status and approvals noted as it starts.
-  const client = createCodex(daemon.command, join(dir, "data", "codex-attachments"));
+  const client = createCodex(daemon.command, sharedRuntime(daemon.command, join(dir, "data", "codex-attachments")));
   t.after(() => client.close());
   const connection: Codex = { ...client, watch: (id, onChange) => {
     const name = `live codex ${id === a ? "a" : "b"}`, stop = client.watch(id, onChange);
@@ -273,7 +273,7 @@ test("a followed Codex conversation's watches start in order, report its changes
   } };
   await client.send(a, { text: "Go on.", files: [], requestId: randomUUID() }, policy("default"));
   const conversations = createCodexConversations(connection, new DismissedFollowUps(join(dir, "data")), new DismissedQuestions(join(dir, "data")),
-    async () => undefined);
+    async () => undefined, (_id, folder) => folder);
   let changed = 0;
   const following = createConversationFollow(({ id }, onChange) => conversations.watch(id, onChange), () => { changed++; });
   await following.follow({ agent: "codex", id: a });

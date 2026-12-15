@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { TerminalLaunch } from "./terminal.ts";
+import { LOCAL_DEVICE, parseDevices, type Device } from "./devices.ts";
 
 export type Agent = "claude" | "codex" | "antigravity";
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
@@ -34,18 +35,23 @@ export interface Target {
   id: string;
   name: string;
   description: string;
-  directory: string;
+  directory: string; // a path on its device
   agents: DrivenAgent[];
   permissionMode: string;
+  device?: string; // one of the devices file's (devices.ts); absent or `local` for this computer
 }
 
-export function parseTargets(value: unknown): Target[] {
+/**
+ * The targets file. A target on another device names it (`device`); its folder is a path there, and its agents are
+ * among those the device allows, none for a workspace only browsed. Every other target is on this computer, as before.
+ */
+export function parseTargets(value: unknown, devices: readonly Pick<Device, "id" | "agents">[] = []): Target[] {
   if (!Array.isArray(value) || value.length === 0) throw new Error("The targets file must be a non-empty JSON array.");
   const ids = new Set<string>();
   return value.map((item, index) => {
     const where = `Target ${index + 1}`;
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`${where} must be an object.`);
-    const { id, name, description, directory, agents, permissionMode = "default", ...rest } = item;
+    const { id, name, description, directory, agents, permissionMode = "default", device = LOCAL_DEVICE, ...rest } = item;
     if (Object.keys(rest).length) throw new Error(`${where} has unknown fields: ${Object.keys(rest).join(", ")}.`);
     if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || ids.has(id))
       throw new Error(`${where} needs a unique lower-case id.`);
@@ -53,11 +59,15 @@ export function parseTargets(value: unknown): Target[] {
     if (typeof name !== "string" || !name.trim() || typeof description !== "string")
       throw new Error(`${where} needs a name and a description.`);
     if (typeof directory !== "string" || !isAbsolute(directory)) throw new Error(`${where} needs an absolute directory.`);
-    if (!Array.isArray(agents) || agents.length === 0 || !agents.every(isDriven) ||
+    const remote = device === LOCAL_DEVICE ? undefined : devices.find((entry) => entry.id === device);
+    if (device !== LOCAL_DEVICE && !remote) throw new Error(`${where} names a device the devices file does not list.`);
+    if (!Array.isArray(agents) || (agents.length === 0 && !remote) || !agents.every(isDriven) ||
       new Set(agents).size !== agents.length)
       throw new Error(`${where} needs agents chosen from ${new Intl.ListFormat("en", { type: "disjunction" }).format(DRIVEN_AGENTS)}.`);
+    if (remote && !agents.every((agent) => (remote.agents as readonly string[]).includes(agent)))
+      throw new Error(`${where} names agents its device does not allow.`);
     if (typeof permissionMode !== "string" || !permissionMode.trim()) throw new Error(`${where} has an empty permissionMode.`);
-    return { id, name, description, directory, agents, permissionMode };
+    return { id, name, description, directory, agents, permissionMode, ...(remote ? { device } : {}) };
   });
 }
 
@@ -105,6 +115,8 @@ export interface Settings {
   hosts: string[];
   parentOrigins: string[];
   targets: Target[];
+  devices: Device[]; // the other machines, from the devices file; none without one
+  sshPath: string;
   dataDir: string;
   claudePath: string;
   codexPath: string;
@@ -114,13 +126,19 @@ export interface Settings {
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   const port = Number(env.PORT ?? 3263);
+  // The devices file is optional: without one, every target is on this computer.
+  const devicesFile = env.CODING_DEVICES_FILE ?? "devices.json";
+  const devices = env.CODING_DEVICES_FILE !== undefined || existsSync(devicesFile)
+    ? parseDevices(JSON.parse(readFileSync(devicesFile, "utf8"))) : [];
   return {
     port,
     hosts: [`127.0.0.1:${port}`, `localhost:${port}`,
       ...(env.CODING_BROWSER_URL ? [new URL(httpOrigin(env.CODING_BROWSER_URL)).host] : [])],
     parentOrigins: (env.RELAY_ALLOWED_ORIGINS ?? "http://127.0.0.1:3210,http://localhost:3210,http://127.0.0.1:3250,http://localhost:3250")
       .split(",").map((origin) => httpOrigin(origin.trim())),
-    targets: parseTargets(JSON.parse(readFileSync(env.CODING_TARGETS_FILE ?? "targets.json", "utf8"))),
+    targets: parseTargets(JSON.parse(readFileSync(env.CODING_TARGETS_FILE ?? "targets.json", "utf8")), devices),
+    devices,
+    sshPath: env.CODING_SSH_PATH ?? "ssh",
     dataDir: env.CODING_DATA_DIR ?? "data",
     codexPath: env.CODEX_PATH ?? "codex",
     claudePath: env.CLAUDE_PATH ?? "claude",

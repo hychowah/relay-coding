@@ -136,8 +136,11 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     app.reloadBar();
     return app.openConversation(body);
   };
+  // A workspace on another device that allows no agent is only browsed.
+  if (!workspace.agents.length) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
+    <p class="quiet" role="status">${workspace.device ? `${workspace.name} on ${workspace.device.name} is only browsed: no agent runs there.` : 'No agent runs in this workspace.'}</p></div>`;
   return html`<div class="new-session start-form"><${ShowBar} app=${app} barOpen=${barOpen} />
-    <div class="start-head"><h1>New session in ${workspace.name}</h1>
+    <div class="start-head"><h1>New session in ${workspace.name}${workspace.device ? ` on ${workspace.device.name}` : ''}</h1>
       <p class="quiet">Pick an agent and describe the task.</p></div>
     <div class="agent-cards" role="group" aria-label="Agent">${workspace.agents.map((agent) => html`<button type="button"
       aria-pressed=${agent === chosenAgent} onClick=${() => setSettings({ worktree: folder, agent })}>

@@ -16,7 +16,7 @@ hosts). The coding mailbox follows its own section.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
   a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts
-  in the code pane's worktree (checked as for code browsing), stays open while
+  in the code pane's worktree (checked as for code browsing; on this computer only, never on another device), stays open while
   that worktree is shown, and closes when its output stream closes. Its PTY lives
   in a host process of its own (`src/terminal-host.ts`) that starts nothing else,
   so this server and the commands it starts never hold it. It inherits neither
@@ -45,7 +45,7 @@ hosts). The coding mailbox follows its own section.
   user's send, resume, stop, answer or setting on the screen acts on one. A model
   or effort change on an idle Claude Code background conversation goes through
   Claude Code's own picker (above).
-- A Codex conversation is reached only through Codex's shared app-server, in
+- A Codex conversation on this computer is reached only through Codex's shared app-server, in
   `src/codex/codex.ts` over `src/codex/codex-rpc.ts`, on a socket checked as this user's
   alone. Only the user's start, send, stop, answer or setting on the screen
   connects to it, and only that starts the daemon (`codex app-server daemon
@@ -76,6 +76,41 @@ hosts). The coding mailbox follows its own section.
   way, once per send. A worker in a turn or at a prompt keeps its run. A resume never
   carries the message; it is delivered only to the worker the resume confirmed. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
+- A workspace on another device (`devices.json`, `src/devices.ts`, `docs/remote-devices.md`) is reached only
+  through `src/remote/`, by the user's own OpenSSH with the fixed options in `src/remote/ssh.ts`, to the
+  destination the devices file names; nothing from the browser or a Relay operation becomes an SSH argument,
+  and a host key that `known_hosts` lacks is never accepted. A remote command is one of that module's fixed
+  scripts, with values checked to need no quoting. The one program this app puts on a device is Codex's own
+  `codex-exec-server` (with, for Linux, the `bwrap` Codex ships beside it, which runs every command there), of
+  this computer's Codex version, copied over SSH into a folder that, like each folder above it up to the home
+  folder, is the user's own and closed to others' writes, and each file checked by SHA-256 on the device
+  before every start; no sign-in, key, setting or other file of this computer goes there. Nothing connects
+  until the user opens the device's workspace or acts on one of its conversations; listings use what was last
+  read. A device that cannot be reached is refused with its reason, never replaced by this computer.
+  A device's folders are place keys (`<device>:<path>`) wherever the server and screen pass folders. Code
+  browsing there keeps the rules here over the worker's calls, with two differences: the executor reads a
+  file whole, so its kind and size are checked before and its path after, with no device-and-inode tie to
+  what was read (a file that grows past about 6 MiB in between ends the worker's connection); and text search
+  in a Git worktree is `git grep`'s own walk there.
+- A Codex conversation on a device (only where the device's `agents` allow `codex`) goes only through that
+  device's private `codex app-server` in `src/codex/codex-remote.ts`, never the shared one: this app starts it
+  on the user's start, send, stop, answer or setting for a conversation there, in an empty folder of this
+  app's own, with `CODEX_EXEC_SERVER_URL` naming a loopback bridge to the device's executor (its only
+  environment) in the user's environment as their own programs get it (no setting of this app's, launcher
+  marker or `CODEX_` variable but `CODEX_HOME`), and never while `$CODEX_HOME/environments.toml` exists.
+  Codex's features that run or reach something of this computer's (the list in `codex-remote.ts`) start
+  switched off, `notify` empty and each of the user's MCP servers disabled by name (the names their
+  `config.toml` gives, read only, then Codex's); before every new, loaded and continued conversation
+  `config/read` and `experimentalFeature/list` are asked, and while any MCP server, such feature (as Codex
+  resolves it), `notify` or a project's `.codex` settings here is on, or Codex's answer is not in the form it
+  knows, nothing is sent. Codex reads a project's settings and records its trust in the user's
+  `config.toml` from this computer's disk at the conversation's folder, so a device folder whose path is on
+  this computer, or lies in a project here, is refused. The app-server ends for changed settings only while
+  none of its conversations is in a turn or being sent. Every new thread and
+  turn names the device's environment. The conversation's device is saved before its first message
+  (`remote-conversations.json`), and every later action goes to that device's client (`createCodexes`). One whose
+  rollout records this app's device client as its originator and that has no saved device is refused. Files
+  are refused for it. The Codex rules above (approvals, one send, never repeated) hold there too.
 - An Antigravity (`agy`) conversation is read from agy's files and driven only
   through `agy acp`, a child process of this server per conversation it acts on, in
   `src/antigravity/antigravity-acp.ts` over `src/json-rpc.ts`.
@@ -195,7 +230,7 @@ hosts). The coding mailbox follows its own section.
   settings, one change at a time,
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
-  folder outside git, that folder itself), for **+** a permission
+  folder outside git, that folder itself; on a device, that device's list, by place key), for **+** a permission
   mode from the chosen agent's list and files checked as a message's, and for a diff a file
   in that worktree's current change list. Code browsing checks the workspace and
   fresh worktree (or added non-Git folder), normalized relative file/folder path
@@ -241,14 +276,15 @@ hosts). The coding mailbox follows its own section.
   list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
   own interactive login shell, and `src/claude/claude-picker.ts` spawns
   `src/claude/claude-picker-host.ts`, which starts `claude attach`, each with an
-  argument list; and `agy acp` (above), spawned with an argument list because a
+  argument list; and `agy acp` (above), a device's `ssh` connections to its executor and a device's private
+  `codex app-server` (above), each spawned with an argument list because a
   long-lived stream cannot go through `execFile`, which buffers its output.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.
   No folder is ever shown to the agent.
 - Keep machine paths, addresses and personal details out of tracked files.
-  `targets.json`, `data/` and `build/` stay local.
+  `targets.json`, `devices.json`, `data/` and `build/` stay local.
 
 ## Coding mailbox
 
@@ -279,8 +315,9 @@ live-only delivery.
   is, with its own settings. One no Codex program has loaded is loaded only in
   the policy its rollout last recorded, mapped as the app maps it
   (`fromRecord`); where the app would load it in another policy or have the
-  user choose a mode first, nothing is sent. Codex's own requests go
-  unanswered.
+  user choose a mode first, nothing is sent. A conversation whose rollout says
+  it ran on another device is refused: the shared app-server would run it here.
+  Codex's own requests go unanswered.
 - Antigravity: the mailbox runs `agy --input-format stream-json` (not
   `agy acp`, and without `--dangerously-skip-permissions`) in a worker process
   of its own per conversation, and agy's own prompts decide approvals.
@@ -302,8 +339,9 @@ live-only delivery.
   fixes in one area. The check's note about a large file is a reason to look.
 - Build the smallest thing a current requirement needs.
 - Test with a stand-in `claude` command, a stand-in Codex daemon
-  (`tests/codex-stand-in.ts`), a stand-in `agy acp` (`tests/agy-stand-in.ts`) and a synthetic agy store (`antigravityStore` in `tests/fixture.ts`).
-  Never point tests at a real Claude Code, Codex, agy or session, and say which behaviour is verified only against
+  (`tests/codex-stand-in.ts`), a stand-in `agy acp` (`tests/agy-stand-in.ts`), a synthetic agy store (`antigravityStore` in `tests/fixture.ts`)
+  and stand-in devices (`tests/remote-stand-in.ts`: `ssh`, Codex's executor and a device's private app-server).
+  Never point tests at a real Claude Code, Codex, agy, session, SSH host or device, and say which behaviour is verified only against
   the stand-ins.
 - Keep the README short: what the app does and a quick start, for people on
   GitHub. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,

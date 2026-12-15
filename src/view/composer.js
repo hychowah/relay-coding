@@ -187,12 +187,15 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   };
   const edit = (value) => setDraft({ text: value, draftQuestion: question?.id });
   // A screen-only insertion appends to the current draft. It never invokes send or chooses a session.
-  useLayoutEffect(() => app.registerCodeDraft(pathOf(session), (selection) => {
-    const reference = `Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`;
-    edit(text ? `${text}\n\n${reference}` : reference);
-    setOpen(true);
-    requestAnimationFrame(() => document.querySelector('.chat-panel textarea[aria-label="Message"]')?.focus());
-  }), [app, pathOf(session), text, question?.id]);
+  // While sending, appending would keep the submitted text in the draft after delivery.
+  useLayoutEffect(() => {
+    if (sending) return;
+    return app.registerCodeDraft(path, (reference) => {
+      setDraft(({ text }) => ({ text: text ? `${text}\n\n${reference}` : reference, draftQuestion: question?.id }));
+      setOpen(true);
+      requestAnimationFrame(() => message.current?.focus());
+    });
+  }, [app, path, sending, question?.id]);
   const attachments = useAttachments({ files, setFiles, limits: session.attachmentLimits, disabled: sending, setError });
   const canSend = !!files.length || !!text.trim();
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.

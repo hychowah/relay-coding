@@ -3,6 +3,7 @@
 import { api, DiffView, html, lazy, Markdown, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { preserveScroll, useReloadState } from './refresh.js';
+import { DesignList, DesignPreview, isDesign } from './design.js';
 import { Changes } from './changes.js';
 
 // CodeMirror is most of the screen's code, and only a file shown as code needs it.
@@ -19,7 +20,7 @@ export function useCodeBrowser(root) {
   const [contents, setContents] = useState(null), [changed, setChanged] = useState([]), [error, setError] = useState('');
   const [jump, setJump] = useState(null); // A consumed navigation intent, never a reload preference.
   const [revision, refresh] = useState(0);
-  const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, modes: {}, review: false };
+  const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, modes: {}, pane: 'files' };
   const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...all[id] ?? current, ...patch } }));
   const mode = modeOf(current.modes, current.active);
   const diff = mode === 'diff';
@@ -30,10 +31,10 @@ export function useCodeBrowser(root) {
   const base = root && `/api/workspaces/${encodeURIComponent(root.targetId)}`;
   const url = (what, params = {}) => `${base}/browser/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
   const gitUrl = (what, params = {}) => `${base}/worktrees/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
-  const open = (file, line, showDiff) => {
+  const open = (file, line, requestedMode) => {
     // Line navigation always reveals source; each tab otherwise retains its presentation.
-    const mode = line ? 'code' : showDiff === undefined ? modeOf(current.modes, file) : showDiff ? 'diff' : 'code';
-    update({ tabs: current.tabs.includes(file) ? current.tabs : [...current.tabs, file], active: file, review: false,
+    const mode = line ? 'code' : requestedMode ?? modeOf(current.modes, file);
+    update({ tabs: current.tabs.includes(file) ? current.tabs : [...current.tabs, file], active: file, pane: 'files',
       modes: { ...current.modes, [file]: mode } });
     setJump(line ? { id, file, line, nonce: Date.now() } : null);
     recordActivity('file.open', { phase: 'succeeded', target: mode });
@@ -72,7 +73,9 @@ export function useCodeBrowser(root) {
     const previous = all[id];
     return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: { ...previous.positions?.[file], ...position } } } } : all;
   });
-  return { root, id, ...current, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
+  // A deployment can restore a checkpoint from before Design, when only changes had a separate view.
+  const pane = current.pane ?? (current.review ? 'changes' : 'files');
+  return { root, id, ...current, pane, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
     consumeJump: () => setJump(null), contents: contents?.root === id && contents.file === current.active && contents.diffMode === diff ? contents : null,
     changed, error, revision, url, update, open, close, remember, refresh: () => {
       refresh((value) => value + 1);
@@ -161,19 +164,23 @@ function MarkdownPreview({ identity, text, position, remember }) {
 
 export function CodePane({ browser, canAsk, onAsk }) {
   const { active, contents, root } = browser;
+  const previewable = isMarkdown(active) || isDesign(active);
   if (!root) return html`<div class="code-empty"><span class="code-empty-icon">⌘</span><h2>Browse your code</h2><p>Select a workspace to explore its files.</p></div>`;
   return html`<div class="code-pane">
     <div class="file-tabs" aria-label="Open files">${browser.tabs.map((file) => html`<div class="file-tab ${active === file ? 'current' : ''}" key=${file}>
       <button type="button" title=${file} aria-pressed=${active === file} onClick=${() => browser.open(file)}>${file.split('/').at(-1)}</button>
       <button type="button" aria-label=${`Close ${file}`} onClick=${() => browser.close(file)}>×</button></div>`)}</div>
-    ${browser.review ? html`<${Changes} changes=${browser.changed} error=${browser.error} open=${browser.open} />`
+    ${browser.pane === 'design' ? html`<${DesignList} browser=${browser} canAsk=${canAsk} onAsk=${onAsk} />`
+      : browser.pane === 'changes' ? html`<${Changes} changes=${browser.changed} error=${browser.error} open=${browser.open} />`
       : !active ? html`<div class="code-empty"><span class="code-empty-icon">{ }</span><h2>${root.branch || 'Files'}</h2><p>Open a file from the sidebar, or search this worktree.</p><small>Read only · Your files stay unchanged</small></div>`
       : html`<div class="breadcrumbs"><span>${active.split('/').join(' › ')}</span><span class="spacer"></span>
-          ${isMarkdown(active) && html`<button type="button" aria-pressed=${browser.mode === 'preview'} onClick=${() => browser.setMode('preview')}>Preview</button>`}
-          <button type="button" aria-pressed=${browser.mode === 'code'} onClick=${() => browser.setMode('code')}>${isMarkdown(active) ? 'Source' : 'Code'}</button>
+          ${previewable && html`<button type="button" aria-pressed=${browser.mode === 'preview'} onClick=${() => browser.setMode('preview')}>Preview</button>`}
+          <button type="button" aria-pressed=${browser.mode === 'code'} onClick=${() => browser.setMode('code')}>${previewable ? 'Source' : 'Code'}</button>
           ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${browser.diff} onClick=${() => browser.setMode('diff')}>Diff</button>`}</div>
         ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>` : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
           : contents.diff ? html`<div class="code-diff"><${DiffView} diff=${contents.diff} />${!contents.diff.hunks.length && html`<p class="quiet explorer-note">${contents.diff.added || contents.diff.removed ? 'This diff is too large to display.' : 'No text changes to show.'}</p>`}</div>`
+          : browser.mode === 'preview' && isDesign(active) ? html`<${DesignPreview} key=${browser.id + ':' + active} file=${active}
+              text=${contents.text} canAsk=${canAsk} onAsk=${onAsk} />`
           : browser.mode === 'preview' ? html`<${MarkdownPreview} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} text=${contents.text}
               position=${browser.positions[active]} remember=${(position) => browser.remember(active, position)} />`
           : html`<${CodeView} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} file=${active} text=${contents.text} jump=${browser.jump} onJump=${browser.consumeJump} position=${browser.positions[active]}

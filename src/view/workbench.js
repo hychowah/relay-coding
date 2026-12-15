@@ -57,10 +57,10 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
   // worktree spends it, so coming back to one never opens a shell by itself.
   const [shellFor, setShellFor] = useState(null);
   useEffect(() => setShellFor(null), [browser.id]);
-  const canAsk = !!session && !session.cannotSend && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
-  const onAsk = (selection) => {
+  const canAsk = !!session && !session.cannotSend && app.canAskCode() && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
+  const onAsk = (reference) => {
     if (!canAsk) return;
-    onModeChange('build'); app.askCode(selection);
+    onModeChange('build'); app.askCode(reference);
     recordActivity('code.ask', { phase: 'succeeded' });
   };
   // An explicit request from Ask agent also reveals the conversation on narrow layouts.
@@ -78,7 +78,9 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
         onClick=${() => { if (name === 'terminal') setShellFor(browser.id); onModeChange(name); recordActivity('layout.select', { phase: 'succeeded', target: name }); }}>
         <span class=${`layout-icon layout-${name}`} aria-hidden="true">${name === 'terminal' ? '>_' : html`<i></i><i></i>`}</span>
         <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
-      ${root?.git && html`<button type="button" class="review-changes" onClick=${() => { browser.update({ review: true }); onModeChange('build'); recordActivity('changes.review', { phase: 'succeeded' }); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
+      ${root && !special && html`<button type="button" class="design-button" aria-pressed=${shown === 'build' && browser.pane === 'design'}
+        onClick=${() => { browser.update({ pane: 'design' }); onModeChange('build'); recordActivity('design.open', { phase: 'succeeded' }); }}>Design</button>`}
+      ${root?.git && html`<button type="button" class="review-changes" onClick=${() => { browser.update({ pane: 'changes' }); onModeChange('build'); recordActivity('changes.review', { phase: 'succeeded' }); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
       </div>
       ${differentRoot && html`<div class="code-context branch-label"><span>Code:</span><code>${root.branch || 'Files'}</code>
         <span class="code-folder">${root.folder}</span><small>Review changes applies here</small></div>`}

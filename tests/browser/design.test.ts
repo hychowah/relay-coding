@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { chooseWorkspace, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
+
+test('Design previews checked files beside chat and only drafts feedback', { timeout: 30_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), file = join(root, 'sample.html');
+  const id = '88888888-8888-4888-8888-888888888888';
+  const lines = codexLines(id);
+  lines[0].payload.cwd = root;
+  transcript(dir, 'codex', id, lines);
+  const requests: string[] = [];
+  const { page, local } = await servedPage(t, { fetch(request) {
+    const path = new URL(request.url).pathname;
+    if ((request.method !== 'GET' && !path.startsWith('/api/events/')) || path.includes('preview-probe')) requests.push(path);
+    return app.fetch(request);
+  } }, { viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(8_000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Sessions 1').click();
+  await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
+  await button('Design').click();
+  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('A landing page');
+  await button('Add design brief to draft').click();
+  assert.match(await message.inputValue(), /^A landing page\n\nCreate a responsive UI mockup/);
+  await message.fill('');
+  writeFileSync(file, `<!doctype html><meta name="viewport" content="width=device-width"><style>@media(max-width:500px){h1{color:red}}</style>
+    <h1>Welcome</h1><details><summary>More</summary>Details</details>
+    <script>document.querySelector('h1').remove()</script>
+    <img src="/api/preview-probe"><link rel="stylesheet" href="/preview-probe.css">
+    <iframe src="/preview-probe"></iframe><form action="/preview-probe"><button>Submit</button></form>`);
+  await page.locator('.design-file').filter({ hasText: 'sample.html' }).click();
+  const frame = page.frameLocator('iframe[title="Design preview"]');
+  await frame.getByText('Welcome').waitFor();
+  assert.equal(await page.locator('.design-stage iframe').getAttribute('sandbox'), '');
+  assert.equal(await page.locator('.design-stage iframe').evaluate((el) => (el as HTMLIFrameElement).contentDocument), null);
+  await frame.getByText('Submit').click();
+  await frame.getByText('More').click();
+  await button('Phone').click();
+  assert.equal(await frame.locator('h1').evaluate((el) => getComputedStyle(el).color), 'rgb(255, 0, 0)');
+  await button('Request changes').click();
+  assert.match(await message.inputValue(), /"sample.html".*390px/);
+  await button('Desktop').click();
+  assert.equal(await frame.locator('body').evaluate(() => innerWidth), 1440);
+  assert.equal(await frame.locator('details').evaluate((el) => el.hasAttribute('open')), true);
+  await page.getByRole('button', { name: /Review changes/ }).click();
+  await page.locator('.change-list button').filter({ hasText: 'sample.html' }).click();
+  await page.locator('.code-diff').waitFor();
+  assert.equal(await button('Diff').getAttribute('aria-pressed'), 'true');
+  await button('Source').click();
+  await page.locator('.cm-content').waitFor();
+  assert.equal(await page.locator('iframe').count(), 0);
+  await button('Preview').click();
+  await frame.getByText('Welcome').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button('Desktop').click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  writeFileSync(file, '<h1>Updated design</h1>');
+  await frame.getByText('Updated design').waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Hold the attachment send until the composer has stopped offering draft insertion.
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/messages', async (route) => {
+    await pending;
+    await route.fulfill({ json: { status: 'sent' } });
+  }, { times: 1 });
+  await page.locator('.composer input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('.attachment-tray').getByText('notes.txt').waitFor();
+  try {
+    await button('Send').click();
+    await button('Sending…').waitFor();
+    assert.equal(await button('Request changes').count(), 0);
+  } finally {
+    release();
+  }
+  await button('Request changes').waitFor();
+  assert.equal(await message.inputValue(), '');
+  await message.fill('Keep in the original session');
+  const draft = await message.inputValue();
+  writeFileSync(join(dir, 'repo-fix-x', 'other.htm'), '<h1>Another worktree</h1>');
+  await button('Browse fix-x').click();
+  await button('Design').click();
+  await page.locator('.design-file').filter({ hasText: 'other.htm' }).waitFor();
+  assert.equal(await button('Add design brief to draft').count(), 0);
+  await page.locator('.design-file').filter({ hasText: 'other.htm' }).click();
+  await frame.getByText('Another worktree').waitFor();
+  assert.equal(await button('Request changes').count(), 0);
+  assert.equal(await message.inputValue(), draft);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(shells(dir), { opened: 0, live: 0 });
+});
+
+test('Design refuses meta refresh before creating a preview frame', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo');
+  writeFileSync(join(root, 'redirect.html'), '<MeTa content="0;url=/preview-probe?a>b" HTTP-EQUIV = "ReFrEsH">');
+  writeFileSync(join(root, 'encoded.html'), '<meta http-equiv=refr&#101;sh content="0;url=/preview-probe">');
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(5_000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  const frames: string[] = [];
+  page.on('frameattached', () => frames.push('attached'));
+  for (const file of ['redirect.html', 'encoded.html']) {
+    await page.getByRole('button', { name: 'Design', exact: true }).click();
+    await page.locator('.design-file').filter({ hasText: file }).click();
+    await page.getByText('This file redirects. Preview is off.').waitFor();
+    assert.equal(await page.locator('iframe').count(), 0);
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.locator('.cm-content').getByText(/preview-probe/).first().waitFor();
+  }
+  assert.deepEqual(frames, []);
+});

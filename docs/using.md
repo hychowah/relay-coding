@@ -99,6 +99,28 @@ links stay text; external HTTP(S) and mail links remain clickable. A search jump
 is applied once, so later scrolling is preserved on deployment reload. There are no file writes, staging, accept or
 revert controls. Unsupported languages remain plain text.
 
+## Preview a UI design
+
+Open a session in the worktree you want to use, then choose **Design** to see open
+and changed HTML files beside chat. On a phone, expand the session header first.
+To start a mockup, choose **Add design brief to draft**. Describe the screen you
+want, review the draft and send it. A new mockup appears in the list when Git
+reports the file. For ignored files or folders outside Git, open the file from
+**Files** and choose **Preview**.
+
+Choose a design to preview it. **Fit** uses the pane width. **Phone** (390 px),
+**Tablet** (768 px) and **Desktop** (1440 px) set the layout width and scale down
+to fit. The preview reads the latest file about every five seconds while the page
+is visible. **Source** shows the read-only HTML. **Request changes** adds the file
+name and preview width to your draft in a matching session. Finish the instruction
+and press Send when ready.
+
+Use a standalone `.html` or `.htm` file with inline CSS and inline SVG. The
+sandbox supports native controls such as checkboxes and expandable sections.
+Scripts, form submissions and linked resources such as images, fonts and stylesheets
+are blocked. Files with a meta refresh redirect open only as source or diff.
+Chat snippets stay in the conversation.
+
 ## Search
 
 Search the selected worktree by filename or literal text (case-insensitive), then open

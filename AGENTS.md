@@ -268,6 +268,9 @@ hosts). The coding mailbox follows its own section.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
+  Preview a worktree's HTML file only in an iframe with an empty sandbox,
+  the CSP prefix ahead of the file's bytes and no meta refresh, never in
+  the screen's own document.
 - The transcript formats stay in
   `src/claude/claude-transcript.ts`, `src/codex/codex-transcript.ts` and `src/antigravity/antigravity-transcript.ts`, Claude Code's command and daemon channel in
   `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`, agy's ACP in `src/antigravity/antigravity-acp.ts`; the page draws only the server's snapshots. Run commands with

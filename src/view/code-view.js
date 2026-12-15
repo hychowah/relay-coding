@@ -82,7 +82,7 @@ export function CodeView({ identity, file, text, jump, onJump, position, remembe
       <button type="button" onClick=${copy}>${selection ? 'Copy selection' : 'Copy file'}</button>
       <button type="button" disabled=${!canAsk || !selection || selection.text.length > 20_000}
         title=${!canAsk ? 'Select a session in this worktree first.' : 'Add the selected code to the message draft.'}
-        onClick=${() => { callbacks.current.onAsk(selection); setNotice('Added to the message draft. Review it before sending.'); }}>Ask agent</button></div>
+        onClick=${() => { callbacks.current.onAsk(`Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`); setNotice('Added to the message draft. Review it before sending.'); }}>Ask agent</button></div>
     <div class="code-reader" ref=${host}></div>
     <div class="code-status" role="status">${selection?.text.length > 20_000 ? 'Select at most 20,000 characters to ask the agent.' : notice || 'Select code to copy it or ask the agent.'}</div>
   </div>`;

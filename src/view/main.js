@@ -219,9 +219,15 @@ const app = {
   },
   registerCodeDraft(path, insert) {
     codeDrafts.set(path, insert);
-    return () => { if (codeDrafts.get(path) === insert) codeDrafts.delete(path); };
+    queueMicrotask(draw);
+    return () => {
+      if (codeDrafts.get(path) !== insert) return;
+      codeDrafts.delete(path);
+      queueMicrotask(draw);
+    };
   },
-  askCode(selection) { codeDrafts.get(opened())?.(selection); },
+  canAskCode() { return codeDrafts.has(opened()); },
+  askCode(reference) { codeDrafts.get(opened())?.(reference); },
   chooseFolder: () => update({ folderPickerOpen: true }),
   closeFolder: () => update({ folderPickerOpen: false }),
   addWorkspace(workspace) {

@@ -29,6 +29,7 @@ the app code it imports.
 `npm run test:browser` runs the browser regressions in headless Chromium
 against the same local stand-ins, with a stand-in shell that notes each process it starts. Install its
 browser once with `npx playwright install chromium`. This separate suite covers
+the Design list, sandbox isolation, responsive previews, file refresh and unsent design drafts (`tests/browser/design.test.ts`),
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
 terminal lifetime, composer attachments, an unsent draft kept per conversation in this browser, across another session, a send still out (also cut off by a reload), a reload, a day's expiry, a failed Claude Code list and its conversation stopping (`tests/browser/composer-drafts.test.ts`; the record's rules, with a stand-in `localStorage`, in `tests/composer-drafts.test.ts` in the default suite), resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
 transcript appears after the session starts, naming one from **+**, picking the agent from the **+** form's cards, its **Attach** sending files with the request for all three agents, stopping another session listed under its name,

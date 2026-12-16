@@ -4,7 +4,7 @@ import { api, DiffView, html, lazy, Markdown, onDevice, useEffect, useLayoutEffe
 import { recordActivity } from './bridge.js';
 import { preserveScroll, useReloadState } from './refresh.js';
 import { SavedDesigns } from './design-versions.js';
-import { DesignList, DesignPreview, isDesign } from './design.js';
+import { DesignList, DesignPreview, isDesign, isWorkingDesign } from './design.js';
 import { Changes } from './changes.js';
 
 // CodeMirror is most of the screen's code, and only a file shown as code needs it.
@@ -194,7 +194,7 @@ export function CodePane({ browser, canAsk, onAsk, openVersions, editingDesign }
       : browser.pane === 'changes' ? html`<${Changes} changes=${browser.changed} error=${browser.error} open=${browser.open} />`
       : !active ? html`<div class="code-empty"><span class="code-empty-icon">{ }</span><h2>${root.branch || 'Files'}</h2><p>Open a file from the sidebar, or search this worktree.</p><small>${onDevice(root.folder) ? 'Read only' : 'Only Save version adds files to this worktree.'}</small></div>`
       : html`<div class="breadcrumbs"><span>${active.split('/').join(' › ')}</span><span class="spacer"></span>
-          ${isDesign(active) && !onDevice(root.folder) && !active.split('/').includes('.versions') && html`<button type="button" disabled=${typeof contents?.text !== 'string'}
+          ${isWorkingDesign(active) && !onDevice(root.folder) && html`<button type="button" disabled=${typeof contents?.text !== 'string'}
             onClick=${() => openVersions(active, contents.text)}>Versions</button>`}
           ${previewable && html`<button type="button" aria-pressed=${browser.mode === 'preview'} onClick=${() => browser.setMode('preview')}>Preview</button>`}
           <button type="button" aria-pressed=${browser.mode === 'code'} onClick=${() => browser.setMode('code')}>${previewable ? 'Source' : 'Code'}</button>
@@ -202,7 +202,7 @@ export function CodePane({ browser, canAsk, onAsk, openVersions, editingDesign }
         ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>` : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
           : contents.diff ? html`<div class="code-diff"><${DiffView} diff=${contents.diff} />${!contents.diff.hunks.length && html`<p class="quiet explorer-note">${contents.diff.added || contents.diff.removed ? 'This diff is too large to display.' : 'No text changes to show.'}</p>`}</div>`
           : browser.mode === 'preview' && isDesign(active) ? html`<${DesignPreview} key=${browser.id + ':' + active} file=${active}
-              text=${contents.text} canAsk=${canAsk} onAsk=${onAsk} />`
+              text=${contents.text} workingFile=${isWorkingDesign(active)} canAsk=${canAsk && isWorkingDesign(active)} onAsk=${onAsk} />`
           : browser.mode === 'preview' ? html`<${MarkdownPreview} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} text=${contents.text}
               position=${browser.positions[active]} remember=${(position) => browser.remember(active, position)} />`
           : html`<${CodeView} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} file=${active} text=${contents.text} jump=${browser.jump} onJump=${browser.consumeJump} position=${browser.positions[active]}

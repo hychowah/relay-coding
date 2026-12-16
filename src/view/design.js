@@ -1,8 +1,11 @@
 // Worktree files and standalone versions share the same preview isolation. Chat stays in the conversation.
+import { preparePreview } from './design-document.js';
+import { DesignCanvas } from './design-canvas.js';
 import { useMemo } from './preact.js';
 import { api, html, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 
 export const isDesign = (file) => /\.html?$/i.test(file);
+export const isWorkingDesign = (file) => isDesign(file) && !file.split('/').includes('.versions');
 const brief = 'Create a responsive UI mockup in a new standalone HTML file under .design/ in this worktree. Use inline CSS and inline SVG, without JavaScript or external resources. Design the following screen: ';
 
 export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
@@ -55,32 +58,22 @@ function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions 
         onClick=${() => openVersions(file, doc.text)}>Versions</button>`}
       <button type="button" onClick=${() => browser.open(file, null, 'code')}>Source</button>
     </div>
-    ${doc?.text !== undefined ? html`<${DesignPreview} file=${file} text=${doc.text} canAsk=${canAsk} onAsk=${onAsk} />`
+    ${doc?.text !== undefined ? html`<${DesignPreview} workingFile=${true} file=${file} text=${doc.text} canAsk=${canAsk} onAsk=${onAsk} />`
       : html`<p class="quiet explorer-note" role="status">${doc?.unavailable || 'Loading design…'}</p>`}
   </section>`;
 }
 
-// An empty sandbox gives the document an opaque origin and no script, form or popup privileges.
-// Tighten the screen's inherited policy before any file bytes, including for same-host assets.
-const prefix = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer">`;
 const sizes = [['Fit', 0], ['Phone', 390], ['Tablet', 768], ['Desktop', 1440]];
 
-// Parse the same bytes in a detached document so quoting, attribute order and character
-// references follow HTML rules. Never mount a frame for a redirect, even on file refresh.
 export function DesignPreview(props) {
-  const redirects = useMemo(() => {
-    if (!/<meta/i.test(props.text)) return false;
-    const doc = new DOMParser().parseFromString(prefix + props.text, 'text/html');
-    return Array.from(doc.querySelectorAll('meta[http-equiv]')).some((meta) =>
-      meta.getAttribute('http-equiv').trim().toLowerCase() === 'refresh');
-  }, [props.text]);
-  return redirects ? html`<div class="code-status" role="status">This file redirects. Preview is off.</div>`
-    : html`<${DesignFrame} ...${props} />`;
+  const preview = useMemo(() => preparePreview(props.text, props.workingFile), [props.text, props.file, props.workingFile]);
+  return !preview ? html`<div class="code-status" role="status">This file redirects. Preview is off.</div>`
+    : html`<${DesignFrame} ...${props} preview=${preview} />`;
 }
 
-function DesignFrame({ file, text, canAsk, onAsk }) {
+function DesignFrame({ file, preview, canAsk, onAsk }) {
   const stage = useRef(null);
+  const [canvas, setCanvas] = useState(false);
   const [preset, setPreset] = useState(0), [available, setAvailable] = useState(0);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => setAvailable(Math.floor(entry.contentRect.width)));
@@ -94,14 +87,17 @@ function DesignFrame({ file, text, canAsk, onAsk }) {
     <div class="design-tools">
       <div role="group" aria-label="Preview width">${sizes.map(([label, value]) => html`<button type="button"
         aria-pressed=${preset === value} onClick=${() => setPreset(value)}>${label}</button>`)}</div>
+      <button type="button" class="canvas-open" onClick=${() => setCanvas(true)}>Desktop + phone</button>
       <span class="quiet">${width}px${scale < 1 ? ` · ${Math.round(scale * 100)}%` : ''}</span>
       ${canAsk && html`<button type="button" title="Add this file and preview width to the message draft"
         onClick=${() => onAsk(`Update the design in ${JSON.stringify(file)}. At ${width}px wide, `)}>Request changes</button>`}
     </div>
     <div class="design-stage" ref=${stage}>
-      <iframe title="Design preview" sandbox="" referrerpolicy="no-referrer" srcdoc=${prefix + text}
+      <iframe title="Design preview" referrerpolicy="no-referrer" ...${preview.ordinary}
         style=${{ width: width + 'px', height: (100 / scale) + '%', transform: `scale(${scale})` }}></iframe>
     </div>
     <div class="code-status">HTML and inline CSS only · Scripts and external assets blocked</div>
+    ${canvas && html`<${DesignCanvas} file=${file} preview=${preview}
+      close=${() => setCanvas(false)} />`}
   </div>`;
 }

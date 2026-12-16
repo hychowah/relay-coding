@@ -236,6 +236,7 @@ test("workspace roots survive a failed Claude Code list and show the rows they c
   assert.deepEqual(workspace.worktrees.map((tree: any) => tree.branch), ['main', 'fix-x']);
   const shown = (body: any) => body.sessions.map((row: any) => [row.conversation.id, row.status, row.worktree]);
   assert.deepEqual(shown(workspace), [[claudeId, "stopped", "main"], [codexId, "idle", "fix-x"]]);
+  assert.deepEqual(workspace.sessions.map((row: any) => row.worktreeFolder), [join(dir, "repo"), join(dir, "repo-fix-x")]);
   assert.equal(workspace.warning, warning);
   const rows = await (await request('/api/workspaces/repo?sessions=only')).json();
   assert.deepEqual([shown(rows), rows.warning], [shown(workspace), warning]);
@@ -474,7 +475,7 @@ test("a Codex row this app's connection follows is active however long it has be
   // Its latest reply is codexLines' completed item, the sixth line.
   const replyRevision = Buffer.byteLength(lines.slice(0, 5).map((line) => JSON.stringify(line) + "\n").join("")) + 1;
   const shown = (active: boolean) => ({ conversation: { agent: "codex", id }, title: "Add a test.", folder: "repo", agentName: "Codex", active,
-    lastUsedAt: quiet, status: "idle", replyRevision, worktree: "main" });
+    lastUsedAt: quiet, status: "idle", replyRevision, worktree: "main", worktreeFolder: join(dir, "repo") });
   assert.deepEqual(await row(), shown(false));
   // The stand-in's Codex answers the send's load with the conversation idle.
   assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() })).status, 200);

@@ -125,6 +125,27 @@ Scripts, form submissions and linked resources such as images, fonts and stylesh
 are blocked. Files with a meta refresh redirect open only as source or diff.
 Chat snippets stay in the conversation.
 
+### Compare desktop and phone
+
+Choose **Desktop + phone** above the preview to open both layouts side by
+side. The desktop viewport is 1440 × 900 and the phone is 390 × 844. Use
+**+** and **−** to zoom, scroll the canvas to move around and choose **Fit**
+to bring both back into view. Each screen scrolls independently. In
+**Interact**, try native controls, CSS menus and animations. Scripts from
+the file, external assets, link navigation and form submissions stay blocked.
+
+For a working file, choose **Select element** and click the part you want
+to change on either screen. Check the highlighted element and its selector,
+then choose a session in the same worktree. This opens that conversation.
+Once its composer is available, **Add to draft** appends the file name,
+viewport, selector and short label to the existing message. Describe your
+change and press **Send** when ready. **Interact** clears the selection.
+A file update resets both screens and clears any old selection.
+
+Saved and edited snapshots and files containing `<noscript>` support comparison
+only. Pick elements from a working file without `<noscript>` so that the
+redirect check and the browser parse the same markup.
+
 For a larger design, keep templates and styles in separate source files, for
 example under `.design/src/`. Have the agent generate one self-contained
 `.design/index.html` after edits. The app previews and versions the resulting

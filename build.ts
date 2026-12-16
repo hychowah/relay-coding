@@ -1,6 +1,7 @@
 // Bundles the screen into the ignored build/view; rebuild after screen changes.
 import { build } from "esbuild";
-import { rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,11 +11,15 @@ const out = resolve(here, "build");
 /**
  * build/view is the screen as the browser loads it. File names carry a hash of their contents, so browsers may keep
  * them forever. Code reached through `import()` loads only when that part of the screen is shown. manifest.json
- * `{entry, preload, stylesheets}` names what /_relay/view loads, and its hash is the screen's version. A screen
+ * `{entry, preload, stylesheets, pickerHash}` names what /_relay/view loads, and its hash is the screen's version. A screen
  * module imports a library by a local name, such as `./preact.js`, which resolves through LIBRARIES; `./code-library.js`
  * is the read-only code view's CodeMirror, with no remote scripts or editor services.
  */
 const view = resolve(out, "view");
+// HTML normalizes line endings. Feed one literal to the bundle and its CSP hash to both policies.
+const picker = readFileSync(resolve(here, "src/view/design-picker.js"), "utf8").replace(/\r\n?/g, "\n");
+if (/<\/script|<!--/i.test(picker)) throw new Error("Design picker contains unsafe inline script markup.");
+const pickerHash = "sha256-" + createHash("sha256").update(picker).digest("base64");
 const LIBRARIES: Record<string, string> = {
   "preact": "htm/preact/standalone.module.js",
   "markdown-it": "markdown-it/index.mjs",
@@ -42,6 +47,7 @@ rmSync(view, { recursive: true, force: true });
 const { metafile } = await build({
   entryPoints: { main: resolve(here, "src/view/main.js"),
     ...Object.fromEntries(Object.entries(stylesheets).map(([name, path]) => [name, resolve(here, path)])) },
+  define: { "import.meta.designPicker": JSON.stringify({ source: picker, hash: pickerHash }) },
   bundle: true, splitting: true, format: "esm", platform: "browser", target: "es2022", minify: true, sourcemap: "linked",
   outdir: view, entryNames: "[name]-[hash]", chunkNames: "[name]-[hash]", metafile: true, logLevel: "warning",
   plugins: [{ name: "screen-libraries", setup: (build) => {
@@ -64,4 +70,4 @@ const visit = (name: string) => {
     if (kind === "import-statement" && !preload.includes(basename(path))) { preload.push(basename(path)); visit(basename(path)); }
 };
 visit(entry);
-writeFileSync(resolve(view, "manifest.json"), JSON.stringify({ entry, preload, stylesheets: Object.keys(stylesheets).map((key) => entryOf(key, "css")) }) + "\n");
+writeFileSync(resolve(view, "manifest.json"), JSON.stringify({ entry, preload, pickerHash, stylesheets: Object.keys(stylesheets).map((key) => entryOf(key, "css")) }) + "\n");

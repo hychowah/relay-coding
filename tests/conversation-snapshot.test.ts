@@ -228,7 +228,7 @@ test("a Codex snapshot offers its question to set aside only when nothing else a
     folder: added, worktree: added, targetId: addedId, hasGit: false }));
   const row = (await (await request(`/api/workspaces/${addedId}?sessions=only`)).json()).sessions.find((row: any) => row.conversation.id === id.working);
   assert.deepEqual(row, { conversation: { agent: "codex", id: id.working }, title: "Add a test.", folder: "added", agentName: "Codex", active: true,
-    lastUsedAt: written, status: "running", replyRevision: replyAt(working, 5), worktree: "added" });
+    lastUsedAt: written, status: "running", replyRevision: replyAt(working, 5), worktree: "added", worktreeFolder: added });
 });
 
 test("a Codex snapshot whose model list Codex cannot give offers no models", async (t) => {

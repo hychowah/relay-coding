@@ -277,9 +277,16 @@ hosts). The coding mailbox follows its own section.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
-  Preview a worktree's HTML file only in an iframe with an empty sandbox,
-  the CSP prefix ahead of the file's bytes and no meta refresh, never in
-  the screen's own document.
+  Preview a worktree's HTML file only in an isolated iframe, never in the
+  screen's own document. Keep the sandbox empty except in the desktop and
+  phone canvas for picking an element of a working file here or on a
+  device. There only `allow-scripts` is permitted. The screen and canvas
+  allow inline script only by the SHA-256 hash of the app's exact picker
+  source, run before the file. In every frame put the restrictive CSP
+  ahead of all file bytes, block workspace scripts and refuse meta refresh.
+  A pick supplies bounded text from that frame only. Only the user's
+  **Add to draft** inserts it in a matching worktree's chosen composer.
+  It never sends a message.
 - The transcript formats stay in
   `src/claude/claude-transcript.ts`, `src/codex/codex-transcript.ts` and `src/antigravity/antigravity-transcript.ts`, Claude Code's command and daemon channel in
   `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`, agy's ACP in `src/antigravity/antigravity-acp.ts`; the page draws only the server's snapshots. Run commands with

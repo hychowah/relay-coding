@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -31,6 +31,10 @@ test("publishes the v2 manifest, operations and view described by the integratio
   assert.equal(view.status, 200);
   assert.match(view.headers.get("content-security-policy")!, /frame-ancestors https:\/\/relay\.test;.*form-action 'none'/);
   assert.doesNotMatch(view.headers.get("content-security-policy")!, /frame-src/);
+  const picker = readFileSync(new URL("../src/view/design-picker.js", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
+  const hash = createHash("sha256").update(picker).digest("base64");
+  assert.ok(view.headers.get("content-security-policy")!.includes("script-src 'self' 'sha256-" + hash + "';"));
+  assert.doesNotMatch(await view.text(), /picker-nonce/);
   assert.equal((await request("/_relay/view?token=t&parentOrigin=https://other.test")).status, 403);
 });
 

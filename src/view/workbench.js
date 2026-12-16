@@ -1,9 +1,10 @@
 // Layout owns pane sizes and visibility. Session content remains mounted when chat is collapsed;
 // terminal activation is local to the code pane's worktree and is never restored after a reload.
-import { html, lazy, onDevice, useEffect, useRef, useState } from './ui.js';
+import { html, lazy, onDevice, pathOf, useEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 import { VersionDialog } from './design-versions.js';
+import { DesignSessions } from './design-canvas.js';
 import { CodePane } from './code-browser.js';
 
 // xterm loads only when the user first opens a terminal.
@@ -46,7 +47,7 @@ function TerminalDock({ root, full, start }) {
 }
 
 // Layout is controlled by App so explicit sidebar navigation can reveal the conversation.
-export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader }) {
+export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader, destinations, opened, snapshotError }) {
   const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const root = browser.root;
   // A later workspace presentation or file refresh must not replace the editor or redirect a save.
@@ -61,11 +62,24 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
   // worktree spends it, so coming back to one never opens a shell by itself.
   const [shellFor, setShellFor] = useState(null);
   useEffect(() => setShellFor(null), [browser.id]);
-  const canAsk = !!session && !session.cannotSend && app.canAskCode() && browser.root?.targetId === session.targetId && browser.root?.folder === session.worktree;
+  const matchingComposer = !!session && !!root && !session.cannotSend && app.canAskCode() && root.folder === session.worktree;
+  const canAsk = matchingComposer && root.targetId === session.targetId;
   const onAsk = (reference) => {
     if (!canAsk) return;
     onModeChange('build'); app.askCode(reference);
     recordActivity('code.ask', { phase: 'succeeded' });
+  };
+  // A destination choice opens a conversation. Insertion requires a separate press after
+  // that exact conversation's snapshot and matching composer have arrived.
+  const designSessions = {
+    destinations, opened, open: (conversation) => app.openConversation(conversation, true),
+    ready: matchingComposer && !snapshotError && !session.asking && session.status !== 'blocked' && pathOf(session) === opened,
+    error: snapshotError,
+    append(path, text) {
+      if (!designSessions.ready || opened !== path || !destinations.some((row) => pathOf(row) === path)) return false;
+      onModeChange('build'); app.askCode(text);
+      return true;
+    },
   };
   // An explicit request from Ask agent also reveals the conversation on narrow layouts.
   const differentRoot = session && root && (root.targetId !== session.targetId || root.folder !== session.worktree);
@@ -90,8 +104,8 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
         <span class="code-folder">${root.folder}</span><small>Review changes applies here</small></div>`}
     </header>
     <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
-      <div class="code-column" hidden=${shown === 'focus'}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk}
-        openVersions=${openVersions} editingDesign=${!!design} />
+      <div class="code-column" hidden=${shown === 'focus'}><${DesignSessions.Provider} value=${designSessions}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk}
+        openVersions=${openVersions} editingDesign=${!!design} /></${DesignSessions.Provider}>
         ${shell && html`<${TerminalDock} key=${browser.id} root=${root} full=${shown === 'terminal'} start=${shown === 'terminal' && shellFor === browser.id} />`}</div>
       <${ResizeHandle} label="Conversation width" value=${width} onChange=${setWidth} min=${300} max=${900} reverse />
       <section class="chat-panel" hidden=${shown === 'code' || shown === 'terminal'} aria-label="Agent conversation">

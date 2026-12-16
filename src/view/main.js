@@ -181,7 +181,7 @@ function go(route, patch = {}) {
     snapshotRequest?.abort();
     snapshotRequest = null;
     snapshotFailed = false;
-    Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: '' });
+    Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: patch.alignedPath ?? '' });
   }
   if (narrow.matches) state.barOpen = false;
   updates.follow(followed());
@@ -197,8 +197,10 @@ const app = {
   markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
   // what its composer starts with, so the user can send that request again.
-  openConversation: ({ agent, id }) => {
-    byUser({ view: 'conversation', agent, id }, { alignedPath: '' });
+  openConversation: ({ agent, id }, keepWorktree = false) => {
+    // A design destination may belong to another listing of this exact folder.
+    const alignedPath = keepWorktree ? pathOf({ conversation: { agent, id } }) : '';
+    byUser({ view: 'conversation', agent, id }, { alignedPath });
     recordActivity('conversation.open', { phase: 'succeeded', target: agentTarget(agent) });
   },
   chooseSpace(space) {
@@ -331,7 +333,8 @@ function App() {
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
     <main class="main" ...${swipe} inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} mode=${mode} onModeChange=${setMode}
       sessionHeader=${session && html`<${SessionHeading} key=${path} session=${session} app=${app} busy=${busy} stop=${stop} stopError=${stopError} />`}
-      special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
+      destinations=${root && space === root.targetId ? (bar?.sessions ?? []).filter((row) => row.worktreeFolder === root.folder) : []}
+      opened=${path} snapshotError=${snapshotError} special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
     ${stopConfirmation}
   </div>`;

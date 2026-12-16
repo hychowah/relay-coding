@@ -10,6 +10,8 @@ export interface ScreenFile { body: Uint8Array<ArrayBuffer>; type: string; gzip:
 export interface ScreenFiles {
   /** Changes exactly when a file the browser loads changes. */
   version: string;
+  /** CSP source for the inline picker bundled into this build. */
+  pickerHash: string;
   /** The stylesheet, preload and module script tags that /_relay/view puts in its document. */
   head: string;
   /** One of this build's files, gzipped when the browser accepts that; nothing for any other name. */
@@ -22,7 +24,7 @@ const TYPES: Record<string, string> = { ".js": "text/javascript; charset=utf-8",
 export function readScreenFiles(): ScreenFiles {
   const folder = new URL("../build/view/", import.meta.url);
   const manifestText = readFileSync(new URL("manifest.json", folder), "utf8");
-  const { entry, preload, stylesheets } = JSON.parse(manifestText) as { entry: string; preload: string[]; stylesheets: string[] };
+  const { entry, preload, stylesheets, pickerHash } = JSON.parse(manifestText) as { entry: string; pickerHash: string; preload: string[]; stylesheets: string[] };
   const files = new Map<string, { plain: Uint8Array<ArrayBuffer>; gzipped?: Uint8Array<ArrayBuffer>; type: string }>();
   for (const name of readdirSync(folder)) {
     const type = TYPES[extname(name)];
@@ -34,6 +36,7 @@ export function readScreenFiles(): ScreenFiles {
   for (const name of [entry, ...preload, ...stylesheets]) if (!files.has(name)) throw new Error(`build/view lacks ${name}. Run node build.ts.`);
   return {
     version: createHash("sha256").update(manifestText).digest("hex"),
+    pickerHash,
     head: [...stylesheets.map((name) => `<link rel="stylesheet" href="/view/${name}">`),
       ...preload.map((name) => `<link rel="modulepreload" href="/view/${name}">`),
       `<script type="module" src="/view/${entry}"></script>`].join("\n"),

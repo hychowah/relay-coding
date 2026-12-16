@@ -1,7 +1,7 @@
 // Only the screen owns pointer positions, notes and destinations. A frame resolves
 // a point to a text reference. Only a user's Add to draft passes it to the composer.
 import { createContext, useContext, useMemo } from './preact.js';
-import { AgentMark, ago, html, pathOf, useLayoutEffect, useRef, useState } from './ui.js';
+import { html, pathOf, useLayoutEffect, useRef, useState } from './ui.js';
 import { useHoldReload } from './refresh.js';
 import { uuid } from './drafts.js';
 
@@ -82,9 +82,7 @@ function Viewport({ device, scale, preview, tool, selected, choose, pending, loc
 // scrolls out of view. On small screens CSS docks the editor below the boards.
 function CommentCard({ selection, file, area, note, setNote, cancel, close }) {
   const { destinations, opened, open, ready, error, append } = useContext(DesignSessions);
-  // The conversation already open in this worktree is the usual destination, so it starts chosen.
-  // Adding still waits for the user's press.
-  const [target, setTarget] = useState(() => destinations.some((row) => pathOf(row) === opened) ? opened : '');
+  const [target, setTarget] = useState('');
   const card = useRef(null), field = useRef(null);
   const { device, selector, label } = selection;
   useLayoutEffect(() => {
@@ -122,52 +120,17 @@ function CommentCard({ selection, file, area, note, setNote, cancel, close }) {
     </header>
     <textarea ref=${field} aria-label="Comment" placeholder="What should change here?" rows="3"
       value=${note} onInput=${(event) => setNote(event.target.value)} />
-    ${destinations.length ? html`<${Destination} destinations=${destinations} target=${available ? target : ''} activate=${activate} />
-      <div class="canvas-actions">
+    ${destinations.length ? html`<div class="canvas-actions">
+      <select aria-label="Destination session" value=${available ? target : ''}
+        onChange=${(event) => activate(event.target.value)}>
+        <option value="" disabled>Choose a session</option>
+        ${destinations.map((row) => html`<option value=${pathOf(row)}>${row.agentName} · ${row.title} · ${row.conversation.id.slice(0, 8)}</option>`)}
+      </select>
       <button type="button" class="primary" disabled=${!note.trim() || !available || target !== opened || !ready} onClick=${add}>Add to draft</button>
       </div>
       ${available && (!ready || target !== opened) && html`<small role="status">${error || 'Waiting for the selected session’s composer.'}</small>`}`
       : html`<span class="quiet">Open a session in this worktree to request changes.</span>`}
   </section>`;
-}
-
-// A worktree can hold dozens of conversations. Show the few used most recently,
-// and let typing narrow the rest by agent, title or id.
-const SHOWN = 5;
-const recency = (a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0);
-function Destination({ destinations, target, activate }) {
-  const [changing, setChanging] = useState(false);
-  const [query, setQuery] = useState('');
-  const search = useRef(null);
-  // Change was the user's press, so the search takes the keyboard. The card's first draw leaves the comment focused.
-  useLayoutEffect(() => { if (changing) search.current?.focus({ preventScroll: true }); }, [changing]);
-  const chosen = destinations.find((row) => pathOf(row) === target);
-  const label = (row) => row.title || 'Untitled session';
-  if (chosen && !changing) return html`<div class="canvas-destination" role="group" aria-label="Destination session">
-    <span class="quiet">To</span><${AgentMark} agent=${chosen.conversation.agent} />
-    <strong title=${`${chosen.agentName} · ${label(chosen)}`}>${label(chosen)}</strong><small>${chosen.conversation.id.slice(0, 8)}</small>
-    <button type="button" aria-label="Change session" onClick=${() => setChanging(true)}>Change</button>
-  </div>`;
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = destinations.filter((row) => {
-    const text = `${row.agentName} ${label(row)} ${row.conversation.id}`.toLowerCase();
-    return words.every((word) => text.includes(word));
-  }).sort(recency);
-  const choose = (row) => { setChanging(false); setQuery(''); activate(pathOf(row)); };
-  return html`<div class="canvas-destination-list" role="group" aria-label="Destination session">
-    <div class="canvas-destination-head"><span>Send to</span>
-      ${chosen && html`<button type="button" onClick=${() => { setChanging(false); setQuery(''); }}>Cancel</button>`}</div>
-    ${destinations.length > SHOWN && html`<input ref=${search} type="search" aria-label="Find a session" placeholder=${`Find among ${destinations.length} sessions`}
-      value=${query} onInput=${(event) => setQuery(event.target.value)}
-      onKeyDown=${(event) => { if (event.key === 'Enter' && matches.length) { event.preventDefault(); choose(matches[0]); } }} />`}
-    <ul>${matches.slice(0, SHOWN).map((row) => html`<li key=${pathOf(row)}>
-      <button type="button" aria-current=${pathOf(row) === target ? 'true' : undefined} onClick=${() => choose(row)}>
-        <${AgentMark} agent=${row.conversation.agent} /><span class="title">${label(row)}</span>
-        <small>${row.conversation.id.slice(0, 8)}${row.lastUsedAt ? ' · ' + ago(row.lastUsedAt) : ''}</small>
-      </button></li>`)}</ul>
-    ${!matches.length ? html`<small>No session matches.</small>`
-      : matches.length > SHOWN && html`<small>${matches.length - SHOWN} more. Type to narrow.</small>`}
-  </div>`;
 }
 
 // The keyed body drops both frames and their selection on refresh. Keep only

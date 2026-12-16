@@ -346,7 +346,9 @@ Claude Code shows its own prompt at the same time, and its list says `waiting`, 
 with its message, and allow with the suggestions as `updatedPermissions` each act as documented (the next step in
 that folder then asked nothing); a prompt answered in the terminal leaves its hook running, and that hook's later
 answer is ignored, also while the next prompt waits; `claude stop` ends a waiting hook; AskUserQuestion runs the hook
-too, with its list saying `input needed`. Two Bash calls in one assistant message ran the hook one after the other:
+too, with its list saying `input needed`. Claude Code 2.1.348 lists a tool's prompt as `approve <tool>: <what>`
+instead (seen on 2026-12-16 as `approve Bash: git merge-base …`, which this app took for no prompt, so it dropped
+the card within seconds); that form is tested only against the stand-in list. Two Bash calls in one assistant message ran the hook one after the other:
 the second only once the first was answered. Two subagents started side by side ran it at the same time, under the
 session's id, each with its own `agent_id` (a request of the session's own thread has none). That a subagent's later
 request carries the same `agent_id`, and so replaces its earlier one, is tested only against stand-in requests.

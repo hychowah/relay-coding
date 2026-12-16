@@ -131,11 +131,13 @@ async function ask(claudePath: string): Promise<Listing> {
     // Only status "waiting" (with `waitingFor`) is a prompt in the terminal. Claude Code also marks an idle session's
     // state "blocked" when its last reply asks something, or after API errors; that one still takes a message.
     const waiting = agent.status === "waiting";
+    const waitingFor: string | undefined = waiting && typeof agent.waitingFor === "string" ? agent.waitingFor : undefined;
     const row: Running = { pid: agent.pid, id: typeof agent.id === "string" ? agent.id : "", name: typeof agent.name === "string" ? agent.name : "",
-      terminal: agent.kind === "interactive", busy: agent.status === "busy", blocked: waiting,
-      waitingFor: waiting && typeof agent.waitingFor === "string" ? agent.waitingFor.slice(0, 240) : undefined,
-      // Claude Code 2.1.340 lists a tool's permission prompt this way, and a question as "input needed".
-      atPermissionPrompt: waiting && agent.waitingFor === "permission prompt", asking: !waiting && agent.state === "blocked" };
+      terminal: agent.kind === "interactive", busy: agent.status === "busy", blocked: waiting, waitingFor: waitingFor?.slice(0, 240),
+      // Claude Code 2.1.340 lists a tool's permission prompt as "permission prompt" (and a question as "input needed");
+      // 2.1.348 lists it as "approve <tool>: <what>", such as "approve Bash: npm test".
+      atPermissionPrompt: waitingFor === "permission prompt" || /^approve ./.test(waitingFor ?? ""),
+      asking: !waiting && agent.state === "blocked" };
     running.set(agent.sessionId, row);
   }
   for (const [sessionId, row] of running)

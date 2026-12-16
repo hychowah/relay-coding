@@ -314,8 +314,9 @@ A message whose answer did not come back is not sent again: check the conversati
   the session meanwhile. Whichever answers first decides and the card goes.
   A card waits as long as the hook's `timeout` (an hour in the setup example).
 
-  If you see **Paused at a prompt** and only a line like “approve Entering
-  worktree”, the screen has no request it can answer. **Queue** sends a
+  If you see **Paused at a prompt** and only a line like “approve Bash: …”
+  with no card, the screen has no request it can answer, for example when
+  the hook is not set up or its `timeout` ran out. **Queue** sends a
   follow-up for later. For a background session, open **Terminal**, run
   `claude agents` to find the session, then run `claude attach ID` with its
   short ID. Check the prompt and answer there. For an interactive session,

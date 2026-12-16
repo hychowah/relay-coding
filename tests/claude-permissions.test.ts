@@ -119,6 +119,18 @@ test("a held request is released with no answer when it ends, is superseded or i
   assert.equal(permissions.held(background), undefined);
 });
 
+test("a request stays held while Claude Code 2.1.348's list names the tool it waits to approve", { timeout: 20_000 }, async (t) => {
+  const { socket, permissions } = await broker(t);
+  list(worker(background, { waitingFor: "approve Bash: touch /srv/example/notes/b.txt" }));
+  const hook = runPermissionHook(socket, permissionRequest(background));
+  const request = await held(permissions);
+  // Past two checks of Claude Code's list.
+  await new Promise((done) => setTimeout(done, 5_000));
+  assert.equal(permissions.held(background)?.requestId, request.requestId);
+  permissions.answer(background, request.requestId, "approve");
+  assert.deepEqual(await hook.done, { stdout: answer({ behavior: "allow" }), code: 0 });
+});
+
 test("subagents asking side by side are held in the order they came, and each thread's newer request replaces its older", { timeout: 20_000 }, async (t) => {
   const { socket, permissions } = await broker(t);
   const subagent = (agent: string, command: string) =>

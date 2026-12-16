@@ -5,6 +5,8 @@ import { spawnCodex } from "./codex/codex-rpc.ts";
 export interface WeeklyUsage {
   usedPercent: number;
   resetsAt: number | null; // epoch milliseconds, when reported
+  /** A weekly window's percentage points used since this server's reading about an hour earlier, when it has one. */
+  hourPercent?: number;
 }
 
 /** One of an account's windows in a group: weekly, or five hours. */
@@ -26,18 +28,39 @@ interface Readers {
 const FRESH = 60_000; // ms a reading is kept before a read starts a new one
 // The age past which a reading shows when it was read (`readAt`): older than the bar's two-minute re-ask leaves it.
 const DATED = 5 * 60_000;
+// The past hour's use compares a reading with the latest good one at least an hour older, and no more than 90 minutes.
+const HOUR = 60 * 60_000, HOUR_SPAN = 90 * 60_000;
 
 /** A reading kept for a minute: each call starts one new reading when none is kept or the kept one is a minute old
-    and none runs, and gives what is kept and the reading that runs, if any. A failure is kept as null. `saved` is a
-    reading from before a restart, kept as from when it was read. */
+    and none runs, and gives what is kept, the reading that runs, if any, and `hourAgo`, the latest good reading an
+    hour to 90 minutes older than the kept one. A failure is kept as null. `saved` is a reading from before a restart,
+    kept as from when it was read. Good readings it reads are remembered for 90 minutes, in memory only. */
 function keptReading<T>(read: () => Promise<T>, saved?: { at: number; value: T }) {
   let kept: { at: number; value: T | null } | undefined = saved, reading: Promise<T | null> | undefined;
+  const past: { at: number; value: T }[] = [];
   return () => {
     if (!reading && (!kept || Date.now() - kept.at >= FRESH))
-      reading = read().catch(() => null).then((value) => (kept = { at: Date.now(), value }).value).finally(() => { reading = undefined; });
-    return { kept, reading };
+      reading = read().catch(() => null).then((value) => {
+        kept = { at: Date.now(), value };
+        if (value) past.push({ at: kept.at, value });
+        while (past[0] && past[0].at < kept.at - HOUR_SPAN) past.shift();
+        return value;
+      }).finally(() => { reading = undefined; });
+    const now = kept?.at ?? 0;
+    return { kept, reading, hourAgo: past.findLast((entry) => entry.at <= now - HOUR && entry.at >= now - HOUR_SPAN)?.value };
   };
 }
+
+/** A weekly window with what it used since the same window's reading an hour earlier; as it is when there is none,
+    or the window reset in between (another reset time, or less used). The screen draws it on weekly bars only. */
+function sinceHourAgo<W extends WeeklyUsage>(now: W, before: WeeklyUsage | null | undefined): W {
+  return before && before.resetsAt === now.resetsAt && now.usedPercent >= before.usedPercent
+    ? { ...now, hourPercent: +(now.usedPercent - before.usedPercent).toFixed(1) } : now;
+}
+const groupsSince = (now: GroupedUsage, before: GroupedUsage | null | undefined): GroupedUsage => !before ? now : {
+  ...now, groups: now.groups.map((group) => ({ ...group, windows: group.windows.map((window) => window.window !== "weekly" ? window : sinceHourAgo(window,
+    before.groups.find((entry) => entry.name === group.name)?.windows.find((entry) => entry.window === window.window))) })),
+};
 
 /**
  * One reading of every account, shared by every screen on this server, since they share the CLI accounts. Claude
@@ -63,8 +86,8 @@ export function accountUsage(readers: Readers, saved: { antigravity?: { at: numb
       const both = accounts();
       antigravity();
       const { claude, codex } = both.kept?.value ?? await both.reading ?? { claude: null, codex: null };
-      const agy = antigravity(), shown = agy.kept?.value;
-      return { claude, codex,
+      const before = accounts().hourAgo, agy = antigravity(), kept = agy.kept?.value, shown = kept && groupsSince(kept, agy.hourAgo);
+      return { claude: claude && sinceHourAgo(claude, before?.claude), codex: codex && sinceHourAgo(codex, before?.codex),
         antigravity: !agy.kept ? { pending: true } : shown && Date.now() - agy.kept.at >= DATED ? { ...shown, readAt: agy.kept.at } : shown ?? null,
         ...(both.kept && both.reading || agy.reading ? { updating: true } : {}) };
     },

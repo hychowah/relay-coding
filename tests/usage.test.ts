@@ -111,6 +111,36 @@ test("a held agy delays no reading: Claude Code and Codex answer at once with An
   assert.equal(held.length, 1);
 });
 
+test("each window says what it used since this server's latest reading an hour to 90 minutes earlier, unless it reset in between", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const minutes = (count: number) => 1_000_000 + count * 60_000;
+  let claude = 10, codex = { usedPercent: 50, resetsAt: 5_000 }, gemini = 3, hours = 40;
+  const usage = accountUsage({ claude: async () => ({ usedPercent: claude, resetsAt: null }), codex: async () => codex,
+    antigravity: async () => ({ groups: [{ name: "Gemini Models", windows: [{ window: "weekly", usedPercent: gemini, resetsAt: null },
+      { window: "5h", usedPercent: hours, resetsAt: null }] }] }) });
+  /** A new reading of every account at that minute. */
+  const at = async (minute: number): Promise<any> => {
+    t.mock.timers.setTime(minutes(minute));
+    await usage.read();
+    await new Promise((done) => setImmediate(done));
+    return usage.read();
+  };
+  const first = await at(0);
+  assert.deepEqual([first.claude, first.codex], [{ usedPercent: 10, resetsAt: null }, codex]);
+  claude = 12;
+  assert.equal((await at(30)).claude.hourPercent, undefined);
+  claude = 15; codex = { usedPercent: 2, resetsAt: 9_000 }; gemini = 5; hours = 1;
+  const hour = await at(61);
+  assert.deepEqual([hour.claude, hour.codex], [{ usedPercent: 15, resetsAt: null, hourPercent: 5 }, { usedPercent: 2, resetsAt: 9_000 }]);
+  assert.deepEqual(hour.antigravity.groups[0].windows, [{ window: "weekly", usedPercent: 5, resetsAt: null, hourPercent: 2 },
+    { window: "5h", usedPercent: 1, resetsAt: null }]);
+  // The reading from minute 0 is past 90 minutes now: the one from minute 30 is an hour earlier.
+  claude = 16;
+  assert.equal((await at(95)).claude.hourPercent, 4);
+  // Nothing an hour to 90 minutes earlier: none.
+  assert.equal((await at(200)).claude.hourPercent, undefined);
+});
+
 test("a reading of Antigravity over a minute old answers at once while one new reading runs, also while Claude Code and Codex are fresh", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   let agyCalls = 0, release!: () => void;

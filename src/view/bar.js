@@ -182,10 +182,10 @@ function WeeklyUsage({ visible }) {
       recordActivity('usage.toggle', { phase: 'succeeded', target: next ? 'open' : 'closed' });
     }}>
       <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
-    ${!open && usage && html`<ul class="usage-summary" aria-label="Weekly usage by platform">${Object.keys(usage)
+    ${!open && usage && html`<ul class="usage-summary usage-in" aria-label="Weekly usage by platform">${Object.keys(usage)
       .filter((agent) => agent !== 'updating').map((agent) => html`<${UsageSummary} key=${agent} agent=${agent} reading=${usage[agent]} />`)}</ul>`}
     ${!open && !usage && html`<p role="status">Checking limits…</p>`}
-    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<ul class="usage-platforms" aria-label="Weekly usage by platform">${Object.keys(usage)
+    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<ul class="usage-platforms usage-in" aria-label="Weekly usage by platform">${Object.keys(usage)
       .filter((agent) => agent !== 'updating').map((agent) => {
         const name = AGENT_NAMES[agent] ?? agent, reading = usage[agent];
         // An account whose limits come in groups of models (Antigravity's): its groups under its name.
@@ -195,18 +195,19 @@ function WeeklyUsage({ visible }) {
           <div class="usage-group-list">${reading.groups.map((group) => {
             const window = (kind) => group.windows.find((entry) => entry.window === kind);
             const week = window('weekly'), hours = window('5h');
-            return html`<${Meter} key=${group.name} name=${group.name} label=${`${name} ${group.name}`} week=${week}
-              note=${hours ? `5-hour: ${hours.usedPercent}% used` : ''} />`;
+            return html`<${Meter} key=${group.name} name=${group.name} week=${week}
+              note=${hours ? `5-hour: ${left(hours)}% left` : ''} />`;
           })}</div></li>`;
         // An account whose first read is still running (Antigravity's, which no reading waits for).
         return html`<li class="usage-row" key=${agent}><${AgentMark} agent=${agent} />
-          <${Meter} name=${name} label=${name} week=${reading?.pending ? undefined : reading} checking=${!!reading?.pending} heading /></li>`;
+          <${Meter} name=${name} week=${reading?.pending ? undefined : reading} checking=${!!reading?.pending} heading /></li>`;
       })}</ul>`)}
   </section>`;
 }
 
-// One platform's weekly figure in the closed panel: its mark, the percentage used and a bar, with the reset time
-// as the tooltip. An account whose limits come in groups shows its most used group's weekly window.
+// One platform's weekly figure in the closed panel: its mark, the percentage left and a bar, with the time to the
+// reset and what the past hour used as the tooltip. An account whose limits come in groups shows its most used group's
+// weekly window.
 function UsageSummary({ agent, reading }) {
   const name = AGENT_NAMES[agent] ?? agent;
   let week = reading?.pending ? undefined : reading, group = '';
@@ -216,27 +217,44 @@ function UsageSummary({ agent, reading }) {
     week = weeks.reduce((most, window) => !most || window.usedPercent > most.usedPercent ? window : most, null);
     group = week?.group ?? '';
   }
-  const figure = reading?.pending ? 'Checking…' : week ? week.usedPercent + '%' : 'Unavailable';
+  const figure = reading?.pending ? 'Checking…' : week ? left(week) + '%' : 'Unavailable';
   const label = [name, group].filter(Boolean).join(' ');
-  const tip = [name, group, reading?.pending ? 'Checking…' : !week ? 'Unavailable' : week.resetsAt && `Resets ${when(week.resetsAt)}`,
-    reading?.readAt && `Read ${when(reading.readAt)}`].filter(Boolean).join(' · ');
+  const tip = [name, group, reading?.pending ? 'Checking…' : !week ? 'Unavailable' : week.resetsAt && `Resets ${resetsIn(week.resetsAt)}`,
+    week && pastHour(week), reading?.readAt && `Read ${when(reading.readAt)}`].filter(Boolean).join(' · ');
   return html`<li title=${tip}>
-    <span class="figure" role="img" aria-label=${`${label} ${week ? week.usedPercent + '% used' : figure}`}><${AgentMark} agent=${agent} />${week ? figure : '–'}</span>
-    <span class="usage-bar" aria-hidden="true"><span style=${{ width: `${Math.min(100, Math.max(0, week?.usedPercent ?? 0))}%` }}></span></span>
+    <span class="figure" role="img" aria-label=${`${label} ${week ? figure + ' left' : figure}`}><${AgentMark} agent=${agent} />${week ? figure : '–'}</span>
+    <${UsageBar} week=${week} />
   </li>`;
 }
 
 const when = (at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// What a window has left, to one decimal at most.
+const left = (window) => +Math.min(100, Math.max(0, 100 - window.usedPercent)).toFixed(1);
+// The time until a reset, in its two largest units: "in 3d 22h", "in 4h 12m", "in 9m".
+function resetsIn(at) {
+  const minutes = Math.max(0, Math.round((at - Date.now()) / 60_000)), days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24;
+  return minutes < 1 ? 'now' : days ? `in ${days}d ${hours}h` : minutes >= 60 ? `in ${hours}h ${minutes % 60}m` : `in ${minutes}m`;
+}
+const pastHour = (window) => window.hourPercent > 0 ? `${window.hourPercent < 1 ? '<1' : Math.round(window.hourPercent)}% used in the past hour` : '';
 
-// One account's, or one group's, weekly figure with its meter, then its reset time and any note on one line;
-// "Unavailable" when there is none, and "Checking…" while its first read runs. An account's name is a heading.
-function Meter({ name, label, week, note, checking = false, heading = false }) {
-  const figure = checking ? 'Checking…' : week ? week.usedPercent + '% used' : 'Unavailable';
-  const details = [week?.resetsAt && `Resets ${when(week.resetsAt)}`, note].filter(Boolean).join(' · ');
+// A window's bar: what is left, shading from the accent to the danger colour as it runs out, then in the danger
+// colour what the past hour used. An empty track when there is no window.
+function UsageBar({ week }) {
+  const rest = week ? left(week) : 0, hour = Math.min(week?.hourPercent ?? 0, 100 - rest);
+  return html`<span class="usage-bar" aria-hidden="true"><span style=${{ width: `${rest}%`,
+    background: `color-mix(in oklch, var(--accent) ${rest}%, var(--danger))` }}></span>${hour > 0 && html`<span class="hour" style=${{ width: `${hour}%` }}></span>`}</span>`;
+}
+
+// One account's, or one group's, weekly figure left with its bar, then the time to its reset (the local time as its
+// tooltip) and any note on one line; "Unavailable" when there is none, and "Checking…" while its first read runs. An
+// account's name is a heading.
+function Meter({ name, week, note, checking = false, heading = false }) {
+  const figure = checking ? 'Checking…' : week ? left(week) + '% left' : 'Unavailable';
+  const reset = week?.resetsAt && `Resets ${resetsIn(week.resetsAt)}`;
   return html`<div class="usage-meter">
     ${heading ? html`<strong title=${name}>${name}</strong>` : html`<span class="group-name" title=${name}>${name}</span>`}<span class="figure">${figure}</span>
-    ${week && html`<progress aria-label=${label + ' weekly usage'} value=${week.usedPercent} max="100" />`}
-    ${details && html`<small>${details}</small>`}
+    ${week && html`<${UsageBar} week=${week} />`}
+    ${(reset || note) && html`<small title=${week?.resetsAt ? when(week.resetsAt) : undefined}>${[reset, note].filter(Boolean).join(' · ')}</small>`}
   </div>`;
 }
 

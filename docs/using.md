@@ -311,13 +311,18 @@ A message whose answer did not come back is not sent again: check the conversati
   motion is enabled. Collapse **Worktrees** to give the session list more room.
 - **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn.
 - **Last use** is a conversation's transcript's last write.
-- **Weekly usage** at the foot of the sidebar shows, while closed, one row with each platform's mark, its weekly
-  percentage and a bar; point at one for its next reset and, for a saved reading, when it was read (for Antigravity,
-  its most used group's figure, named).
-  Open it to see the percentage used and
-  the next reset in local time for each CLI account on the app server, one row per platform with its mark.
+- **Weekly usage** at the foot of the sidebar shows, while closed, one row with each platform's mark, the percentage
+  of its weekly allowance left and a bar; point at one for the time to its next reset, what the past hour used and,
+  for a saved reading, when it was read (for Antigravity, its most used group's figure, named). Each bar shades from
+  the accent colour to the danger colour (green to red by default) as the allowance runs out, and a red segment beside it marks what the past hour used: the difference
+  from the server's own reading an hour to 90 minutes earlier, of the same weekly window. The server keeps its readings
+  for 90 minutes in memory only, so there is no past-hour figure until it has read usage an hour apart (it reads only
+  while a screen shows the sidebar), nor after a reset. The panel's chevron points up while closed. With reduced
+  motion off, the list slides in and the bars fill when it opens.
+  Open it to see the percentage left and the time to the next reset (point at it for the local time) for each CLI
+  account on the app server, one row per platform with its mark.
   Antigravity's row lists each group of models agy names (such as Gemini Models) under its name, with the weekly
-  figure as its meter, then its reset and the 5-hour figure in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
+  figure left as its meter, then the time to its reset and the 5-hour figure left in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
   **Checking…** until it arrives a few seconds later. After the app restarts, the last reading from before
   the restart (at most a day old) shows at once, with **Read** and the time it was read when that is over five
   minutes ago, until the new one arrives a few seconds later. A failed new reading shows **Unavailable**. The panel

@@ -199,10 +199,11 @@ export function CodePane({ browser, canAsk, onAsk, openVersions, editingDesign }
           ${previewable && html`<button type="button" aria-pressed=${browser.mode === 'preview'} onClick=${() => browser.setMode('preview')}>Preview</button>`}
           <button type="button" aria-pressed=${browser.mode === 'code'} onClick=${() => browser.setMode('code')}>${previewable ? 'Source' : 'Code'}</button>
           ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${browser.diff} onClick=${() => browser.setMode('diff')}>Diff</button>`}</div>
-        ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>` : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
+        ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>`
+          : !contents.diff && browser.mode === 'preview' && isDesign(active) ? html`<${DesignPreview} key=${browser.id + ':' + active} file=${active}
+              text=${contents.text} unavailable=${contents.unavailable} workingFile=${isWorkingDesign(active)} canAsk=${canAsk && isWorkingDesign(active)} onAsk=${onAsk} />`
+          : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
           : contents.diff ? html`<div class="code-diff"><${DiffView} diff=${contents.diff} />${!contents.diff.hunks.length && html`<p class="quiet explorer-note">${contents.diff.added || contents.diff.removed ? 'This diff is too large to display.' : 'No text changes to show.'}</p>`}</div>`
-          : browser.mode === 'preview' && isDesign(active) ? html`<${DesignPreview} key=${browser.id + ':' + active} file=${active}
-              text=${contents.text} workingFile=${isWorkingDesign(active)} canAsk=${canAsk && isWorkingDesign(active)} onAsk=${onAsk} />`
           : browser.mode === 'preview' ? html`<${MarkdownPreview} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} text=${contents.text}
               position=${browser.positions[active]} remember=${(position) => browser.remember(active, position)} />`
           : html`<${CodeView} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} file=${active} text=${contents.text} jump=${browser.jump} onJump=${browser.consumeJump} position=${browser.positions[active]}

@@ -1,5 +1,5 @@
 // This fixed script runs before any file bytes in an opaque canvas frame. The parent
-// supplies only the picking mode. Never read form values or send markup or coordinates.
+// supplies frame-local points in comment mode. Never read form values or send markup or coordinates.
 (() => {
   const key = document.currentScript.dataset.key;
   let picking = false, hovered, picked;
@@ -15,12 +15,8 @@
     hovered?.(); hovered = null;
     picked?.(); picked = null;
   }
-  addEventListener('message', (event) => {
-    if (event.source !== parent || event.data?.type !== 'canvas-mode') return;
-    picking = event.data.picking === true;
-    if (!picking || !event.data.selected) clear();
-  });
   // Prefer an authored id. A structural path disambiguates repeated controls.
+  const elementAt = document.elementFromPoint.bind(document);
   const query = document.querySelectorAll.bind(document);
   function selector(element) {
     const parts = [];
@@ -39,24 +35,31 @@
     const matches = query(path);
     return matches.length === 1 && matches[0] === element ? path : undefined;
   }
-  addEventListener('pointerover', (event) => {
-    if (!picking || !(event.target instanceof Element)) return;
-    hovered?.();
-    hovered = mark(event.target, '#4c9aff');
-  }, true);
-  addEventListener('pointerout', () => { hovered?.(); hovered = null; }, true);
-  // Keep links inside the mockup inert even in interaction mode.
-  for (const type of ['click', 'auxclick']) addEventListener(type, (event) => {
-    const node = event.target;
-    if (!(node instanceof Element)) return;
-    if (picking || node.closest('a,area')) event.preventDefault();
-    if (!picking || type !== 'click' || !event.isTrusted) return;
+  addEventListener('message', (event) => {
+    if (event.source !== parent || event.data?.type !== 'canvas-mode') return;
+    const { x, y, request, leave, selected } = event.data;
+    if (typeof event.data.picking === 'boolean') {
+      picking = event.data.picking;
+      if (!picking || !selected) clear();
+      return;
+    }
+    if (!picking) return;
+    hovered?.(); hovered = null;
+    if (leave || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const node = elementAt(x, y);
+    if (!request) {
+      hovered = mark(node, '#4c9aff');
+      return;
+    }
     clear();
-    picked = mark(node, '#8b5cf6');
-    const path = selector(node);
-    if (!path) { parent.postMessage({ key, unavailable: true }, '*'); return; }
+    const path = node && selector(node);
+    if (!path) { parent.postMessage({ key, request, unavailable: true }, '*'); return; }
+    picked = mark(node, '#9175ff');
     const editable = 'input,textarea,select,[contenteditable]';
     const label = node.getAttribute('aria-label') || (node.closest(editable) || node.querySelector(editable) ? '' : node.innerText);
-    parent.postMessage({ key, selector: path, label: (label || '').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, '') }, '*');
+    parent.postMessage({ key, request, selector: path, label: (label || '').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, '') }, '*');
+  });
+  for (const type of ['click', 'auxclick']) addEventListener(type, (event) => {
+    if (picking || event.target.closest?.('a,area')) event.preventDefault();
   }, true);
 })();

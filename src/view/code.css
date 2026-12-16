@@ -266,35 +266,73 @@
 
 /* The canvas fills the screen independently of sidebar, terminal and chat sizing. */
 .design-tools .canvas-open { margin-left: 0; border-color: var(--line); }
+.design-tools .comment-open { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; background: var(--tint); color: var(--accent); }
+.comment-open svg { height: 15px; width: 15px; }
 .design-canvas { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0;
-  padding: 0; background: var(--bg); color: var(--text); border: none; font-size: 13px; }
+  padding: 0; background: var(--bg); color: var(--text); border: none; font-size: 14px;
+  --glass: color-mix(in srgb, var(--surface), var(--text) 4%);
+  --border: color-mix(in srgb, var(--line), var(--text) 12%);
+  --ink: light-dark(#5844bb, #c3b6ff);
+  --wash: color-mix(in srgb, var(--ink) 14%, transparent); }
 .design-canvas[open] { display: flex; flex-direction: column; }
-.canvas-toolbar, .canvas-selection, .design-canvas footer { display: flex; align-items: center; flex-wrap: wrap;
-  padding: 12px 18px; gap: 10px 18px; background: var(--surface); }
-.canvas-toolbar { border-bottom: 1px solid var(--line); }
-.canvas-toolbar strong { font: 13px var(--mono); min-width: 100px; flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.canvas-toolbar [role=group] { display: flex; gap: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 2px; }
-.canvas-toolbar [role=group] button { border: 0; border-radius: 6px; }
-.canvas-toolbar button:hover { background: var(--raised); }
-.canvas-toolbar [aria-pressed=true] { background: var(--tint); color: var(--accent); }
-.canvas-area { flex: 1; min-height: 0; overflow: auto; background: radial-gradient(var(--line) 1px, transparent 1px) center / 18px 18px; }
-.canvas-pair { width: max-content; min-width: 100%; min-height: 100%; display: flex; gap: 24px;
-  justify-content: center; align-items: flex-start; padding: 16px; }
-.canvas-board header { display: flex; justify-content: space-between; gap: 6px; align-items: center;
-  height: 32px; white-space: nowrap; overflow: hidden; }
-.canvas-board header span { color: var(--muted); font: 11px var(--mono); }
-.canvas-board > div { background: white; box-shadow: 0 0 0 1px var(--line), 0 8px 24px #0002; overflow: clip; }
-.canvas-board iframe { display: block; border: 0; transform-origin: top left; color-scheme: light; background: white; }
-.canvas-selection, .design-canvas footer { border-top: 1px solid var(--line); }
-.design-canvas footer { color: var(--muted); justify-content: center; font-size: 12px; }
-.canvas-selection select { max-width: min(100%, 345px); }
-.canvas-selection small { width: 100%; text-align: right; }
-.canvas-element { min-width: 0; flex: 1 1 310px; display: grid; gap: 3px; max-height: 16vh; overflow: auto; overflow-wrap: anywhere; }
-.canvas-element code { color: var(--muted); }
-@media (max-width: 760px) {
-  .canvas-toolbar, .canvas-selection { gap: 8px; padding: 8px; }
-  .canvas-toolbar strong { flex-basis: 60%; }
-  .canvas-toolbar > button { order: -1; }
-  .canvas-toolbar button { padding: 6px; }
-  .canvas-selection select { flex: 1; min-width: 110px; }
+.design-canvas button:not(.primary) { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 7px; border: none; }
+.design-canvas button:not(.primary):enabled:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.canvas-toolbar { display: flex; align-items: center; gap: 12px; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.canvas-toolbar > svg { color: var(--ink); width: 24px; height: 24px; }
+.canvas-toolbar strong { flex: 1; font-weight: 500; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.canvas-area { display: flex; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.canvas-pair { width: max-content; flex: none; margin: auto; display: flex; gap: clamp(16px, 3vw, 52px);
+  justify-content: center; align-items: flex-start; padding: 12px; }
+.canvas-board header { display: flex; gap: 7px; align-items: center; height: 34px; font-weight: 500; white-space: nowrap; overflow: hidden; }
+.canvas-board header svg { flex: none; width: 16px; height: 16px; }
+.canvas-board header span { color: var(--muted); font-size: 12px; margin-left: 4px; }
+.canvas-screen { position: relative; background: white; box-shadow: 0 0 0 1px var(--border), 0 8px 24px #0002; }
+.canvas-screen iframe { display: block; border: 0; transform-origin: top left; color-scheme: light; background: white; }
+.canvas-content { width: 100%; height: 100%; overflow: clip; }
+.canvas-hit { position: absolute; inset: 0; cursor: crosshair; }
+.canvas-area[data-tool=hand] { cursor: grab; touch-action: none; user-select: none; }
+.canvas-area[data-tool=hand]:active { cursor: grabbing; }
+.canvas-area[data-tool=hand] iframe { pointer-events: none; }
+.canvas-controls { display: grid; justify-items: center; padding: 8px 8px 18px; gap: 6px; }
+.canvas-controls [role=status] { min-height: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+.canvas-dock, .canvas-comment { background: var(--glass); border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: 0 0 0 4px #0002, 0 8px 28px #0003; }
+.canvas-dock, .canvas-dock [role=group] { display: flex; align-items: center; padding: 5px; gap: 3px; }
+.canvas-dock [role=group] { padding: 0 0 0 7px; margin-left: 4px; border-left: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.canvas-dock button { height: 36px; min-width: 34px; }
+.canvas-dock [role=group] button:not([title]) { font-size: 20px; }
+.canvas-dock button[aria-pressed=true] { background: var(--wash); color: var(--ink); }
+.canvas-pin { pointer-events: none; position: absolute; display: grid; place-items: center; width: 32px; height: 32px;
+  transform: translate(-10%, -96%); background: #7655e4; color: white; border: 2px solid white; border-radius: 50% 50% 50% 3px;
+  box-shadow: 0 2px 12px #0005; }
+.canvas-pin svg { width: 17px; height: 17px; }
+.canvas-comment { position: absolute; top: var(--y); left: var(--x); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px;
+  width: min(352px, 100% - 24px); max-height: calc(100% - 176px); overflow: auto; }
+.canvas-comment header, .canvas-actions { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.canvas-comment header > svg { color: var(--ink); flex: none; }
+.canvas-element { flex: 1; min-width: 0; }
+.canvas-element summary { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.canvas-element summary::after { content: ''; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1px 1px 0; transform: rotate(45deg); }
+.canvas-element[open] summary::after { transform: rotate(225deg); }
+.canvas-element strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-element code { display: block; overflow-wrap: anywhere; max-height: 100px; overflow: auto; margin-top: 6px; }
+.canvas-element code, .canvas-comment small { color: var(--muted); font-size: 12px; }
+.canvas-comment textarea { width: 100%; min-width: 0; resize: vertical; padding: 10px 12px; border-radius: 9px;
+  background: var(--bg); border: 1px solid var(--border); }
+.canvas-comment textarea:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+.canvas-actions button.primary { background: var(--ink); color: var(--bg); border-color: transparent; }
+.canvas-actions select { flex: 1; min-width: 0; text-overflow: ellipsis; height: 34px; }
+.canvas-actions button, .canvas-actions select { font-size: 13px; }
+@media (max-width: 600px), (max-height: 440px) {
+  .canvas-toolbar { padding: 6px 10px; gap: 6px; }
+  .canvas-toolbar strong { font-size: 13px; }
+  .canvas-comment { max-height: 65%; left: 50%; transform: translateX(-50%); bottom: 12px; top: auto; }
+  .canvas-comment textarea { font-size: 16px; }
+  .canvas-controls { padding: 6px 4px 12px; }
+  .canvas-dock button { min-width: 28px; }
+  .canvas-dock, .canvas-dock [role=group] { gap: 0; }
+  .canvas-board header { gap: 2px; font-size: 11px; }
+  .canvas-board header svg, .canvas-board header span { display: none; }
 }
+.canvas-unavailable { margin: auto; width: min(90%, 380px); text-align: center; }
+.canvas-unavailable textarea { width: 100%; background: var(--surface); }

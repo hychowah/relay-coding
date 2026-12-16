@@ -125,22 +125,31 @@ Scripts, form submissions and linked resources such as images, fonts and stylesh
 are blocked. Files with a meta refresh redirect open only as source or diff.
 Chat snippets stay in the conversation.
 
+### Comment on a design
+
+Choose **Comment** above a working preview, then click the part of the
+desktop or phone layout you want to change. A pin marks the spot. Write
+your comment beside it, or in the sheet at the bottom on a narrow screen.
+Expand the heading to inspect the CSS selector.
+
+Choose a session in the same worktree. This opens that conversation.
+**Add to draft** appends the file, viewport, selector, short label and
+comment to its existing draft. Review the message and press **Send** when
+ready. Close the note with **×** or Escape to cancel. If the working file
+updates while you type, pick the element and session again. The canvas
+keeps your words while you do this. Closing the canvas discards any
+comment you haven't added to a draft.
+
 ### Compare desktop and phone
 
-Choose **Desktop + phone** above the preview to open both layouts side by
-side. The desktop viewport is 1440 × 900 and the phone is 390 × 844. Use
-**+** and **−** to zoom, scroll the canvas to move around and choose **Fit**
-to bring both back into view. Each screen scrolls independently. In
-**Interact**, try native controls, CSS menus and animations. Scripts from
-the file, external assets, link navigation and form submissions stay blocked.
-
-For a working file, choose **Select element** and click the part you want
-to change on either screen. Check the highlighted element and its selector,
-then choose a session in the same worktree. This opens that conversation.
-Once its composer is available, **Add to draft** appends the file name,
-viewport, selector and short label to the existing message. Describe your
-change and press **Send** when ready. **Interact** clears the selection.
-A file update resets both screens and clears any old selection.
+**Desktop + phone** opens the same canvas in interaction mode. The desktop
+viewport is 1440 × 900 and the phone is 390 × 844. In the floating toolbar,
+choose the pointer to interact with either screen, the hand to pan after
+zooming in, or **Comment** to pick an element. Use **+** and **−** to zoom
+and the percentage to fit both screens again. Each screen scrolls
+independently in interaction mode. Try native controls, CSS menus and
+animations. Workspace scripts, external assets and form submissions
+stay blocked.
 
 Saved and edited snapshots and files containing `<noscript>` support comparison
 only. Pick elements from a working file without `<noscript>` so that the
@@ -264,7 +273,7 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Deployment refresh.** Open screens check the running version every 15 seconds
   and when they return to the foreground. A new build reloads the screen and
   restores its workspace, open view, worktree filter, code tabs, pane layout and unsent text.
-  Reload waits for screen writes, selected attachments, unsaved design edits or
+  Reload waits for screen writes, selected attachments, pending canvas comments, unsaved design edits or
   version names, live terminal streams and
   a conversation reading position that depends on a fetched page.
   Restarting this app ends any terminal's shell; the refreshed screen leaves the terminal closed until you select Terminal again. Screens that predate this

@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Locator, Page } from 'playwright';
 import { test } from 'node:test';
 import { chooseWorkspace, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
+
+// Click through the screen's overlay at the scaled position of the visible element.
+async function pick(page: Page, element: Locator, offset?: number) {
+  const bounds = await element.boundingBox();
+  assert.ok(bounds);
+  await page.mouse.click(bounds.x + (offset ?? bounds.width / 2), bounds.y + (offset ?? bounds.height / 2));
+}
 
 test('the canvas compares interactive layouts and adds a selected element only to the chosen draft', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -20,7 +28,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   writeFileSync(file, `<style>body{margin:32px}button{padding:24px} @media(max-width:500px){button{color:red}}</style>
     <details><summary>Menu</summary><button id="pay" aria-label="Pay now${hidden}" onclick="this.remove()">Pay now</button></details>
     <script>document.querySelector('details').remove()</script>
-    <img src="/canvas-probe"><form action="/canvas-probe"><button>Submit</button></form>
+    <img src="/canvas-probe"><form name="elementFromPoint" action="/canvas-probe"><button>Submit</button></form>
     <a href="/canvas-probe">Link</a><input type="password"><p id="1">One</p><p id="hidden${hidden}">Fallback</p>
     <x-\u200Btag>Hidden tag</x-\u200Btag><div id="card">Card <span contenteditable="true">Editable</span></div>`);
   const unexpected: string[] = [];
@@ -63,22 +71,38 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await phone.getByText('Submit').click();
   await phone.locator('input').fill('private');
   await phone.locator('[contenteditable]').fill('private note');
-  await button('Select element').click();
-  await phone.locator('input').click();
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  await pick(page, phone.locator('input'));
+  await canvas.getByTitle('Show selector').click();
   await canvas.getByText(/input:nth-child/).waitFor();
   assert.doesNotMatch(await canvas.innerText(), /private/);
-  await phone.getByText('Card').click({ position: { x: 3, y: 4 } });
+  await button('Cancel comment').click();
+  await pick(page, phone.getByText('Card'), 3);
+  await canvas.getByTitle('Show selector').click();
   await canvas.getByText('#card', { exact: true }).waitFor();
   assert.doesNotMatch(await canvas.innerText(), /private note/);
-  await phone.getByText('One').click();
+  await button('Cancel comment').click();
+  await pick(page, phone.getByText('One'));
+  await canvas.getByTitle('Show selector').click();
   await canvas.locator('.canvas-element code').filter({ hasText: '#\\31' }).waitFor();
-  await phone.getByText('Fallback').click();
+  await button('Cancel comment').click();
+  await pick(page, phone.getByText('Fallback'));
+  await canvas.getByTitle('Show selector').click();
   await canvas.locator('.canvas-element code').filter({ hasText: 'p:nth-child' }).waitFor();
   assert.doesNotMatch(await canvas.innerText(), /hidden/);
-  await phone.getByText('Hidden tag').click();
+  await button('Cancel comment').click();
+  await pick(page, phone.getByText('Hidden tag'));
   await canvas.getByText(/No unique selector/).waitFor();
   assert.equal(await button('Add to draft').count(), 0);
-  await phone.getByText('Pay now').click();
+  await pick(page, phone.getByText('Pay now'));
+  const comment = canvas.getByRole('textbox', { name: 'Comment' });
+  await comment.waitFor();
+  assert.ok(await comment.evaluate((el) => el === document.activeElement));
+  const text = 'Make the phone button larger.\nKeep the color.';
+  await comment.fill(text);
+  await pick(page, desktop.getByText('Menu'));
+  assert.equal(await comment.inputValue(), text);
+  await canvas.getByTitle('Show selector').click();
   await canvas.getByText('#pay', { exact: true }).waitFor();
   const destination = canvas.getByLabel('Destination session');
   assert.equal(await destination.locator('option').count(), 3);
@@ -96,27 +120,52 @@ test('the canvas compares interactive layouts and adds a selected element only t
     await loading;
     assert.ok(await button('Add to draft').isDisabled());
   } finally { release(); }
+  await canvas.getByRole('button', { name: 'Add to draft', disabled: false }).waitFor();
+  for (const value of ['', '  ']) {
+    await comment.fill(value);
+    assert.ok(await button('Add to draft').isDisabled());
+  }
+  await comment.fill(text);
   await button('Add to draft').click();
   await canvas.waitFor({ state: 'hidden' });
+  assert.ok((await message.inputValue()).endsWith('Requested change: ' + text));
   assert.match(await message.inputValue(), /^First draft\n\nDesign element in "\.design\/demo.html" · Phone \(390 × 844px\)\nSelector: "#pay"\nLabel: "Pay now"\nRequested change: /);
   assert.doesNotMatch(await message.inputValue(), /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u0085]/u);
   await row.nth(1).click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value === 'Second draft');
   await button('Design').click();
-  await button('Desktop + phone').click();
-  await button('Select element').click();
-  await desktop.getByText('Menu').click();
+  await button('Comment').click();
+  await pick(page, desktop.getByText('Menu'));
+  await comment.fill('Tighten the menu');
   await destination.waitFor();
   await page.route('**' + target, (route) => route.fulfill({ status: 502, json: { error: 'Session unreachable' } }));
   await destination.selectOption(target);
   await canvas.getByText('Session unreachable').waitFor();
+  assert.equal(await comment.inputValue(), 'Tighten the menu');
   assert.ok(await button('Add to draft').isDisabled());
   await destination.selectOption('/api/conversations/codex/' + secondId);
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value === 'Second draft');
+  writeFileSync(join(root, '.design', 'ahead.html'), '<h1>Different file</h1>');
+  writeFileSync(file, '<meta http-equiv="refresh" content="0;url=/">');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await canvas.getByText(/This file redirects/).waitFor();
+  assert.equal(await canvas.locator('iframe').count(), 0);
+  assert.equal(await comment.inputValue(), 'Tighten the menu');
   writeFileSync(file, '<h1>New layout</h1>');
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await desktop.getByText('New layout').waitFor();
   assert.equal(await canvas.getByLabel('Destination session').count(), 0);
+  await canvas.getByText(/Design changed/).waitFor();
+  assert.ok(await canvas.evaluate((node) => node.matches(':modal')));
+  await button('Interact').click();
+  await button('Pan').click();
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  await pick(page, desktop.getByText('New layout'));
+  await destination.waitFor();
+  assert.equal(await destination.inputValue(), '');
+  assert.equal(await comment.inputValue(), 'Tighten the menu');
+  await page.keyboard.press('Escape');
+  await comment.waitFor({ state: 'hidden' });
   await button('Close canvas').click();
   assert.deepEqual(unexpected, []);
 });
@@ -136,7 +185,7 @@ test('archived files, version drafts and noscript markup keep empty canvas sandb
     await button('Desktop + phone').last().click();
     const canvas = page.getByRole('dialog', { name: 'Design canvas' });
     await canvas.waitFor();
-    assert.equal(await canvas.getByText('Select element').count(), 0);
+    assert.equal(await canvas.getByRole('button', { name: 'Comment' }).count(), 0);
     assert.deepEqual(await canvas.locator('iframe').evaluateAll((frames) => frames.map((frame) => frame.getAttribute('sandbox'))), ['', '']);
     await button('Close canvas').click();
   };
@@ -171,11 +220,66 @@ test('choosing a session through a second listing of its worktree keeps the canv
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Browse fix-x').click();
   await button('Design').click();
-  await button('Desktop + phone').click();
-  await button('Select element').click();
-  await page.frameLocator('[title="Desktop design"]').getByText('Buy').click();
+  await button('Comment').click();
+  await pick(page, page.frameLocator('[title="Desktop design"]').getByText('Buy'));
+  await page.getByRole('textbox', { name: 'Comment' }).fill('Rename this');
   await page.getByLabel('Destination session').selectOption('/api/conversations/codex/' + id);
   await button('Add to draft').click();
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
   assert.match(await message.inputValue(), /alias.html.*Desktop.*\nSelector: "#buy"/);
+});
+
+test('panning a zoomed design keeps a phone comment on its target and the editor on screen', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo', '.design');
+  mkdirSync(root);
+  writeFileSync(join(root, 'edge.html'), '<button id="edge" style="position:fixed;bottom:4px;right:4px;padding:14px">Save</button>');
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1080, height: 740 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Design').click();
+  await button('Desktop + phone').click();
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const phone = canvas.frameLocator('[title="Phone design"]').getByText('Save');
+  await button('Zoom in').click();
+  await button('Pan').click();
+  const before = await phone.boundingBox();
+  assert.ok(before && before.x > 1080);
+  await page.mouse.move(900, 320);
+  await page.mouse.down();
+  await page.mouse.move(400, 320, { steps: 6 });
+  await page.mouse.up();
+  const after = await phone.boundingBox();
+  assert.ok(after && after.x < 1080);
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  await pick(page, phone);
+  const card = canvas.getByRole('region', { name: 'Element comment' });
+  await canvas.getByTitle('Show selector').click();
+  await card.getByText('#edge').waitFor();
+  const bounds = await card.boundingBox();
+  assert.ok(bounds && bounds.x + bounds.width < after.x + after.width && bounds.y + bounds.height < 740);
+  await card.getByRole('textbox').fill('Keep the Save button visible.');
+  await button('Fit both screens').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => innerWidth === 390);
+  const mobile = await card.boundingBox();
+  assert.ok(mobile && mobile.x >= 0 && mobile.x + mobile.width <= 390 && mobile.y + mobile.height <= 844);
+  assert.equal(await card.getByRole('textbox').inputValue(), 'Keep the Save button visible.');
+  // A deployment waits even when the author pauses to inspect the layout.
+  await page.waitForTimeout(1100);
+  let checked = false;
+  await page.route('**/api/version', (route) => {
+    checked = true;
+    return route.fulfill({ json: { version: 'a'.repeat(64) } });
+  }, { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await button('Cancel comment').click();
+  await card.waitFor({ state: 'hidden' });
+  assert.equal(checked, false);
+  await button('Interact').click();
+  await button('Close canvas').click();
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => window.dispatchEvent(new Event('online')))]);
+  assert.equal(checked, true);
 });

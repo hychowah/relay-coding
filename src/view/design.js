@@ -1,6 +1,6 @@
 // Worktree files and standalone versions share the same preview isolation. Chat stays in the conversation.
 import { preparePreview } from './design-document.js';
-import { DesignCanvas } from './design-canvas.js';
+import { DesignCanvas, CanvasIcon } from './design-canvas.js';
 import { useMemo } from './preact.js';
 import { api, html, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 
@@ -14,6 +14,8 @@ export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
   const [choice, setChoice] = useState('');
   const designs = browser.discovery?.files ?? [];
   const active = designs.includes(choice) ? choice : designs[0];
+  // A newly discovered name before this one must not replace an open canvas.
+  useLayoutEffect(() => { if (active && active !== choice) setChoice(active); }, [active]);
   return html`<section class="design-list">
     ${active && html`<${DiscoveredPreview} key=${active} browser=${browser} file=${active} choose=${setChoice}
       canAsk=${canAsk} onAsk=${onAsk} openVersions=${openVersions} />`}
@@ -58,22 +60,27 @@ function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions 
         onClick=${() => openVersions(file, doc.text)}>Versions</button>`}
       <button type="button" onClick=${() => browser.open(file, null, 'code')}>Source</button>
     </div>
-    ${doc?.text !== undefined ? html`<${DesignPreview} workingFile=${true} file=${file} text=${doc.text} canAsk=${canAsk} onAsk=${onAsk} />`
-      : html`<p class="quiet explorer-note" role="status">${doc?.unavailable || 'Loading design…'}</p>`}
+    <${DesignPreview} workingFile=${true} file=${file} text=${doc?.text} unavailable=${doc?.unavailable} canAsk=${canAsk} onAsk=${onAsk} />
   </section>`;
 }
 
 const sizes = [['Fit', 0], ['Phone', 390], ['Tablet', 768], ['Desktop', 1440]];
 
 export function DesignPreview(props) {
-  const preview = useMemo(() => preparePreview(props.text, props.workingFile), [props.text, props.file, props.workingFile]);
-  return !preview ? html`<div class="code-status" role="status">This file redirects. Preview is off.</div>`
-    : html`<${DesignFrame} ...${props} preview=${preview} />`;
+  const [canvas, setCanvas] = useState(false);
+  const preview = useMemo(() => props.text === undefined ? null : preparePreview(props.text, props.workingFile),
+    [props.text, props.file, props.workingFile]);
+  const status = props.text === undefined ? props.unavailable || 'Loading design…' : 'This file redirects. Preview is off.';
+  return html`<div class="design-preview">
+    ${canvas && html`<${DesignCanvas} file=${props.file} preview=${preview} status=${status}
+      initialTool=${canvas} close=${() => setCanvas(false)} />`}
+    ${!preview ? html`<div class="code-status" role="status">${status}</div>`
+      : html`<${DesignFrame} ...${props} preview=${preview} setCanvas=${setCanvas} />`}
+  </div>`;
 }
 
-function DesignFrame({ file, preview, canAsk, onAsk }) {
+function DesignFrame({ file, preview, canAsk, onAsk, setCanvas }) {
   const stage = useRef(null);
-  const [canvas, setCanvas] = useState(false);
   const [preset, setPreset] = useState(0), [available, setAvailable] = useState(0);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => setAvailable(Math.floor(entry.contentRect.width)));
@@ -83,11 +90,12 @@ function DesignFrame({ file, preview, canAsk, onAsk }) {
   // Size the actual viewport for media queries, then shrink wide designs to fit the pane.
   const width = preset || available;
   const scale = available && width ? Math.min(1, available / width) : 1;
-  return html`<div class="design-preview">
-    <div class="design-tools">
+  return html`<div class="design-tools">
       <div role="group" aria-label="Preview width">${sizes.map(([label, value]) => html`<button type="button"
         aria-pressed=${preset === value} onClick=${() => setPreset(value)}>${label}</button>`)}</div>
-      <button type="button" class="canvas-open" onClick=${() => setCanvas(true)}>Desktop + phone</button>
+      <button type="button" class="canvas-open" onClick=${() => setCanvas('pointer')}>Desktop + phone</button>
+      ${preview.selectable && html`<button type="button" class="canvas-open comment-open" onClick=${() => setCanvas('comment')}>
+        <${CanvasIcon} name="comment" />Comment</button>`}
       <span class="quiet">${width}px${scale < 1 ? ` · ${Math.round(scale * 100)}%` : ''}</span>
       ${canAsk && html`<button type="button" title="Add this file and preview width to the message draft"
         onClick=${() => onAsk(`Update the design in ${JSON.stringify(file)}. At ${width}px wide, `)}>Request changes</button>`}
@@ -96,8 +104,5 @@ function DesignFrame({ file, preview, canAsk, onAsk }) {
       <iframe title="Design preview" referrerpolicy="no-referrer" ...${preview.ordinary}
         style=${{ width: width + 'px', height: (100 / scale) + '%', transform: `scale(${scale})` }}></iframe>
     </div>
-    <div class="code-status">HTML and inline CSS only · Scripts and external assets blocked</div>
-    ${canvas && html`<${DesignCanvas} file=${file} preview=${preview}
-      close=${() => setCanvas(false)} />`}
-  </div>`;
+    <div class="code-status">HTML and inline CSS only · Scripts and external assets blocked</div>`;
 }

@@ -13,6 +13,13 @@ async function pick(page: Page, element: Locator, offset?: number) {
   await page.mouse.click(bounds.x + (offset ?? bounds.width / 2), bounds.y + (offset ?? bounds.height / 2));
 }
 
+// Pick a destination from the comment's short list, opening it first when a session is already chosen.
+async function chooseSession(destination: Locator, id: string) {
+  const change = destination.getByRole('button', { name: 'Change session' });
+  if (await change.count()) await change.click();
+  await destination.getByRole('button', { name: new RegExp(id.slice(0, 8)) }).click();
+}
+
 test('the canvas compares interactive layouts and adds a selected element only to the chosen draft', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo');
@@ -49,7 +56,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await message.fill('First draft');
   const second = page.waitForRequest(/\/api\/conversations\/codex\/[a-f0-9-]+$/);
   await row.nth(1).click();
-  const secondId = (await second).url().split('/').at(-1);
+  const secondId = (await second).url().split('/').at(-1)!;
   await page.locator('.composer textarea').filter({ visible: true }).waitFor();
   await message.fill('Second draft');
   await button('Design').click();
@@ -104,11 +111,14 @@ test('the canvas compares interactive layouts and adds a selected element only t
   assert.equal(await comment.inputValue(), text);
   await canvas.getByTitle('Show selector').click();
   await canvas.getByText('#pay', { exact: true }).waitFor();
-  const destination = canvas.getByLabel('Destination session');
-  assert.equal(await destination.locator('option').count(), 3);
-  assert.doesNotMatch(await destination.innerHTML(), /33333333/);
-  assert.equal(await destination.inputValue(), '');
-  assert.ok(await button('Add to draft').isDisabled());
+  // The open conversation starts chosen, so its draft is one press away.
+  const destination = canvas.getByRole('group', { name: 'Destination session' });
+  await destination.getByText(secondId.slice(0, 8)).waitFor();
+  await canvas.getByRole('button', { name: 'Add to draft', disabled: false }).waitFor();
+  await destination.getByRole('button', { name: 'Change session' }).click();
+  assert.equal(await destination.locator('li').count(), 2);
+  assert.doesNotMatch(await destination.innerText(), /33333333/);
+  assert.equal(await destination.getByRole('searchbox').count(), 0);
   const other = ids.slice(0, 2).find((id) => id !== secondId)!;
   const target = '/api/conversations/codex/' + other;
   let release!: () => void;
@@ -116,7 +126,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await page.route('**' + target, async (route) => { await pending; await route.continue(); }, { times: 1 });
   const loading = page.waitForRequest('**' + target);
   try {
-    await destination.selectOption(target);
+    await chooseSession(destination, other);
     await loading;
     assert.ok(await button('Add to draft').isDisabled());
   } finally { release(); }
@@ -139,11 +149,11 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await comment.fill('Tighten the menu');
   await destination.waitFor();
   await page.route('**' + target, (route) => route.fulfill({ status: 502, json: { error: 'Session unreachable' } }));
-  await destination.selectOption(target);
+  await chooseSession(destination, other);
   await canvas.getByText('Session unreachable').waitFor();
   assert.equal(await comment.inputValue(), 'Tighten the menu');
   assert.ok(await button('Add to draft').isDisabled());
-  await destination.selectOption('/api/conversations/codex/' + secondId);
+  await chooseSession(destination, secondId);
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value === 'Second draft');
   writeFileSync(join(root, '.design', 'ahead.html'), '<h1>Different file</h1>');
   writeFileSync(file, '<meta http-equiv="refresh" content="0;url=/">');
@@ -161,8 +171,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await button('Pan').click();
   await canvas.getByRole('button', { name: 'Comment' }).click();
   await pick(page, desktop.getByText('New layout'));
-  await destination.waitFor();
-  assert.equal(await destination.inputValue(), '');
+  await destination.getByText(secondId.slice(0, 8)).waitFor();
   assert.equal(await comment.inputValue(), 'Tighten the menu');
   await page.keyboard.press('Escape');
   await comment.waitFor({ state: 'hidden' });
@@ -208,9 +217,13 @@ test('choosing a session through a second listing of its worktree keeps the canv
   const { app, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
   const folder = join(dir, 'repo-fix-x');
   const added = (await (await post('/api/workspaces', { folder })).json()).workspace;
-  const id = '77777777-aaaa-4111-8111-111111111111', lines = codexLines(id);
-  lines[0].payload.cwd = folder;
-  transcript(dir, 'codex', id, lines);
+  const ids = [1, 2, 3, 4, 5, 6, 7].map((n) => `7777777${n}-aaaa-4111-8111-111111111111`), id = ids[0];
+  // The later the id, the more recently it was used.
+  ids.forEach((each, n) => {
+    const lines = codexLines(each);
+    lines[0].payload.cwd = folder;
+    transcript(dir, 'codex', each, lines, Date.now() - (ids.length - n) * 60_000);
+  });
   mkdirSync(join(folder, '.design'));
   writeFileSync(join(folder, '.design', 'alias.html'), '<button id="buy">Buy</button>');
   const { page, local } = await servedPage(t, app);
@@ -223,8 +236,23 @@ test('choosing a session through a second listing of its worktree keeps the canv
   await button('Comment').click();
   await pick(page, page.frameLocator('[title="Desktop design"]').getByText('Buy'));
   await page.getByRole('textbox', { name: 'Comment' }).fill('Rename this');
-  await page.getByLabel('Destination session').selectOption('/api/conversations/codex/' + id);
-  await button('Add to draft').click();
+  // With no session open, the most recent few show and typing finds the rest.
+  const destination = page.getByRole('group', { name: 'Destination session' });
+  assert.deepEqual((await destination.locator('li small').allInnerTexts()).map((text) => text.slice(0, 8)),
+    ids.slice(2).reverse().map((each) => each.slice(0, 8)));
+  await destination.getByText('2 more. Type to narrow.').waitFor();
+  const search = destination.getByRole('searchbox', { name: 'Find a session' });
+  await search.fill('no such session');
+  await destination.getByText('No session matches.').waitFor();
+  await search.fill('77777771');
+  assert.equal(await destination.locator('li').count(), 1);
+  await search.press('Enter');
+  await destination.getByText(id.slice(0, 8)).waitFor();
+  // Cancel after Change keeps the session already chosen.
+  await destination.getByRole('button', { name: 'Change session' }).click();
+  await destination.getByRole('button', { name: 'Cancel' }).click();
+  await destination.getByText(id.slice(0, 8)).waitFor();
+  await page.getByRole('button', { name: 'Add to draft', disabled: false }).click();
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
   assert.match(await message.inputValue(), /alias.html.*Desktop.*\nSelector: "#buy"/);
 });

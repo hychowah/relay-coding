@@ -132,11 +132,15 @@ desktop or phone layout you want to change. A pin marks the spot. Write
 your comment beside it, or in the sheet at the bottom on a narrow screen.
 Expand the heading to inspect the CSS selector.
 
-Choose a session in the same worktree. This opens that conversation.
+The note goes to the session open in this worktree. **Change**, or no
+open session there, lists the five sessions in the worktree used most
+recently; with more, type part of a title, agent or id to find one, and
+Enter picks the first match. Choosing another session opens that
+conversation.
 **Add to draft** appends the file, viewport, selector, short label and
 comment to its existing draft. Review the message and press **Send** when
 ready. Close the note with **×** or Escape to cancel. If the working file
-updates while you type, pick the element and session again. The canvas
+updates while you type, pick the element again. The canvas
 keeps your words while you do this. Closing the canvas discards any
 comment you haven't added to a draft.
 

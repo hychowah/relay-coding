@@ -91,6 +91,7 @@ export function localFiles(protectedPaths: () => string[]): BrowserFiles {
           const file = join(path, entry.name);
           const info = await lstat(file).catch(() => null);
           if (info?.isFile() && !isProtected(await (scope ??= protection(protectedPaths())), file, info))
+            // The screen orders designs by the second field, the modification time (docs/api.md).
             entry.revision = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
         }
         entries.push(entry);

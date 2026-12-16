@@ -62,6 +62,10 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   });
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');
+  // The screen opens in Chat, which shows Sessions; the Files tab switches to Code only.
+  assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Code only', exact: true }).getAttribute('aria-pressed'), 'true');
   await t.test('Markdown preview formats README safely and keeps source navigation and scroll', async () => {
     await page.getByRole('button', { name: /README.md/ }).first().click();
     const preview = page.getByRole('article', { name: 'Markdown preview' });
@@ -78,7 +82,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     // Wide document content scrolls inside the preview, including on a phone-sized layout.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.workbench-header .show-bar').waitFor();
-    for (const name of ['Chat', 'Build', 'Code only', 'Terminal']) {
+    for (const name of ['Chat', 'Code only', 'Terminal']) {
       const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
       assert.ok(box.x >= 0 && box.x + box.width <= 390);
     }
@@ -120,7 +124,6 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
     await page.locator('.details-card dd').filter({ hasText: conversationId }).waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
-    await page.getByRole('button', { name: 'Build', exact: true }).click();
     await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
     await page.locator('.details-card dd').filter({ hasText: nativeId }).waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -275,7 +278,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await regular.click();
     await unrouteWhenDone();
   });
-  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  // Code only hides the conversation, composer included; its draft is still read there.
+  const message = page.getByRole('textbox', { name: 'Message', exact: true, includeHidden: true });
   // The session's details open in a card below the title while the pointer rests on it, the ID first and selectable.
   const sessionId = page.locator('.workbench-header .details-card dd').first();
   await sessionId.waitFor({ state: 'attached' });
@@ -297,10 +301,9 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   assert.ok(copied.some((line) => /^Branch: \S/.test(line)) && copied.some((line) => /^Directory: \//.test(line)));
   await page.getByRole('button', { name: 'Copy session details', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
-  await page.getByRole('button', { name: 'Build', exact: true }).click();
   await t.test('one compact header retains identity and controls through all layouts', async () => {
     const header = page.locator('.workbench-header');
-    for (const mode of ['Chat', 'Build', 'Code only']) {
+    for (const mode of ['Chat', 'Code only']) {
       await page.getByRole('button', { name: mode, exact: true }).click();
       assert.equal(await page.locator('.main header').count(), 1);
       assert.equal(await header.locator('h1').innerText(), 'Browser session');
@@ -308,20 +311,24 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       assert.ok(await header.getByRole('button', { name: 'Rename Browser session', exact: true }).isVisible());
       assert.ok(await header.getByRole('button', { name: 'Copy session details', exact: true }).isVisible());
       const control = header.getByRole('button', { name: mode, exact: true });
-      const description = ({ Chat: 'Conversation', Build: 'Code + conversation', 'Code only': 'Files + terminal' } as Record<string, string>)[mode];
+      const description = ({ Chat: 'Conversation', 'Code only': 'Files + terminal' } as Record<string, string>)[mode];
       assert.equal(await control.getAttribute('title'), description);
       assert.equal(await control.evaluate((element) => document.getElementById(element.getAttribute('aria-describedby')!)!.textContent), description);
       assert.ok((await control.boundingBox())!.height >= 32);
       assert.ok((await header.boundingBox())!.height <= 64);
     }
-    await page.getByRole('button', { name: 'Build', exact: true }).click();
   });
+  // Type in Chat, select code in Code only; Ask agent returns to Chat with both in the composer.
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await message.fill('Explain this code:');
+  await page.getByRole('button', { name: 'Code only', exact: true }).click();
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+Home'); await page.keyboard.press('Control+Shift+End');
   await page.getByRole('button', { name: 'Ask agent', exact: true }).click();
   const draft = 'Explain this code:\n\nCode from src/token.ts:1-2\n\n' + code;
   assert.equal(await message.inputValue(), draft);
+  assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.ok(await message.isVisible());
   assert.deepEqual(codex.calls.filter((call) => call.method === 'turn/start'), []);
   await t.test('Chat preserves preview and source reading positions across deployment reloads', async () => {
     await page.getByRole('button', { name: 'Files', exact: true }).click();
@@ -344,8 +351,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
       assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
       assert.equal(await message.inputValue(), draft);
       assert.equal(await page.getByRole('button', { name: 'Sessions 2', exact: true }).getAttribute('aria-pressed'), 'true');
-      await page.getByRole('button', { name: 'Build', exact: true }).click();
-      assert.equal(await page.getByRole('button', { name: 'Sessions 2', exact: true }).getAttribute('aria-pressed'), 'true');
+      await page.getByRole('button', { name: 'Code only', exact: true }).click();
+      assert.equal(await page.getByRole('button', { name: 'Files', exact: true }).getAttribute('aria-pressed'), 'true');
       await scroller.waitFor();
       await page.waitForFunction((selector) => document.querySelector(selector)!.scrollTop >= 990,
         mode === 'Preview' ? '.markdown-preview' : '.cm-scroller');
@@ -354,8 +361,8 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.file-tabs').getByRole('button', { name: 'token.ts', exact: true }).click();
     await shellsAre({ opened: 0, live: 0 });
   });
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await page.getByRole('button', { name: 'Code only', exact: true }).click();
-  await page.getByRole('button', { name: 'Build', exact: true }).click();
   assert.equal(await message.inputValue(), draft);
   await page.locator('.cm-content').click(); await page.keyboard.type('never written');
   assert.ok(!(await page.locator('.cm-content').innerText()).includes('never written'));
@@ -419,9 +426,6 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.getByRole('button', { name: 'Browse fix-x', exact: true }).click();
     await selectedMode('Code only');
     assert.equal(await files.getAttribute('aria-pressed'), 'true');
-    await page.getByRole('button', { name: 'Build', exact: true }).click();
-    await sessions.click(); await selectedMode('Build');
-    await files.click(); await selectedMode('Build');
     assert.equal(await message.inputValue(), draft);
     await shellsAre({ opened: 1, live: 1 });
   });
@@ -432,7 +436,6 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await page.locator('.workbench.mode-focus').waitFor();
     assert.equal(await message.inputValue(), draft);
     await shellsAre({ opened: 1, live: 0 });
-    await page.getByRole('button', { name: 'Build', exact: true }).click();
     await page.getByRole('button', { name: 'Files', exact: true }).click();
     await openTerminal();
     await shellsAre({ opened: 2, live: 1 });
@@ -526,7 +529,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     assert.ok(await header.getByRole('button', { name: 'Copy session details', exact: true }).isVisible());
     await header.getByRole('button', { name: /Review changes/ }).waitFor();
     assert.ok((await header.boundingBox())!.height <= 200);
-    for (const label of ['Chat', 'Build', 'Code only', 'Terminal']) {
+    for (const label of ['Chat', 'Code only', 'Terminal']) {
       const control = header.getByRole('button', { name: label, exact: true });
       assert.ok(await control.isVisible());
       await control.focus();
@@ -537,9 +540,9 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     // Leaving the field saves too.
     await header.getByRole('button', { name: `Rename ${title}`, exact: true }).click();
     await field.fill('Browser session');
-    await header.getByRole('button', { name: 'Build', exact: true }).focus();
+    await header.getByRole('button', { name: 'Chat', exact: true }).focus();
     await header.getByRole('button', { name: 'Rename Browser session', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
     const stopDialog = page.getByRole('dialog', { name: 'Stop the current run?' });
     const stopRequests: string[] = [];
     page.on('request', (request) => { if (request.url().endsWith('/stop')) stopRequests.push(request.url()); });
@@ -571,7 +574,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await header.getByRole('button', { name: 'Stop', exact: true }).click();
     await confirmStop();
     await header.getByRole('status').filter({ hasText: 'Synthetic Stop refused' }).waitFor();
-    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
     await message.press('Escape');
     await Promise.all([page.waitForResponse(stopPath), confirmStop()]);
     await header.getByText('Synthetic Stop refused', { exact: true }).waitFor({ state: 'hidden' });
@@ -599,10 +602,11 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
   await page.locator('.details-card dd').filter({ hasText: nativeId }).waitFor({ state: 'attached' });
   await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
   await page.locator('.details-card dd').filter({ hasText: conversationId }).waitFor({ state: 'attached' });
-  await page.getByRole('button', { name: 'Build', exact: true }).click();
+  await page.getByRole('button', { name: 'Code only', exact: true }).click();
   await page.locator('.terminal-dock-bar code').filter({ hasText: 'fix-x' }).waitFor();
   await openTerminal();
   await shellsAre({ opened: 4, live: 1 });
+  await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
   await page.locator('.session-row .session').filter({ hasText: 'Browser session' }).click();
   await page.locator('.details-card dd').filter({ hasText: nativeId }).waitFor({ state: 'attached' });
   await shellsAre({ opened: 4, live: 1 });
@@ -625,6 +629,7 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await late.route(/\/view\/code-view-[A-Z0-9]+\.js$/, (route) => route.fulfill({ status: 404 }));
     await late.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
     await chooseWorkspace(late, 'Repo');
+    await late.getByRole('button', { name: 'Files', exact: true }).click();
     await late.getByRole('button', { name: /README.md/ }).first().click();
     await late.getByRole('button', { name: 'Source', exact: true }).click();
     await late.getByText('This part of the screen could not be loaded. Reload the screen to try again.', { exact: true }).waitFor();

@@ -3,6 +3,8 @@
 (() => {
   const key = document.currentScript.dataset.key;
   let picking = false, hovered, picked;
+  // These greens mirror view.css's light --accent fallback (the frame cannot read the screen's variables);
+  // change them with it.
   function mark(element, color) {
     if (!element) return;
     const style = element.style;
@@ -48,13 +50,13 @@
     if (leave || !Number.isFinite(x) || !Number.isFinite(y)) return;
     const node = elementAt(x, y);
     if (!request) {
-      hovered = mark(node, '#4c9aff');
+      hovered = mark(node, '#7a9c3a');
       return;
     }
     clear();
     const path = node && selector(node);
     if (!path) { parent.postMessage({ key, request, unavailable: true }, '*'); return; }
-    picked = mark(node, '#9175ff');
+    picked = mark(node, '#3f7d1f');
     const editable = 'input,textarea,select,[contenteditable]';
     const label = node.getAttribute('aria-label') || (node.closest(editable) || node.querySelector(editable) ? '' : node.innerText);
     parent.postMessage({ key, request, selector: path, label: (label || '').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, '') }, '*');

@@ -16,9 +16,8 @@ The screen combines coding sessions with a code browser. Its only write is
 **Save version**, which adds a design snapshot on this computer. Select a workspace
 (a configured target, or a folder added through **Open workspace… › Choose a folder…**)
 and a worktree to browse files without opening a session. The left sidebar switches
-between **Files** and **Sessions**; code and diffs open in center tabs, with the selected
-conversation on the right. **Chat** shows the conversation, **Build** shows code and
-conversation together, **Code only** shows files and the terminal dock, and **Terminal**
+between **Files** and **Sessions**; code and diffs open in tabs in **Code only**, and the selected
+conversation shows in **Chat**. **Chat** shows the conversation, **Code only** shows files and the terminal dock, and **Terminal**
 gives the whole workbench to the code pane's worktree shell, the same one the dock holds.
 Choosing **Terminal** opens that shell. A **Terminal** layout brought back by a reload, or one
 showing when you choose another worktree, offers **Open the terminal** instead of opening a
@@ -29,18 +28,17 @@ pressing **Files** keeps the layout, and a file opened from the sidebar shows in
 buttons use compact single-line labels, pane icons and an outlined active choice;
 hover explanations and accessible descriptions explain each layout.
 **Code only** and **Terminal** select **Files** in the sidebar; **Chat** selects **Sessions**.
-Switching sidebar tabs switches between these single-pane layouts too. **Build**
-keeps both panes visible and remembers either sidebar choice. Browsing a worktree
+Switching sidebar tabs switches between these layouts too. The screen starts in **Chat**. Browsing a worktree
 selects Files and reveals code, except in **Terminal**, which keeps the layout and offers that worktree's shell. Sidebar changes keep unstarted session/draft forms visible.
 One shared header holds the session title, a copy button, status, Stop,
-layout controls and Review changes. Point at the title or the copy button (or
+layout controls, **Design** and **Review changes**. **Review changes** shows the worktree's
+changes in **Code only**; **Ask agent** on selected code adds it to the draft and shows **Chat**. Point at the title or the copy button (or
 focus either) to see the session's details in a card below it: the full,
 selectable session ID, its Claude Code name, branch, directory, model, thinking
 effort and permission mode, as far as they are known. The copy button copies the
 title and those details as text. When the code browser points elsewhere, a
 separate **Code:** label shows that worktree's branch and path.
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
-On smaller screens, Build stacks code above the conversation.
 
 On a phone (760 px wide or less), swipe right across the conversation or tap the
 sidebar button to open the sidebar. The header fits on one row with the sidebar button, the
@@ -103,16 +101,17 @@ is applied once, so later scrolling is preserved on deployment reload. The file 
 
 Put a standalone HTML file such as `.design/index.html` in the worktree.
 **Design** shows the number found, including in subfolders, even when Git ignores
-the folder. Open **Design** to see the first preview beside chat. Use the file
-menu to switch designs. With only saved versions, the latest one appears instead.
+the folder. Press **Design** to open the most recently changed design full screen,
+on a desktop and a phone screen side by side (see **Compare desktop and phone**).
+Its file name opens a menu of the other designs, the open or changed HTML files
+elsewhere in the worktree and, in a matching session, **Add design brief to draft**,
+which asks the agent for a new file under `.design/`. **Versions** and **Source**
+beside it leave the canvas for the version editor or the read-only HTML. With no
+design files, **Design** shows the Design pane in **Code only** instead, with the
+brief, the latest saved version and other HTML files.
 On a phone, expand the session header first.
 
-In a matching session, **Add design brief to draft** asks the agent for a new
-file under `.design/`. Describe the screen, review the draft and send it.
-Scroll below the preview to find the brief, version trees and other open or
-changed HTML files.
-
-**Fit** uses the pane width. **Phone** (390 px),
+An HTML file opened from the sidebar previews in the code pane. **Fit** uses the pane width. **Phone** (390 px),
 **Tablet** (768 px) and **Desktop** (1440 px) set the layout width and scale down
 to fit. While the page is visible, Design checks for file changes about every
 five seconds. **Source** shows the read-only HTML. **Request changes** adds the file
@@ -127,27 +126,35 @@ Chat snippets stay in the conversation.
 
 ### Comment on a design
 
-Choose **Comment** above a working preview, then click the part of the
+Choose **Comment** in the canvas toolbar, then click the part of the
 desktop or phone layout you want to change. A pin marks the spot. Write
 your comment beside it, or in the sheet at the bottom on a narrow screen.
 Expand the heading to inspect the CSS selector.
 
-Choose a session in the same worktree. This opens that conversation.
+The note goes to the session open in this worktree. **Change**, or no
+open session there, lists the five sessions in the worktree used most
+recently; with more, type part of a title, agent or id to find one, and
+Enter picks the first match. Choosing another session opens that
+conversation.
 **Add to draft** appends the file, viewport, selector, short label and
-comment to its existing draft. Review the message and press **Send** when
+comment to its existing draft, closes the canvas and shows **Chat**. Review the message and press **Send** when
 ready. Close the note with **×** or Escape to cancel. If the working file
-updates while you type, pick the element and session again. The canvas
+updates while you type, pick the element again. The canvas
 keeps your words while you do this. Closing the canvas discards any
 comment you haven't added to a draft.
 
 ### Compare desktop and phone
 
-**Desktop + phone** opens the same canvas in interaction mode. The desktop
+The canvas opens in interaction mode; **Desktop + phone** above an HTML preview
+in the code pane opens the same canvas. The desktop
 viewport is 1440 × 900 and the phone is 390 × 844. In the floating toolbar,
-choose the pointer to interact with either screen, the hand to pan after
-zooming in, or **Comment** to pick an element. Use **+** and **−** to zoom
-and the percentage to fit both screens again. Each screen scrolls
-independently in interaction mode. Try native controls, CSS menus and
+choose the pointer to interact with either screen, the hand to pan,
+or **Comment** to pick an element. Scroll the mouse wheel, or pinch on a
+trackpad or touchscreen, to zoom around the pointer; **+** and **−** zoom too,
+and the percentage fits both screens again. Drag the canvas background, or drag
+with the middle button, to move around. In **Comment** mode, a drag across a
+screen moves the canvas and a click picks. Each screen scrolls
+independently in interaction mode, where the wheel over a screen scrolls that screen. Try native controls, CSS menus and
 animations. Workspace scripts, external assets and form submissions
 stay blocked.
 

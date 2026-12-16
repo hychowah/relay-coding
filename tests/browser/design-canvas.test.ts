@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright';
 import { test } from 'node:test';
@@ -11,6 +11,13 @@ async function pick(page: Page, element: Locator, offset?: number) {
   const bounds = await element.boundingBox();
   assert.ok(bounds);
   await page.mouse.click(bounds.x + (offset ?? bounds.width / 2), bounds.y + (offset ?? bounds.height / 2));
+}
+
+// Pick a destination from the comment's short list, opening it first when a session is already chosen.
+async function chooseSession(destination: Locator, id: string) {
+  const change = destination.getByRole('button', { name: 'Change session' });
+  if (await change.count()) await change.click();
+  await destination.locator('li button').and(destination.getByTitle(new RegExp(id.slice(0, 8)))).click();
 }
 
 test('the canvas compares interactive layouts and adds a selected element only to the chosen draft', async (t) => {
@@ -49,11 +56,10 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await message.fill('First draft');
   const second = page.waitForRequest(/\/api\/conversations\/codex\/[a-f0-9-]+$/);
   await row.nth(1).click();
-  const secondId = (await second).url().split('/').at(-1);
+  const secondId = (await second).url().split('/').at(-1)!;
   await page.locator('.composer textarea').filter({ visible: true }).waitFor();
   await message.fill('Second draft');
   await button('Design').click();
-  await button('Desktop + phone').click();
   const canvas = page.getByRole('dialog', { name: 'Design canvas' });
   const desktop = canvas.frameLocator('[title="Desktop design"]');
   const phone = canvas.frameLocator('[title="Phone design"]');
@@ -104,11 +110,14 @@ test('the canvas compares interactive layouts and adds a selected element only t
   assert.equal(await comment.inputValue(), text);
   await canvas.getByTitle('Show selector').click();
   await canvas.getByText('#pay', { exact: true }).waitFor();
-  const destination = canvas.getByLabel('Destination session');
-  assert.equal(await destination.locator('option').count(), 3);
-  assert.doesNotMatch(await destination.innerHTML(), /33333333/);
-  assert.equal(await destination.inputValue(), '');
-  assert.ok(await button('Add to draft').isDisabled());
+  // The open conversation starts chosen, so its draft is one press away.
+  const destination = canvas.getByRole('group', { name: 'Destination session' });
+  await destination.locator('strong').and(destination.getByTitle(new RegExp(secondId.slice(0, 8)))).waitFor();
+  await canvas.getByRole('button', { name: 'Add to draft', disabled: false }).waitFor();
+  await destination.getByRole('button', { name: 'Change session' }).click();
+  assert.equal(await destination.locator('li').count(), 2);
+  assert.equal(await destination.getByTitle(/33333333/).count(), 0);
+  assert.equal(await destination.getByRole('searchbox').count(), 0);
   const other = ids.slice(0, 2).find((id) => id !== secondId)!;
   const target = '/api/conversations/codex/' + other;
   let release!: () => void;
@@ -116,7 +125,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await page.route('**' + target, async (route) => { await pending; await route.continue(); }, { times: 1 });
   const loading = page.waitForRequest('**' + target);
   try {
-    await destination.selectOption(target);
+    await chooseSession(destination, other);
     await loading;
     assert.ok(await button('Add to draft').isDisabled());
   } finally { release(); }
@@ -139,11 +148,11 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await comment.fill('Tighten the menu');
   await destination.waitFor();
   await page.route('**' + target, (route) => route.fulfill({ status: 502, json: { error: 'Session unreachable' } }));
-  await destination.selectOption(target);
+  await chooseSession(destination, other);
   await canvas.getByText('Session unreachable').waitFor();
   assert.equal(await comment.inputValue(), 'Tighten the menu');
   assert.ok(await button('Add to draft').isDisabled());
-  await destination.selectOption('/api/conversations/codex/' + secondId);
+  await chooseSession(destination, secondId);
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value === 'Second draft');
   writeFileSync(join(root, '.design', 'ahead.html'), '<h1>Different file</h1>');
   writeFileSync(file, '<meta http-equiv="refresh" content="0;url=/">');
@@ -161,8 +170,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await button('Pan').click();
   await canvas.getByRole('button', { name: 'Comment' }).click();
   await pick(page, desktop.getByText('New layout'));
-  await destination.waitFor();
-  assert.equal(await destination.inputValue(), '');
+  await destination.locator('strong').and(destination.getByTitle(new RegExp(secondId.slice(0, 8)))).waitFor();
   assert.equal(await comment.inputValue(), 'Tighten the menu');
   await page.keyboard.press('Escape');
   await comment.waitFor({ state: 'hidden' });
@@ -189,9 +197,14 @@ test('archived files, version drafts and noscript markup keep empty canvas sandb
     assert.deepEqual(await canvas.locator('iframe').evaluateAll((frames) => frames.map((frame) => frame.getAttribute('sandbox'))), ['', '']);
     await button('Close canvas').click();
   };
+  // Design opens the canvas on the working file; its Versions leaves the canvas for the version editor.
   await button('Design').click();
-  await compare();
-  await button('Versions').click();
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  await canvas.locator('iframe').nth(1).waitFor();
+  assert.equal(await canvas.getByRole('button', { name: 'Comment' }).count(), 0);
+  assert.deepEqual(await canvas.locator('iframe').evaluateAll((frames) => frames.map((frame) => frame.getAttribute('sandbox'))), ['', '']);
+  await canvas.getByRole('button', { name: 'Versions' }).click();
+  await canvas.waitFor({ state: 'hidden' });
   await button('Edit HTML').click();
   await page.getByLabel('Design HTML').fill('<h1>Draft</h1>');
   await button('Preview').click();
@@ -208,9 +221,13 @@ test('choosing a session through a second listing of its worktree keeps the canv
   const { app, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
   const folder = join(dir, 'repo-fix-x');
   const added = (await (await post('/api/workspaces', { folder })).json()).workspace;
-  const id = '77777777-aaaa-4111-8111-111111111111', lines = codexLines(id);
-  lines[0].payload.cwd = folder;
-  transcript(dir, 'codex', id, lines);
+  const ids = [1, 2, 3, 4, 5, 6, 7].map((n) => `7777777${n}-aaaa-4111-8111-111111111111`), id = ids[0];
+  // The later the id, the more recently it was used.
+  ids.forEach((each, n) => {
+    const lines = codexLines(each);
+    lines[0].payload.cwd = folder;
+    transcript(dir, 'codex', each, lines, Date.now() - (ids.length - n) * 60_000);
+  });
   mkdirSync(join(folder, '.design'));
   writeFileSync(join(folder, '.design', 'alias.html'), '<button id="buy">Buy</button>');
   const { page, local } = await servedPage(t, app);
@@ -223,8 +240,23 @@ test('choosing a session through a second listing of its worktree keeps the canv
   await button('Comment').click();
   await pick(page, page.frameLocator('[title="Desktop design"]').getByText('Buy'));
   await page.getByRole('textbox', { name: 'Comment' }).fill('Rename this');
-  await page.getByLabel('Destination session').selectOption('/api/conversations/codex/' + id);
-  await button('Add to draft').click();
+  // With no session open, the most recent few show and typing finds the rest.
+  const destination = page.getByRole('group', { name: 'Destination session' });
+  assert.deepEqual((await destination.locator('li button').evaluateAll((rows) => rows.map((row) => (row as HTMLElement).title.split(' · ').at(-1)))),
+    ids.slice(2).reverse().map((each) => each.slice(0, 8)));
+  await destination.getByText('2 more. Type to narrow.').waitFor();
+  const search = destination.getByRole('searchbox', { name: 'Find a session' });
+  await search.fill('no such session');
+  await destination.getByText('No session matches.').waitFor();
+  await search.fill('77777771');
+  assert.equal(await destination.locator('li').count(), 1);
+  await search.press('Enter');
+  await destination.locator('strong').and(destination.getByTitle(new RegExp(id.slice(0, 8)))).waitFor();
+  // Cancel after Change keeps the session already chosen.
+  await destination.getByRole('button', { name: 'Change session' }).click();
+  await destination.getByRole('button', { name: 'Cancel' }).click();
+  await destination.locator('strong').and(destination.getByTitle(new RegExp(id.slice(0, 8)))).waitFor();
+  await page.getByRole('button', { name: 'Add to draft', disabled: false }).click();
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
   assert.match(await message.inputValue(), /alias.html.*Desktop.*\nSelector: "#buy"/);
 });
@@ -240,7 +272,6 @@ test('panning a zoomed design keeps a phone comment on its target and the editor
   await chooseWorkspace(page, 'Repo');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Design').click();
-  await button('Desktop + phone').click();
   const canvas = page.getByRole('dialog', { name: 'Design canvas' });
   const phone = canvas.frameLocator('[title="Phone design"]').getByText('Save');
   await button('Zoom in').click();
@@ -282,4 +313,63 @@ test('panning a zoomed design keeps a phone comment on its target and the editor
   await button('Close canvas').click();
   await Promise.all([page.waitForEvent('load'), page.evaluate(() => window.dispatchEvent(new Event('online')))]);
   assert.equal(checked, true);
+});
+
+test('Design opens the newest design full screen; the wheel zooms around the pointer and a drag pans', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo', '.design');
+  mkdirSync(root);
+  writeFileSync(join(root, 'older.html'), '<h1>Older design</h1>');
+  writeFileSync(join(root, 'newer.html'), '<h1 style="margin:200px">Newer design</h1>');
+  const hour = Date.now() / 1000 - 3600;
+  utimesSync(join(root, 'older.html'), hour, hour);
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  assert.deepEqual(await page.locator('.view-modes button').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))),
+    ['Chat', 'Code only', 'Terminal']);
+  await page.getByRole('button', { name: 'Design', exact: true }).click();
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const desktop = canvas.frameLocator('[title="Desktop design"]');
+  const heading = desktop.getByText('Newer design');
+  await heading.waitFor();
+  // The file menu switches designs without leaving the canvas.
+  await canvas.getByLabel('Design file: .design/newer.html').click();
+  await canvas.getByRole('button', { name: /older\.html/ }).click();
+  await desktop.getByText('Older design').waitFor();
+  await canvas.getByLabel('Design file: .design/older.html').click();
+  await canvas.getByRole('button', { name: /newer\.html/ }).click();
+  await heading.waitFor();
+  // Over a board in Comment mode the wheel reaches the canvas: zoom in and keep that point under the pointer.
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  const fit = await canvas.getByRole('button', { name: 'Fit both screens' }).innerText();
+  const before = (await heading.boundingBox())!;
+  const at = { x: before.x + 4, y: before.y + before.height / 2 };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.wheel(0, -400);
+  await page.waitForFunction((fit) => document.querySelector('[aria-label="Fit both screens"]')?.textContent !== fit, fit);
+  const zoomed = (await heading.boundingBox())!;
+  assert.ok(zoomed.width > before.width * 1.5);
+  assert.ok(Math.abs(zoomed.x + 4 * zoomed.width / before.width - at.x) < 12 && Math.abs(zoomed.y + zoomed.height / 2 - at.y) < 12);
+  // A drag across the board pans instead of picking; a click there still picks.
+  await page.mouse.down();
+  await page.mouse.move(at.x - 300, at.y - 150, { steps: 8 });
+  await page.mouse.up();
+  const moved = (await heading.boundingBox())!;
+  assert.ok(Math.abs(moved.x - (zoomed.x - 300)) < 12 && Math.abs(moved.y - (zoomed.y - 150)) < 12);
+  assert.equal(await canvas.getByRole('region', { name: 'Element comment' }).count(), 0);
+  await pick(page, heading);
+  await canvas.getByRole('region', { name: 'Element comment' }).waitFor();
+  // An unsent note keeps the file menu's actions shut; once cancelled, Source leaves for Code only.
+  await canvas.getByRole('textbox', { name: 'Comment' }).fill('Bigger heading');
+  await canvas.getByLabel('Design file: .design/newer.html').click();
+  assert.ok(await canvas.getByRole('button', { name: /older\.html/ }).isDisabled());
+  assert.ok(await canvas.getByRole('button', { name: 'Source', exact: true }).isDisabled());
+  await canvas.getByLabel('Design file: .design/newer.html').click();
+  await page.getByRole('button', { name: 'Cancel comment', exact: true }).click();
+  await canvas.getByRole('button', { name: 'Source', exact: true }).click();
+  await canvas.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('button', { name: 'Code only', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.locator('.cm-content').filter({ hasText: 'Newer design' }).waitFor();
 });

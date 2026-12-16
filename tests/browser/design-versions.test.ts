@@ -184,14 +184,18 @@ test('discovery leaves a slow preview read in flight across refreshes', async (t
   });
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');
+  // Once discovery has found the design, Design opens it on the full-screen canvas.
+  const design = page.getByRole('button', { name: 'Design', exact: true });
+  await design.locator('.count').filter({ hasText: '1' }).waitFor();
   const reading = page.waitForRequest('**/browser/text?*');
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
+  await design.click();
+  const preview = page.getByRole('dialog', { name: 'Design canvas' }).frameLocator('[title="Desktop design"]');
   await reading;
   const refreshed = page.waitForResponse('**/browser/designs?*');
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await refreshed;
   release();
-  await page.frameLocator('.discovered-design iframe').getByText('Slow preview').waitFor();
+  await preview.getByText('Slow preview').waitFor();
   assert.equal(requests, 1);
 
   // A completed read is reused through another discovery tick. A same-size edit refreshes it.
@@ -205,6 +209,6 @@ test('discovery leaves a slow preview read in flight across refreshes', async (t
   assert.equal(requests, 1);
   writeFileSync(join(folder, 'slow.html'), '<h1>Fast preview</h1>');
   await scan();
-  await page.frameLocator('.discovered-design iframe').getByText('Fast preview').waitFor();
+  await preview.getByText('Fast preview').waitFor();
   assert.equal(requests, 2);
 });

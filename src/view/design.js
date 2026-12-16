@@ -2,15 +2,17 @@
 import { preparePreview } from './design-document.js';
 import { DesignCanvas, CanvasIcon } from './design-canvas.js';
 import { useMemo } from './preact.js';
-import { api, html, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { ago, api, html, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 
 export const isDesign = (file) => /\.html?$/i.test(file);
 export const isWorkingDesign = (file) => isDesign(file) && !file.split('/').includes('.versions');
+// HTML open in a tab or changed in the worktree, outside .design/: previewed in the code pane, not discovered.
+const otherHtml = (browser) => [...new Set([...browser.tabs, ...browser.changed.filter((change) => change.status !== 'deleted')
+  .map((change) => change.file)].filter((file) => isDesign(file) && !file.startsWith('.design/')))];
 const brief = 'Create a responsive UI mockup in a new standalone HTML file under .design/ in this worktree. Use inline CSS and inline SVG, without JavaScript or external resources. Design the following screen: ';
 
 export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
-  const changed = browser.changed.filter((change) => change.status !== 'deleted').map((change) => change.file);
-  const files = [...new Set([...browser.tabs, ...changed].filter((file) => isDesign(file) && !file.startsWith('.design/')))];
+  const files = otherHtml(browser);
   const [choice, setChoice] = useState('');
   const designs = browser.discovery?.files ?? [];
   const active = designs.includes(choice) ? choice : designs[0];
@@ -36,7 +38,7 @@ export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
 
 // Read the selected design only when its revision changes. For hosts without timestamps,
 // fall back to the discovery tick. Keep the previous document mounted while loading.
-function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions }) {
+function useDesignText(browser, file) {
   const [doc, setDoc] = useState(null);
   const revision = browser.discovery.revisions?.[file] ?? browser.discovery;
   const pending = useRef(null), loaded = useRef(null);
@@ -51,6 +53,11 @@ function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions 
       setDoc(ok ? body : { unavailable: body.error });
     });
   }, [browser.discovery]);
+  return doc;
+}
+
+function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions }) {
+  const doc = useDesignText(browser, file);
   return html`<section class="discovered-design">
     <div class="version-bar">
       <select aria-label="Design file" value=${file} onChange=${(event) => choose(event.target.value)}>
@@ -105,4 +112,45 @@ function DesignFrame({ file, preview, canAsk, onAsk, setCanvas }) {
         style=${{ width: width + 'px', height: (100 / scale) + '%', transform: `scale(${scale})` }}></iframe>
     </div>
     <div class="code-status">HTML and inline CSS only · Scripts and external assets blocked</div>`;
+}
+
+// A working design's revision is `size:modified:changed`; the most recently modified opens first.
+const modified = (discovery, file) => Number(discovery.revisions?.[file]?.split(':')[1]) || 0;
+const recentDesigns = (discovery) => [...(discovery?.files ?? [])]
+  .sort((a, b) => modified(discovery, b) - modified(discovery, a));
+
+// The Design button's full-screen mode: the most recent working design on both boards, with the
+// pane's other tools in its file menu. Choosing another file or HTML preview spends an unsent note,
+// so the menu waits until the comment is added or cancelled.
+export function DesignMode({ browser, canAsk, onAsk, openVersions, close, leave }) {
+  const files = recentDesigns(browser.discovery);
+  const [choice, setChoice] = useState(files[0]);
+  const file = files.includes(choice) ? choice : files[0];
+  useLayoutEffect(() => { if (!file) leave(); }, [file]);
+  if (!file) return null;
+  return html`<${DesignModeFile} key=${file} ...${{ browser, file, files, choose: setChoice, canAsk, onAsk, openVersions, close, leave }} />`;
+}
+
+function DesignModeFile({ browser, file, files, choose, canAsk, onAsk, openVersions, close, leave }) {
+  const doc = useDesignText(browser, file);
+  const text = typeof doc?.text === 'string' ? doc.text : undefined;
+  const preview = useMemo(() => text === undefined ? null : preparePreview(text, true), [text]);
+  const status = !doc ? 'Loading design…' : text === undefined ? doc.unavailable : 'This file redirects. Preview is off.';
+  const others = otherHtml(browser);
+  const local = !onDevice(browser.root.folder);
+  const menu = (busy) => html`<details class="canvas-files">
+      <summary title=${file} aria-label=${`Design file: ${file}`}><strong>${file.split('/').pop()}</strong><span aria-hidden="true">▾</span></summary>
+      <div class="canvas-files-menu">
+        ${busy && html`<p class="quiet">Add or cancel your comment to change files.</p>`}
+        <ul aria-label="Designs">${files.map((name) => html`<li key=${name}><button type="button" disabled=${busy}
+          aria-current=${name === file ? 'true' : undefined} onClick=${(event) => { event.currentTarget.closest('details').open = false; choose(name); }}>
+          <span>${name.replace(/^\.design\//, '')}</span>${modified(browser.discovery, name) ? html`<small>${ago(modified(browser.discovery, name))}</small>` : ''}</button></li>`)}</ul>
+        ${others.length > 0 && html`<h3>Open and changed HTML</h3><ul>${others.map((name) => html`<li key=${name}><button type="button" disabled=${busy}
+          onClick=${() => leave(() => browser.open(name, undefined, 'preview'))}><code>${name}</code></button></li>`)}</ul>`}
+        ${canAsk && html`<button type="button" disabled=${busy} onClick=${() => leave(() => onAsk(brief))}>Add design brief to draft</button>`}
+      </div>
+    </details>
+    ${local && html`<button type="button" disabled=${busy || text === undefined} onClick=${() => leave(() => openVersions(file, text))}>Versions</button>`}
+    <button type="button" disabled=${busy} onClick=${() => leave(() => browser.open(file, null, 'code'))}>Source</button>`;
+  return html`<${DesignCanvas} file=${file} preview=${preview} status=${status} initialTool="pointer" close=${close} tools=${menu} />`;
 }

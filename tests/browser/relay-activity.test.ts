@@ -82,11 +82,11 @@ test('embedded screen reports bounded relay.activity notes only while recording 
   await frame.getByRole('button', { name: 'Send', exact: true }).click();
   await frame.getByText('Stand-in refused send.', { exact: true }).waitFor();
 
-  // Switch layout to Code only and back to Build.
+  // Switch layout to Code only and back to Chat.
   await frame.getByRole('button', { name: 'Code only', exact: true }).click();
-  await frame.getByRole('button', { name: 'Build', exact: true }).click();
+  await frame.getByRole('button', { name: 'Chat', exact: true }).click();
   await page.waitForFunction(() => (window as unknown as { activities: ActivityMessage[] }).activities
-    .some((item) => item.name === 'layout.select' && item.target === 'build'));
+    .some((item) => item.name === 'layout.select' && item.target === 'focus'));
 
   // Reject an unknown presentation view, then apply a valid home presentation from Relay.
   const present = (commandId: string, intent: Record<string, unknown>) => page.evaluate(({ origin, commandId, intent }) => {
@@ -140,7 +140,7 @@ test('embedded screen reports bounded relay.activity notes only while recording 
       { name: 'message.send', phase: 'started', target: 'claude' },
       { name: 'message.send', phase: 'failed', target: 'claude', code: 'send-failed' },
       { name: 'layout.select', phase: 'succeeded', target: 'code' },
-      { name: 'layout.select', phase: 'succeeded', target: 'build' },
+      { name: 'layout.select', phase: 'succeeded', target: 'focus' },
       { name: 'view.present', phase: 'failed', code: 'unknown-view' },
       { name: 'view.present', phase: 'succeeded', target: 'home' },
       { name: 'session.new', phase: 'succeeded' },
@@ -156,8 +156,8 @@ test('embedded screen reports bounded relay.activity notes only while recording 
   // its note must be the very next one received. Messages are delivered in order, so any note the earlier clicks
   // leaked would have come first.
   await setRecording(false);
+  await frame.getByRole('button', { name: 'Code only', exact: true }).click();
   await frame.getByRole('button', { name: 'Chat', exact: true }).click();
-  await frame.getByRole('button', { name: 'Build', exact: true }).click();
   await setRecording(true);
   await frame.getByRole('button', { name: 'Code only', exact: true }).click();
   await page.waitForFunction((expected) => (window as unknown as { activities: ActivityMessage[] }).activities.length > expected, recorded.length);
@@ -253,7 +253,7 @@ test('opening a root file named like an Object property reports no inherited val
   await page.evaluate((origin) => window.frames[0].postMessage({ version: 2, token: 'test', type: 'relay.recording', recording: true }, origin), screenOrigin);
   for (const name of names) await frame.locator('.file-entry').filter({ has: frame.locator('.filename', { hasText: new RegExp(`^${name}$`) }) }).click();
   // A later note proves the earlier ones have arrived.
-  await frame.getByRole('button', { name: 'Build', exact: true }).click();
+  await frame.getByRole('button', { name: 'Chat', exact: true }).click();
   await page.waitForFunction(() => (window as unknown as { activities: ActivityMessage[] }).activities.some((item) => item.name === 'layout.select'));
   const notes = await page.evaluate(() => (window as unknown as { activities: ActivityMessage[] }).activities);
   const opened = notes.filter((item) => item.name === 'file.open');

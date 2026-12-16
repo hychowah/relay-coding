@@ -291,15 +291,17 @@ function App() {
   const path = opened();
   const swipe = useBarSwipe(narrow.matches && !barOpen, app.toggleBar);
   const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
-  const [mode, setMode] = useReloadState('code-layout-mode', () => 'build');
+  const [stored, setMode] = useReloadState('code-layout-mode', () => 'focus');
+  // Build, with code beside the conversation, is gone; a reload from an earlier build restores Chat.
+  const mode = stored === 'build' ? 'focus' : stored;
   const [sidebarSection, setSidebarSection] = useReloadState('code-sidebar-section', () => 'files');
   const special = route.view === 'new' || (route.view === 'draft' && !path);
-  // Single-pane layouts determine navigation. Build and unstarted forms retain a sidebar choice.
-  const section = special || mode === 'build' ? sidebarSection : mode === 'focus' ? 'sessions' : 'files';
+  // Each layout determines navigation. Unstarted forms retain a sidebar choice.
+  const section = special ? sidebarSection : mode === 'focus' ? 'sessions' : 'files';
   const chooseSection = (section) => {
     setSidebarSection(section);
     // Terminal keeps Files, so choosing a worktree there offers that worktree's shell.
-    if (!special && mode !== 'build' && !(mode === 'terminal' && section === 'files')) setMode(section === 'files' ? 'code' : 'focus');
+    if (!special && !(mode === 'terminal' && section === 'files')) setMode(section === 'files' ? 'code' : 'focus');
     recordActivity('sidebar.section', { phase: 'succeeded', target: section === 'sessions' ? 'sessions' : 'files' });
   };
   const session = snapshot?.session;

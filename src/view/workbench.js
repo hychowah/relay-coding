@@ -4,7 +4,8 @@ import { html, lazy, onDevice, pathOf, useEffect, useRef, useState } from './ui.
 import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 import { VersionDialog } from './design-versions.js';
-import { DesignSessions } from './design-canvas.js';
+import { CanvasIcon, DesignSessions } from './design-canvas.js';
+import { DesignMode } from './design.js';
 import { CodePane } from './code-browser.js';
 
 // xterm loads only when the user first opens a terminal.
@@ -48,11 +49,15 @@ function TerminalDock({ root, full, start }) {
 
 // Layout is controlled by App so explicit sidebar navigation can reveal the conversation.
 export function Workbench({ browser, session, children, special, app, barOpen, mode, onModeChange, sessionHeader, destinations, opened, snapshotError }) {
-  const [width, setWidth] = useReloadState('code-chat-width', () => 430);
   const root = browser.root;
   // A later workspace presentation or file refresh must not replace the editor or redirect a save.
   const [design, setDesign] = useState(null);
   const openVersions = (file, snapshot) => setDesign({ root, file, snapshot });
+  // The Design button's full-screen canvas, for this worktree only. Leaving it for one of the pane's tools
+  // shows Code only, where those tools draw.
+  const [canvas, setCanvas] = useState(null);
+  useEffect(() => setCanvas(null), [browser.id]);
+  const leave = (after) => { setCanvas(null); if (after) { onModeChange('code'); after(); } };
   // The user's terminal is a shell on this computer, so a worktree on another device has none.
   const shell = root && !onDevice(root.folder);
   // `focus` is the Chat layout's id, kept so a reload from an earlier build restores it. Terminal with no worktree to
@@ -66,7 +71,7 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
   const canAsk = matchingComposer && root.targetId === session.targetId;
   const onAsk = (reference) => {
     if (!canAsk) return;
-    onModeChange('build'); app.askCode(reference);
+    onModeChange('focus'); app.askCode(reference);
     recordActivity('code.ask', { phase: 'succeeded' });
   };
   // A destination choice opens a conversation. Insertion requires a separate press after
@@ -77,10 +82,11 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
     error: snapshotError,
     append(path, text) {
       if (!designSessions.ready || opened !== path || !destinations.some((row) => pathOf(row) === path)) return false;
-      onModeChange('build'); app.askCode(text);
+      onModeChange('focus'); app.askCode(text);
       return true;
     },
   };
+  const designs = browser.discovery?.files.length ?? 0;
   // An explicit request from Ask agent also reveals the conversation on narrow layouts.
   const differentRoot = session && root && (root.targetId !== session.targetId || root.folder !== session.worktree);
   return html`<div class="workbench mode-${shown}">
@@ -89,29 +95,33 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
       ${sessionHeader || html`<span class="branch-label">⑂ <code>${root?.branch || (root ? 'Files' : 'No worktree selected')}</code></span>`}
       <div class="workbench-controls">
       <div class="view-modes" role="group" aria-label="Layout">${[
-        ['focus', 'Chat', 'Conversation'], ['build', 'Build', 'Code + conversation'], ['code', 'Code only', 'Files + terminal'],
+        ['focus', 'Chat', 'Conversation'], ['code', 'Code only', 'Files + terminal'],
         ['terminal', 'Terminal', 'Your shell in this worktree'],
       ].map(([name, label, description]) => html`<button type="button" aria-label=${label} aria-pressed=${shown === name} aria-describedby=${`layout-${name}`}
         title=${description} disabled=${special || (name === 'terminal' && !shell)}
         onClick=${() => { if (name === 'terminal') setShellFor(browser.id); onModeChange(name); recordActivity('layout.select', { phase: 'succeeded', target: name }); }}>
         <span class=${`layout-icon layout-${name}`} aria-hidden="true">${name === 'terminal' ? '>_' : html`<i></i><i></i>`}</span>
         <span class="layout-label"><strong>${label}</strong><small id=${`layout-${name}`}>${description}</small></span></button>`)}</div>
-      ${root && !special && html`<button type="button" class="design-button" aria-label="Design" aria-pressed=${shown === 'build' && browser.pane === 'design'}
-        onClick=${() => { browser.update({ pane: 'design' }); onModeChange('build'); recordActivity('design.open', { phase: 'succeeded' }); }}>Design${browser.discovery?.files.length ? html` <span class="count">${browser.discovery.files.length}</span>` : browser.discovery?.latest ? ' •' : '' }</button>`}
-      ${root?.git && html`<button type="button" class="review-changes" onClick=${() => { browser.update({ pane: 'changes' }); onModeChange('build'); recordActivity('changes.review', { phase: 'succeeded' }); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
+      ${root && !special && html`<button type="button" class=${`design-button ${designs ? 'has-designs' : ''}`} aria-label="Design"
+        title=${designs ? 'Open the design canvas: desktop and phone' : 'Designs in this worktree’s .design folder'}
+        aria-pressed=${!!canvas || (shown === 'code' && browser.pane === 'design')}
+        onClick=${() => { if (designs) setCanvas(browser.id); else { browser.update({ pane: 'design' }); onModeChange('code'); }
+          recordActivity('design.open', { phase: 'succeeded' }); }}><${CanvasIcon} name="palette" /><strong>Design</strong>${designs ? html`<span class="count">${designs}</span>` : browser.discovery?.latest ? ' •' : '' }</button>`}
+      ${root?.git && html`<button type="button" class="review-changes" onClick=${() => { browser.update({ pane: 'changes' }); onModeChange('code'); recordActivity('changes.review', { phase: 'succeeded' }); }}>Review changes <span class="count">${browser.changed.length}</span></button>`}
       </div>
       ${differentRoot && html`<div class="code-context branch-label"><span>Code:</span><code>${root.branch || 'Files'}</code>
         <span class="code-folder">${root.folder}</span><small>Review changes applies here</small></div>`}
     </header>
-    <div class="workbench-body" style=${{ '--chat-width': `${width}px` }}>
+    <div class="workbench-body">
       <div class="code-column" hidden=${shown === 'focus'}><${DesignSessions.Provider} value=${designSessions}><${CodePane} browser=${browser} canAsk=${canAsk} onAsk=${onAsk}
         openVersions=${openVersions} editingDesign=${!!design} /></${DesignSessions.Provider}>
         ${shell && html`<${TerminalDock} key=${browser.id} root=${root} full=${shown === 'terminal'} start=${shown === 'terminal' && shellFor === browser.id} />`}</div>
-      <${ResizeHandle} label="Conversation width" value=${width} onChange=${setWidth} min=${300} max=${900} reverse />
       <section class="chat-panel" hidden=${shown === 'code' || shown === 'terminal'} aria-label="Agent conversation">
         ${children}
       </section>
     </div>
+    ${canvas === browser.id && html`<${DesignSessions.Provider} value=${designSessions}><${DesignMode} browser=${browser} canAsk=${canAsk}
+      onAsk=${onAsk} openVersions=${openVersions} close=${() => leave()} leave=${leave} /></${DesignSessions.Provider}>`}
     ${design && html`<${VersionDialog} ...${design} close=${() => setDesign(null)} />`}
   </div>`;
 }

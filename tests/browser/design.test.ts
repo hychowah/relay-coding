@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { chooseWorkspace, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
-test('Design previews checked files beside chat and only drafts feedback', { timeout: 30_000 }, async (t) => {
+test('Design previews checked files and only drafts feedback in chat', { timeout: 30_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo'), file = join(root, 'sample.html');
   const id = '88888888-8888-4888-8888-888888888888';
@@ -24,12 +24,17 @@ test('Design previews checked files beside chat and only drafts feedback', { tim
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Sessions 1').click();
   await page.locator('.session-row .session').filter({ hasText: 'Add a test.' }).click();
-  await button('Design').click();
-  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  // Code only hides the conversation, composer included; its draft is still read there.
+  const message = page.getByRole('textbox', { name: 'Message', exact: true, includeHidden: true });
   await message.fill('A landing page');
+  // With no .design files, Design opens its pane in Code only; the brief returns to Chat.
+  await button('Design').click();
+  assert.equal(await button('Code only').getAttribute('aria-pressed'), 'true');
   await button('Add design brief to draft').click();
+  assert.equal(await button('Chat').getAttribute('aria-pressed'), 'true');
   assert.match(await message.inputValue(), /^A landing page\n\nCreate a responsive UI mockup/);
   await message.fill('');
+  await button('Design').click();
   writeFileSync(file, `<!doctype html><meta name="viewport" content="width=device-width"><style>@media(max-width:500px){h1{color:red}}</style>
     <h1>Welcome</h1><details><summary>More</summary>Details</details>
     <script>document.querySelector('h1').remove()</script>
@@ -45,7 +50,10 @@ test('Design previews checked files beside chat and only drafts feedback', { tim
   await button('Phone').click();
   assert.equal(await frame.locator('h1').evaluate((el) => getComputedStyle(el).color), 'rgb(255, 0, 0)');
   await button('Request changes').click();
+  assert.equal(await button('Chat').getAttribute('aria-pressed'), 'true');
+  assert.ok(await message.isVisible());
   assert.match(await message.inputValue(), /"sample.html".*390px/);
+  await button('Code only').click();
   await button('Desktop').click();
   assert.equal(await frame.locator('body').evaluate(() => innerWidth), 1440);
   assert.equal(await frame.locator('details').evaluate((el) => el.hasAttribute('open')), true);
@@ -64,6 +72,7 @@ test('Design previews checked files beside chat and only drafts feedback', { tim
   writeFileSync(file, '<h1>Updated design</h1>');
   await frame.getByText('Updated design').waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
+  await button('Chat').click();
   // Hold the attachment send until the composer has stopped offering draft insertion.
   let release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -76,12 +85,16 @@ test('Design previews checked files beside chat and only drafts feedback', { tim
   try {
     await button('Send').click();
     await button('Sending…').waitFor();
+    // The preview shows in Code only, where it offers no draft insertion while the send is pending.
+    await button('Code only').click();
+    await frame.getByText('Updated design').waitFor();
     assert.equal(await button('Request changes').count(), 0);
   } finally {
     release();
   }
   await button('Request changes').waitFor();
   assert.equal(await message.inputValue(), '');
+  await button('Chat').click();
   await message.fill('Keep in the original session');
   const draft = await message.inputValue();
   writeFileSync(join(dir, 'repo-fix-x', 'other.htm'), '<h1>Another worktree</h1>');

@@ -58,6 +58,7 @@ function workerFiles(worker: WorkerChannel, git: Git): BrowserFiles {
       const own = await worker.metadataBatch(kept.map((entry) => posix.join(path, entry.name)));
       return kept.map(({ name }, index) => {
         const info = own[index], kind = kindOf(info);
+        // The same `size:modifiedMs` start as on this computer: the screen orders designs by the second field.
         const revision = kind === "file" && revisionFor?.(name) && info?.modifiedAtMs !== undefined
           ? `${info.size}:${info.modifiedAtMs}` : undefined;
         return { name, kind, revision };

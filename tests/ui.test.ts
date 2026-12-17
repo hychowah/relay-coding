@@ -13,7 +13,7 @@ const bundle = await build({
     }));
   } }],
 });
-const { oneAtATime, api } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { oneAtATime, api, time } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 test('a queued read runs even if the previous load throws', async (t) => {
   const errors = t.mock.method(console, 'error', () => {});
@@ -38,4 +38,13 @@ test('a non-JSON GET is a failed response even with HTTP 200, distinct from a ne
   }
   t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline'); });
   assert.equal((await api('/api/sessions')).unanswered, true);
+});
+
+test('a message time carries its date, and its year only outside the current year', () => {
+  const at = new Date(2026, 11, 3, 11, 35).getTime();
+  const shown = time(at, new Date(2026, 11, 17).getTime());
+  assert.equal(shown, new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+  assert.match(shown, /\b3\b/);
+  assert.doesNotMatch(shown, /2026/);
+  assert.match(time(at, new Date(2027, 0, 2).getTime()), /2026/);
 });

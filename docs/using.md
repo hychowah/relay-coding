@@ -78,6 +78,9 @@ already fetched first, then reads an older page from the transcript.
 Pending approvals and questions keep their entries available. Browser Find searches
 the entries currently shown.
 
+Each message shows its date and time, in this browser's local time and format;
+the year appears only for a message from an earlier year.
+
 ## Browsing code
 
 Selecting a session in the sidebar opens **Chat** and reveals its worktree, including

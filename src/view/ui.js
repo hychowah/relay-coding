@@ -87,7 +87,12 @@ export function ago(at) {
   return `${Math.floor(minutes / 60 / 24)}d`;
 }
 
-export const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+/** A message's date and time, with the year only when it is not this year's. */
+export function time(at, now = Date.now()) {
+  const when = new Date(at);
+  const year = when.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric';
+  return when.toLocaleString([], { year, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
 
 export function duration(ms) {
   if (ms < 60_000) return `${Math.round(ms / 100) / 10}s`;

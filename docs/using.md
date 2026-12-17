@@ -413,7 +413,17 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Attachments.** In an existing session, choose **Attach** to select one or
   more files, or paste a screenshot into the message box; each pick or paste adds
   to the files already chosen. Selected images show a small preview, and each
-  file has its own **Remove**. A message takes up to 10 nonempty files, 8 MiB each
+  file has its own **Remove**. A picture also has **Annotate**, which opens it
+  full screen to draw on (**Draw**) and to place notes (**Text**: click where the
+  note goes, type, then Enter), in red, yellow, blue, white or black, with
+  **Undo**. **Done** puts a PNG of the marked-up picture in its place, named
+  `<name>-annotated.png`; **Cancel** keeps the picture as it was. Annotating that
+  PNG again shows its marks over the original, so they can still be undone,
+  for as long as the tab keeps the file. A large picture is scaled down to at
+  most 4096 pixels on its longest side and about 16 million pixels in all, and
+  the PNG must still fit the limits. An SVG has no **Annotate**, and an
+  animated picture becomes one still frame. The same works on the **+** form.
+  A message takes up to 10 nonempty files, 8 MiB each
   and 32 MiB in all, and an optional caption; a pick that would pass a limit is
   refused whole. For a Codex conversation, the app saves private copies in one folder
   per message in `codex-attachments/` under its data directory and sends Codex

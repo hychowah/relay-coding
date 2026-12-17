@@ -296,6 +296,25 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .attachment-chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .attachment-preview { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }
 .attached-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; background: var(--raised); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+/* Annotate: the picture fills the screen below its toolbar; marks are drawn on its canvas (annotate.js). The dialog is
+   drawn inside the composer, so its own rules name .annotate to win over the composer's. */
+.annotate { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: none;
+  background: var(--bg); color: var(--text); }
+.annotate[open] { display: flex; flex-direction: column; }
+.annotate-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.annotate-tools, .annotate-colors { display: flex; gap: 4px; }
+.annotate-tools button[aria-pressed="true"] { background: var(--tint); color: var(--accent); border-color: var(--accent); }
+.annotate-colors .swatch { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid var(--line); background: var(--swatch); }
+.annotate-colors .swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.annotate-error { margin: 8px 16px 0; }
+.annotate-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+.annotate-sheet { position: relative; }
+.annotate-sheet[hidden] { display: none; }
+.annotate-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; box-shadow: 0 2px 16px #0006; }
+.annotate-canvas.text { cursor: text; }
+.annotate .annotate-note { position: absolute; width: auto; min-width: 12ch; min-height: 0; padding: .3em .4em; border: none; border-radius: .35em; outline: 2px dashed var(--accent);
+  background: var(--swatch); font: 600 1em/1.25 system-ui, sans-serif; resize: none; field-sizing: content; }
+.annotate .annotate-note::placeholder { color: inherit; opacity: .7; }
 .spacer { flex: 1; }
 .stop { color: var(--accent); }
 .pending-question { display: grid; gap: 6px; max-height: 30vh; overflow: auto; padding: 2px; margin-bottom: 8px; overflow-wrap: anywhere; }

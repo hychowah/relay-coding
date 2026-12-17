@@ -50,7 +50,7 @@ hosts). The coding mailbox follows its own section.
   `src/codex/codex.ts` over `src/codex/codex-rpc.ts`, on a socket checked as this user's
   alone. Only the user's start, send, stop, answer or setting on the screen
   connects to it, and only that starts the daemon (`codex app-server daemon
-  start`, in a systemd scope of its own); this app never stops, restarts, updates
+  start`, in a systemd scope of its own where the user's systemd runs); this app never stops, restarts, updates
   or configures it. Its model list and account usage come from a short-lived
   `codex app-server` of this app's own, over standard input and output, which is
   never asked anything else. A send loads a conversation no Codex program has
@@ -314,6 +314,11 @@ hosts). The coding mailbox follows its own section.
   argument list; and `agy acp` (above), a device's `ssh` connections to its executor and a device's private
   `codex app-server` (above), each spawned with an argument list because a
   long-lived stream cannot go through `execFile`, which buffers its output.
+  A command that may start an agent's daemon (Claude Code's `--bg`, with `stop`
+  through the same runner, and Codex's `daemon start`) goes through `inOwnScope`
+  (`src/config.ts`): in a
+  systemd scope of its own where the user's systemd runs, so a restart of this
+  service leaves that daemon and its sessions running.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.

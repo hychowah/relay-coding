@@ -145,8 +145,8 @@ With the user, never in an automated test, and on a disposable workspace (not a 
    server's user in its `authorized_keys`. Check `ssh <alias> true` once by hand and verify the host key.
 2. Add the device to `devices.json` with `"agents": ["codex"]` and a target with `"device"` on a throwaway
    Git repository there. For a device of another platform, put the matching release's executor in
-   `data/workers/<version>/<target>/` first. Restart the service (it ends background Claude Code sessions;
-   wait until they are idle).
+   `data/workers/<version>/<target>/` first. Restart the service (see **Restarting** in
+   [setup](setup.md) for what it ends).
 3. Open the workspace: the device shows Connected, the worktree's files and **Review changes** match the
    device. `~/.cache/relay-coding/codex-exec-server/` on the device holds one folder, mode 700.
 4. Start Codex there with: "Create hello.txt containing hi, run `uname -a` and `git status`, then stop."
@@ -331,6 +331,17 @@ Clearing a stale record before **Resume** is tested only against stand-in record
 restart, deleting such a record and its key made the next resume continue under its own id, twice. The step that puts
 back a record replaced while it was being cleared is not tested. That a computer without a machine id offers nothing is
 tested only with a mocked read of `/etc/machine-id`; the stale-record tests skip on a computer without one.
+
+Claude Code's daemon and a restart of this app: that `--bg` and `stop` run through `systemd-run --user --scope` while
+the runtime folder holds the user's systemd manager socket, and as they are without it, is tested with a stand-in
+`systemd-run` and runtime folder; the stand-in `claude` gives each test process a runtime folder without one, so no
+test reaches the user's systemd. That a daemon started in such a scope outlives a restart of the service is not
+tested. It rests on this computer's record: from 15 to 17 December 2026 each restart of the service logged Claude Code
+2.1.347 to 2.1.351's daemon shutting down by signal with 2 to 7 workers live, while on 17 December a daemon that a
+command in the Codex daemon's scope had started, and so lived in that scope, ran on through a restart; and the
+daemon's log shows each start right after a `claude --bg` claimed a worker, never after a listing alone. Claude Code
+2.1.351's own text says its `claude daemon install` service is disabled in that version, so the daemon runs on demand.
+
 A failed `claude agents --json` before **Resume** is tested with the stand-in exiting with an error. The 10-second
 timeout's wording is tested only against the fields Node's `execFile` gave for a real timeout, because Node's mock
 timers do not reach that timeout and a real one would make the suite wait 10 seconds.

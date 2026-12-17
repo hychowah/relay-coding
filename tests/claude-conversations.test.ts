@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -457,6 +457,60 @@ test("Resume runs a stopped Claude Code conversation under its own id without a 
   assert.equal(copies.length, 1);
   assert.equal(copies[0].name, "orchestrator-a");
   assert.match(kept.error, new RegExp(`started a copy \\(${copies[0].id}\\).*did not stop it: Could not stop`));
+});
+
+test("Claude Code's resume and stop run in a systemd scope of their own while the user's systemd runs, else as they are", async (t) => {
+  const { dir, post } = await setup(t);
+  const id = randomUUID(), short = id.slice(0, 8), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: dir })));
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  // A stand-in systemd-run notes its arguments and runs the command after `--`. The user's systemd manager runs while
+  // its socket is in the runtime folder the stand-in `claude` gives this test process.
+  const bin = join(dir, "bin"), log = join(dir, "systemd-run.log"), manager = join(process.env.XDG_RUNTIME_DIR!, "systemd");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "systemd-run"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n`);
+  chmodSync(join(bin, "systemd-run"), 0o755);
+  mkdirSync(manager);
+  writeFileSync(join(manager, "private"), "");
+  const searchPath = process.env.PATH;
+  process.env.PATH = `${bin}:${searchPath}`;
+  t.after(() => { process.env.PATH = searchPath; rmSync(manager, { recursive: true, force: true }); });
+  const scopes = () => {
+    const text = existsSync(log) ? readFileSync(log, "utf8") : "";
+    rmSync(log, { force: true });
+    return text.split("\n").filter(Boolean);
+  };
+  const claude = claudeAgents.command.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&");
+  const scope = (...args: string[]) => new RegExp(`^--user --scope --quiet --collect --unit=(coding-sessions-claude-\\d+-[0-9a-f]{8}) -- ${claude} ${args.join(" ")}$`);
+  claudeAgents.ran();
+
+  // A resume runs in the conversation's folder, in a scope of its own, and so does the daemon it may start.
+  assert.deepEqual(await (await post(`${path}/resume`, {})).json(), { ok: true });
+  assert.deepEqual(claudeAgents.ran(), [{ cwd: dir, args: ["--bg", "--resume", id] }]);
+  const [resumed, ...more] = scopes();
+  const resumeUnit = scope("--bg", "--resume", id).exec(resumed)?.[1];
+  assert.ok(resumeUnit, resumed);
+  assert.deepEqual(more, []);
+  // Each command gets a scope of its own.
+  assert.equal((await post(`${path}/stop`, {})).status, 200);
+  assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", short]]);
+  const [stopped] = scopes();
+  const stopUnit = scope("stop", short).exec(stopped)?.[1];
+  assert.ok(stopUnit, stopped);
+  assert.notEqual(stopUnit, resumeUnit);
+
+  // Without the manager, or without a runtime folder, there is no service to outlive: the command runs as it is.
+  rmSync(manager, { recursive: true });
+  assert.deepEqual(await (await post(`${path}/resume`, {})).json(), { ok: true });
+  assert.deepEqual([claudeAgents.ran(), scopes()], [[{ cwd: dir, args: ["--bg", "--resume", id] }], []]);
+  assert.equal((await post(`${path}/stop`, {})).status, 200);
+  claudeAgents.ran();
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  delete process.env.XDG_RUNTIME_DIR;
+  t.after(() => { process.env.XDG_RUNTIME_DIR = runtime; });
+  assert.deepEqual(await (await post(`${path}/resume`, {})).json(), { ok: true });
+  assert.deepEqual([claudeAgents.ran(), scopes()], [[{ cwd: dir, args: ["--bg", "--resume", id] }], []]);
 });
 
 test("Resume says why Claude Code's list failed, and starts nothing", async (t) => {

@@ -15,7 +15,7 @@ import { weeklyWindow } from "../usage.ts";
 import { discardAttachments } from "../attachments.ts";
 import { stageClaudeAttachments } from "./claude-attachments.ts";
 import { settleStaleRecords } from "./claude-claims.ts";
-import type { MessageFile, StartOutcome } from "../config.ts";
+import { inOwnScope, type MessageFile, type StartOutcome } from "../config.ts";
 
 const run = promisify(execFile);
 
@@ -181,11 +181,16 @@ export function listedName(roster: Roster, conversationId: string): { name: stri
   return { name: name.length > 200 ? `${name.slice(0, 199)}…` : name, namesakes };
 }
 
-/** Runs Claude Code and answers what it printed. `late`: it was ended for taking too long, so it may have acted. */
+/**
+ * Runs Claude Code and answers what it printed. `late`: it was ended for taking too long, so it may have acted.
+ * `--bg` starts Claude Code's daemon when none runs, and the daemon and every background session it runs stay in that
+ * command's control group, so the command runs in a scope of its own (`inOwnScope`) that this service's restart leaves.
+ */
 async function cli(claudePath: string, args: string[], cwd?: string) {
   last = undefined; // the list changes
   try {
-    const executing = run(claudePath, args, { cwd, timeout: 30_000, maxBuffer: 1024 * 1024 });
+    const scoped = inOwnScope("claude", claudePath, args);
+    const executing = run(scoped.file, scoped.args, { cwd, timeout: 30_000, maxBuffer: 1024 * 1024 });
     // Background dispatch also reads piped input. The app passes the whole prompt in argv.
     executing.child.stdin?.end();
     const { stdout, stderr } = await executing;

@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import WebSocket from "ws";
-import { agentEnvironment } from "../config.ts";
+import { agentEnvironment, inOwnScope } from "../config.ts";
 import { DEVICE_CLIENT } from "./codex-transcript.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, type Handlers, type Link, type RequestId } from "../json-rpc.ts";
 
@@ -52,11 +52,10 @@ async function daemonSocket(codexPath: string) {
   } catch { return undefined; }
 }
 
-// `daemon start` run inside this app's service would leave the daemon in the service's cgroup, which a restart of the
-// service stops. In a scope of its own it outlives the service, as the Codex app and CLI expect of their daemon.
+// In a scope of its own (`inOwnScope`) the daemon outlives this app's service, as the Codex app and CLI expect of it.
 async function startDaemon(codexPath: string) {
-  await run("systemd-run", ["--user", "--scope", "--quiet", "--collect", `--unit=coding-sessions-codex-daemon-${Date.now()}`, "--",
-    codexPath, "app-server", "daemon", "start"], { env: agentEnvironment(), timeout: COMMAND_WAIT, maxBuffer: 1024 * 1024 });
+  const env = agentEnvironment(), { file, args } = inOwnScope("codex-daemon", codexPath, ["app-server", "daemon", "start"], env);
+  await run(file, args, { env, timeout: COMMAND_WAIT, maxBuffer: 1024 * 1024 });
 }
 
 /** The socket behind `path` (following links), when it and its folder are this user's alone. */

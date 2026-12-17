@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
@@ -78,6 +79,21 @@ export function parseTargets(value: unknown, devices: readonly Pick<Device, "id"
     (`~/.local/bin`) added to PATH, which a service can leave off it. agy's goes through `userEnvironment` too. */
 export const agentEnvironment = () =>
   ({ ...process.env, PATH: [process.env.PATH ?? "/usr/bin:/bin", join(homedir(), ".local", "bin")].join(delimiter) });
+
+/**
+ * The file and arguments that run a command which may start an agent's daemon (Claude Code's `claude --bg`, Codex's
+ * `app-server daemon start`). A daemon stays in the control group it started in, and a restart of this app's service
+ * stops every process in the service's. So where the user's systemd manager runs (its socket is in `env`'s runtime
+ * folder), the command runs through `systemd-run --user --scope` in a scope of its own, which ends with the last process
+ * in it. Elsewhere (no runtime folder, or no manager in it, as on macOS or under WSL without systemd) there is no
+ * service to outlive, and the command runs as it is.
+ */
+export function inOwnScope(name: string, command: string, args: string[], env: Record<string, string | undefined> = process.env) {
+  const runtime = env.XDG_RUNTIME_DIR;
+  if (process.platform !== "linux" || !runtime || !existsSync(join(runtime, "systemd", "private"))) return { file: command, args };
+  const unit = `coding-sessions-${name}-${Date.now()}-${randomBytes(4).toString("hex")}`;
+  return { file: "systemd-run", args: ["--user", "--scope", "--quiet", "--collect", `--unit=${unit}`, "--", command, ...args] };
+}
 
 // The variables loadSettings reads: this app's own, so neither the user's terminal nor agy inherits them
 // (`userEnvironment`). A new setting outside the CODING_ prefix goes in this list too.

@@ -154,6 +154,11 @@ export async function standInDaemon(t: { after: (fn: () => void) => void }, conf
 export const claudeAgents = (() => {
   const folder = mkdtempSync(join(tmpdir(), "coding-claude-")), list = join(folder, "agents.json"), calls = join(folder, "calls.jsonl");
   const command = join(folder, "claude");
+  // A runtime folder with no systemd manager in it, so the app runs this stand-in as it is and never asks the
+  // user's own systemd for a scope (`inOwnScope`). A test that gives it a manager's socket gets a scope.
+  const runtime = join(folder, "runtime");
+  mkdirSync(runtime, { mode: 0o700 });
+  process.env.XDG_RUNTIME_DIR = runtime;
   writeFileSync(list, "[]");
   writeFileSync(command, standInClaude(list, calls));
   chmodSync(command, 0o755);

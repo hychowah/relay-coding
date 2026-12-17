@@ -19,9 +19,9 @@ npm start
 | `CODING_DEVICES_FILE` | Other machines whose workspaces this app reaches over SSH ([Devices](#devices)). Defaults to `devices.json`, read only when it exists. |
 | `CODING_SSH_PATH` | The OpenSSH client for devices. Defaults to `ssh` on `PATH`. |
 | `CODING_DATA_DIR` | Folder for drafts, added folders, configured targets hidden from the menu (`hidden-targets.json`), conversation names, conversation pins, set-aside questions, dismissed Codex follow-up questions, attachments for all three agents, the mode and chosen model of each Antigravity conversation this app runs (`antigravity-runs.json`), agy's last good model list and usage reading with when each was read, served after a restart for at most a day (`antigravity-kept.json`, at most 256 KiB, ignored when it cannot be read; nothing of any conversation), the device each Codex conversation started on another device runs on (`remote-conversations.json`; without it such a conversation is refused, never run here), Codex's executor for other device platforms (`workers/<version>/<target>/`, see [Devices](#devices)), and the socket `claude-permissions/hook.sock` for Claude Code's permission hook. Defaults to `data`. |
-| `CODEX_PATH` | Codex CLI for Codex conversations, its model list and account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. Conversations go through Codex's shared app-server (`codex app-server daemon`), the one the Codex app and CLI use. When it is not running, the user's first Codex action on the screen starts it with `systemd-run --user --scope` so that it outlives this app's service; the app never stops, restarts or updates it. Its socket must belong to the service's user, in a folder no one else can write. |
+| `CODEX_PATH` | Codex CLI for Codex conversations, its model list and account usage. Defaults to `codex`. The app searches the service's `PATH` first, then `~/.local/bin`. Conversations go through Codex's shared app-server (`codex app-server daemon`), the one the Codex app and CLI use. When it is not running, the user's first Codex action on the screen starts it, with `systemd-run --user --scope` where the user's systemd runs, so that it outlives this app's service; the app never stops, restarts or updates it. Its socket must belong to the service's user, in a folder no one else can write. |
 | `AGY_PATH` | The Antigravity command for Antigravity conversations. Defaults to `agy`, found on the service's `PATH`, then in `~/.local/bin`. The user's start or send on the screen runs `agy acp` (with `--dangerously-skip-permissions` only for a conversation in Always proceed) in the conversation's folder, one process per conversation, closed when idle. It gets the service's environment without the settings above, the launcher markers `src/config.ts` lists and npm's `PATH` entries, as the Terminal dock's shell does, with `~/.local/bin` on `PATH`; nothing is set or removed for agy's sign-in (no `GEMINI_FORCE_FILE_STORAGE`, no SSH variables dropped), so agy signs in as it does on its own. The same command lists agy's models: `agy --output-format=json models`, run in the home folder with the same environment, for the + form, a model change and a conversation page's choices, at most once every ten minutes (a minute after a failed read), and reads its account usage: `agy --output-format json -p /usage`, the same way, for Weekly usage, at most once a minute. Needs agy 1.5.10 or later. |
-| `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. |
+| `CLAUDE_PATH` | The Claude Code command for its session list, background sessions and account usage. Defaults to `claude` on `PATH`. The user's start, resume and stop run it in a systemd scope of its own (see **Restarting** below). |
 | `SHELL` | The Terminal dock's login shell. Defaults to the user's shell from the system, else `/bin/sh`. The shell inherits this server's environment without the settings above and without the launcher markers `src/config.ts` lists: agent, systemd, terminal multiplexer, Node (`NODE_OPTIONS`) and npm variables, and npm's `PATH` entries. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The tools' own folders, where their transcripts are read. Default `~/.claude` and `~/.codex`. A stale Claude Code process record in `sessions/` is removed there only when the user confirms it on **Resume** (see [using](using.md)). |
 
@@ -34,6 +34,18 @@ Driving one needs agy 1.5.10 or later (`AGY_PATH`), signed in as the service's u
 
 **Rebuild.** `npm run build` (run before start, test and check) bundles the
 screen into the ignored `build/`. The server does not start without it.
+
+**Restarting.** Claude Code's and Codex's daemons start on demand, in the control
+group of the command that needs one first, and a restart of a systemd service stops
+every process in its own group. So where the user's systemd runs, this app runs the
+commands that may start one (`claude --bg` for a start or resume, and `codex app-server
+daemon start`), and `claude stop` through the same runner, with `systemd-run --user
+--scope`, each in a scope of its own. Restarting this app's service then leaves both daemons running, with every
+Claude Code background session and Codex conversation on this computer. A Claude Code
+daemon that an earlier version of this app started inside its service ends at the next
+restart, once. A restart still ends what runs as this server's own child: an
+Antigravity turn (`agy acp`), the Terminal dock's shells, the model and effort picker,
+and the private `codex app-server` behind each device's Codex conversations.
 
 ## Claude Code permission hook
 

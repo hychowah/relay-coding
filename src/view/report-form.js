@@ -1,4 +1,4 @@
-import { api, html, render, useState } from './ui.js';
+import { api, html, render, useLayoutEffect, useRef, useState } from './ui.js';
 import { connectBridge } from './bridge.js';
 import { uuid } from './drafts.js';
 import { TrustFolder, useSessionChoices } from './session-choices.js';
@@ -20,19 +20,36 @@ function ReportForm({ workspaces, appId, saved, exchange }) {
   const [isSaved, setSaved] = useState(saved);
   const [busy, setBusy] = useState(false);
   const workspace = workspaces.find((item) => item.id === target);
-  return html`<fieldset class="report-form" disabled=${busy}>
-    <label>Workspace <select value=${target} onChange=${(event) => {
-      setTarget(event.target.value);
-      setRemember(false);
-    }}>
-      <option value="">Choose workspace…</option>
-      ${workspaces.map((item) => html`<option value=${item.id}>${item.name} · ${item.folderLabel}</option>`)}
-    </select></label>
-    ${appId && workspace && html`<label><input type="checkbox" checked=${remember} onChange=${(e) => setRemember(e.target.checked)} />
-      Remember for ${appId} on this device</label>`}
-    ${!workspace && html`<p class="quiet">Choose which project owns this ${appId ? appId + ' ' : ''}report.</p>`}
-    ${workspace && html`<${ReportStart} key=${target} workspace=${workspace} saved=${isSaved} setSaved=${setSaved} exchange=${exchange} setBusy=${setBusy}
-      rememberApp=${() => { if (remember) localStorage.setItem(mapping(appId), target); }} />`}
+  const list = useRef(null);
+  const choose = (id) => {
+    setTarget(id);
+    setRemember(false);
+    list.current.scrollTop = 0;
+    list.current.focus({ preventScroll: true });
+  };
+  const row = (item) => html`<button type="button" key=${item.id} class="report-project"
+    onClick=${() => choose(workspace ? '' : item.id)}>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+    <span><strong>${item.name}</strong> <code>${item.folderLabel}</code></span>
+    ${workspace ? html`<b>Change</b>` : html`<i class="chevron" aria-hidden="true"></i>`}
+  </button>`;
+  const action = isSaved ? 'Start session' : 'Save & start';
+  return html`<fieldset class="report-form" ref=${list} tabindex="-1" disabled=${busy}>
+    ${workspace ? html`
+      <div class="report-projects selected">${row(workspace)}</div>
+      ${appId && html`<label class="report-remember"><input type="checkbox" checked=${remember} onChange=${(e) => setRemember(e.target.checked)} />
+        Remember for ${appId} on this device</label>`}
+      <${ReportStart} key=${target} workspace=${workspace} action=${action} setSaved=${setSaved} exchange=${exchange} setBusy=${setBusy}
+        rememberApp=${() => { if (remember) localStorage.setItem(mapping(appId), target); }} />`
+    : html`
+      ${workspaces.length ? html`
+        <div class="report-caption">Choose a workspace</div>
+        <div class="report-projects">${workspaces.slice(0, 3).map(row)}
+          ${workspaces.length > 3 && html`<details onToggle=${({ currentTarget: menu }) => {
+            if (menu.open) menu.scrollIntoView({ block: 'start' });
+          }}><summary><i class="chevron"></i>More workspaces</summary>${workspaces.slice(3).map(row)}</details>`}
+        </div>` : html`<p role="status">No local workspaces available. Add or unhide a folder in Coding, then reopen this report.</p>`}
+      <div class="report-submit"><button disabled>${action}</button></div>`}
   </fieldset>`;
 }
 
@@ -71,11 +88,15 @@ function reportError(report, limit) {
   } catch { return invalid; }
 }
 
-function ReportStart({ workspace, saved, setSaved, exchange, setBusy, rememberApp }) {
+function ReportStart({ workspace, action, setSaved, exchange, setBusy, rememberApp }) {
   // A fresh deliver-change works from the project root, never an unrelated + form's remembered worktree.
   const choices = useSessionChoices(workspace.id, { ...workspace, worktrees: [] }, { report: true });
   const [error, setError] = useState('');
   const [trust, setTrust] = useState(null);
+  const notice = useRef(null);
+  useLayoutEffect(() => {
+    if (trust || error) notice.current?.scrollIntoView({ block: 'nearest' });
+  }, [trust, error]);
   const limit = choices.attachmentLimits?.fileBytes;
   const start = async (event, trustDirectory) => {
     if (!event.isTrusted || exchange.pending || !limit || !choices.ready) return;
@@ -111,12 +132,17 @@ function ReportStart({ workspace, saved, setSaved, exchange, setBusy, rememberAp
     setBusy(false);
   };
   return html`${choices.cards}${choices.pills}${choices.retry}
-    <pre>${promptText()}</pre>
-    ${limit && html`<span>Attaches the saved recording (JSON) and any screenshot (PNG), up to ${limit / (1024 * 1024)} MiB each.</span>`}
-    <div class="report-submit"><span class="quiet">Attachments may contain private information.</span>
-      <button type="button" class="primary" disabled=${!choices.ready || !limit} onClick=${(event) => start(event)}>${saved ? 'Start session' : 'Save & start'}</button></div>
-    ${trust && choices.selection.agent === 'claude' && html`<${TrustFolder} directory=${trust} approve=${(event) => start(event, trust)} />`}
-    ${error && html`<p role="alert" class="error">${error}</p>`}`;
+    <div class="report-brief">
+      <pre>${promptText()}</pre>
+      ${limit && html`<div>Attaches the saved recording (JSON) and any screenshot (PNG), up to ${limit / (1024 * 1024)} MiB each. These may contain private data.</div>`}
+    </div>
+    <div ref=${notice} class="report-notice">
+      ${trust && choices.selection.agent === 'claude' && html`<${TrustFolder} directory=${trust} approve=${(event) => start(event, trust)} />`}
+      ${error && html`<p role="alert" class="error">${error}</p>`}
+    </div>
+    <div class="report-submit">
+      <button type="button" class="primary" disabled=${!choices.ready || !limit} onClick=${(event) => start(event)}>${action}<span aria-hidden="true"> →</span></button>
+    </div>`;
 }
 
 // Only this isolated form accepts evidence. Each user click consumes one response from its Relay host.

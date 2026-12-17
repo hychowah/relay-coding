@@ -642,12 +642,14 @@ A message whose answer did not come back is not sent again: check the conversati
 With [report access enabled](setup.md#add-the-app-to-relay), the report dialog
 shows Coding’s workspace picker. The app focused at Stop suggests a workspace
 when a single mapping matches. Choose a different workspace for a problem
-in Relay itself. If a report has no known app or no unique match, select a
-workspace. **Remember for this app** saves the mapping in this browser after
+in Relay itself. Select a workspace row to see its session settings.
+**More workspaces** reveals the rest of the list. **Change** returns to
+the list without starting anything. **Remember for this app** saves the mapping in this browser after
 a successful start. This overrides the targets file while the workspace is visible and works
 for added folders.
 
-Choose the agent, model and effort as on **+**. Permissions start at
+Choose the agent, then expand a setting to pick the model, effort or
+permission mode. Permissions start at
 **manual** for Claude Code and **Default** for Codex and Antigravity on
 each report, regardless of workspace defaults or earlier choices.
 

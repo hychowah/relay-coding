@@ -47,9 +47,19 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
   const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? 'Default';
   const worktree = workspace.worktrees.length ? folder : settings.worktree;
   const change = (key) => (event) => setSettings({ ...agentSettings, worktree, agent: chosenAgent, [key]: event.target.value });
-  // Each setting is a pill: its name on the left, the chosen value on the right. The name labels the menu.
-  // A long value is cut short in its pill, so the pill's title shows it whole.
-  const pill = (label, value, options, onChange) => html`<label class="pill"
+  // The embedded report form keeps choices inside the page, without a native popup over the web view.
+  const pill = (label, value, options, onChange) => report ? html`
+    <details name="report-setting" onToggle=${({ currentTarget: menu }) => {
+      if (menu.open) menu.scrollIntoView({ block: 'start' });
+    }}>
+      <summary>${label}<span>${options.find((option) => option.id === value)?.label}<i class="chevron"></i></span></summary>
+      ${options.map((option) => html`<button type="button" value=${option.id} aria-pressed=${option.id === value} onClick=${(event) => {
+        onChange(event);
+        const menu = event.currentTarget.closest('details');
+        menu.open = false;
+        menu.querySelector('summary').focus();
+      }}>${option.label}</button>`)}
+    </details>` : html`<label class="pill"
     title=${`${label}: ${options.find((option) => option.id === value)?.label ?? ''}`}><span>${label}</span><select value=${value} onChange=${onChange}>
     ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select><span class="chevron" aria-hidden="true"></span></label>`;
   const select = (label, value, options, onChange, defaultLabel = 'Default') =>

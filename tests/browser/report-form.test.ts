@@ -8,7 +8,9 @@ test('a click consumes one saved report in the mapped project with the selected 
   const { app, dir } = await setup(t, (dir) => {
     const repo = gitTarget(dir);
     return [{ ...repo, directory: repo.directory + '/', agents: ['claude', 'codex', 'antigravity'], permissionMode: 'yolo', reportApps: ['example', 'shared'] },
-      { ...repo, id: 'second', name: 'Second', reportApps: ['shared'] }];
+      { ...repo, id: 'second', name: 'Second', reportApps: ['shared'] },
+      { ...repo, id: 'third', name: 'Third' },
+      { ...repo, id: 'fourth', name: 'Documentation and reference guides for customer support' }];
   });
   const { page, local } = await servedPage(t, app, { permissions: ['local-network-access'] });
   page.setDefaultTimeout(6000);
@@ -45,22 +47,27 @@ test('a click consumes one saved report in the mapped project with the selected 
   }, otherTree);
   await page.goto(parent);
   const form = page.frameLocator('iframe');
-  const select = (name: string) => form.getByRole('combobox', { name, exact: true });
-  const permission = select('Permission');
-  assert.equal(await permission.inputValue(), 'manual');
+  const setting = (name: string) => form.locator('.pills summary').filter({ hasText: name });
+  const choose = async (name: string, value: string) => {
+    await setting(name).click();
+    await form.locator(`details[open] button[value="${value}"]`).click();
+  };
+  const permission = setting('Permission');
+  const selected = form.getByRole('button', { name: /Repo .*Change/ });
+  assert.equal(await permission.locator('span').innerText(), 'manual');
   await form.getByRole('button', { name: 'Antigravity' }).click();
-  await permission.locator('option[value="always-proceed"]').waitFor({ state: 'attached' });
-  assert.equal(await permission.inputValue(), 'default');
+  await permission.getByText('Default').waitFor();
+  await choose('Permission', 'always-proceed');
   await form.getByRole('button', { name: 'Codex' }).click();
-  assert.equal(await select('Workspace').inputValue(), 'repo');
-  await select('Model').selectOption('gpt-5-mini');
-  await select('Effort').selectOption('low');
-  assert.equal(await permission.inputValue(), 'default');
-  assert.equal(await permission.locator('option[value=""]').count(), 0);
-  await permission.selectOption('yolo');
+  await selected.waitFor();
+  await choose('Model', 'gpt-5-mini');
+  await choose('Effort', 'low');
+  assert.equal(await permission.locator('span').innerText(), 'Default');
+  assert.equal(await permission.locator('..').locator('button[value=""]').count(), 0);
+  await choose('Permission', 'yolo');
   const save = form.getByRole('button', { name: 'Save & start' });
   const start = form.getByRole('button', { name: 'Start session' });
-  const prompt = await form.locator('pre').innerText();
+  const prompt = (await form.locator('pre').textContent())!;
   assert.match(prompt, /\[report ID\].*\[description\]/s);
   await form.getByText(/saved recording .*screenshot .*8 MiB each/).waitFor();
   await save.evaluate((button: HTMLButtonElement) => button.click());
@@ -80,7 +87,7 @@ test('a click consumes one saved report in the mapped project with the selected 
   assert.equal(starts[0].model, 'gpt-5-mini');
   assert.equal(starts[0].effort, 'low');
   assert.equal(starts[0].worktree, join(dir, 'repo'));
-  const stored = await select('Model').evaluate(() => JSON.parse(localStorage.getItem('coding-sessions:new-session:repo')!));
+  const stored = await setting('Model').evaluate(() => JSON.parse(localStorage.getItem('coding-sessions:new-session:repo')!));
   assert.equal(stored.worktree, otherTree);
   assert.notEqual(stored.permissionMode, 'yolo');
   assert.equal(starts[0].targetId, 'repo');
@@ -89,15 +96,24 @@ test('a click consumes one saved report in the mapped project with the selected 
     .replace('[report ID]', '2026-12-17T01-02-03-456Z-1234abcd').replace('[description]', 'Missing button'));
   assert.match(starts[0].text, /^\$deliver-change.*1234abcd.*Missing button/s);
   await page.reload();
-  assert.equal(await select('Effort').inputValue(), 'low');
-  assert.equal(await permission.inputValue(), 'default');
+  assert.equal(await setting('Effort').locator('span').innerText(), 'low');
+  assert.equal(await permission.locator('span').innerText(), 'Default');
   for (const appId of ['shared', 'unknown']) {
     await page.goto(parent + '/#' + appId);
     await page.reload();
-    await form.getByText(/Choose which project/).waitFor();
-    assert.equal(await select('Workspace').inputValue(), '');
+    await form.getByText('Choose a workspace').waitFor();
+    assert.ok(await start.isDisabled());
   }
-  await select('Workspace').selectOption('repo');
+  await page.locator('iframe').evaluate((frame) => frame.setAttribute('width', '305'));
+  await form.getByText('More workspaces').click();
+  await form.getByRole('button', { name: /Documentation/ }).press('Enter');
+  const longRow = form.getByRole('button', { name: /Documentation .*Change/ });
+  assert.ok(await longRow.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await form.locator('fieldset').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await longRow.click();
+  await form.getByRole('button', { name: /^Repo / }).click();
+  await selected.waitFor();
+  assert.equal(await page.evaluate('events.length'), 0);
   await form.getByRole('checkbox').check();
   await start.click();
   await page.waitForFunction('events.length === 1');
@@ -109,9 +125,9 @@ test('a click consumes one saved report in the mapped project with the selected 
   assert.deepEqual(starts[1].files, await page.evaluate('[withoutPicture]'));
   await page.reload();
   await start.waitFor();
-  assert.equal(await select('Workspace').inputValue(), 'repo');
+  await selected.waitFor();
 
-  await permission.selectOption('yolo');
+  await choose('Permission', 'yolo');
   for (const change of ['description:undefined', "id:'r1'", "category:'other'", 'files:null',
     "description:'changed'", "files:[{...report.files[0],filename:'different.json'}]",
     'files:[report.files[0]]', 'files:[withoutPicture,report.files[1]]',
@@ -121,7 +137,7 @@ test('a click consumes one saved report in the mapped project with the selected 
     await page.waitForFunction('events.length === 1');
     await page.evaluate(`send({...events[0], ...report, ${change}})`);
     await page.waitForFunction('events[1]?.outcome === "failed"');
-    assert.equal(await permission.inputValue(), 'default');
+    assert.equal(await permission.locator('span').innerText(), 'Default');
     await page.evaluate('events.length = 0');
   }
   await page.clock.install();
@@ -141,4 +157,9 @@ test('a click consumes one saved report in the mapped project with the selected 
   await form.getByText(/exceeds the 8 MiB/).waitFor();
   await start.waitFor();
   assert.equal(starts.length, 2);
+
+  await page.route(local + '/api/report-workspaces', route => route.fulfill({ json: { workspaces: [] } }));
+  await page.reload();
+  await form.getByText(/No local workspaces/).waitFor();
+  assert.ok(await save.isDisabled());
 });

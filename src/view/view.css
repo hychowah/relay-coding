@@ -465,14 +465,58 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
   .bar { transition-property: transform; }
 }
 
-.report-form { display: grid; gap: 9px; min-width: 0; margin: 0; border: 0; padding: 8px; }
-.report-form label, .report-submit { display: flex; align-items: center; gap: 8px; }
-.report-form > label > select { flex: 1; min-width: 0; padding: 6px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.report-form .agent-cards { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
-.report-form .agent-cards button { min-height: 36px; padding: 6px; }
-.report-form .pills { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-.report-form .pills .pill:last-child { grid-column: 1 / -1; }
-.report-form pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 8px; background: var(--surface); user-select: text; }
-.report-form > span { overflow-wrap: anywhere; }
-.report-submit { justify-content: space-between; }
-.report-submit button { flex-shrink: 0; }
+/* Keep Start after the attachment disclosure, even in a short frame. */
+.report-form {
+  height: 100%; overflow: auto; scrollbar-width: thin; min-width: 0;
+  margin: 0; padding: 0; border: 0; background: var(--surface); font-size: 13px;
+}
+.report-form :focus-visible { outline-offset: -2px; }
+.report-form summary { cursor: pointer; list-style: none; color: var(--muted); }
+.report-form summary::-webkit-details-marker { display: none; }
+.report-form summary:hover { color: var(--text); }
+.report-form details[open] > summary .chevron { transform: rotate(180deg); }
+.report-caption { color: var(--muted); margin-bottom: 8px; }
+.report-projects { border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+.report-projects.selected { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.report-project, .report-projects summary { display: flex; gap: 12px; align-items: center; width: 100%; padding: 10px 13px;
+  border: 0; border-radius: 0; text-align: left; overflow-wrap: anywhere; }
+.report-project { min-height: 54px; }
+.report-projects :is(.report-project, details):not(:first-child) { border-top: 1px solid var(--line); }
+.report-project:hover, .report-projects summary:hover { background: var(--raised); }
+.report-project svg { width: 32px; height: 32px; padding: 7px; background: var(--tint); border-radius: 9px;
+  flex: none; stroke: var(--accent); fill: none; stroke-width: 1.8; }
+.report-project:nth-child(3n+1) svg { stroke: color-mix(in srgb, #a787f8 78%, var(--text)); background: color-mix(in srgb, #a787f8 14%, var(--surface)); }
+.report-project:nth-child(3n) svg { stroke: color-mix(in srgb, #72aaee 78%, var(--text)); background: color-mix(in srgb, #72aaee 14%, var(--surface)); }
+.report-project strong { font-size: 14px; font-weight: 550; margin-right: 8px; }
+.report-project code { color: var(--muted); }
+.report-project .chevron { transform: rotate(-90deg); color: var(--muted); margin-left: auto; flex: none; }
+.report-project b { flex: none; margin-left: auto; color: var(--accent); font-weight: 550; }
+.report-remember { display: flex; align-items: center; gap: 8px; min-height: 38px; color: var(--muted); cursor: pointer; overflow-wrap: anywhere; }
+.report-remember input { accent-color: var(--accent); margin: 0; width: 16px; height: 16px; flex: none; }
+.report-form .agent-cards { grid-template-columns: repeat(auto-fit, minmax(min(30%, 110px), 1fr)); padding: 3px; gap: 3px;
+  margin-top: 4px; border-radius: 10px; background: var(--bg); }
+.report-form .agent-cards button { justify-content: center; min-height: 36px; padding: 4px; background: transparent; border-radius: 7px; border-color: transparent; }
+.report-form .agent-cards button[aria-pressed=true] { background: var(--tint); color: var(--accent); }
+.report-form .agent-cards strong { font-weight: 550; }
+.report-form .agent-tile { display: none; }
+.report-form .pills { grid-template-columns: repeat(auto-fit, minmax(min(30%, 110px), 1fr)); border: 0; gap: 10px; }
+.report-form .pills summary { font-size: 12px; }
+.report-form .pills summary span, .report-form .pills button { display: flex; align-items: center; gap: 4px; justify-content: space-between;
+  width: 100%; min-height: 38px; border-radius: 8px; padding: 7px 9px; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+.report-form .pills summary span { margin-top: 3px; background: var(--bg); border: 1px solid var(--line); color: var(--text); }
+.report-form .pills .chevron { color: var(--muted); flex: none; }
+.report-form .pills button { border: 0; }
+.report-form .pills button:hover, .report-form .agent-cards button:hover { background: var(--raised); }
+.report-form .pills button[aria-pressed=true] { background: var(--tint); color: var(--accent); }
+.report-brief { background: var(--bg); border-radius: 9px; font-size: 12px; line-height: 1.35; color: var(--muted); padding: 8px 10px; margin-top: 10px; }
+.report-brief pre { margin: 0 0 6px; white-space: normal; overflow-wrap: anywhere; font: inherit; color: var(--text); user-select: text; }
+.report-notice .trust { margin-top: 10px; }
+.report-submit { padding-top: 6px; text-align: right; }
+.report-submit button { min-height: 40px; padding: 0 16px; font-size: 14px; }
+@media (max-width: 440px) {
+  .report-project { padding: 8px 10px; gap: 9px; }
+  .report-project code { display: block; font-size: 11px; }
+  .report-form .agent-cards, .report-form .pills { gap: 4px; }
+  .report-form .agent-cards button, .report-form .pills summary span, .report-form .pills button { padding: 5px 3px; font-size: 12px; }
+  .report-form .agent-cards strong { overflow-wrap: anywhere; }
+}

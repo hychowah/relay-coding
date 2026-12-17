@@ -16,6 +16,10 @@ import { agentTarget, connectBridge, recordActivity } from './bridge.js';
 import { connectUpdates } from './updates.js';
 import { restored, watchVersion } from './refresh.js';
 
+if (new URLSearchParams(location.search).has('reportForm')) {
+  const { mountReportForm } = await import('./report-form.js');
+  mountReportForm();
+} else {
 const narrow = matchMedia('(max-width: 760px)');
 const state = {
   workspaces: [], // [{id, name, agents, added?}]: visible targets and added folders in menu order
@@ -420,3 +424,4 @@ watchVersion(() => {
   const { space, filter, barOpen, route: { draft, ...route }, notice, text } = state;
   return { space, filter, barOpen, route, notice, text, browserRoot: state.browserRoot, folderPickerOpen: state.folderPickerOpen, relayContext: bridge?.context };
 });
+}

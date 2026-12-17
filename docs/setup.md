@@ -63,7 +63,7 @@ request waits on the screen, in seconds.
 
 ## Targets
 
-A target is `{id, name, description, directory, agents, permissionMode?}`.
+A target is `{id, name, description, directory, agents, permissionMode?, reportApps?}`.
 `directory` is the repository's main worktree. `agents` lists one or more of
 `claude`, `codex` and `antigravity`. `permissionMode` defaults to `default`. A Claude Code draft uses it
 only when Claude Code has that mode, else `auto`. Codex uses it when it is one
@@ -74,6 +74,11 @@ is one of agy's modes, else `default`: `default`, `accept-edits`, `plan` or
 `always-proceed` (agy's own `--dangerously-skip-permissions`; a draft started on
 the screen gets it, but a conversation this app never ran never sends in it). The
 folder is never shown to the agent.
+
+For a local target, `reportApps` lists the exact Relay app IDs whose reports
+should suggest this workspace. For example, set `"reportApps": ["browser"]`
+on Relay's target for Browser issues. A match in several targets leaves the
+choice open. Added folders can be mapped in the form itself.
 
 ## Devices
 
@@ -145,3 +150,7 @@ device, and include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`.
 ```json
 [{ "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3263" }]
 ```
+
+For the optional report form, add `"reportHandler": true` to this entry in
+Relay. This gives Coding access to the report you choose to send, including
+its recording and screenshot. Only local workspaces accept report files.

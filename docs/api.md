@@ -75,3 +75,20 @@ The screen's own routes, same-origin only, writes JSON only:
 | `GET /api/drafts/:id`, `POST /api/drafts/:id/start \| discard` | A draft and its Start or Discard. On either Claude start form, an untrusted folder can return `trustDirectory`; the screen sends that path back when the user accepts it. |
 | `POST /api/workspaces/:targetId/terminal` | `{worktree, cols, rows}`: starts the user's login shell in a worktree checked as for code browsing, 2 to 1000 columns and rows. Answers a stream of JSON lines (`application/x-ndjson`): `{terminalId}`, then `{output}` lines, then `{closed}` with the reason when the shell ends. The shell lives as long as this response: closing it closes the shell |
 | `POST /api/terminals/:id/input`, `…/resize` | `{data}` typed keys as text; `{cols, rows}` within the same bounds. Input answers 503 and types nothing while about 1 MB of keys waits for a shell that is not reading |
+
+## Embedded report form
+
+The `reportForm=1` view runs only the report picker and accepts no presentation
+intents. Its screen-only `GET /api/report-workspaces` returns visible local
+workspaces with their root folder, permission mode and optional `reportApps`.
+The form announces `viewId: "reportForm"`. Relay sends `relay.report` with
+`appId` (the app focused at Stop or null) and `saved` (boolean).
+A trusted start click requests the evidence using a fresh request ID.
+Relay saves first, then replies with the request ID, report `id`, `category`
+(bug or request), `description` and `files` (recording JSON and optional
+PNG, each with `filename`, `mimeType` and base64 `content`).
+Only one matching `relay.report` response within 30 seconds can complete
+the click. A malformed or mismatched report fails the attempt. The form
+uses the same `POST /api/sessions` as **+** and returns the conversation
+intent on success. A response with `uncertain: true` means the session might
+exist. The published operations stay read or draft only.

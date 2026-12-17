@@ -445,3 +445,15 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
   .bar { transition-property: transform; }
 }
+
+.report-form { display: grid; gap: 9px; min-width: 0; margin: 0; border: 0; padding: 8px; }
+.report-form label, .report-submit { display: flex; align-items: center; gap: 8px; }
+.report-form > label > select { flex: 1; min-width: 0; padding: 6px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.report-form .agent-cards { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+.report-form .agent-cards button { min-height: 36px; padding: 6px; }
+.report-form .pills { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.report-form .pills .pill:last-child { grid-column: 1 / -1; }
+.report-form pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 8px; background: var(--surface); user-select: text; }
+.report-form > span { overflow-wrap: anywhere; }
+.report-submit { justify-content: space-between; }
+.report-submit button { flex-shrink: 0; }

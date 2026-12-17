@@ -16,7 +16,7 @@ const AGENTS = new Set(['claude', 'codex', 'antigravity']);
 /** Return a known agent identifier for activity targets, never an unchecked value. */
 export const agentTarget = (agent) => AGENTS.has(agent) ? agent : undefined;
 
-export function connectBridge({ token, parentOrigin, getContext, present, initialGeneration }) {
+export function connectBridge({ token, parentOrigin, getContext, present, initialGeneration, onReport }) {
   const parent = window.parent;
   let generation = initialGeneration ?? 0, pending, recording = false, disposed = false;
   let context = { ...getContext(), generation };
@@ -60,6 +60,10 @@ export function connectBridge({ token, parentOrigin, getContext, present, initia
   const onMessage = async (event) => {
     const data = event.data;
     if (disposed || event.source !== parent || event.origin !== parentOrigin || data?.version !== 2 || data.token !== token) return;
+    if (data.type === 'relay.report') {
+      onReport?.(data);
+      return;
+    }
     if (data.type === 'relay.recording') {
       recording = data.recording === true;
       return;

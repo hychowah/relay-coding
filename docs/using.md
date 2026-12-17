@@ -623,3 +623,27 @@ A message whose answer did not come back is not sent again: check the conversati
     recorded, so the conversation shows idle and the next **Send** resumes it. Sends
     still waiting for agy's confirmation are forgotten at a restart, so after a
     "did not confirm" message, check the conversation before sending it again.
+
+## Start from a Relay report
+
+With [report access enabled](setup.md#add-the-app-to-relay), the report dialog
+shows Coding’s workspace picker. The app focused at Stop suggests a workspace
+when a single mapping matches. Choose a different workspace for a problem
+in Relay itself. If a report has no known app or no unique match, select a
+workspace. **Remember for this app** saves the mapping in this browser after
+a successful start. This overrides the targets file while the workspace is visible and works
+for added folders.
+
+Choose the agent, model and effort as on **+**. Permissions start at
+**manual** for Claude Code and **Default** for Codex and Antigravity on
+each report, regardless of workspace defaults or earlier choices.
+
+The form shows the fixed `$deliver-change` request. **Save & start** saves
+the report in Relay and starts a session in the project root in one click.
+Use **Start session** for an existing report. Coding fills in the saved
+report ID and description and attaches the recording and any screenshot
+(up to 8 MiB each). These arrive only after the click.
+These attachments may include conversation text, keys and private screen
+contents. The normal attachment limits and Claude Code trust check apply.
+**Save only** sends no evidence to Coding. Each confirmed session can be
+reopened from Reports. If a start is unconfirmed, check Coding before retrying.

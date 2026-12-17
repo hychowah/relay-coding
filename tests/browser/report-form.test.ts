@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { gitTarget, parent, setup } from '../fixture.ts';
+import { servedPage } from './served-page.ts';
+
+test('a click consumes one saved report in the mapped project with the selected settings', async (t) => {
+  const { app, dir } = await setup(t, (dir) => {
+    const repo = gitTarget(dir);
+    return [{ ...repo, directory: repo.directory + '/', agents: ['claude', 'codex', 'antigravity'], permissionMode: 'yolo', reportApps: ['example', 'shared'] },
+      { ...repo, id: 'second', name: 'Second', reportApps: ['shared'] }];
+  });
+  const { page, local } = await servedPage(t, app, { permissions: ['local-network-access'] });
+  page.setDefaultTimeout(6000);
+  const starts: any[] = [];
+  page.on('request', (request) => {
+    if (request.url() === local + '/api/sessions' && request.method() === 'POST') starts.push(request.postDataJSON());
+  });
+  await page.route(parent + '/', (route) => route.fulfill({ contentType: 'text/html', body: `
+    <script>
+      window.events = [];
+      window.send = fields => frames[0].postMessage({ version: 2, token: 'test', type: 'relay.report', ...fields }, '${local}');
+      onmessage = ({data}) => {
+        if (data.type === 'relay.ready' && !data.context.preview) {
+          const id = '2026-12-17T01-02-03-456Z-1234abcd';
+          const details = { id, category: location.hash ? 'request' : 'bug', description: 'Missing button' };
+          const recording = screenshot => ({filename:id+'.json', mimeType:'application/json',
+            content:btoa(JSON.stringify({...details, events:[], screenshot}))});
+          window.withoutPicture = recording(null);
+          const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+          window.report = { ...details,
+            files: [recording(id+'.png'),
+              {filename:id+'.png', mimeType:'image/png', content:png}] };
+          send({appId: location.hash.slice(1) || 'example', saved: !!location.hash});
+        }
+        if (data.context?.state.requestId) events.push(data.context.state);
+      };
+    </script>
+    <iframe width="520" height="280" src="${local}/_relay/view?token=test&reportForm=1&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  const otherTree = join(dir, 'repo-fix-x');
+  await page.addInitScript((tree) => {
+    localStorage.setItem('coding-sessions:report-app:example', 'removed');
+    const key = 'coding-sessions:new-session:repo';
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ worktree: tree, agent: 'claude', permissionMode: 'bypassPermissions' }));
+  }, otherTree);
+  await page.goto(parent);
+  const form = page.frameLocator('iframe');
+  const select = (name: string) => form.getByRole('combobox', { name, exact: true });
+  const permission = select('Permission');
+  assert.equal(await permission.inputValue(), 'manual');
+  await form.getByRole('button', { name: 'Antigravity' }).click();
+  await permission.locator('option[value="always-proceed"]').waitFor({ state: 'attached' });
+  assert.equal(await permission.inputValue(), 'default');
+  await form.getByRole('button', { name: 'Codex' }).click();
+  assert.equal(await select('Workspace').inputValue(), 'repo');
+  await select('Model').selectOption('gpt-5-mini');
+  await select('Effort').selectOption('low');
+  assert.equal(await permission.inputValue(), 'default');
+  assert.equal(await permission.locator('option[value=""]').count(), 0);
+  await permission.selectOption('yolo');
+  const save = form.getByRole('button', { name: 'Save & start' });
+  const start = form.getByRole('button', { name: 'Start session' });
+  const prompt = await form.locator('pre').innerText();
+  assert.match(prompt, /\[report ID\].*\[description\]/s);
+  await form.getByText(/saved recording .*screenshot .*8 MiB each/).waitFor();
+  await save.evaluate((button: HTMLButtonElement) => button.click());
+  assert.equal(await page.evaluate('events.length'), 0);
+  await save.click();
+  await page.waitForFunction('events.length === 1');
+  assert.equal(starts.length, 0);
+  await page.evaluate(`send({requestId: 'wrong'}); send({...events[0], token:'wrong'});`);
+  await page.evaluate('for (let i = 0; i < 2; i++) send({...events[0], ...report})');
+  await page.waitForFunction('events.length === 2');
+  const outcome = await page.evaluate('events[1]') as any;
+  assert.equal(outcome.outcome, 'started');
+  assert.equal(outcome.intent.viewId, 'conversation');
+  assert.equal(outcome.intent.state.agent, 'codex');
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].permissionMode, 'yolo');
+  assert.equal(starts[0].model, 'gpt-5-mini');
+  assert.equal(starts[0].effort, 'low');
+  assert.equal(starts[0].worktree, join(dir, 'repo'));
+  const stored = await select('Model').evaluate(() => JSON.parse(localStorage.getItem('coding-sessions:new-session:repo')!));
+  assert.equal(stored.worktree, otherTree);
+  assert.notEqual(stored.permissionMode, 'yolo');
+  assert.equal(starts[0].targetId, 'repo');
+  assert.deepEqual(starts[0].files, await page.evaluate('report.files'));
+  assert.equal(starts[0].text, prompt.replace('[Investigate and fix this bug / Implement this feature request]', 'Investigate and fix this bug')
+    .replace('[report ID]', '2026-12-17T01-02-03-456Z-1234abcd').replace('[description]', 'Missing button'));
+  assert.match(starts[0].text, /^\$deliver-change.*1234abcd.*Missing button/s);
+  await page.reload();
+  assert.equal(await select('Effort').inputValue(), 'low');
+  assert.equal(await permission.inputValue(), 'default');
+  for (const appId of ['shared', 'unknown']) {
+    await page.goto(parent + '/#' + appId);
+    await page.reload();
+    await form.getByText(/Choose which project/).waitFor();
+    assert.equal(await select('Workspace').inputValue(), '');
+  }
+  await select('Workspace').selectOption('repo');
+  await form.getByRole('checkbox').check();
+  await start.click();
+  await page.waitForFunction('events.length === 1');
+  await page.evaluate('send({...events[0], ...report, files:[withoutPicture]})');
+  await page.waitForFunction('events.length === 2');
+  assert.equal(starts.length, 2);
+  assert.match(starts[1].text, /feature request/);
+  assert.equal(starts[1].permissionMode, 'default');
+  assert.deepEqual(starts[1].files, await page.evaluate('[withoutPicture]'));
+  await page.reload();
+  await start.waitFor();
+  assert.equal(await select('Workspace').inputValue(), 'repo');
+
+  await permission.selectOption('yolo');
+  for (const change of ['description:undefined', "id:'r1'", "category:'other'", 'files:null',
+    "description:'changed'", "files:[{...report.files[0],filename:'different.json'}]",
+    'files:[report.files[0]]', 'files:[withoutPicture,report.files[1]]',
+    "files:[report.files[0],{...report.files[1],content:'AQID'}]",
+    "files:[{...report.files[0],content:'AAAA'+report.files[0].content.slice(4)},report.files[1]]"]) {
+    await start.click();
+    await page.waitForFunction('events.length === 1');
+    await page.evaluate(`send({...events[0], ...report, ${change}})`);
+    await page.waitForFunction('events[1]?.outcome === "failed"');
+    assert.equal(await permission.inputValue(), 'default');
+    await page.evaluate('events.length = 0');
+  }
+  await page.clock.install();
+  await start.click();
+  await page.waitForFunction('events.length === 1');
+  await page.clock.fastForward(31_000);
+  await page.waitForFunction('events[1]?.outcome === "failed"');
+  await page.evaluate('send({...events[0], ...report})');
+  await form.getByText(/Relay did not answer/).waitFor();
+
+  await page.goto(parent);
+  await page.reload();
+  await save.click();
+  await page.waitForFunction('events.length === 1');
+  await page.evaluate(`send({...events[0], ...report, files:[{...report.files[0],content:'AAAA'.repeat(2800000)}]})`);
+  await page.waitForFunction('events[1]?.outcome === "failed"');
+  await form.getByText(/exceeds the 8 MiB/).waitFor();
+  await start.waitFor();
+  assert.equal(starts.length, 2);
+});

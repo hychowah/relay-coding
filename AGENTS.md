@@ -270,13 +270,29 @@ hosts). The coding mailbox follows its own section.
   `default`; a later send the mode this app recorded for it, the user's change
   on the screen included, else its workspace's agy mode unless that is Always
   proceed, else `default`.
+- The embedded report form (`reportForm=1`, `src/view/report-form.js`) is
+  this app's own screen. It shows the fixed `$deliver-change` request with
+  placeholders for the report id and description, and names the attachments
+  and their limits. Only a trusted click on Save & start, Start session or
+  folder trust approval asks its Relay parent for one saved report. Check
+  origin, source, token, a fresh request id and the evidence. Start through
+  `POST /api/sessions` in a local workspace root from the targets file or an
+  added folder. Ask for approvals unless the user explicitly chooses another
+  mode on this form for this attempt. Only here may the app send an agent
+  the saved description, recording and optional screenshot from Relay
+  without showing them in this form before Start.
+  The form's view context carries only the request id, outcome and, on
+  success, the new conversation's agent and id for Relay to save with
+  the report and reopen.
 - Operations and their results carry no session data: no conversation id,
-  title or folder. The view context carries only a workspace id, a draft id or
+  title or folder. Outside the report form above, the view context carries
+  only a workspace id, a draft id or
   an opened conversation's agent and id, never paths, titles or messages.
   What the agent may read about sessions is decided in a later phase.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
+  Only the report form above may include unseen Relay text and files.
   Preview a worktree's HTML file only in an isolated iframe, never in the
   screen's own document. Keep the sandbox empty except in the desktop and
   phone canvas for picking an element of a working file here or on a

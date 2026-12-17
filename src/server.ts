@@ -347,7 +347,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json({ error: "Invalid trust directory." }, 400);
     const result = await start(target, agent, input.worktree, text,
       { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted }, files);
-    return result.kind === "started" ? c.json({ agent, id: result.conversationId }) : c.json({ error: result.reason, trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
+    return result.kind === "started" ? c.json({ agent, id: result.conversationId }) : c.json({ error: result.reason, ...(result.kind === "unknown" ? { uncertain: true } : {}), trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
   });
 
   const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir);
@@ -382,6 +382,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return { id: target.id, name: target.name, folderLabel: device ? `${device.name} · ${target.directory}` : homeLabel(target.directory), agents: target.agents,
       ...(isAdded(target) ? { added: true } : {}), ...(device ? { device: { id: device.id, name: device.name } } : {}) };
   };
+  // The report picker needs the project root and settings, without reading sessions or contacting devices.
+  app.get("/api/report-workspaces", (c) => c.json({ workspaces: workspaces().filter((target) => !target.device && target.agents.length)
+    .map((target) => ({ ...entry(target), folder: realFolders.find((item) => item.target === target)?.directory ?? target.directory,
+      permissionMode: target.permissionMode, reportApps: target.reportApps })) }));
   app.get("/api/workspaces", (c) => c.json({ workspaces: workspaces().map(entry) }));
   // "Choose a folder…": one folder's subfolders, by name only, hidden ones last. It starts at the home folder.
   app.get("/api/folders", async (c) => {

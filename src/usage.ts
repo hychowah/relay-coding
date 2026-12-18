@@ -5,8 +5,11 @@ import { spawnCodex } from "./codex/codex-rpc.ts";
 export interface WeeklyUsage {
   usedPercent: number;
   resetsAt: number | null; // epoch milliseconds, when reported
-  /** A weekly window's percentage points used since this server's reading about an hour earlier, when it has one. */
-  hourPercent?: number;
+  /** A weekly window's percentage points used since `daySince`, this server's oldest reading of it in the past 24
+      hours that is at least an hour old, when it has one. */
+  dayPercent?: number;
+  /** When that earlier reading was read, in epoch milliseconds. */
+  daySince?: number;
 }
 
 /** One of an account's windows in a group: weekly, or five hours. */
@@ -28,14 +31,15 @@ interface Readers {
 const FRESH = 60_000; // ms a reading is kept before a read starts a new one
 // The age past which a reading shows when it was read (`readAt`): older than the bar's two-minute re-ask leaves it.
 const DATED = 5 * 60_000;
-// The past hour's use compares a reading with the latest good one at least an hour older, and no more than 90 minutes.
-const HOUR = 60 * 60_000, HOUR_SPAN = 90 * 60_000;
+// The past day's use compares a reading with the oldest good one of the same window at least an hour older and no more
+// than 24 hours: the server reads only while a screen asks, so a reading exactly a day older is often missing.
+const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 
 /** A reading kept for a minute: each call starts one new reading when none is kept or the kept one is a minute old
-    and none runs, and gives what is kept, the reading that runs, if any, and `hourAgo`, the latest good reading an
-    hour to 90 minutes older than the kept one. A failure is kept as null. `saved` is a reading from before a restart,
-    kept as from when it was read. Good readings it reads are remembered for 90 minutes, in memory only. */
-function keptReading<T>(read: () => Promise<T>, saved?: { at: number; value: T }) {
+    and none runs, and gives what is kept, the reading that runs, if any, and `earlier`, the good readings an hour to
+    24 hours older than the kept one, oldest first. A failure is kept as null. `saved` is a reading from before a
+    restart, kept as from when it was read. Good readings it reads are remembered for 24 hours, in memory only. */
+function keptReading<T>(read: () => Promise<T | null>, saved?: { at: number; value: T }) {
   let kept: { at: number; value: T | null } | undefined = saved, reading: Promise<T | null> | undefined;
   const past: { at: number; value: T }[] = [];
   return () => {
@@ -43,24 +47,25 @@ function keptReading<T>(read: () => Promise<T>, saved?: { at: number; value: T }
       reading = read().catch(() => null).then((value) => {
         kept = { at: Date.now(), value };
         if (value) past.push({ at: kept.at, value });
-        while (past[0] && past[0].at < kept.at - HOUR_SPAN) past.shift();
+        while (past[0] && past[0].at < kept.at - DAY) past.shift();
         return value;
       }).finally(() => { reading = undefined; });
     const now = kept?.at ?? 0;
-    return { kept, reading, hourAgo: past.findLast((entry) => entry.at <= now - HOUR && entry.at >= now - HOUR_SPAN)?.value };
+    return { kept, reading, earlier: past.filter((entry) => entry.at <= now - HOUR && entry.at >= now - DAY) };
   };
 }
 
-/** A weekly window with what it used since the same window's reading an hour earlier; as it is when there is none,
-    or the window reset in between (another reset time, or less used). The screen draws it on weekly bars only. */
-function sinceHourAgo<W extends WeeklyUsage>(now: W, before: WeeklyUsage | null | undefined): W {
-  return before && before.resetsAt === now.resetsAt && now.usedPercent >= before.usedPercent
-    ? { ...now, hourPercent: +(now.usedPercent - before.usedPercent).toFixed(1) } : now;
+type Earlier<T> = { at: number; value: T }[];
+/** A weekly window with what it used since the oldest of the earlier readings of the same window (the same reset
+    time, and not more used); as it is when there is none, as after a reset. The screen draws it on weekly bars only. */
+function sinceDayAgo<W extends WeeklyUsage>(now: W, earlier: { at: number; window: WeeklyUsage | null | undefined }[]): W {
+  const from = earlier.find(({ window }) => window && window.resetsAt === now.resetsAt && now.usedPercent >= window.usedPercent);
+  return from ? { ...now, dayPercent: +(now.usedPercent - from.window!.usedPercent).toFixed(1), daySince: from.at } : now;
 }
-const groupsSince = (now: GroupedUsage, before: GroupedUsage | null | undefined): GroupedUsage => !before ? now : {
-  ...now, groups: now.groups.map((group) => ({ ...group, windows: group.windows.map((window) => window.window !== "weekly" ? window : sinceHourAgo(window,
-    before.groups.find((entry) => entry.name === group.name)?.windows.find((entry) => entry.window === window.window))) })),
-};
+const groupsSince = (now: GroupedUsage, earlier: Earlier<GroupedUsage>): GroupedUsage => ({
+  ...now, groups: now.groups.map((group) => ({ ...group, windows: group.windows.map((window) => window.window !== "weekly" ? window : sinceDayAgo(window,
+    earlier.map(({ at, value }) => ({ at, window: value.groups.find((entry) => entry.name === group.name)?.windows.find((entry) => entry.window === window.window) })))) })),
+});
 
 /**
  * One reading of every account, shared by every screen on this server, since they share the CLI accounts. Claude
@@ -86,8 +91,9 @@ export function accountUsage(readers: Readers, saved: { antigravity?: { at: numb
       const both = accounts();
       antigravity();
       const { claude, codex } = both.kept?.value ?? await both.reading ?? { claude: null, codex: null };
-      const before = accounts().hourAgo, agy = antigravity(), kept = agy.kept?.value, shown = kept && groupsSince(kept, agy.hourAgo);
-      return { claude: claude && sinceHourAgo(claude, before?.claude), codex: codex && sinceHourAgo(codex, before?.codex),
+      const before = accounts().earlier, agy = antigravity(), kept = agy.kept?.value, shown = kept && groupsSince(kept, agy.earlier);
+      return { claude: claude && sinceDayAgo(claude, before.map(({ at, value }) => ({ at, window: value.claude }))),
+        codex: codex && sinceDayAgo(codex, before.map(({ at, value }) => ({ at, window: value.codex }))),
         antigravity: !agy.kept ? { pending: true } : shown && Date.now() - agy.kept.at >= DATED ? { ...shown, readAt: agy.kept.at } : shown ?? null,
         ...(both.kept && both.reading || agy.reading ? { updating: true } : {}) };
     },

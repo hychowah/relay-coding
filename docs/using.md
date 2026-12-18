@@ -353,12 +353,13 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Optional Codex questions** have their own card at the end of the conversation, under **Waiting for your reply**, however long ago Codex asked, while the newest part of its rollout still shows the question unanswered. Choose an option or type an answer and click **Send reply**: Codex gets it as a message in its own reply form, and the conversation shows your answer. **Dismiss** sets the question aside in this app only, kept in its data folder, and never interrupts a turn.
 - **Last use** is a conversation's transcript's last write.
 - **Weekly usage** at the foot of the sidebar shows, while closed, one row with each platform's mark, the percentage
-  of its weekly allowance left and a bar; point at one for the time to its next reset, what the past hour used and,
+  of its weekly allowance left and a bar; point at one for the time to its next reset, what the past 24 hours used and,
   for a saved reading, when it was read (for Antigravity, its most used group's figure, named). Each bar shades from
-  the accent colour to the danger colour (green to red by default) as the allowance runs out, and a red segment beside it marks what the past hour used: the difference
-  from the server's own reading an hour to 90 minutes earlier, of the same weekly window. The server keeps its readings
-  for 90 minutes in memory only, so there is no past-hour figure until it has read usage an hour apart (it reads only
-  while a screen shows the sidebar), nor after a reset. The panel's chevron points up while closed. With reduced
+  the accent colour to the danger colour (green to red by default) as the allowance runs out, and a red segment beside it marks what the past 24 hours used: the difference
+  from the server's own oldest reading of the same weekly window in that day. The server keeps its readings for 24
+  hours in memory only and reads only while a screen shows the sidebar, so when its oldest reading is younger, as
+  after a restart, the tooltip names the shorter span ("in the past 9 hours"). There is no figure until it has read
+  usage an hour apart, nor after a reset. The panel's chevron points up while closed. With reduced
   motion off, the list slides in and the bars fill when it opens.
   Open it to see the percentage left and the time to the next reset (point at it for the local time) for each CLI
   account on the app server, one row per platform with its mark.

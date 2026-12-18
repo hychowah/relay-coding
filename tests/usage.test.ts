@@ -111,7 +111,7 @@ test("a held agy delays no reading: Claude Code and Codex answer at once with An
   assert.equal(held.length, 1);
 });
 
-test("each window says what it used since this server's latest reading an hour to 90 minutes earlier, unless it reset in between", async (t) => {
+test("each window says what it used since this server's oldest reading of it in the past 24 hours, at least an hour old", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const minutes = (count: number) => 1_000_000 + count * 60_000;
   let claude = 10, codex = { usedPercent: 50, resetsAt: 5_000 }, gemini = 3, hours = 40;
@@ -128,17 +128,21 @@ test("each window says what it used since this server's latest reading an hour t
   const first = await at(0);
   assert.deepEqual([first.claude, first.codex], [{ usedPercent: 10, resetsAt: null }, codex]);
   claude = 12;
-  assert.equal((await at(30)).claude.hourPercent, undefined);
+  assert.equal((await at(30)).claude.dayPercent, undefined);
   claude = 15; codex = { usedPercent: 2, resetsAt: 9_000 }; gemini = 5; hours = 1;
   const hour = await at(61);
-  assert.deepEqual([hour.claude, hour.codex], [{ usedPercent: 15, resetsAt: null, hourPercent: 5 }, { usedPercent: 2, resetsAt: 9_000 }]);
-  assert.deepEqual(hour.antigravity.groups[0].windows, [{ window: "weekly", usedPercent: 5, resetsAt: null, hourPercent: 2 },
+  // Codex reset since minute 0 (another reset time): no figure for it.
+  assert.deepEqual([hour.claude, hour.codex], [{ usedPercent: 15, resetsAt: null, dayPercent: 5, daySince: minutes(0) }, { usedPercent: 2, resetsAt: 9_000 }]);
+  assert.deepEqual(hour.antigravity.groups[0].windows, [{ window: "weekly", usedPercent: 5, resetsAt: null, dayPercent: 2, daySince: minutes(0) },
     { window: "5h", usedPercent: 1, resetsAt: null }]);
-  // The reading from minute 0 is past 90 minutes now: the one from minute 30 is an hour earlier.
-  claude = 16;
-  assert.equal((await at(95)).claude.hourPercent, 4);
-  // Nothing an hour to 90 minutes earlier: none.
-  assert.equal((await at(200)).claude.hourPercent, undefined);
+  // The oldest reading stays the one from minute 0 for a day; Codex's counts from its first reading after its reset.
+  claude = 20; codex = { usedPercent: 6, resetsAt: 9_000 };
+  const later = await at(23 * 60);
+  assert.deepEqual([later.claude.dayPercent, later.claude.daySince, later.codex.dayPercent, later.codex.daySince], [10, minutes(0), 4, minutes(61)]);
+  // Past 24 hours, minute 0 is dropped: minute 30 is the oldest.
+  assert.deepEqual([(await at(24 * 60 + 20)).claude.dayPercent, (await at(24 * 60 + 21)).claude.daySince], [8, minutes(30)]);
+  // Nothing an hour to 24 hours earlier: none.
+  assert.equal((await at(60 * 60)).claude.dayPercent, undefined);
 });
 
 test("a reading of Antigravity over a minute old answers at once while one new reading runs, also while Claude Code and Codex are fresh", async (t) => {

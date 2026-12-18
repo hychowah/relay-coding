@@ -48,7 +48,7 @@ the session header's title as the rename control (Enter, Escape, leaving the fie
 the **Terminal** layout opening the worktree's one shell only when chosen, kept by **Code only**, offering it instead of opening one after another worktree is chosen in the sidebar or the workspace picker, after All projects, on coming back and after a deployment reload, each shell in its worktree's folder, **Open a new shell** after `exit`, **Files** keeping the layout, a file opened from the sidebar's explorer or search showing in **Code only**, and **Code only** with no worktree (`tests/browser/terminal-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
-and the Weekly usage panel reading while the sidebar shows, its closed one-row summary per platform (Antigravity's most used group, the percentage left, its bar with the past hour's segment, and the time to the reset and the past hour's use in the tooltip; the chevron up while closed), keeping its reading, also when the server does not answer, asking again soon after
+and the Weekly usage panel reading while the sidebar shows, its closed one-row summary per platform (Antigravity's most used group, the percentage left, its bar with the past 24 hours' segment, and the time to the reset and the past 24 hours' use in the tooltip; the chevron up while closed), keeping its reading, also when the server does not answer, asking again soon after
 an `updating` answer, and drawing every account the reading has, one row per platform with its mark, Antigravity with one meter per group (with canned
 `/api/usage` answers, Antigravity's **Checking…** row included; the server's shared reading, agy's `/usage` read at
 most once a minute in a slot of its own that no answer waits for, a held agy delaying nothing, are tested in
@@ -196,7 +196,7 @@ sender's session variables (the list is `SESSION_MARKERS` in the mailbox's `sess
 runs them is assumed from the service, which never has them; no real Claude Code was asked. The mailbox's live Codex test
 (`CODEX_MAILBOX_LIVE=1`) has not run since the mailbox checks the socket and loads in the recorded policy.
 
-Weekly usage reads and reset times have been verified only with the stand-in CLIs, and the past hour's figure (`hourPercent`) only with stand-in readings under fake timers. Antigravity's reading is parsed
+Weekly usage reads and reset times have been verified only with the stand-in CLIs, and the past 24 hours' figure (`dayPercent`) only with stand-in readings under fake timers. Antigravity's reading is parsed
 from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand
 outside this app; agy's `/usage` under the service has not run.
 Observed by hand on agy 1.5.29, in an empty folder, on 2026-12-12: `/usage` took 5.1 s and printed

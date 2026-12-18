@@ -206,7 +206,7 @@ function WeeklyUsage({ visible }) {
 }
 
 // One platform's weekly figure in the closed panel: its mark, the percentage left and a bar, with the time to the
-// reset and what the past hour used as the tooltip. An account whose limits come in groups shows its most used group's
+// reset and what the past 24 hours used as the tooltip. An account whose limits come in groups shows its most used group's
 // weekly window.
 function UsageSummary({ agent, reading }) {
   const name = AGENT_NAMES[agent] ?? agent;
@@ -220,7 +220,7 @@ function UsageSummary({ agent, reading }) {
   const figure = reading?.pending ? 'Checking…' : week ? left(week) + '%' : 'Unavailable';
   const label = [name, group].filter(Boolean).join(' ');
   const tip = [name, group, reading?.pending ? 'Checking…' : !week ? 'Unavailable' : week.resetsAt && `Resets ${resetsIn(week.resetsAt)}`,
-    week && pastHour(week), reading?.readAt && `Read ${when(reading.readAt)}`].filter(Boolean).join(' · ');
+    week && pastDay(week), reading?.readAt && `Read ${when(reading.readAt)}`].filter(Boolean).join(' · ');
   return html`<li title=${tip}>
     <span class="figure" role="img" aria-label=${`${label} ${week ? figure + ' left' : figure}`}><${AgentMark} agent=${agent} />${week ? figure : '–'}</span>
     <${UsageBar} week=${week} />
@@ -235,14 +235,19 @@ function resetsIn(at) {
   const minutes = Math.max(0, Math.round((at - Date.now()) / 60_000)), days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24;
   return minutes < 1 ? 'now' : days ? `in ${days}d ${hours}h` : minutes >= 60 ? `in ${hours}h ${minutes % 60}m` : `in ${minutes}m`;
 }
-const pastHour = (window) => window.hourPercent > 0 ? `${window.hourPercent < 1 ? '<1' : Math.round(window.hourPercent)}% used in the past hour` : '';
+// What a window used in the past 24 hours, or over the shorter span the server's oldest reading covers.
+function pastDay(window) {
+  if (!(window.dayPercent > 0)) return '';
+  const hours = Math.min(24, Math.max(1, Math.round((Date.now() - window.daySince) / 3_600_000)));
+  return `${window.dayPercent < 1 ? '<1' : Math.round(window.dayPercent)}% used in the past ${hours === 1 ? 'hour' : `${hours} hours`}`;
+}
 
 // A window's bar: what is left, shading from the accent to the danger colour as it runs out, then in the danger
-// colour what the past hour used. An empty track when there is no window.
+// colour what the past 24 hours used. An empty track when there is no window.
 function UsageBar({ week }) {
-  const rest = week ? left(week) : 0, hour = Math.min(week?.hourPercent ?? 0, 100 - rest);
+  const rest = week ? left(week) : 0, day = Math.min(week?.dayPercent ?? 0, 100 - rest);
   return html`<span class="usage-bar" aria-hidden="true"><span style=${{ width: `${rest}%`,
-    background: `color-mix(in oklch, var(--accent) ${rest}%, var(--danger))` }}></span>${hour > 0 && html`<span class="hour" style=${{ width: `${hour}%` }}></span>`}</span>`;
+    background: `color-mix(in oklch, var(--accent) ${rest}%, var(--danger))` }}></span>${day > 0 && html`<span class="day" style=${{ width: `${day}%` }}></span>`}</span>`;
 }
 
 // One account's, or one group's, weekly figure left with its bar, then the time to its reset (the local time as its

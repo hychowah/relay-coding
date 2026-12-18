@@ -65,8 +65,8 @@ test('Weekly usage draws every account the reading has, one row per platform wit
   // A reset 3 days 22 hours and a half away reads "in 3d 22h" for half an hour.
   const resets = Date.now() + ((3 * 24 + 22) * 60 + 30) * 60_000;
   const answers = [
-    { claude: { usedPercent: 10, resetsAt: Date.now() + (4 * 60 + 12.5) * 60_000, hourPercent: 0.4 }, codex: null, antigravity: { groups: [
-      { name: 'Gemini Models', windows: [{ window: 'weekly', usedPercent: 42, resetsAt: resets, hourPercent: 4 }, { window: '5h', usedPercent: 40, resetsAt: null }] },
+    { claude: { usedPercent: 10, resetsAt: Date.now() + (4 * 60 + 12.5) * 60_000, dayPercent: 0.4, daySince: Date.now() - 9 * 3_600_000 }, codex: null, antigravity: { groups: [
+      { name: 'Gemini Models', windows: [{ window: 'weekly', usedPercent: 42, resetsAt: resets, dayPercent: 4, daySince: Date.now() - 24 * 3_600_000 }, { window: '5h', usedPercent: 40, resetsAt: null }] },
       { name: '<b>Claude and GPT models</b>', windows: [{ window: '5h', usedPercent: 0, resetsAt: null }] }] } },
     { claude: null, codex: null, antigravity: null },
   ];
@@ -79,13 +79,13 @@ test('Weekly usage draws every account the reading has, one row per platform wit
   const shown = await page.evaluate((at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), resets);
   const summary = page.locator('.usage-summary');
   await summary.getByRole('img', { name: 'Antigravity Gemini Models 58% left', exact: true }).waitFor();
-  assert.equal(await summary.locator('li').nth(2).getAttribute('title'), 'Antigravity · Gemini Models · Resets in 3d 22h · 4% used in the past hour');
-  // Its bar is what is left, then in the danger colour what the past hour used.
+  assert.equal(await summary.locator('li').nth(2).getAttribute('title'), 'Antigravity · Gemini Models · Resets in 3d 22h · 4% used in the past 24 hours');
+  // Its bar is what is left, then in the danger colour what the past 24 hours used.
   assert.deepEqual(await summary.locator('li').nth(2).locator('.usage-bar > span').evaluateAll((spans) =>
-    spans.map((span) => [span.className, (span as HTMLElement).style.width])), [['', '58%'], ['hour', '4%']]);
+    spans.map((span) => [span.className, (span as HTMLElement).style.width])), [['', '58%'], ['day', '4%']]);
   assert.deepEqual(await summary.locator('.mark').allTextContents(), ['✱', '>_', '▲']);
-  // A reset under a day reads in hours and minutes; under 1% in the past hour reads as <1%.
-  assert.equal(await summary.locator('li').first().getAttribute('title'), 'Claude Code · Resets in 4h 12m · <1% used in the past hour');
+  // A reset under a day reads in hours and minutes; under 1% reads as <1%, over the span the server's oldest reading covers.
+  assert.equal(await summary.locator('li').first().getAttribute('title'), 'Claude Code · Resets in 4h 12m · <1% used in the past 9 hours');
   // The panel opens upward from the sidebar's foot: its chevron turns to point down once open.
   const turn = () => page.locator('.usage .chevron').evaluate((chevron) => getComputedStyle(chevron).transform);
   assert.notEqual(await turn(), 'none');
@@ -94,7 +94,7 @@ test('Weekly usage draws every account the reading has, one row per platform wit
   const groups = page.locator('.usage-groups').filter({ hasText: 'Antigravity' });
   const gemini = groups.locator('.usage-meter').filter({ hasText: 'Gemini Models' });
   await gemini.getByText('58% left', { exact: true }).waitFor();
-  assert.equal(await gemini.locator('.usage-bar .hour').count(), 1);
+  assert.equal(await gemini.locator('.usage-bar .day').count(), 1);
   // The time to the reset, with the local time as its tooltip, then the 5-hour figure.
   assert.equal(await gemini.getByText('Resets in 3d 22h · 5-hour: 60% left', { exact: true }).getAttribute('title'), shown);
   // Each platform is a row of the list, marked as the sidebar marks its sessions.

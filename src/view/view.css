@@ -70,6 +70,8 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .scrim { display: none; }
 @media (max-width: 760px) {
   .app { --bar-width: min(300px, 85vw); }
+  /* The main pane paints as one layer under the scrim and the bar, whatever z-index its own parts use. */
+  .main { isolation: isolate; }
   .bar, .bar-open .bar { position: fixed; inset: 0 auto 0 0; margin-left: 0; z-index: 2; }
   .bar { transform: translateX(-100%); }
   .bar-open .bar { transform: translateX(0); }

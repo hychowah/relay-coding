@@ -122,6 +122,20 @@ test('a phone shows the session title row and a message button until the user op
   await toggle.tap();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   for (const shown of hiddenUntilOpen) await shown.waitFor();
+  // The sidebar opened over the open heading covers it: nothing of the details shows through.
+  await header.locator('.show-bar').tap();
+  await page.locator('.bar-open .hide-bar').waitFor();
+  const details = (await header.locator('.session-details').boundingBox())!;
+  // Hit testing passes through the inert main pane, so it is taken out of the check for a moment.
+  assert.equal(await page.evaluate(([x, y]) => {
+    const main = document.querySelector('main')!;
+    main.removeAttribute('inert');
+    const top = document.elementFromPoint(x, y);
+    main.setAttribute('inert', '');
+    return !!top?.closest('.bar');
+  }, [details.x + 20, details.y + details.height / 2]), true);
+  await page.locator('.hide-bar').tap();
+  await page.locator('.bar-open').waitFor({ state: 'detached' });
   await toggle.tap();
   for (const hidden of hiddenUntilOpen) await hidden.waitFor({ state: 'hidden' });
   // A tap on the title renames the session; Escape keeps its name and the heading stays folded.

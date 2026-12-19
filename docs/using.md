@@ -56,6 +56,10 @@ message box, except for a question, which shows its choices first. **Hide** fold
 it again with the draft kept, and a confirmed send folds it too. Code sent from the
 code view opens it. A reader at the end of the conversation stays there when the
 composer opens or folds.
+If the phone's browser does not scroll the conversation under a vertical swipe,
+the screen scrolls it by the swipe's length when you lift your finger, without
+momentum. While Relay records a bug report, each such swipe adds a
+`conversation.swipe` note saying what the browser did instead.
 
 Each conversation keeps its unsent draft while you look at another session, close
 the tab or reload it, and shows it again when you come back. The text is saved in

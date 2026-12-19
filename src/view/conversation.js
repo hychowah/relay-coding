@@ -2,6 +2,7 @@
 import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { useSessionHistory } from './session-history.js';
+import { useSwipeScrollRescue } from './swipe-scroll.js';
 import { FollowUp } from './composer.js';
 import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
 
@@ -89,6 +90,7 @@ export function Conversation({ snapshot, app }) {
     markVisible();
     if (el.scrollTop <= 1 && el.scrollHeight > el.clientHeight && !el.closest('[inert]')) showEarlier();
   };
+  useSwipeScrollRescue(scroller);
   // When the pane changes height, as when a phone's composer opens or folds, a reader at the tail stays there.
   useEffect(() => {
     const el = scroller.current;

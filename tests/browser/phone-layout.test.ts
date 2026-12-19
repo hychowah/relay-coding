@@ -226,3 +226,96 @@ test('a phone shows the session title row and a message button until the user op
   await header.locator('.session-details').waitFor({ state: 'hidden' });
   assert.deepEqual(failures, []);
 });
+
+test('a vertical swipe the browser does not scroll moves the conversation and notes why in a recording', { timeout: 30_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const reply = 'A long reply to scroll through.\n\n'.repeat(80);
+  transcript(dir, 'claude', idle, [{ type: 'ai-title', aiTitle: 'Stuck', sessionId: 'x' },
+    said('a1', 1, 'assistant', [{ type: 'text', text: reply }])].map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  // Framed in a parent page styled like Relay's Android host page, which hears the screen's activity notes.
+  const { page, local } = await servedPage(t, app, { viewport: { width: 411, height: 891 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  page.setDefaultTimeout(5_000);
+  const failures: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  const origin = 'https://coding.example.test';
+  await page.route(`${origin}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+  });
+  await page.route(`${parent}/host`, (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+    <meta name="viewport" content="width=device-width"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;overflow:hidden}iframe{display:block}</style>
+    <script>window.notes = []; addEventListener('message', (event) => { if (event.data?.type === 'relay.activity') window.notes.push(event.data); });</script>
+    <iframe src="${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  await page.goto(`${parent}/host`);
+  const frame = page.frameLocator('iframe');
+  await frame.locator('.show-bar').click();
+  await chooseWorkspace(frame, 'Repo');
+  await frame.locator('.show-bar').click();
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await frame.locator('.session-row .session').filter({ hasText: 'Stuck' }).click();
+  const chat = frame.locator('.conversation');
+  await chat.locator('p').last().waitFor();
+  await page.evaluate((origin) => window.frames[0].postMessage({ version: 2, token: 'test', type: 'relay.recording', recording: true }, origin), origin);
+  const notes = () => page.evaluate(() => (window as unknown as { notes: { name: string; phase: string; target?: string; code?: string }[] }).notes
+    .filter((note) => note.name === 'conversation.swipe'));
+  const client = await page.context().newCDPSession(page);
+  async function swipe(dy: number, dx = 0) {
+    const box = (await chat.boundingBox())!;
+    const x = 300, y = box.y + box.height / 2 - dy / 2;
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 10; i++) await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - dx * i / 10, y: y + dy * i / 10 }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(400);
+  }
+  const top = () => chat.evaluate(el => el.scrollTop);
+  // Wait out a fling: the screen leaves a swipe alone while the conversation is still moving.
+  async function settled() {
+    for (let last = -1, now = await top(); now !== last; last = now, now = await top()) await page.waitForTimeout(250);
+    return top();
+  }
+
+  // The browser scrolls a swipe itself: nothing more happens.
+  let before = await top();
+  await swipe(200);
+  assert.ok(await top() < before);
+  assert.deepEqual(await notes(), []);
+
+  // A browser that no longer pans the conversation (here forced by touch-action) leaves it to the screen.
+  await chat.evaluate(el => { el.style.touchAction = 'pan-x'; });
+  before = await settled();
+  await swipe(200);
+  assert.equal(before - await top(), 200);
+  await swipe(-150);
+  assert.equal(before - await top(), 50);
+  const recorded = await notes();
+  assert.deepEqual(recorded.map(({ phase, target }) => [phase, target]), [['failed', 'up'], ['failed', 'down']]);
+  assert.equal(recorded[0].code, 'native0.scroll-none.hit1.modal0.inert0.zoom0.pan1');
+
+  // A short drag, a sideways swipe and a swipe past the conversation's end are left alone.
+  before = await top();
+  await swipe(40);
+  await swipe(100, 200);
+  assert.equal(await top(), before);
+  await chat.evaluate(el => { el.scrollTop = 0; });
+  await swipe(200);
+  assert.equal(await top(), 0);
+  assert.equal((await notes()).length, 2);
+
+  // A box inside the conversation that scrolls the same way keeps the swipe.
+  const box = await chat.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    const inner = Object.assign(document.createElement('div'), { className: 'tall-box', innerHTML: '<p>Inner.</p>'.repeat(120) });
+    inner.style.cssText = 'height: 700px; overflow-y: auto';
+    el.querySelector('.column')!.append(inner);
+    inner.scrollTop = 200;
+    el.scrollTop = el.scrollHeight;
+    return inner.scrollTop;
+  });
+  before = await top();
+  await swipe(150);
+  assert.equal(await top(), before);
+  assert.ok(await chat.locator('.tall-box').evaluate(el => el.scrollTop) < box);
+  assert.equal((await notes()).length, 2);
+  assert.deepEqual(failures, []);
+});

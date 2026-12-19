@@ -197,14 +197,14 @@ sender's session variables (the list is `SESSION_MARKERS` in the mailbox's `sess
 runs them is assumed from the service, which never has them; no real Claude Code was asked. The mailbox's live Codex test
 (`CODEX_MAILBOX_LIVE=1`) has not run since the mailbox checks the socket and loads in the recorded policy.
 
-Weekly usage reads and reset times have been verified only with the stand-in CLIs, and the past 24 hours' figure (`dayPercent`) only with stand-in readings under fake timers. Antigravity's reading is parsed
+Weekly usage reads and reset times have been verified only with the stand-in CLIs, and the past 24 hours' figure (`dayPercent`), the usage log (`usage-log.jsonl`) and the figure kept over a restart only with stand-in readings under fake timers; that the red segment stays after a restart of the deployed server is not yet seen. Antigravity's reading is parsed
 from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand
 outside this app; agy's `/usage` under the service has not run.
 Observed by hand on agy 1.5.29, in an empty folder, on 2026-12-12: `/usage` took 5.1 s and printed
 `conversation_id` "", `num_turns` 0 and every token count 0, and the folder stayed empty; `models` took 4.7 s, with
 the same empty `conversation_id`, 0 turns and 0 tokens. So neither read touches a conversation, starts a turn or
 spends tokens. That agy keeps this under the service is assumed, not observed.
-The kept copy of agy's model list and usage reading (`antigravity-kept.json`), the reads at server start, the guard
+The kept copy of agy's model list (`antigravity-kept.json`), agy's last logged usage reading standing in after a restart, the reads at server start, the guard
 that stops usage runs after one answers as a conversation, and the refusal of a model change worked out from a record
 changed meanwhile are verified only with the stand-in `agy`
 (`tests/antigravity-models.test.ts`, `tests/antigravity.test.ts`, `tests/usage.test.ts`); that the server listens

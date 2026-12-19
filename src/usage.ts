@@ -1,12 +1,14 @@
-// Short-lived CLI control channels for account usage, and the one reading all screens share. Only the percentages,
-// reset times and, for Antigravity, the names agy gives its groups (one line, bounded) leave the server.
+// Short-lived CLI control channels for account usage, the one reading all screens share, and its log. Only the
+// percentages, reset times and, for Antigravity, the names agy gives its groups (one line, bounded) leave the server or
+// go into the log.
 import { spawnCodex } from "./codex/codex-rpc.ts";
+import type { UsageLog } from "./store.ts";
 
 export interface WeeklyUsage {
   usedPercent: number;
   resetsAt: number | null; // epoch milliseconds, when reported
-  /** A weekly window's percentage points used since `daySince`, this server's oldest reading of it in the past 24
-      hours that is at least an hour old, when it has one. */
+  /** A weekly window's percentage points used since `daySince`, this server's oldest logged reading of it in the past
+      24 hours that is at least an hour old, when it has one. */
   dayPercent?: number;
   /** When that earlier reading was read, in epoch milliseconds. */
   daySince?: number;
@@ -28,6 +30,9 @@ export interface AccountUsage {
 interface Readers {
   claude: () => Promise<WeeklyUsage | null>; codex: () => Promise<WeeklyUsage | null>; antigravity: () => Promise<GroupedUsage | null>;
 }
+type Account = "claude" | "codex" | "antigravity";
+const ACCOUNTS: Account[] = ["claude", "codex", "antigravity"];
+const WINDOWS: UsageWindow["window"][] = ["weekly", "5h"];
 const FRESH = 60_000; // ms a reading is kept before a read starts a new one
 // The age past which a reading shows when it was read (`readAt`): older than the bar's two-minute re-ask leaves it.
 const DATED = 5 * 60_000;
@@ -35,37 +40,80 @@ const DATED = 5 * 60_000;
 // than 24 hours: the server reads only while a screen asks, so a reading exactly a day older is often missing.
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 
+/** One line of the usage log: one window of one account at one reading (for Antigravity, of one of its groups, by the
+    name agy gives it). Only what the screen shows of usage, and nothing of any conversation. */
+interface UsageRow { at: number; account: Account; group?: string; window: UsageWindow["window"]; usedPercent: number; resetsAt: number | null }
+
+/** A reading as log rows, Antigravity's one per group and window. */
+function rowsOf(account: Account, at: number, reading: WeeklyUsage | GroupedUsage): UsageRow[] {
+  const row = (window: WeeklyUsage, kind: UsageRow["window"], group?: string): UsageRow =>
+    ({ at, account, ...(group === undefined ? {} : { group }), window: kind, usedPercent: window.usedPercent, resetsAt: window.resetsAt });
+  return "groups" in reading ? reading.groups.flatMap((group) => group.windows.map((window) => row(window, window.window, group.name)))
+    : [row(reading, "weekly")];
+}
+
+/** The one check of a row read back from the log; undefined for one this server would not have written. */
+function rowOf(value: Record<string, unknown>): UsageRow | undefined {
+  const { at, account, group, window, usedPercent, resetsAt } = value;
+  const finite = (number: unknown): number is number => typeof number === "number" && Number.isFinite(number);
+  if (!finite(at) || at > Date.now() || !ACCOUNTS.includes(account as Account) || !WINDOWS.includes(window as UsageRow["window"])) return;
+  if (group !== undefined && typeof group !== "string" || !finite(usedPercent) || usedPercent < 0 || usedPercent > 100) return;
+  if (resetsAt !== null && !finite(resetsAt)) return;
+  return { at, account: account as Account, ...(group === undefined ? {} : { group }), window: window as UsageRow["window"], usedPercent, resetsAt };
+}
+
+/**
+ * The good readings of the past day, from the usage log at start and from each reading after, and the one rule for what
+ * a weekly window used in that day. Each reading is appended to the log as it is recorded.
+ */
+function usageHistory(log: Pick<UsageLog, "append" | "since">) {
+  let rows = log.since(Date.now() - DAY).map(rowOf).filter((row) => row !== undefined);
+  return {
+    /** Antigravity's last reading in the log, as its groups, if it has one in the past day: the stand-in after a restart. */
+    lastAntigravity(): { at: number; value: GroupedUsage } | undefined {
+      const last = rows.findLast((row) => row.account === "antigravity");
+      if (!last) return;
+      const groups: UsageGroup[] = [];
+      for (const row of rows) {
+        if (row.account !== "antigravity" || row.at !== last.at) continue;
+        const name = row.group ?? "", window = { window: row.window, usedPercent: row.usedPercent, resetsAt: row.resetsAt };
+        const group = groups.find((group) => group.name === name);
+        if (group) group.windows.push(window); else groups.push({ name, windows: [window] });
+      }
+      return { at: last.at, value: { groups } };
+    },
+    record(account: Account, at: number, reading: WeeklyUsage | GroupedUsage) {
+      const added = rowsOf(account, at, reading);
+      log.append(added);
+      rows = [...rows.filter((row) => row.at >= at - DAY), ...added];
+    },
+    /** A weekly window read at `at`, with what it used since the oldest good reading of the same window (the same account,
+        group and reset time, and not more used) an hour to 24 hours older; as it is when there is none, as after a
+        reset. The screen draws it on weekly bars only. */
+    since<W extends WeeklyUsage>(now: W, account: Account, at: number, group?: string): W {
+      const from = rows.find((row) => row.account === account && row.group === group && row.window === "weekly" && row.at <= at - HOUR
+        && row.at >= at - DAY && row.resetsAt === now.resetsAt && row.usedPercent <= now.usedPercent);
+      return from ? { ...now, dayPercent: +(now.usedPercent - from.usedPercent).toFixed(1), daySince: from.at } : now;
+    },
+  };
+}
+
 /** A reading kept for a minute: each call starts one new reading when none is kept or the kept one is a minute old
-    and none runs, and gives what is kept, the reading that runs, if any, and `earlier`, the good readings an hour to
-    24 hours older than the kept one, oldest first. A failure is kept as null. `saved` is a reading from before a
-    restart, kept as from when it was read. Good readings it reads are remembered for 24 hours, in memory only. */
-function keptReading<T>(read: () => Promise<T | null>, saved?: { at: number; value: T }) {
+    and none runs, and gives what is kept and the reading that runs, if any. A failure is kept as null; a good reading
+    is given to `remember` with the time it is kept under. `saved` is a reading from before a restart, kept as from when
+    it was read. */
+function keptReading<T>(read: () => Promise<T | null>, remember: (at: number, value: T) => void, saved?: { at: number; value: T }) {
   let kept: { at: number; value: T | null } | undefined = saved, reading: Promise<T | null> | undefined;
-  const past: { at: number; value: T }[] = [];
   return () => {
     if (!reading && (!kept || Date.now() - kept.at >= FRESH))
       reading = read().catch(() => null).then((value) => {
         kept = { at: Date.now(), value };
-        if (value) past.push({ at: kept.at, value });
-        while (past[0] && past[0].at < kept.at - DAY) past.shift();
+        if (value) remember(kept.at, value);
         return value;
       }).finally(() => { reading = undefined; });
-    const now = kept?.at ?? 0;
-    return { kept, reading, earlier: past.filter((entry) => entry.at <= now - HOUR && entry.at >= now - DAY) };
+    return { kept, reading };
   };
 }
-
-type Earlier<T> = { at: number; value: T }[];
-/** A weekly window with what it used since the oldest of the earlier readings of the same window (the same reset
-    time, and not more used); as it is when there is none, as after a reset. The screen draws it on weekly bars only. */
-function sinceDayAgo<W extends WeeklyUsage>(now: W, earlier: { at: number; window: WeeklyUsage | null | undefined }[]): W {
-  const from = earlier.find(({ window }) => window && window.resetsAt === now.resetsAt && now.usedPercent >= window.usedPercent);
-  return from ? { ...now, dayPercent: +(now.usedPercent - from.window!.usedPercent).toFixed(1), daySince: from.at } : now;
-}
-const groupsSince = (now: GroupedUsage, earlier: Earlier<GroupedUsage>): GroupedUsage => ({
-  ...now, groups: now.groups.map((group) => ({ ...group, windows: group.windows.map((window) => window.window !== "weekly" ? window : sinceDayAgo(window,
-    earlier.map(({ at, value }) => ({ at, window: value.groups.find((entry) => entry.name === group.name)?.windows.find((entry) => entry.window === window.window) })))) })),
-});
 
 /**
  * One reading of every account, shared by every screen on this server, since they share the CLI accounts. Claude
@@ -76,24 +124,33 @@ const groupsSince = (now: GroupedUsage, earlier: Earlier<GroupedUsage>): Grouped
  * at most once a minute, one at a time, and a failed read (null) is kept for that minute too. The readers are given,
  * because claude.ts imports this module.
  *
- * Antigravity's reading saved before a restart (`saved`) stands in, with its `readAt` when over five minutes old, only
- * until the first read after the restart ends, good or failed: a failed read shows Unavailable, as for the other two
- * accounts. The model list instead keeps its saved copy when a read fails, because an old list still names models agy
- * accepts or refuses at the send itself, while an old usage figure shown after a failure would pass for a current one.
+ * Every good reading is appended to the usage log (`UsageLog`, usage-log.jsonl), which is kept for good; the past day
+ * of it is read back at start, so each weekly window's past day's use (`dayPercent`) survives a restart.
+ *
+ * Antigravity's last reading in the log, when under a day old, stands in after a restart, with its `readAt` when over
+ * five minutes old, only until the first read after the restart ends, good or failed: a failed read shows
+ * Unavailable, as for the other two accounts. The model list instead keeps its saved copy when a read fails, because
+ * an old list still names models agy accepts or refuses at the send itself, while an old usage figure shown after a
+ * failure would pass for a current one.
  */
-export function accountUsage(readers: Readers, saved: { antigravity?: { at: number; value: GroupedUsage } } = {}) {
+export function accountUsage(readers: Readers, log: Pick<UsageLog, "append" | "since">) {
+  const history = usageHistory(log);
   const accounts = keptReading(() => Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null)])
-    .then(([claude, codex]) => ({ claude, codex })));
-  const antigravity = keptReading(readers.antigravity, saved.antigravity);
+    .then(([claude, codex]) => ({ claude, codex })), (at, { claude, codex }) => {
+    if (claude) history.record("claude", at, claude);
+    if (codex) history.record("codex", at, codex);
+  });
+  const antigravity = keptReading(readers.antigravity, (at, value) => history.record("antigravity", at, value), history.lastAntigravity());
   return {
     async read(): Promise<AccountUsage> {
       // Both start at once; Antigravity's is looked at again after the others' wait, so one it finished meanwhile shows.
       const both = accounts();
       antigravity();
       const { claude, codex } = both.kept?.value ?? await both.reading ?? { claude: null, codex: null };
-      const before = accounts().earlier, agy = antigravity(), kept = agy.kept?.value, shown = kept && groupsSince(kept, agy.earlier);
-      return { claude: claude && sinceDayAgo(claude, before.map(({ at, value }) => ({ at, window: value.claude }))),
-        codex: codex && sinceDayAgo(codex, before.map(({ at, value }) => ({ at, window: value.codex }))),
+      const at = accounts().kept?.at ?? 0, agy = antigravity(), kept = agy.kept?.value;
+      const shown = kept && { ...kept, groups: kept.groups.map((group) => ({ ...group, windows: group.windows.map((window) =>
+        window.window === "weekly" ? history.since(window, "antigravity", agy.kept!.at, group.name) : window) })) };
+      return { claude: claude && history.since(claude, "claude", at), codex: codex && history.since(codex, "codex", at),
         antigravity: !agy.kept ? { pending: true } : shown && Date.now() - agy.kept.at >= DATED ? { ...shown, readAt: agy.kept.at } : shown ?? null,
         ...(both.kept && both.reading || agy.reading ? { updating: true } : {}) };
     },

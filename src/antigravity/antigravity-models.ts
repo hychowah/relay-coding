@@ -11,10 +11,10 @@
 // minutes, and a failed read is not retried for a minute, however often a page or the + form asks. The server also
 // starts one read of each command at start (`warm`), inside the same bounds.
 //
-// The last good list and usage reading are saved in the data folder (`AntigravityKept`, antigravity-kept.json) with
-// when each was read, and read back as untrusted as agy's output. The saved list is an ordinary kept list with its true
-// age: a new read runs when it is over ten minutes old, and no list over a day old is served. How the saved usage
-// reading stands in, and how often usage is read, is said once, at `accountUsage` in usage.ts.
+// The last good list is saved in the data folder (`AntigravityKept`, antigravity-kept.json) with when it was read, and
+// read back as untrusted as agy's output. The saved list is an ordinary kept list with its true age: a new read runs
+// when it is over ten minutes old, and no list over a day old is served. Usage readings are logged, and how the last
+// one stands in after a restart and how often usage is read are said once, at `accountUsage` in usage.ts.
 //
 // `-p /usage` is agy's prompt mode. A usage run that answers with a conversation id or a turn count above zero would be
 // spending the user's quota, so it is a failed read, logged as such, and usage is not run again until the server
@@ -77,11 +77,9 @@ export interface AntigravityModels {
   /** The kept list at once, [] before the first good read, starting a read when `list` would. For a page, which never
       waits for agy. */
   kept(): AgyModel[];
-  /** agy's account usage, read at once each time it is asked (`antigravityUsage`), and saved when good; the caller
-      bounds how often. Null, without a run, once a run answered as a conversation. */
+  /** agy's account usage, read at once each time it is asked (`antigravityUsage`); the caller bounds how often. Null,
+      without a run, once a run answered as a conversation. */
   usage(): Promise<GroupedUsage | null>;
-  /** The usage reading saved from before a restart, with when it was read, if within a day. */
-  savedUsage(): { at: number; value: GroupedUsage } | undefined;
 }
 
 /** agy's efforts, in the order the Effort menus show them. An entry id that ends in `-<effort>` is a model with that
@@ -173,7 +171,7 @@ export function catalogOf(listed: AgyModel[]): AgyCatalog {
     next. The defaults are the product's; the tests pass shorter ones. */
 export interface ModelWaits { timeout: number; fresh: number; retry: number }
 const WAITS: ModelWaits = { timeout: 15_000, fresh: 10 * 60_000, retry: 60_000 };
-// How long a list or usage reading may stand in for a new one, also from the saved copy after a restart.
+// How long a list may stand in for a new one, also from the saved copy after a restart.
 const STALE = 24 * 60 * 60_000;
 const MAX_MODELS = 200; // entries kept of one list, read or saved
 const MODELS_ARGS = ["--output-format=json", "models"];
@@ -182,8 +180,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,127}$/;
 const LABEL_LENGTH = 200;
 const NOT_LISTED = "Antigravity's models could not be listed.";
 
-/** `kept` saves each good list and usage reading, and gives back those saved before a restart (none in a test that
-    passes none). */
+/** `kept` saves each good list, and gives back the one saved before a restart (none in a test that passes none). */
 export function createAntigravityModels({ command, waits = WAITS, kept }: { command: string; waits?: ModelWaits; kept?: AntigravityKept }): AntigravityModels {
   let models: AgyModel[] | undefined; // the last good read's list
   // When the kept list was read, by the monotonic clock (for the ten minutes and the minute's pause) and by the wall
@@ -192,10 +189,10 @@ export function createAntigravityModels({ command, waits = WAITS, kept }: { comm
   let reading: Promise<AgyModel[] | undefined> | undefined;
   // A list saved within a day stands in, as old as it is, until the first good read replaces it. One that does not is
   // dropped from the file at its next save.
-  const saved = kept?.get("models"), savedAge = saved ? Date.now() - saved.at : NaN;
+  const saved = kept?.get(), savedAge = saved ? Date.now() - saved.at : NaN;
   const savedList = saved && savedAge >= 0 && savedAge < STALE && Array.isArray(saved.value) ? entriesOf(saved.value) : [];
   if (savedList.length) { models = savedList; readAt = performance.now() - savedAge; readOn = saved!.at; }
-  else if (saved) kept!.drop("models");
+  else if (saved) kept!.drop();
   // Set once a usage run answered as a conversation: usage is not run again until the server restarts.
   let spent = false;
   // The kept list while it is within a day old.
@@ -206,7 +203,7 @@ export function createAntigravityModels({ command, waits = WAITS, kept }: { comm
     const now = performance.now();
     if (reading || now - readAt < waits.fresh || now - failedAt < waits.retry) return;
     reading = read().then((read) => {
-      if (read) { models = read; readAt = performance.now(); readOn = Date.now(); kept?.set("models", read); }
+      if (read) { models = read; readAt = performance.now(); readOn = Date.now(); kept?.set(read); }
       else failedAt = performance.now();
       reading = undefined;
       return read;
@@ -228,14 +225,7 @@ export function createAntigravityModels({ command, waits = WAITS, kept }: { comm
       if (spent) return null;
       const read = await antigravityUsage(command, waits.timeout);
       if (read === SPENT) { spent = true; return null; }
-      if (read) kept?.set("usage", read.saved);
-      return read?.reading ?? null;
-    },
-    savedUsage() {
-      const saved = kept?.get("usage"), age = saved ? Date.now() - saved.at : NaN;
-      const read = saved && age >= 0 && age < STALE && Array.isArray(saved.value) ? usageOf(saved.value) : undefined;
-      if (saved && !read) kept!.drop("usage");
-      return read && { at: saved!.at, value: read.reading };
+      return read;
     },
   };
 
@@ -323,7 +313,7 @@ async function antigravityUsage(command: string, timeout: number) {
     return SPENT;
   }
   const usage = "stdout" in ran ? parseUsage(ran.stdout) : null;
-  logged("antigravity-usage", usage ? { groups: usage.reading.groups.length } : { failed: "failed" in ran ? ran.failed : "no envelope" });
+  logged("antigravity-usage", usage ? { groups: usage.groups.length } : { failed: "failed" in ran ? ran.failed : "no envelope" });
   return usage;
 }
 const SPENT = Symbol("spent");
@@ -352,28 +342,24 @@ function parseUsage(stdout: string) {
   return null;
 }
 
-/** A group in agy's own form, as it is saved: its name and its windows' remaining fractions and reset times. */
-interface SavedGroup { name: string; buckets: { window: UsageWindow["window"]; remaining_fraction: number; reset_time?: string }[] }
-
-/** agy's usage groups, from its output or the saved copy, as the reading the screen shows and as the copy to save; none
-    without a group that has a valid window. Of the first ten groups, one is kept by its bounded name, with a weekly or
+/** agy's usage groups, from its output, as the reading the screen shows; none without a group that has a valid
+    window. Of the first ten groups, one is kept by its bounded name, with a weekly or
     "5h" window with a remaining fraction from 0 to 1, the first of each, and its reset time when that parses as a date;
     anything else is left out. */
-function usageOf(listed: unknown[]): { reading: GroupedUsage; saved: SavedGroup[] } | undefined {
-  const groups: UsageGroup[] = [], saved: SavedGroup[] = [];
+function usageOf(listed: unknown[]): GroupedUsage | undefined {
+  const groups: UsageGroup[] = [];
   for (const group of listed.slice(0, GROUPS) as any[]) {
     const name = oneLine(typeof group?.name === "string" ? group.name : "", GROUP_NAME_LENGTH);
     if (!name || !Array.isArray(group.buckets) || groups.some((kept) => kept.name === name)) continue;
-    const windows: UsageWindow[] = [], buckets: SavedGroup["buckets"] = [];
+    const windows: UsageWindow[] = [];
     for (const bucket of group.buckets) {
       const window = WINDOWS.find((known) => known === bucket?.window), remaining = bucket?.remaining_fraction;
       if (!window || windows.some((kept) => kept.window === window)) continue;
       if (typeof remaining !== "number" || !Number.isFinite(remaining) || remaining < 0 || remaining > 1) continue;
       const reset = typeof bucket.reset_time === "string" && bucket.reset_time.length <= 64 ? Date.parse(bucket.reset_time) : NaN;
       windows.push({ window, usedPercent: Math.round((1 - remaining) * 100), resetsAt: Number.isFinite(reset) ? reset : null });
-      buckets.push({ window, remaining_fraction: remaining, ...(Number.isFinite(reset) ? { reset_time: new Date(reset).toISOString() } : {}) });
     }
-    if (windows.length) { groups.push({ name, windows }); saved.push({ name, buckets }); }
+    if (windows.length) groups.push({ name, windows });
   }
-  return groups.length ? { reading: { groups }, saved } : undefined;
+  return groups.length ? { groups } : undefined;
 }

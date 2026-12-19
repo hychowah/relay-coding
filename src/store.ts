@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type Target } from "./config.ts";
 
@@ -227,37 +227,95 @@ export interface KeptReading { at: number; value: unknown }
 const KEPT_BYTES = 256 * 1024;
 
 /**
- * The last good model list and usage reading agy gave (antigravity-models.ts checks what it saves and what it reads
- * back), each with when it was read, in one small JSON file, so that after a restart the screen answers at once. It
- * holds only what the screen shows; nothing of any conversation. A file that is missing, over 256 KiB or cannot be
- * parsed is ignored, as is an entry without a time; an entry its reader rejects is left out of the next save. Writes are synchronous and atomic; one that fails leaves the file as
- * it was and keeps the new reading in memory.
+ * The last good model list agy gave (antigravity-models.ts checks what it saves and what it reads back), with when it
+ * was read, in one small JSON file, so that after a restart the screen answers at once. It holds only what the screen
+ * shows; nothing of any conversation. A file that is missing, over 256 KiB or cannot be parsed is ignored, as is an
+ * entry without a time, and any other key (such as the `usage` reading files before the usage log held) is left out of
+ * the next save; an entry its reader rejects is left out of the next save too. Writes are synchronous and atomic; one
+ * that fails leaves the file as it was and keeps the new list in memory.
  */
 export class AntigravityKept {
   private readonly file: string;
-  private kept: Partial<Record<"models" | "usage", KeptReading>> = {};
+  private kept: { models?: KeptReading } = {};
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.file = join(dataDir, "antigravity-kept.json");
     try {
       if (statSync(this.file).size > KEPT_BYTES) return;
-      const saved = JSON.parse(readFileSync(this.file, "utf8"));
-      for (const kind of ["models", "usage"] as const) {
-        const entry = saved?.[kind];
-        if (typeof entry?.at === "number" && Number.isFinite(entry.at) && entry.value !== undefined) this.kept[kind] = { at: entry.at, value: entry.value };
-      }
+      const entry = JSON.parse(readFileSync(this.file, "utf8"))?.models;
+      if (typeof entry?.at === "number" && Number.isFinite(entry.at) && entry.value !== undefined) this.kept = { models: { at: entry.at, value: entry.value } };
     } catch { /* No file, or one that cannot be read: nothing is kept. */ }
   }
 
-  get(kind: "models" | "usage"): KeptReading | undefined { return this.kept[kind]; }
+  get(): KeptReading | undefined { return this.kept.models; }
 
-  /** Forgets an entry its reader would not use, so that the next save leaves it out. */
-  drop(kind: "models" | "usage") { const { [kind]: _, ...rest } = this.kept; this.kept = rest; }
+  /** Forgets the list its reader would not use, so that the next save leaves it out. */
+  drop() { this.kept = {}; }
 
-  set(kind: "models" | "usage", value: unknown, at = Date.now()) {
-    this.kept = { ...this.kept, [kind]: { at, value } };
+  set(value: unknown, at = Date.now()) {
+    this.kept = { models: { at, value } };
     try { save(this.file, this.kept); } catch { /* The next good read saves again. */ }
+  }
+}
+
+const LOG_TAIL = 4 * 1024 * 1024; // bytes of the usage log read back, from its end
+
+/**
+ * Every good account usage reading this server made, as JSON lines in usage-log.jsonl in the data folder (0o600), kept
+ * for good so that a later graph can read the history. usage.ts writes the rows and checks what it reads back; this
+ * class knows only each row's time (`at`, epoch ms). Appends are synchronous, and one that fails is skipped (the
+ * history in memory is unaffected). A line cut short by a crash is skipped on reading, and the next append starts on a
+ * new line.
+ */
+export class UsageLog {
+  private readonly file: string;
+  private newLine = false; // whether the file ends without a newline, so the next append must start one
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "usage-log.jsonl");
+    try {
+      const last = this.tail(1);
+      this.newLine = last.text !== "" && last.text !== "\n";
+    } catch { /* No file yet. */ }
+  }
+
+  /** Appends the rows of one reading. */
+  append(rows: { at: number }[]) {
+    if (!rows.length) return;
+    try {
+      appendFileSync(this.file, (this.newLine ? "\n" : "") + rows.map((row) => JSON.stringify(row) + "\n").join(""), { mode: 0o600 });
+      this.newLine = false;
+    } catch { /* Skipped: the history in memory keeps the reading. */ }
+  }
+
+  /** The rows at or after `at`, oldest first, read from at most the file's last 4 MiB; none when the file is missing or
+      unreadable. Fields other than `at` are unchecked. */
+  since(at: number): ({ at: number } & Record<string, unknown>)[] {
+    let lines: string[];
+    try {
+      const { text, cut } = this.tail(LOG_TAIL);
+      lines = text.split("\n");
+      if (cut) lines.shift(); // the part of a line before the tail
+    } catch { return []; }
+    const rows: ({ at: number } & Record<string, unknown>)[] = [];
+    for (const line of lines) {
+      let row: any;
+      try { row = JSON.parse(line); } catch { continue; }
+      if (typeof row?.at === "number" && row.at >= at) rows.push(row);
+    }
+    return rows;
+  }
+
+  /** The file's last `bytes` bytes as text, and whether they start after the file's start. */
+  private tail(bytes: number) {
+    const fd = openSync(this.file, "r");
+    try {
+      const size = fstatSync(fd).size, start = Math.max(0, size - bytes), buffer = Buffer.alloc(size - start);
+      readSync(fd, buffer, 0, buffer.length, start);
+      return { text: buffer.toString("utf8"), cut: start > 0 };
+    } finally { closeSync(fd); }
   }
 }
 

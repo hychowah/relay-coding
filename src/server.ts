@@ -30,7 +30,7 @@ import { createConversationFollow, type ConversationFollow } from "./conversatio
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -107,13 +107,14 @@ export interface CodingAppOptions {
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
   antigravity: AntigravityAcp; // the `agy acp` processes that drive Antigravity conversations
   antigravityModels: AntigravityModels; // agy's model list, from `agy models`, and its account usage
+  usageLog: UsageLog; // every good account usage reading, kept for good (usage-log.jsonl)
   dataDir: string;
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
   remote: RemoteWorkspaces; // workspaces on other devices (docs/remote-devices.md); none without a devices file
 }
 
 export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot,
-  antigravity, antigravityModels, dataDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
+  antigravity, antigravityModels, usageLog, dataDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
   const app = new Hono();
   // The machine a workspace's folders are on (workspace-host.ts): this computer, or the device its target names, which
   // the targets file was checked to list (config.ts). Every workspace read asks it; nothing falls back to here.
@@ -597,7 +598,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // agy's usage has its own kept reading in `accountUsage`: at most one run a minute, a failed read included, and no
   // answer waits for it.
   const usage = accountUsage({ claude: () => claudeCode.weeklyUsage(claudePath), codex: () => codexWeeklyUsage(codexPath),
-    antigravity: () => antigravityModels.usage() }, { antigravity: antigravityModels.savedUsage() });
+    antigravity: () => antigravityModels.usage() }, usageLog);
   app.get("/api/usage", async (c) => c.json(await usage.read()));
 
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
@@ -1064,7 +1065,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot,
     attachmentRoot: agentAttachmentRoot(settings.dataDir, "antigravity"), runs: new AntigravityRuns(settings.dataDir) });
   // Runs `agy models` at start and for the + form, a settings change and a page's choices, at most once every ten
-  // minutes, and keeps the last good list and usage reading in the data folder.
+  // minutes, and keeps the last good list in the data folder.
   const antigravityModels = createAntigravityModels({ command: settings.agyPath, kept: new AntigravityKept(settings.dataDir) });
   // Workspaces on other devices, each reached through its worker; nothing connects until the user opens one.
   const remote = createRemoteWorkspaces(settings.devices, { sshPath: settings.sshPath,
@@ -1074,6 +1075,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const codex = createCodexes({ local: createCodex(settings.codexPath, sharedRuntime(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"))),
     codexPath: settings.codexPath, dataDir: settings.dataDir, remote });
   const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity, antigravityModels, remote,
+    usageLog: new UsageLog(settings.dataDir),
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },

@@ -1,15 +1,33 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { accountUsage } from "../src/usage.ts";
+import { UsageLog } from "../src/store.ts";
+import { accountUsage, type GroupedUsage } from "../src/usage.ts";
 import { HOLD, USAGE_LISTING, USAGE_READING as AGY_READING } from "./agy-stand-in.ts";
 import { setup } from "./fixture.ts";
 
 const AGY_USAGE = "--output-format json -p /usage";
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** A data folder of the test's own. */
+function dataFolder(t: { after: (done: () => void) => void }) {
+  const dir = mkdtempSync(join(tmpdir(), "coding-usage-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  return dir;
+}
+/** An empty usage log in a data folder of the test's own. */
+const emptyLog = (t: { after: (done: () => void) => void }) => new UsageLog(dataFolder(t));
+/** Antigravity's reading at `at` as the usage log's lines, as this server writes them. */
+const agyLines = (at: number, reading: GroupedUsage) => reading.groups.flatMap((group) => group.windows.map((window) =>
+  JSON.stringify({ at, account: "antigravity", group: group.name, window: window.window, usedPercent: window.usedPercent, resetsAt: window.resetsAt }) + "\n")).join("");
+/** A usage log in a data folder of the test's own that holds Antigravity's reading from `at`. */
+function agyLog(t: { after: (done: () => void) => void }, at: number, reading: GroupedUsage) {
+  const dir = dataFolder(t);
+  writeFileSync(join(dir, "usage-log.jsonl"), agyLines(at, reading));
+  return new UsageLog(dir);
+}
 /** Reads until the reading is no longer updating (Antigravity's read, which no answer waits for, has ended). */
 async function settled(read: () => Promise<any>) {
   for (let wait = 0; ; wait++) {
@@ -55,7 +73,7 @@ test("a reading over a minute old answers at once while one new reading replaces
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   let calls = 0, percent = 10, gate = Promise.resolve();
   const claude = async () => { calls++; await gate; return { usedPercent: percent, resetsAt: null }; };
-  const usage = accountUsage({ claude, codex: async () => { throw new Error("Codex is not installed."); }, antigravity: async () => null });
+  const usage = accountUsage({ claude, codex: async () => { throw new Error("Codex is not installed."); }, antigravity: async () => null }, emptyLog(t));
   const first = { claude: { usedPercent: 10, resetsAt: null }, codex: null, antigravity: null };
   await Promise.all([usage.read(), usage.read()]);
   assert.deepEqual(await usage.read(), first);
@@ -117,7 +135,7 @@ test("each window says what it used since this server's oldest reading of it in 
   let claude = 10, codex = { usedPercent: 50, resetsAt: 5_000 }, gemini = 3, hours = 40;
   const usage = accountUsage({ claude: async () => ({ usedPercent: claude, resetsAt: null }), codex: async () => codex,
     antigravity: async () => ({ groups: [{ name: "Gemini Models", windows: [{ window: "weekly", usedPercent: gemini, resetsAt: null },
-      { window: "5h", usedPercent: hours, resetsAt: null }] }] }) });
+      { window: "5h", usedPercent: hours, resetsAt: null }] }] }) }, emptyLog(t));
   /** A new reading of every account at that minute. */
   const at = async (minute: number): Promise<any> => {
     t.mock.timers.setTime(minutes(minute));
@@ -151,7 +169,7 @@ test("a reading of Antigravity over a minute old answers at once while one new r
   const gate = new Promise<void>((done) => { release = done; });
   const reading = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 3, resetsAt: null }] }] };
   const usage = accountUsage({ claude: async () => null, codex: async () => null,
-    antigravity: async () => { if (++agyCalls > 1) await gate; return reading; } });
+    antigravity: async () => { if (++agyCalls > 1) await gate; return reading; } }, emptyLog(t));
   await usage.read();
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: reading });
@@ -165,23 +183,25 @@ test("a reading of Antigravity over a minute old answers at once while one new r
   assert.equal(agyCalls, 2);
 });
 
-test("a reading saved before a restart answers at once with when it was read while one new reading runs; one under five minutes old shows no time", async (t) => {
+test("Antigravity's last reading in the usage log answers at once after a restart with when it was read while one new reading runs; one under five minutes old shows no time", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 10_000_000 });
   let agyCalls = 0, release!: () => void;
   const gate = new Promise<void>((done) => { release = done; });
   const saved = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 3, resetsAt: null }] }] };
   const now = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 4, resetsAt: null }] }] };
   const usage = accountUsage({ claude: async () => null, codex: async () => null,
-    antigravity: async () => { agyCalls++; await gate; return now; } }, { antigravity: { at: 10_000_000 - 3 * 60 * 60_000, value: saved } });
+    antigravity: async () => { agyCalls++; await gate; return now; } }, agyLog(t, 10_000_000 - 3 * 60 * 60_000, saved));
   for (let screen = 0; screen < 5; screen++)
     assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: { ...saved, readAt: 10_000_000 - 3 * 60 * 60_000 }, updating: true });
   assert.equal(agyCalls, 1);
   release();
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: now });
+  // The logged reading is also the start of the new one's past day.
+  assert.deepEqual(await usage.read(), { claude: null, codex: null, antigravity: { groups: [{ name: "Gemini Models", windows: [
+    { ...now.groups[0].windows[0], dayPercent: 1, daySince: 10_000_000 - 3 * 60 * 60_000 }] }] } });
   // Past a minute a new reading runs; until it ends the kept one shows without a time.
   const recent = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => new Promise(() => {}) },
-    { antigravity: { at: 10_000_000 - 4 * 60_000, value: saved } });
+    agyLog(t, 10_000_000 - 4 * 60_000, saved));
   assert.deepEqual(await recent.read(), { claude: null, codex: null, antigravity: saved, updating: true });
 });
 
@@ -200,13 +220,12 @@ test("the reads at server start run agy's list and usage once each, in the backg
   assert.deepEqual(agyModels.spawns.map((spawn) => spawn.argv).sort(), [["--output-format", "json", "-p", "/usage"], ["--output-format=json", "models"]]);
 });
 
-test("the reads at server start run nothing when the saved list is under ten minutes old and the saved usage under a minute", async (t) => {
-  const groups = JSON.parse(USAGE_LISTING).command.data.groups;
+test("the reads at server start run nothing when the saved list is under ten minutes old and the logged usage under a minute", async (t) => {
   const { app, request, agyModels } = await setup(t, (dir) => {
     mkdirSync(join(dir, "data"), { recursive: true });
     writeFileSync(join(dir, "data", "antigravity-kept.json"), JSON.stringify({
-      models: { at: Date.now() - 60_000, value: [{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" }] },
-      usage: { at: Date.now() - 30_000, value: groups } }));
+      models: { at: Date.now() - 60_000, value: [{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" }] } }));
+    writeFileSync(join(dir, "data", "usage-log.jsonl"), agyLines(Date.now() - 30_000, AGY_READING as GroupedUsage));
     return [];
   });
   app.warm();
@@ -216,12 +235,81 @@ test("the reads at server start run nothing when the saved list is under ten min
   assert.equal(agyModels.spawns.length, 0);
 });
 
-test("a reading saved before a restart gives way to Unavailable when the first read after the restart fails", async () => {
+test("a logged reading from before a restart gives way to Unavailable when the first read after the restart fails", async (t) => {
   const saved = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 3, resetsAt: null }] }] };
   const usage = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => pause(100).then(() => null) },
-    { antigravity: { at: Date.now() - 3 * 60 * 60_000, value: saved } });
+    agyLog(t, Date.now() - 3 * 60 * 60_000, saved));
   assert.equal((await usage.read()).antigravity?.hasOwnProperty("groups"), true);
   assert.deepEqual(await settled(() => usage.read()), { claude: null, codex: null, antigravity: null });
+});
+
+test("every good reading is logged, one line per window with only what the screen shows, and a restart over the log keeps each weekly window's past day", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 10_000_000 });
+  const dir = dataFolder(t);
+  let claude: any = { usedPercent: 10, resetsAt: 5_000 }, codex: any = null;
+  const agy = { groups: [{ name: "Gemini Models", windows: [{ window: "weekly" as const, usedPercent: 3, resetsAt: null },
+    { window: "5h" as const, usedPercent: 40, resetsAt: 7_000 }] }] };
+  const readers = { claude: async () => claude, codex: async () => codex, antigravity: async () => agy };
+  const usage = accountUsage(readers, new UsageLog(dir));
+  await usage.read();
+  await new Promise((done) => setImmediate(done));
+  // A failed read (Codex here) is not logged. Each account's reading is appended when it ends.
+  const lines = () => readFileSync(join(dir, "usage-log.jsonl"), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+  const accounts = ["claude", "codex", "antigravity"];
+  assert.deepEqual(lines().sort((a, b) => accounts.indexOf(a.account) - accounts.indexOf(b.account)), [{ at: 10_000_000, account: "claude", window: "weekly", usedPercent: 10, resetsAt: 5_000 },
+    { at: 10_000_000, account: "antigravity", group: "Gemini Models", window: "weekly", usedPercent: 3, resetsAt: null },
+    { at: 10_000_000, account: "antigravity", group: "Gemini Models", window: "5h", usedPercent: 40, resetsAt: 7_000 }]);
+  assert.equal(statSync(join(dir, "usage-log.jsonl")).mode & 0o777, 0o600);
+  // Two hours later, after a restart, the new server compares with the logged readings; the 5h window gets no figure.
+  t.mock.timers.setTime(10_000_000 + 2 * 60 * 60_000);
+  claude = { usedPercent: 14, resetsAt: 5_000 }; codex = { usedPercent: 1, resetsAt: null };
+  agy.groups[0].windows = [{ window: "weekly", usedPercent: 8, resetsAt: null }, { window: "5h", usedPercent: 50, resetsAt: 7_000 }];
+  const restarted = accountUsage(readers, new UsageLog(dir));
+  const read = await settled(() => restarted.read());
+  assert.deepEqual([read.claude, read.codex], [{ usedPercent: 14, resetsAt: 5_000, dayPercent: 4, daySince: 10_000_000 }, { usedPercent: 1, resetsAt: null }]);
+  assert.deepEqual(read.antigravity.groups[0].windows, [{ window: "weekly", usedPercent: 8, resetsAt: null, dayPercent: 5, daySince: 10_000_000 },
+    { window: "5h", usedPercent: 50, resetsAt: 7_000 }]);
+  assert.equal(lines().length, 7);
+});
+
+test("logged rows over a day old, from the future or of another shape are not read back", async (t) => {
+  const now = 100 * 60 * 60_000;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const dir = dataFolder(t);
+  const row = (fields: object) => JSON.stringify({ at: now - 2 * 60 * 60_000, account: "claude", window: "weekly", usedPercent: 10, resetsAt: null, ...fields });
+  writeFileSync(join(dir, "usage-log.jsonl"), [row({ at: now - 25 * 60 * 60_000 }), row({ at: now + 60_000 }), row({ account: "other" }),
+    row({ window: "daily" }), row({ usedPercent: 101 }), row({ usedPercent: "10" }), row({ resetsAt: "soon" }), row({ group: 7 }), "[1]", "not json", ""].join("\n"));
+  const usage = accountUsage({ claude: async () => ({ usedPercent: 20, resetsAt: null }), codex: async () => null, antigravity: async () => null }, new UsageLog(dir));
+  assert.deepEqual((await usage.read()).claude, { usedPercent: 20, resetsAt: null });
+  // Malformed Antigravity rows under a day old do not stand in, nor does a well-formed one over a day old.
+  const agyRow = (fields: object) => row({ account: "antigravity", group: "Gemini Models", ...fields });
+  const malformed = dataFolder(t);
+  writeFileSync(join(malformed, "usage-log.jsonl"), [agyRow({ group: 7 }), agyRow({ resetsAt: "soon" }), agyRow({ usedPercent: 101 }),
+    agyRow({ usedPercent: "3" }), agyRow({ window: "daily" })].join("\n") + "\n");
+  const unread = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => new Promise(() => {}) }, new UsageLog(malformed));
+  assert.deepEqual((await unread.read()).antigravity, { pending: true });
+  const old = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => new Promise(() => {}) },
+    agyLog(t, now - 25 * 60 * 60_000, { groups: [{ name: "Gemini Models", windows: [{ window: "weekly", usedPercent: 3, resetsAt: null }] }] }));
+  assert.deepEqual((await old.read()).antigravity, { pending: true });
+});
+
+test("the usage log reads back rows in order from its last 4 MiB only, skips a line cut short and starts the next append on a new line", (t) => {
+  const dir = dataFolder(t), file = join(dir, "usage-log.jsonl");
+  assert.deepEqual(new UsageLog(dir).since(0), []);
+  writeFileSync(file, JSON.stringify({ at: 1, old: "x".repeat(5 * 1024 * 1024) }) + "\n" + JSON.stringify({ at: 2 }) + "\n" + JSON.stringify({ at: 3 }) + "\n{\"at\":4,\"cut");
+  const log = new UsageLog(dir);
+  assert.deepEqual(log.since(0), [{ at: 2 }, { at: 3 }]);
+  assert.deepEqual(log.since(3), [{ at: 3 }]);
+  log.append([{ at: 5 }, { at: 6 }]);
+  assert.deepEqual(log.since(0), [{ at: 2 }, { at: 3 }, { at: 5 }, { at: 6 }]);
+  appendFileSync(file, "\n");
+  assert.deepEqual(new UsageLog(dir).since(0).map((row) => row.at), [2, 3, 5, 6]);
+  // A folder where the file should be: nothing is read, and an append is skipped.
+  const other = dataFolder(t);
+  mkdirSync(join(other, "usage-log.jsonl"));
+  const blocked = new UsageLog(other);
+  blocked.append([{ at: 1 }]);
+  assert.deepEqual(blocked.since(0), []);
 });
 
 test("weekly usage still reports Claude Code when Codex is unavailable", async (t) => {

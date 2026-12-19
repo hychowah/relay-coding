@@ -144,13 +144,13 @@ hosts). The coding mailbox follows its own section.
     answers with a conversation id or a turn count above zero is logged as such
     (identifiers only), shows Unavailable, and usage is not run again until the
     server restarts. The reads at start run after the server listens and change
-    only what is kept; none is retried in a loop.
-  - The last good list and usage reading are kept in `antigravity-kept.json` in the
-    data folder (only model ids and labels, usage group names with their windows'
-    fractions and reset times, and when each was read; nothing of any
-    conversation). After a restart the saved list is an ordinary kept list with its
-    true age (at most a day); the saved usage reading stands in only until the
-    first read ends (`accountUsage` in `src/usage.ts`). A model agy dropped since
+    only what is kept and the usage log; none is retried in a loop.
+  - The last good list is kept in `antigravity-kept.json` in the data folder
+    (only model ids and labels, and when it was read; nothing of any
+    conversation). After a restart the saved list is an ordinary kept list with
+    its true age (at most a day). agy's last logged usage reading under a day old
+    stands in only until the first read ends (`accountUsage` in `src/usage.ts`).
+    A model agy dropped since
     is refused by agy at `session/set_model`, which refuses that send with nothing
     written.
   - Every prompt follows the conversation's recorded mode (`session/set_mode`) and,
@@ -323,6 +323,9 @@ hosts). The coding mailbox follows its own section.
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.
   No folder is ever shown to the agent.
+- Every good account usage reading is logged for good in `usage-log.jsonl` in
+  the data folder: only the figures the screen shows (fields in
+  `docs/setup.md`), nothing of any conversation. Logging never starts a read.
 - Keep machine paths, addresses and personal details out of tracked files.
   `targets.json`, `devices.json`, `data/` and `build/` stay local.
 

@@ -14,16 +14,19 @@ const icons = {
 const BarIcon = ({ name }) => html`<svg class="bar-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
   fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d=${icons[name]} /></svg>`;
 
-// Bind to the main pane. Leave native scrolling, text editing and terminal input alone.
+// Bind to the main pane. Leave text editing, terminal input, dividers, drawing and panning surfaces (touch-action: none)
+// and a box a right swipe would scroll back alone. Buttons and links stay in: a swipe never taps them, and a
+// conversation is mostly tool-call rows.
 export function useBarSwipe(enabled, open) {
   const start = useRef(null);
   return {
     onTouchStart(event) {
       start.current = null;
       if (!enabled || event.touches.length !== 1 ||
-          event.target.closest('input, textarea, select, button, a, [contenteditable], .terminal-box, [role="separator"]')) return;
+          event.target.closest('input, textarea, select, [contenteditable], .terminal-box, [role="separator"]')) return;
       for (let node = event.target; node !== event.currentTarget; node = node.parentElement) {
-        if (node.scrollWidth > node.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(node).overflowX)) return;
+        const style = getComputedStyle(node);
+        if (style.touchAction === 'none' || (node.scrollLeft > 0 && ['auto', 'scroll'].includes(style.overflowX))) return;
       }
       start.current = event.touches[0];
     },
@@ -34,7 +37,7 @@ export function useBarSwipe(enabled, open) {
       if (!enabled || !from || event.touches.length || event.changedTouches.length !== 1) return;
       const to = event.changedTouches[0];
       const dx = to.clientX - from.clientX;
-      if (dx >= 60 && dx > 2 * Math.abs(to.clientY - from.clientY)) open();
+      if (dx >= 60 && dx > 1.5 * Math.abs(to.clientY - from.clientY)) open();
     },
   };
 }

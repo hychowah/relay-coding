@@ -40,7 +40,9 @@ test('a right swipe opens the phone sidebar without taking over scrolling', asyn
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const reply = 'A long reply to scroll through.\n\n'.repeat(80) + '    ' + 'wide '.repeat(100);
   transcript(dir, 'claude', idle, [{ type: 'ai-title', aiTitle: 'Swipe', sessionId: 'x' },
-    said('a1', 1, 'assistant', [{ type: 'text', text: reply }])].map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+    said('t1', 1, 'assistant', [{ type: 'tool_use', name: 'Read', id: 'read', input: { file_path: 'notes.txt' } }]),
+    said('t2', 2, 'user', [{ type: 'tool_result', tool_use_id: 'read', content: 'Notes.' }]),
+    said('a1', 3, 'assistant', [{ type: 'text', text: reply }])].map((line) => ({ ...line, cwd: join(dir, 'repo') })));
   const { page, failures } = await openOnPhone(t, app, 'Swipe');
   const chat = page.locator('.conversation');
   await chat.locator('p').last().waitFor();
@@ -70,6 +72,38 @@ test('a right swipe opens the phone sidebar without taking over scrolling', asyn
   await swipe(100, 180, 10);
   await page.locator('.bar-open .hide-bar').waitFor();
   assert.equal(await page.locator('main').evaluate(el => el.hasAttribute('inert')), true);
+
+  // Opens from a tool-call row (a button), from a code block a right swipe cannot scroll, and along a thumb's curve.
+  async function opens(target: typeof code | null, dx: number, dy: number) {
+    await page.locator('.bar-open .hide-bar').click();
+    await page.waitForFunction(() => !document.querySelector('main')!.hasAttribute('inert'));
+    const y = !target ? 360 : await target.evaluate(el => {
+      el.scrollLeft = 0;
+      el.scrollIntoView({ block: 'center' });
+      const box = el.getBoundingClientRect();
+      return box.y + box.height / 2;
+    });
+    await swipe(100, dx, dy, y);
+    await page.locator('.bar-open .hide-bar').waitFor();
+  }
+  await opens(code, 180, 0);
+  await opens(page.locator('.step-line'), 180, 0);
+  await opens(null, 180, 100);
+
+  // A drawing or panning surface (touch-action: none) keeps its own gestures.
+  await page.locator('.bar-open .hide-bar').click();
+  await page.waitForFunction(() => !document.querySelector('main')!.hasAttribute('inert'));
+  const pad = await page.locator('.conversation .step').evaluate(el => {
+    const surface = Object.assign(document.createElement('div'), { className: 'drawing' });
+    surface.style.cssText = 'touch-action: none; height: 200px';
+    el.after(surface);
+    surface.scrollIntoView({ block: 'center' });
+    const box = surface.getBoundingClientRect();
+    return box.y + box.height / 2;
+  });
+  await swipe(100, 180, 0, pad);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('main').evaluate(el => el.hasAttribute('inert')), false);
   assert.deepEqual(failures, []);
 });
 

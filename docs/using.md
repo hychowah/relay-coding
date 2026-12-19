@@ -41,7 +41,10 @@ separate **Code:** label shows that worktree's branch and path.
 Drag the dividers, or focus one and use arrow keys, to resize the panes.
 
 On a phone (760 px wide or less), swipe right across the conversation or tap the
-sidebar button to open the sidebar. The header fits on one row with the sidebar button, the
+sidebar button to open the sidebar. The swipe starts anywhere in the conversation,
+tool-call rows included, except in a text box, the terminal, the design canvas, an
+annotated picture or a code block, diff or table already scrolled sideways (there
+it scrolls that box back). The header fits on one row with the sidebar button, the
 title, its status, **Stop** while it runs and a toggle. Tap the toggle to show the
 session's details, the copy button and the rest of the header, layout controls
 included; tapping the title renames the session. Errors and a warning about

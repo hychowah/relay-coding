@@ -432,7 +432,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
         const { rows, activity, workspaceOrder, warning } = await sessions((folder) => branches.has(folder));
-        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: row.folder })), activity, workspaceOrder,
+        // `branch` only for a worktree on a branch: a mention's reference names no folder (mentions.js).
+        const branchOf = (folder: string) => trees.find((tree) => tree.folder === folder)?.branch;
+        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: row.folder,
+          ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) })), activity, workspaceOrder,
           ...(warning ? { warning } : {}) };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
@@ -551,11 +554,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/sessions", async (c) => {
     try {
       const { rows, activity, workspaceOrder, warning } = await sessions();
-      const groups = new Map<string, { project: string; sessions: ReturnType<typeof listed>[] }>();
+      // Each row's visible workspace and branch, from the worktrees last listed, for a mention's reference (mentions.js).
+      const spaces = (await listings(workspaces())).map(({ target, trees }) => ({ target, trees, folders: foldersOf(target, trees) }));
+      const groups = new Map<string, { project: string; sessions: (ReturnType<typeof listed> & { targetId?: string; branch?: string })[] }>();
       for (const row of rows) {
-        const project = projectOf(row.folder);
+        const project = projectOf(row.folder), space = spaces.find(({ folders }) => folders.includes(row.folder));
+        const branch = space?.trees.find((tree) => tree.folder === row.folder)?.branch;
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
-        groups.get(project)!.sessions.push(listed(row));
+        groups.get(project)!.sessions.push({ ...listed(row),
+          ...(space ? { targetId: space.target.id, ...(branch ? { branch } : {}) } : {}) });
       }
       return c.json({ groups: [...groups.values()], activity, workspaceOrder, ...(warning ? { warning } : {}) });
     }

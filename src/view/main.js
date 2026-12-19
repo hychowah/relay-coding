@@ -233,6 +233,8 @@ const app = {
     };
   },
   canAskCode() { return codeDrafts.has(opened()); },
+  // A workspace's name as the menu shows it, for a mention's reference (mentions.js).
+  workspaceName: (id) => state.workspaces.find((entry) => entry.id === id)?.name ?? '',
   askCode(reference) { codeDrafts.get(opened())?.(reference); },
   chooseFolder: () => update({ folderPickerOpen: true }),
   closeFolder: () => update({ folderPickerOpen: false }),

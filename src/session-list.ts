@@ -1,5 +1,6 @@
 import type { AgentConversations, Candidate, Listed, SessionActivity } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
+import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import type { ConversationNames, ConversationPins } from "./store.ts";
 
 const LISTED_SESSIONS = 30;
@@ -7,9 +8,11 @@ const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice
 /** A conversation with its activity and this app's name and pin; `running` is its agent's answer: its row shows as active. */
 type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
   & { agent: Agent; running: boolean; title: string; pinned: boolean };
+// `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach (mentions.js).
 export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, pinned, replyRevision }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
-    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}) });
+    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}),
+    ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}) });
 
 // A row's own identity, the same in every listing: its conversation's agent and id.
 const activityKey = (row: Row) => `${row.agent}:${row.id}`;

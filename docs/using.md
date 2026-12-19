@@ -73,6 +73,27 @@ shows **Sending…** until it settles. One confirmed after you left clears what 
 sent; one that failed, or that a reload or another tab cut off before it settled,
 keeps the draft and shows why until you edit it or send again.
 
+### Mention another session
+
+To have one session message another, type **@** at the start of a word in the
+composer. A list opens above it with the other sessions of this conversation's
+workspace, most recent first, with their agent, status and branch. Keep typing to
+filter by title; up to three matches from other workspaces follow under their own
+name. **All workspaces** (or **Tab**) lists the recent sessions of every workspace,
+grouped, this one first, and **This workspace** (or **Tab** again) goes back.
+**↑**/**↓** and **Enter**, or a click or tap, choose one; **Esc** closes the list and
+keeps what you typed. An @ inside a word, as in an e-mail address, opens nothing.
+
+The chosen session's name goes into your text, and a box under it shows what the
+send adds: one line per session named in the text (`@name = agent:session-id`,
+its workspace and branch, never its folder) and one line telling the agent to use
+the coding mailbox's `send_to_session`. The message carries exactly that, and the
+conversation shows it. The agent then sends through the mailbox; this app never
+delivers anything to the mentioned session itself. **×** removes a mention and its
+name from the text, and deleting the name removes the mention. Mentions stay with
+the draft (in this browser, for a day) and go when it is sent. A Codex conversation
+on another device shows greyed out: the mailbox cannot reach it.
+
 ## Conversations
 
 Long conversations open at the newest 20 entries. Scroll to the top or select

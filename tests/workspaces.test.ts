@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fromStrings } from "../src/diff.ts";
+import { listed } from "../src/session-list.ts";
 import { DismissedQuestions, FolderStore } from "../src/store.ts";
 import { claudeAgents, claudeLines, codexItem, codexLines, codexSubagentLines, gitTarget, setup, transcript } from "./fixture.ts";
 
@@ -475,7 +476,7 @@ test("a Codex row this app's connection follows is active however long it has be
   // Its latest reply is codexLines' completed item, the sixth line.
   const replyRevision = Buffer.byteLength(lines.slice(0, 5).map((line) => JSON.stringify(line) + "\n").join("")) + 1;
   const shown = (active: boolean) => ({ conversation: { agent: "codex", id }, title: "Add a test.", folder: "repo", agentName: "Codex", active,
-    lastUsedAt: quiet, status: "idle", replyRevision, worktree: "main", worktreeFolder: join(dir, "repo") });
+    lastUsedAt: quiet, status: "idle", replyRevision, worktree: "main", worktreeFolder: join(dir, "repo"), branch: "main" });
   assert.deepEqual(await row(), shown(false));
   // The stand-in's Codex answers the send's load with the conversation idle.
   assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() })).status, 200);
@@ -559,4 +560,11 @@ test("Not waiting sets aside a Claude Code reply that asks until its next reply"
   // A page still showing the earlier reply does not set the new one aside.
   assert.equal((await post(path, { asked: first.asked })).status, 200);
   assert.deepEqual(await state(), again);
+});
+
+test("a sidebar row marks a conversation on another device, which the coding mailbox cannot reach", () => {
+  const row = (folder: string) => listed({ agent: "codex", id: "019f0000-0000-7000-8000-00000000c0de", title: "Arm", folder, running: false,
+    lastWriteAt: 1, replyRevision: 0, status: "idle", pinned: false });
+  assert.equal(row("arm:/srv/firmware").onDevice, true);
+  assert.equal("onDevice" in row("/srv/firmware"), false);
 });

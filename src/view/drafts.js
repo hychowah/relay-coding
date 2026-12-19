@@ -108,9 +108,12 @@ export function editDraft(path, { text, draftQuestion, files: list }) {
   store(path, next);
 }
 
-/** A send of `text` starts. Answers its request ID: the last attempt's, while the text, files and question are the same. */
-export function startSend(path, { text, answerTo }) {
-  const record = read(path) ?? { text };
+/**
+ * A send of `text` starts; `draft`, when it differs, is the typed text it was made from (text with mentions added,
+ * mentions.js). Answers its request ID: the last attempt's, while the text, files and question are the same.
+ */
+export function startSend(path, { text, draft = text, answerTo }) {
+  const record = read(path) ?? { text: draft };
   if (record.attempt?.text !== text || record.attempt?.answerTo !== answerTo)
     record.attempt = { text, answerTo, requestId: uuid() };
   record.sending = Date.now();
@@ -121,9 +124,9 @@ export function startSend(path, { text, answerTo }) {
 }
 
 /**
- * A send settled. `outcome` is the API's answer, with `read` when the files could not be read; `sent` holds the text and
- * files it sent. A confirmed send clears what it sent; a failed one keeps the draft with its error. Answers whether a
- * shown composer took the outcome.
+ * A send settled. `outcome` is the API's answer, with `read` when the files could not be read; `sent` holds the draft's
+ * text and files it sent and, when it differs, the `message` it carried (startSend's `text`). A confirmed send clears what
+ * it sent; a failed one keeps the draft with its error. Answers whether a shown composer took the outcome.
  */
 export function settleSend(path, outcome, sent) {
   out.delete(path);
@@ -138,14 +141,14 @@ export function settleSend(path, outcome, sent) {
     if (ok) {
       if (record.text === sent.text) record.text = '';
       if (files.get(path) === sent.files) files.delete(path);
-      if (record.attempt?.text === sent.text) record.attempt = null;
+      if (record.attempt?.text === (sent.message ?? sent.text)) record.attempt = null;
       delete record.error;
     } else if (error) record.error = error;
     store(path, record);
   }
   const entry = shown.get(path);
   if (!entry) return false;
-  entry.settled(outcome, unread ? body.error : error, sent.text);
+  entry.settled(outcome, unread ? body.error : error, sent.text, sent.message ?? sent.text);
   return true;
 }
 

@@ -4,6 +4,7 @@ import { agentTarget, recordActivity } from './bridge.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
 import { readFiles, useAttachments } from './attachments.js';
+import { useMentions } from './mentions.js';
 
 function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
@@ -197,6 +198,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     });
   }, [app, path, sending, question?.id]);
   const attachments = useAttachments({ files, setFiles, limits: session.attachmentLimits, disabled: sending, setError });
+  // Sessions named with @: the message a send carries adds their references under the typed text (mentions.js).
+  const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
   const canSend = !!files.length || !!text.trim();
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
@@ -223,11 +226,12 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setOffer(null);
     const target = agentTarget(session.conversation?.agent);
     recordActivity('message.send', { phase: 'started', target });
-    // A retry uses the same request ID until the draft or delivery choice changes.
-    const requestId = startSend(path, { text, answerTo });
+    // A retry uses the same request ID until the draft, its mentions or delivery choice changes.
+    const delivered = mentions.message;
+    const requestId = startSend(path, { text: delivered, draft: text, answerTo });
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text, sentFiles = files;
-    const payload = { text, requestId };
+    const payload = { text: delivered, requestId };
     if (answerTo) payload.answerTo = answerTo;
     if (claude && stopped) payload.resume = true;
     if (claude && stopped && clearStale) payload.clearStaleClaim = true;
@@ -240,10 +244,12 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (outcome.ok) recordActivity('message.send', { phase: 'succeeded', target });
     else recordActivity('message.send', { phase: 'failed', target, code: outcome.read ? 'file-read-failed'
       : outcome.body.staleClaim ? 'stale-claim' : outcome.unanswered ? 'network-error' : 'send-failed' });
-    if (!settleSend(path, outcome, { text: sent, files: sentFiles })) app.reloadBar();
+    if (!settleSend(path, outcome, { text: sent, message: delivered, files: sentFiles })) app.reloadBar();
   };
   // `failure`: what to show for a send that failed; the draft keeps it until its text changes or another send starts.
-  settle.current = ({ ok, body, read }, failure, sent) => {
+  // `delivered`: the message the send carried, with any mentions' references; the queued notice waits for the
+  // conversation to show it.
+  settle.current = ({ ok, body, read }, failure, sent, delivered = sent) => {
     setSending(false);
     // On a failure the error and the typed text stay.
     if (read) return setError(failure);
@@ -253,12 +259,13 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setFiles([]);
     setOpen(false);
     app.sent();
-    setQueued(claude && body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : sent) : null);
+    setQueued(claude && body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : delivered) : null);
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     app.refresh();
   };
   const onKeyDown = (event) => {
+    if (mentions.onKeyDown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       if (!promptChanged) send(replyTo);
@@ -289,12 +296,15 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     ${blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
+      ${mentions.picker}
       ${attachments.tray}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!files.length}
-        onPaste=${attachments.onPaste} onInput=${(event) => edit(event.target.value)} onKeyDown=${onKeyDown}
-        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or steer the current run…`}
+        onPaste=${attachments.onPaste} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
+        onKeyUp=${mentions.track} onClick=${mentions.track} onBlur=${mentions.onBlur} ...${mentions.textareaProps}
+        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or type @ to mention a session…`}
         aria-label="Message"></textarea>
+      ${mentions.block}
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
         ${attachments.attach('ghost')}

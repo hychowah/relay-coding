@@ -294,6 +294,50 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .composer textarea { width: 100%; border: none; background: transparent; resize: vertical; outline: none; min-height: 44px; }
 .composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-row button.armed, .composer-row button.armed:enabled:hover { background: var(--danger); color: var(--bg); border-color: var(--danger); font-weight: 600; }
+/* Mentions (mentions.js): typing @ lists sessions above the composer; chosen ones show what the message adds. */
+.composer { position: relative; }
+.mention-picker { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; max-width: 480px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / .35); overflow: hidden; font-size: 13px; }
+.mention-scope { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
+.mention-scope button { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; border: none; padding: 5px 8px; border-radius: 7px;
+  color: var(--muted); font-size: 12px; white-space: nowrap; }
+.mention-scope button[aria-pressed="true"] { background: var(--raised); color: var(--text); font-weight: 600; }
+.mention-scope .ws { margin-left: 4px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--muted); }
+.mention-scope .count { margin-left: 4px; }
+.mention-options { list-style: none; margin: 0; padding: 4px; max-height: min(312px, 40vh); overflow: auto; }
+.mention-group { margin: 8px 8px 2px; color: var(--muted); font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-group:first-child { margin-top: 4px; }
+.mention-option { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.mention-option.active { background: var(--raised); box-shadow: inset 3px 0 var(--accent); }
+.mention-option .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.mention-option .when { color: var(--muted); font: 11px/1.5 var(--mono); }
+.mention-option .sub { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.mention-option .sub .badge { flex: none; padding: 0 6px; font-size: 11px; }
+.mention-option .sub code { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.mention-option.unreachable { cursor: default; }
+.mention-option.unreachable .title, .mention-option.unreachable .mark { opacity: .5; }
+.mention-option .why { font-style: italic; overflow: hidden; text-overflow: ellipsis; }
+.mention-empty { margin: 0; padding: 12px; color: var(--muted); }
+.mention-more { display: flex; align-items: center; justify-content: space-between; width: 100%; border: none; border-top: 1px solid var(--line); border-radius: 0;
+  padding: 7px 10px; color: var(--muted); font-size: 12px; text-align: left; }
+.mention-keys { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+.mention-picker kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+  font: 10px/15px var(--mono); text-align: center; color: var(--text); }
+@media (pointer: coarse) {
+  .mention-keys, .mention-more kbd { display: none; }
+  .mention-option { padding: 9px 10px; }
+  .mention-scope button { min-height: 36px; font-size: 13px; }
+}
+.mentions { margin: 4px 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; }
+.mentions header { padding: 5px 8px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.mentions header b { color: var(--text); font-weight: 600; }
+.mentions ul { list-style: none; margin: 0; padding: 4px; }
+.mentions li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 6px; align-items: start; padding: 3px 4px; }
+.mentions .ref { font: 11.5px/1.55 var(--mono); overflow-wrap: anywhere; }
+.mentions .ref .name { font-weight: 600; }
+.mentions .ref .meta, .mentions .note { color: var(--muted); }
+.mentions .remove { width: 24px; height: 24px; padding: 0; border: none; color: var(--muted); }
+.mentions .note { margin: 0; padding: 4px 8px 6px; font: 11.5px/1.55 var(--mono); border-top: 1px dashed var(--line); }
 .attachment-tray { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; max-height: 30vh; overflow: auto; }
 .attachment-chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .attachment-preview { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }

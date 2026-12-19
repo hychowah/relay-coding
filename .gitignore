@@ -7,3 +7,4 @@ devices.json
 /build/
 /tmp/
 .playwright-mcp/
+/.design/

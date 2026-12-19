@@ -302,7 +302,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!files.length}
         onPaste=${attachments.onPaste} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
         onKeyUp=${mentions.track} onClick=${mentions.track} onBlur=${mentions.onBlur} ...${mentions.textareaProps}
-        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or type @ to mention a session…`}
+        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
         aria-label="Message"></textarea>
       ${mentions.block}
       <div class="composer-row">

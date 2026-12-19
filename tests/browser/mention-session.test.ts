@@ -123,5 +123,24 @@ test('@ names a session of this workspace or another, and the send carries its r
     + `${line('@Notes index', elsewhere, 'Journal', 'main')}\n${MAILBOX}`]]);
   assert.equal(await added.count(), 0);
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), `coding.mentions:/api/conversations/claude/${sender}`), null);
+
+  // A conversation on another device has no coding mailbox (Codex runs there with every MCP server off): @ lists
+  // nothing and a send carries only the typed text. The snapshot here is the stand-in's, marked as on a device.
+  await page.route(`${origin}/api/conversations/claude/${sender}`, async (route) => {
+    const body = await (await route.fetch({ url: `${local}/api/conversations/claude/${sender}` })).json();
+    await route.fulfill({ json: { ...body, session: { ...body.session, device: { id: 'arm', name: 'Arm', state: 'connected' } } } });
+  });
+  await page.reload();
+  await chooseWorkspace(page, 'Repo');
+  await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
+  await page.locator('.session-row .session').filter({ hasText: 'Sender session' }).click();
+  await page.locator('.session-heading').getByText('Sender session').waitFor();
+  assert.equal(await message.getAttribute('placeholder'), 'Give Claude Code a follow-up task, or steer the current run…');
+  await message.pressSequentially('Ask @Orch');
+  await page.waitForTimeout(300);
+  assert.equal(await picker.count(), 0);
+  await message.press('Enter');
+  await page.waitForFunction(() => (document.querySelector('textarea[aria-label="Message"]') as HTMLTextAreaElement)?.value === '');
+  assert.deepEqual(daemon.requests.map((request) => request.text).at(-1), 'Ask @Orch');
   assert.deepEqual(failures, []);
 });

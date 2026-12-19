@@ -92,7 +92,9 @@ conversation shows it. The agent then sends through the mailbox; this app never
 delivers anything to the mentioned session itself. **×** removes a mention and its
 name from the text, and deleting the name removes the mention. Mentions stay with
 the draft (in this browser, for a day) and go when it is sent. A Codex conversation
-on another device shows greyed out: the mailbox cannot reach it.
+on another device shows greyed out: the mailbox cannot reach it. In a conversation
+on another device, @ lists nothing and a send adds no references: Codex runs there
+with your MCP servers turned off, so its agent has no coding mailbox.
 
 ## Conversations
 

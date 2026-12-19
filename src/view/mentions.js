@@ -77,7 +77,10 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
   const [active, setActive] = useState(0);
   const dismissed = useRef(-1), loadedAt = useRef(0), loading = useRef(false), mounted = useRef(true), caret = useRef(null);
   const targetId = session.targetId, self = session.conversation;
-  const mentions = inText(kept, text);
+  // A conversation on another device runs with every MCP server of the user's off (codex-remote.ts), so its agent has
+  // no coding mailbox: @ lists nothing there and a send adds no references.
+  const unavailable = !!session.device;
+  const mentions = unavailable ? [] : inText(kept, text);
 
   useEffect(() => () => { mounted.current = false; }, []);
   // After a mention goes in or out, the caret follows it in the same frame as the new text, so typing goes on there.
@@ -110,7 +113,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
   // Where the caret is decides whether the list shows and what it filters by.
   const track = () => {
     const box = textarea.current;
-    if (!box || disabled) return setOpen(null);
+    if (!box || disabled || unavailable) return setOpen(null);
     const found = box.selectionStart === box.selectionEnd && TRIGGER.exec(box.value.slice(0, box.selectionStart));
     const anchor = found ? box.selectionStart - found[1].length - 1 : -1;
     // Esc sets one @ aside until the caret leaves it.
@@ -248,7 +251,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
   </div>`;
 
   return {
-    picker, block, onKeyDown, track,
+    available: !unavailable, picker, block, onKeyDown, track,
     onBlur: () => setOpen(null),
     message: compose(text, mentions),
     textareaProps: open && options.length ? { 'aria-controls': 'mention-options', 'aria-activedescendant': optionId(current) } : {},

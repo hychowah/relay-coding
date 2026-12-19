@@ -1,6 +1,7 @@
 // Short-lived CLI control channels for account usage, the one reading all screens share, and its log. Only the
 // percentages, reset times and, for Antigravity, the names agy gives its groups (one line, bounded) leave the server or
 // go into the log.
+import { oneLine } from "./agent-shared.ts";
 import { spawnCodex } from "./codex/codex-rpc.ts";
 import type { UsageLog } from "./store.ts";
 
@@ -18,6 +19,12 @@ export interface WeeklyUsage {
 export interface UsageWindow extends WeeklyUsage { window: "weekly" | "5h" }
 /** A group of models that share their limits, by the name its CLI gives it. */
 export interface UsageGroup { name: string; windows: UsageWindow[] }
+/** The bounds of an Antigravity reading, for what agy prints and what the usage log gives back: at most ten groups, each
+    named by one line of at most 100 characters with no space at either end (empty for a name that is not text). A name
+    it gives is given back unchanged, which is how the log's rows are checked. */
+export const USAGE_GROUPS = 10;
+export const groupName = (name: unknown) => typeof name === "string" ? oneLine(name, 100).trimEnd() : "";
+
 /** An account whose limits come in groups of models (Antigravity's). `readAt` (epoch ms) marks a reading over five
     minutes old, such as one saved before a restart, while a new one runs. */
 export interface GroupedUsage { groups: UsageGroup[]; readAt?: number }
@@ -57,7 +64,9 @@ function rowOf(value: Record<string, unknown>): UsageRow | undefined {
   const { at, account, group, window, usedPercent, resetsAt } = value;
   const finite = (number: unknown): number is number => typeof number === "number" && Number.isFinite(number);
   if (!finite(at) || at > Date.now() || !ACCOUNTS.includes(account as Account) || !WINDOWS.includes(window as UsageRow["window"])) return;
-  if (group !== undefined && typeof group !== "string" || !finite(usedPercent) || usedPercent < 0 || usedPercent > 100) return;
+  // Antigravity's rows, and only those, name their group, as `groupName` gives it.
+  if ((account === "antigravity") !== (group !== undefined) || group !== undefined && (!group || groupName(group) !== group)) return;
+  if (!finite(usedPercent) || usedPercent < 0 || usedPercent > 100) return;
   if (resetsAt !== null && !finite(resetsAt)) return;
   return { at, account: account as Account, ...(group === undefined ? {} : { group }), window: window as UsageRow["window"], usedPercent, resetsAt };
 }
@@ -69,16 +78,18 @@ function rowOf(value: Record<string, unknown>): UsageRow | undefined {
 function usageHistory(log: Pick<UsageLog, "append" | "since">) {
   let rows = log.since(Date.now() - DAY).map(rowOf).filter((row) => row !== undefined);
   return {
-    /** Antigravity's last reading in the log, as its groups, if it has one in the past day: the stand-in after a restart. */
+    /** Antigravity's last reading in the log, as its groups, if it has one in the past day: the stand-in after a restart.
+        Its first `USAGE_GROUPS` groups, with the first row of each window, as agy's own output is read. */
     lastAntigravity(): { at: number; value: GroupedUsage } | undefined {
       const last = rows.findLast((row) => row.account === "antigravity");
       if (!last) return;
       const groups: UsageGroup[] = [];
       for (const row of rows) {
         if (row.account !== "antigravity" || row.at !== last.at) continue;
-        const name = row.group ?? "", window = { window: row.window, usedPercent: row.usedPercent, resetsAt: row.resetsAt };
+        const name = row.group!, window = { window: row.window, usedPercent: row.usedPercent, resetsAt: row.resetsAt };
         const group = groups.find((group) => group.name === name);
-        if (group) group.windows.push(window); else groups.push({ name, windows: [window] });
+        if (group) { if (!group.windows.some((kept) => kept.window === window.window)) group.windows.push(window); }
+        else if (groups.length < USAGE_GROUPS) groups.push({ name, windows: [window] });
       }
       return { at: last.at, value: { groups } };
     },

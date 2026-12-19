@@ -57,7 +57,7 @@ import { homedir } from "node:os";
 import { agentEnvironment, userEnvironment } from "../config.ts";
 import { oneLine } from "../agent-shared.ts";
 import type { AntigravityKept } from "../store.ts";
-import type { GroupedUsage, UsageGroup, UsageWindow } from "../usage.ts";
+import { USAGE_GROUPS, groupName, type GroupedUsage, type UsageGroup, type UsageWindow } from "../usage.ts";
 
 /** An entry agy lists: its own id, which `session/set_model` takes, and its own label, which may include the effort
     ("Gemini 4 Neon (XHigh)"). The label is untrusted text, bounded. `catalogOf` splits entries into models and efforts. */
@@ -298,7 +298,6 @@ function entriesOf(entries: unknown[]): AgyModel[] {
 
 const USAGE_ARGS = ["--output-format", "json", "-p", "/usage"];
 const WINDOWS = ["weekly", "5h"] as const;
-const GROUPS = 10, GROUP_NAME_LENGTH = 100;
 
 /**
  * agy's account usage, from `agy --output-format json -p /usage`, run as the model list is (`runAgy`), at most as
@@ -343,13 +342,13 @@ function parseUsage(stdout: string) {
 }
 
 /** agy's usage groups, from its output, as the reading the screen shows; none without a group that has a valid
-    window. Of the first ten groups, one is kept by its bounded name, with a weekly or
+    window. Of the first ten groups (`USAGE_GROUPS`), one is kept by its bounded name (`groupName`), with a weekly or
     "5h" window with a remaining fraction from 0 to 1, the first of each, and its reset time when that parses as a date;
     anything else is left out. */
 function usageOf(listed: unknown[]): GroupedUsage | undefined {
   const groups: UsageGroup[] = [];
-  for (const group of listed.slice(0, GROUPS) as any[]) {
-    const name = oneLine(typeof group?.name === "string" ? group.name : "", GROUP_NAME_LENGTH);
+  for (const group of listed.slice(0, USAGE_GROUPS) as any[]) {
+    const name = groupName(group?.name);
     if (!name || !Array.isArray(group.buckets) || groups.some((kept) => kept.name === name)) continue;
     const windows: UsageWindow[] = [];
     for (const bucket of group.buckets) {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { UsageLog } from "../src/store.ts";
-import { accountUsage, type GroupedUsage } from "../src/usage.ts";
+import { accountUsage, groupName, type GroupedUsage } from "../src/usage.ts";
 import { HOLD, USAGE_LISTING, USAGE_READING as AGY_READING } from "./agy-stand-in.ts";
 import { setup } from "./fixture.ts";
 
@@ -285,9 +285,20 @@ test("logged rows over a day old, from the future or of another shape are not re
   const agyRow = (fields: object) => row({ account: "antigravity", group: "Gemini Models", ...fields });
   const malformed = dataFolder(t);
   writeFileSync(join(malformed, "usage-log.jsonl"), [agyRow({ group: 7 }), agyRow({ resetsAt: "soon" }), agyRow({ usedPercent: 101 }),
-    agyRow({ usedPercent: "3" }), agyRow({ window: "daily" })].join("\n") + "\n");
+    agyRow({ usedPercent: "3" }), agyRow({ window: "daily" }), agyRow({ group: "Gemini\nModels" }), agyRow({ group: "x".repeat(101) }),
+    agyRow({ group: " Gemini" }), agyRow({ group: "" }), agyRow({ group: undefined })].join("\n") + "\n");
   const unread = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => new Promise(() => {}) }, new UsageLog(malformed));
   assert.deepEqual((await unread.read()).antigravity, { pending: true });
+  // The stand-in keeps the first ten groups, a name of 100 characters (or one agy's cut after a space left at 99),
+  // and the first row of each window.
+  const many = dataFolder(t);
+  const cut = groupName("x".repeat(99) + " yy");
+  assert.equal(cut, "x".repeat(99));
+  writeFileSync(join(many, "usage-log.jsonl"), [...Array.from({ length: 11 }, (_, n) => agyRow({ group: n === 0 ? "x".repeat(100) : n === 1 ? cut : `Group ${n}` })),
+    agyRow({ group: "Group 2", usedPercent: 50 })].join("\n") + "\n");
+  const capped: any = await accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => new Promise(() => {}) }, new UsageLog(many)).read();
+  assert.deepEqual(capped.antigravity.groups.map((group: any) => group.name), ["x".repeat(100), cut, ...Array.from({ length: 8 }, (_, n) => `Group ${n + 2}`)]);
+  assert.deepEqual(capped.antigravity.groups[2].windows, [{ window: "weekly", usedPercent: 10, resetsAt: null }]);
   const old = accountUsage({ claude: async () => null, codex: async () => null, antigravity: () => new Promise(() => {}) },
     agyLog(t, now - 25 * 60 * 60_000, { groups: [{ name: "Gemini Models", windows: [{ window: "weekly", usedPercent: 3, resetsAt: null }] }] }));
   assert.deepEqual((await old.read()).antigravity, { pending: true });

@@ -13,6 +13,14 @@ async function pick(page: Page, element: Locator, offset?: number) {
   await page.mouse.click(bounds.x + (offset ?? bounds.width / 2), bounds.y + (offset ?? bounds.height / 2));
 }
 
+// Design opens the canvas only once the worktree's design listing has answered, which its count shows. Pressed
+// before that, it opens the Code only layout's design pane instead.
+async function openCanvas(page: Page, designs: number) {
+  const design = page.getByRole('button', { name: 'Design', exact: true });
+  await design.locator('.count').filter({ hasText: new RegExp(`^${designs}$`) }).waitFor();
+  await design.click();
+}
+
 // Pick a destination from the comment's short list, opening it first when a session is already chosen.
 async function chooseSession(destination: Locator, id: string) {
   const change = destination.getByRole('button', { name: 'Change session' });
@@ -59,7 +67,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   const secondId = (await second).url().split('/').at(-1)!;
   await page.locator('.composer textarea').filter({ visible: true }).waitFor();
   await message.fill('Second draft');
-  await button('Design').click();
+  await openCanvas(page, 1);
   const canvas = page.getByRole('dialog', { name: 'Design canvas' });
   const desktop = canvas.frameLocator('[title="Desktop design"]');
   const phone = canvas.frameLocator('[title="Phone design"]');
@@ -198,7 +206,7 @@ test('archived files, version drafts and noscript markup keep empty canvas sandb
     await button('Close canvas').click();
   };
   // Design opens the canvas on the working file; its Versions leaves the canvas for the version editor.
-  await button('Design').click();
+  await openCanvas(page, 1);
   const canvas = page.getByRole('dialog', { name: 'Design canvas' });
   await canvas.locator('iframe').nth(1).waitFor();
   assert.equal(await canvas.getByRole('button', { name: 'Comment' }).count(), 0);
@@ -236,7 +244,7 @@ test('choosing a session through a second listing of its worktree keeps the canv
   await chooseWorkspace(page, added.name);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Browse fix-x').click();
-  await button('Design').click();
+  await openCanvas(page, 1);
   await button('Comment').click();
   await pick(page, page.frameLocator('[title="Desktop design"]').getByText('Buy'));
   await page.getByRole('textbox', { name: 'Comment' }).fill('Rename this');
@@ -271,7 +279,7 @@ test('panning a zoomed design keeps a phone comment on its target and the editor
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('Design').click();
+  await openCanvas(page, 1);
   const canvas = page.getByRole('dialog', { name: 'Design canvas' });
   const phone = canvas.frameLocator('[title="Phone design"]').getByText('Save');
   await button('Zoom in').click();
@@ -329,7 +337,7 @@ test('Design opens the newest design full screen; the wheel zooms around the poi
   await chooseWorkspace(page, 'Repo');
   assert.deepEqual(await page.locator('.view-modes button').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))),
     ['Chat', 'Code only', 'Terminal']);
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
+  await openCanvas(page, 2);
   const canvas = page.getByRole('dialog', { name: 'Design canvas' });
   const desktop = canvas.frameLocator('[title="Desktop design"]');
   const heading = desktop.getByText('Newer design');

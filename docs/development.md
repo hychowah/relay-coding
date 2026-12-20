@@ -65,6 +65,17 @@ the half-open menu to its target, the rows then move back under the pointer, and
 on two rows: nothing is chosen, though Playwright reports the click done. The next step then waits 5 seconds for a
 workspace that was never opened.
 
+**Design** opens the canvas only once the worktree's design listing has answered, which the button's count shows.
+Pressed before that, it opens the Code only layout's design pane, as for a worktree without designs. Under load the
+listing can answer after a test's next press, so a test that expects the canvas waits for the count first
+(`openCanvas` in `tests/browser/design-canvas.test.ts`, and the same wait in `tests/browser/design-versions.test.ts`).
+A 1.5-second delay on that listing alone reproduces it; Chromium's CPU throttling at 8 times does not.
+
+The stand-in `claude agents` writes its list back only when an entry's `late` flag (from a `listed-late` file) or
+`nextPid` changed. A read still running when a test rewrote the list used to put the old list back, so a later read
+did not see the test's change (`tests/browser/composer-drafts.test.ts` waited in vain for the warning about an
+unreadable list).
+
 A route handler that answers with `route.fetch()` may still be waiting when its route goes. A plain `page.unroute`
 then lets that request through at once, and the handler's own `route.fulfill` fails with "Route is already
 handled!". So a test that removes such a route mid-test uses `page.unrouteAll({ behavior: 'wait' })`, as

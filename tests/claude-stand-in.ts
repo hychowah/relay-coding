@@ -70,11 +70,14 @@ if (args[0] === "agents") {
   process.stdout.write(JSON.stringify(agents));
   // A session started in a folder with a \`listed-late\` file gets its process id at the next look, as real ones can.
   // A \`nextPid\` entry shows that process id from the next look, as a worker that restarted under the same id.
+  // Only such a change is written back: a read still running when a test writes the list must not put back the list
+  // it read.
+  let changed = false;
   for (const agent of agents) {
-    if (agent.late) { delete agent.late; agent.pid = process.ppid; }
-    else if (agent.nextPid) { agent.pid = agent.nextPid; delete agent.nextPid; }
+    if (agent.late) { delete agent.late; agent.pid = process.ppid; changed = true; }
+    else if (agent.nextPid) { agent.pid = agent.nextPid; delete agent.nextPid; changed = true; }
   }
-  fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agents));
+  if (changed) fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agents));
   process.exit(0);
 }
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ cwd: process.cwd(), args }) + "\\n");

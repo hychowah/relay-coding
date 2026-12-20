@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
-import { listFailure } from "../src/claude/claude.ts";
+import * as claudeCode from "../src/claude/claude.ts";
 import { createClaudeConversations } from "../src/claude/claude-conversations.ts";
 import { createConversationFollow } from "../src/conversation-follow.ts";
 import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
@@ -531,12 +531,31 @@ test("Resume says why Claude Code's list failed, and starts nothing", async (t) 
     { error: `The conversation was not resumed: ${list} exited with code 1 and printed no reason.` });
   assert.deepEqual(claudeAgents.ran(), []);
   // A list that ran past its time, with the fields Node's execFile gave for its own timeout.
-  assert.equal(listFailure({ killed: true, signal: "SIGTERM", code: null, message: "Command failed: claude agents --json\n" }),
+  assert.equal(claudeCode.listFailure({ killed: true, signal: "SIGTERM", code: null, message: "Command failed: claude agents --json\n" }),
     `${list} did not answer within 10 seconds`);
-  assert.equal(listFailure({ killed: false, signal: "SIGKILL", code: null, message: "Command failed: claude agents --json\n" }),
+  assert.equal(claudeCode.listFailure({ killed: false, signal: "SIGKILL", code: null, message: "Command failed: claude agents --json\n" }),
     `${list} was ended by SIGKILL`);
   // A list that never ran keeps Node's own message.
-  assert.equal(listFailure({ code: "ENOENT", message: "spawn claude ENOENT" }), "spawn claude ENOENT");
+  assert.equal(claudeCode.listFailure({ code: "ENOENT", message: "spawn claude ENOENT" }), "spawn claude ENOENT");
+});
+
+test("a list read begun while a Claude Code command runs is not kept past that command", async (t) => {
+  const id = randomUUID(), short = id.slice(0, 8), hold = `${claudeAgents.list}.stop-hold`;
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: short, sessionId: id, pid: process.pid, status: "idle" }]));
+  writeFileSync(hold, "");
+  t.after(() => { rmSync(hold, { force: true }); writeFileSync(claudeAgents.list, "[]"); });
+  claudeAgents.ran();
+  const stopping = claudeCode.stop(claudeAgents.command, id);
+  // Once `stop` has started, and while it is held before it removes the session, a reader asks: the list still shows
+  // the session running.
+  for (const end = Date.now() + 10_000; !claudeAgents.ran().some((call) => call.args[0] === "stop");) {
+    assert.ok(Date.now() < end, "the stand-in `stop` did not start");
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert.ok((await claudeCode.roster(claudeAgents.command)).has(id));
+  rmSync(hold);
+  await stopping;
+  assert.equal((await claudeCode.roster(claudeAgents.command)).has(id), false);
 });
 
 // The app finds no stale record on a computer without a machine id, as Claude Code then cannot tell machines apart.

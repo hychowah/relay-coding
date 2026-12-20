@@ -187,7 +187,8 @@ export function listedName(roster: Roster, conversationId: string): { name: stri
  * command's control group, so the command runs in a scope of its own (`inOwnScope`) that this service's restart leaves.
  */
 async function cli(claudePath: string, args: string[], cwd?: string) {
-  last = undefined; // the list changes
+  // The list changes. A read begun while the command runs can show the list from before it, so none is kept past it.
+  last = undefined;
   try {
     const scoped = inOwnScope("claude", claudePath, args);
     const executing = run(scoped.file, scoped.args, { cwd, timeout: 30_000, maxBuffer: 1024 * 1024 });
@@ -197,6 +198,8 @@ async function cli(claudePath: string, args: string[], cwd?: string) {
     return { ok: true, late: false, said: `${stdout}\n${stderr}`.trim() };
   } catch (error: any) {
     return { ok: false, late: error.killed === true, said: `${error.stdout ?? ""}\n${error.stderr ?? ""}`.trim() || error.message as string };
+  } finally {
+    last = undefined;
   }
 }
 // Claude Code's own words, such as its folder-trust message, as a phrase to show.

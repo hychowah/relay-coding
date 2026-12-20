@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 
 // One stand-in for the `claude` command. `agents --json` prints its list file; `--bg` starts or wakes a session in
 // that list, under its `--name` or, for a copy, the copied session's name, and `stop` removes one, printing what the
-// real one prints. A `.stop-fails` file beside the list makes `stop` fail. A folder with an `untrusted` file is not
-// trusted. It records each other call's folder and arguments. `attach` draws Claude Code's screen as
-// claude-attach-stand-in.cjs describes. The app keeps the list's answer for 5 s, so a test that changes the file moves
-// the clock on.
+// real one prints. A `.stop-fails` file beside the list makes `stop` fail, and while a `.stop-hold` one is there (at
+// most 10 s) `stop` waits before it removes the session. A folder with an `untrusted` file is not trusted. It records
+// each other call's folder and arguments. `attach` draws Claude Code's screen as claude-attach-stand-in.cjs describes.
+// The app keeps the list's answer for 5 s, so a test that changes the file moves the clock on.
 const attachStandIn = fileURLToPath(new URL("./claude-attach-stand-in.cjs", import.meta.url));
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -86,6 +86,8 @@ if (args[0] === "stop") {
   const index = agents.findIndex((agent) => agent.id === args[1]);
   if (index < 0) { console.error("No background session " + args[1]); process.exit(1); }
   if (fs.existsSync(${JSON.stringify(list)} + ".stop-fails")) { console.error("Could not stop " + args[1]); process.exit(1); }
+  const hold = ${JSON.stringify(list)} + ".stop-hold";
+  for (const end = Date.now() + 10_000; fs.existsSync(hold) && Date.now() < end;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   agents.splice(index, 1);
   save();
   console.log("stopped " + args[1]);

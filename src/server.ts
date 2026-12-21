@@ -17,7 +17,7 @@ import { Unreadable } from "./agent-shared.ts";
 import * as claudeCode from "./claude/claude.ts";
 import { StaleClaim } from "./claude/claude-claims.ts";
 import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
-import { attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
+import { ATTACHMENT_LIMITS, isMedia, attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { createCodex, sharedRuntime, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
@@ -69,9 +69,6 @@ function homeLabel(folder: string) {
   if (!home) return folder;
   return folder === home ? "~" : folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
 }
-// One message's files. `message()` is the check; the screen gets these in a snapshot and a new session's choices only
-// to avoid a wasted upload.
-const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
 // Only the files get the larger allowance on starts and sends. This also bounds retained request IDs.
 function oversized({ files: _, ...fields }: Record<string, unknown>) {
   return Buffer.byteLength(JSON.stringify(fields)) > BODY_BYTES;
@@ -80,6 +77,9 @@ const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({
 const designLimit = limit(6 * DESIGN_BYTES + BODY_BYTES); // JSON can escape each byte as six characters.
 const screenLimit = limit(BODY_BYTES),
   messageLimit = limit(BODY_BYTES + 4 * Math.ceil(ATTACHMENT_LIMITS.messageBytes / 3) + ATTACHMENT_LIMITS.files * 1024);
+// Even while a large request is in flight, let small sends through without a declared length.
+const whileUploading = bodyLimit({ maxSize: ATTACHMENT_LIMITS.fileBytes,
+  onError: (c) => c.json({ error: "Another large upload is in progress. Try again when it finishes." }, 429) });
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
@@ -168,6 +168,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       Vary: "Accept-Encoding", ...(file.gzip ? { "Content-Encoding": "gzip" } : {}) });
   });
 
+  let largeUpload = false;
   // The screen's own API, used only by its same-origin fetches. Other sites already get no cross-origin
   // access; this is a second check for browsers that send Sec-Fetch-Site. Writes take JSON only, which a
   // cross-site form or simple request cannot send.
@@ -180,14 +181,22 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // Every driven agent takes files on + and on messages.
     const acceptsFile = c.req.method === "POST" && (c.req.path === "/api/sessions"
       || isDriven(/^\/api\/conversations\/([^/]+)\/[^/]+\/messages$/.exec(c.req.path)?.[1]));
-    return (acceptsFile ? messageLimit : screenLimit)(c, next);
+    if (!acceptsFile) return screenLimit(c, next);
+    // JSON parsing briefly needs several copies. Reserve before buffering, including for chunked bodies.
+    const length = Number(c.req.header("Content-Length"));
+    if (!c.req.header("Transfer-Encoding") && length <= ATTACHMENT_LIMITS.fileBytes) return messageLimit(c, next);
+    if (largeUpload) return whileUploading(c, next);
+    largeUpload = true;
+    try { return await messageLimit(c, next); }
+    finally { largeUpload = false; }
   });
   // JSON answers only: event streams and the terminal's output must reach the page as they are written. Its answers
   // carry no secret, and cross-site requests are refused above, so compression reveals nothing.
   app.use("/api/*", compress({ encoding: "gzip", contentTypeFilter: /^application\/json/ }));
   app.get("/api/version", (c) => c.json({ version }));
   const body = async (c: Context): Promise<Record<string, unknown>> => {
-    const value = await c.req.json().catch(() => null);
+    // Read once without keeping the unparsed text in Hono's body cache through delivery.
+    const value = await c.req.raw.json().catch(() => null);
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   };
 
@@ -755,19 +764,24 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!Array.isArray(input.files) || input.files.length > ATTACHMENT_LIMITS.files)
       return c.json({ error: `Attach up to ${ATTACHMENT_LIMITS.files} files.` }, 400);
     const files: MessageFile[] = [];
-    let total = 0;
+    let total = 0, media = 0;
     for (const file of input.files) {
       const { filename, mimeType, content } = (file ?? {}) as Partial<MessageFile>;
       if (typeof filename !== "string" || !filename.trim() || filename.length > 255 || /[\/\\\x00-\x1f\x7f]/.test(filename)
         || filename === "." || filename === ".." || typeof mimeType !== "string" || mimeType.length > 255
         || !/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(mimeType))
         return c.json({ error: "Invalid attachment name or file type." }, 400);
+      const size = typeof content === "string" ? Buffer.byteLength(content, "base64") : 0;
+      total += size;
+      if (size > ATTACHMENT_LIMITS.documentBytes || total > ATTACHMENT_LIMITS.messageBytes)
+        return c.json({ error: "Attach documents of 32 MiB or less, 100 MiB in all including media." }, 413);
+      if (isMedia(mimeType)) {
+        media += size;
+        if (size > ATTACHMENT_LIMITS.fileBytes || media > ATTACHMENT_LIMITS.mediaBytes)
+          return c.json({ error: "Attach images, audio and video of 8 MiB or less, 32 MiB in all." }, 413);
+      }
       if (typeof content !== "string" || !content.length || content.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content))
         return c.json({ error: "A file is empty or its contents are invalid." }, 400);
-      const size = Buffer.byteLength(content, "base64");
-      total += size;
-      if (size > ATTACHMENT_LIMITS.fileBytes || total > ATTACHMENT_LIMITS.messageBytes)
-        return c.json({ error: "Attach files of 8 MiB or less, 32 MiB in all." }, 413);
       files.push({ filename, mimeType, content, size });
     }
     return { text: text ?? "", files };

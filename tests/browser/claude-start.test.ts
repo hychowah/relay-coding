@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
@@ -126,6 +126,8 @@ test('the + form attaches files for all three agents and sends them with the req
 
   // Start sends the request with the file, encoded, and the conversation opens.
   await page.getByRole('textbox', { name: 'Request', exact: true }).fill('Read the notes.');
+  // Chromium exposes the Blob's contents to Playwright on interception.
+  await page.route(origin + '/api/sessions', (route) => route.continue());
   const sent = page.waitForRequest((request) => request.url() === `${origin}/api/sessions` && request.method() === 'POST');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   const body = (await sent).postDataJSON();
@@ -133,4 +135,53 @@ test('the + form attaches files for all three agents and sends them with the req
     [{ filename: 'notes.txt', mimeType: 'text/plain', content: Buffer.from('hello').toString('base64') }]]);
   await page.locator('.start-form').waitFor({ state: 'detached' });
   assert.deepEqual(failures, []);
+});
+
+test('Start preserves a full 100 MiB selection and refuses even one extra byte', { timeout: 40_000 }, async (t) => {
+  const { app, dir, codex } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['codex'] }]);
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Request', exact: true }).fill('Read the documents.');
+  const MiB = 1024 * 1024;
+  const sizes = [32, 32, 32, 4];
+  const paths = sizes.map((size, i) => {
+    const path = join(dir, `paper-${i}.pdf`);
+    const bytes = Buffer.alloc(size * MiB, i);
+    bytes.write('boundary', 3 * MiB - 4);
+    writeFileSync(path, bytes);
+    return path;
+  });
+  const picker = page.locator('.start-form input[type=file]');
+  await picker.setInputFiles(paths);
+  const extra = join(dir, 'extra.txt');
+  writeFileSync(extra, 'x');
+  await picker.setInputFiles(extra);
+  await page.getByText(/100 MiB in all/).waitFor();
+  assert.equal(await page.locator('.attached-name').count(), 4);
+
+  // Bypass the picker's limit once to exercise the server's decoded total inside the JSON wire limit.
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = (url, init) => {
+      if (url === '/api/sessions' && init?.body instanceof Blob) {
+        window.fetch = original;
+        init.body = new Blob([init.body.slice(0, -2), ',{"filename":"extra.txt","mimeType":"text/plain","content":"eA=="}]}']);
+      }
+      return original(url, init);
+    };
+  });
+  const start = async () => {
+    const response = page.waitForResponse(local + '/api/sessions');
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    return (await response).status();
+  };
+  assert.equal(await start(), 413);
+  assert.equal(codex.calls.some((call) => call.method === 'thread/start'), false);
+  assert.equal(await start(), 200);
+  const prompt = codex.calls.find((call) => call.method === 'turn/start')!.params.input[0].text as string;
+  const staged = [...prompt.matchAll(/ at (".*")/g)].map((match) => JSON.parse(match[1]!));
+  assert.deepEqual(staged.map((path) => statSync(path).size / MiB), sizes);
+  assert.ok(readFileSync(staged[0]).equals(readFileSync(paths[0]!)));
 });

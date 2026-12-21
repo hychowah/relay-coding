@@ -6,22 +6,43 @@ import { recordActivity } from './bridge.js';
 
 const Annotator = lazy(() => import('./annotate.js'), 'Annotator');
 
-// Encode only on Send or Start. Choosing, pasting and removing files stay local to the form.
-export function readFiles(files) {
-  return Promise.all(files.map((file) => new Promise((resolve, reject) => {
+// Send one JSON request. Encode in multiples of three bytes so only the last piece has base64 padding.
+// Blob parts keep the browser from building a single huge string alongside the encoded files.
+const MiB = 1024 * 1024;
+function base64(part) {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve({ filename: file.name, mimeType: file.type || 'application/octet-stream',
-      content: reader.result.slice(reader.result.indexOf(',') + 1) });
-    reader.onerror = () => reject(new Error(`${file.name} could not be read. Remove it and attach it again.`));
-    reader.readAsDataURL(file);
-  })));
+    reader.onload = () => resolve(new Blob([reader.result.slice(reader.result.indexOf(',') + 1)]));
+    reader.onerror = reject;
+    reader.readAsDataURL(part);
+  });
 }
 
-// A whole pick or paste goes in, or none of it does; the files already chosen stay. The server checks the same limits.
-function checked(next, { files, fileBytes, messageBytes }) {
-  const total = next.reduce((sum, file) => sum + file.size, 0);
-  if (next.length > files || next.some((file) => !file.size || file.size > fileBytes) || total > messageBytes)
-    return { error: `Attach up to ${files} nonempty files, ${fileBytes / (1024 * 1024)} MiB each and ${messageBytes / (1024 * 1024)} MiB in all.` };
+export async function withFiles(fields, files) {
+  const parts = [JSON.stringify(fields).slice(0, -1), ',"files":['];
+  for (const file of files) {
+    if (parts.length > 2) parts.push(',');
+    const metadata = { filename: file.name, mimeType: file.type || 'application/octet-stream' };
+    parts.push(JSON.stringify(metadata).slice(0, -1), ',"content":"');
+    try {
+      for (let offset = 0; offset < file.size; offset += 3 * MiB)
+        parts.push(await base64(file.slice(offset, offset + 3 * MiB)));
+    } catch {
+      throw new Error(`${file.name} could not be read. Remove it and attach it again.`);
+    }
+    parts.push('"}');
+  }
+  return new Blob([...parts, ']}'], { type: 'application/json' });
+}
+
+// A whole pick or paste goes in, or none of it does. The server checks the same limits.
+function checked(next, { files, fileBytes, documentBytes, mediaBytes, messageBytes }) {
+  const total = (list) => list.reduce((sum, file) => sum + file.size, 0);
+  const media = next.filter((file) => /^(image|audio|video)\//i.test(file.type));
+  if (next.length > files || next.some((file) => !file.size || file.size > documentBytes) || total(next) > messageBytes
+    || media.some((file) => file.size > fileBytes) || total(media) > mediaBytes)
+    return { error: `Attach up to ${files} nonempty files, ${documentBytes / MiB} MiB per document and ${messageBytes / MiB} MiB in all. `
+      + `Images, audio and video can be up to ${fileBytes / MiB} MiB each and ${mediaBytes / MiB} MiB combined.` };
   return { files: next };
 }
 

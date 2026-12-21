@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ATTACHMENT_LIMITS as attachmentLimits } from "../src/attachments.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
 import { at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, recentConversation, said, setup, transcript } from "./fixture.ts";
 import { StandInError } from "./codex-stand-in.ts";
@@ -94,7 +95,7 @@ test("a conversation snapshot has its header and blocks, and an unknown one is n
   const { choices, ...header } = snapshot.session;
   assert.ok(header.replyRevision > 0);
   assert.deepEqual(header, { replyRevision: header.replyRevision, conversation: { agent: "claude", id }, title: "Login fix", agent: "claude",
-    agentName: "Claude Code", attachmentLimits: { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 }, model: null, effort: null,
+    agentName: "Claude Code", attachmentLimits, model: null, effort: null,
     claudeSettings: { model: null, effort: null }, permissionMode: null, folder: "/srv/example/notes", branch: "", status: "stopped",
     startedAt: Date.parse(at(1)), settingsUnavailable: "" });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));
@@ -172,14 +173,42 @@ test("invalid files are refused before any session action", async (t) => {
   assert.match((await (await post(path, { text: "caption", file })).json()).error, /out of date/);
   const mebibytes = (n: number) => Buffer.alloc(n * 1024 * 1024).toString("base64");
   assert.equal((await post(path, { files: [{ ...file, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") }] })).status, 413);
-  // 32 MiB and 100 KiB fits the body limit but not the message's total.
+  // Media retain their own combined allowance, even with room for more documents.
   const over = [...Array(4).fill({ ...file, content: mebibytes(8) }), { ...file, content: Buffer.alloc(100 * 1024).toString("base64") }];
   const refused = await post(path, { files: over });
   assert.equal(refused.status, 413);
   assert.match((await refused.json()).error, /32 MiB in all/);
-  assert.equal((await post(path, { files: Array(10).fill({ ...file, content: mebibytes(5) }) })).status, 413, "over the body limit");
+  const document = { filename: "notes.pdf", mimeType: "application/pdf" };
+  assert.equal((await post(path, { files: [{ ...document, content: Buffer.alloc(32 * 1024 * 1024 + 1).toString("base64") }] })).status, 413);
+  assert.equal((await post(path, {}, { "Content-Length": String(134 * 1024 * 1024) })).status, 413, "over the body limit");
   assert.equal((await post(path, { files: [file] }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal((await post(path, { files: [file] }, { "Content-Type": "text/plain" })).status, 403);
+  assert.deepEqual(codex.calls, []);
+});
+
+test("one large upload at a time across Start and Send, including unknown lengths", async (t) => {
+  const { request, post, codex } = await setup(t);
+  const path = `/api/conversations/codex/${randomUUID()}/messages`;
+  let ready!: () => void, finish!: () => void;
+  const opened = new Promise<void>((resolve) => { ready = resolve; });
+  const end = new Promise<void>((resolve) => { finish = resolve; });
+  const body = new ReadableStream({
+    async pull(controller) {
+      ready();
+      await end;
+      controller.close();
+    },
+  }, { highWaterMark: 0 });
+  const start = request("/api/sessions", { method: "POST", body, duplex: "half",
+    headers: { "Content-Type": "application/json" } } as RequestInit);
+  await opened;
+  const large = { "Content-Length": String(10 * 1024 * 1024) };
+  try {
+    assert.equal((await post(path, {}, large)).status, 429);
+    assert.equal((await post(path, {})).status, 400, "small requests still reach validation");
+  } finally { finish(); }
+  assert.equal((await start).status, 400);
+  assert.equal((await post(path, {}, large)).status, 400);
   assert.deepEqual(codex.calls, []);
 });
 

@@ -455,9 +455,11 @@ A message whose answer did not come back is not sent again: check the conversati
   most 4096 pixels on its longest side and about 16 million pixels in all, and
   the PNG must still fit the limits. An SVG has no **Annotate**, and an
   animated picture becomes one still frame. The same works on the **+** form.
-  A message takes up to 10 nonempty files, 8 MiB each
-  and 32 MiB in all, and an optional caption; a pick that would pass a limit is
-  refused whole. For a Codex conversation, the app saves private copies in one folder
+  **Start** and **Send** take up to 10 nonempty files totaling 100 MiB.
+  Each document can be up to 32 MiB. Images, audio and video count toward
+  that total and can be up to 8 MiB each and 32 MiB combined. If a selection
+  exceeds a limit, the files already attached stay in place. The app handles
+  one large upload at a time. If another is in progress, try again after it finishes. For a Codex conversation, the app saves private copies in one folder
   per message in `codex-attachments/` under its data directory and sends Codex
   their paths, each image also as an image. For a Claude Code background conversation, the
   app saves private copies in one folder per message in `claude-attachments/`
@@ -465,7 +467,9 @@ A message whose answer did not come back is not sent again: check the conversati
   For Antigravity, the app saves copies in `antigravity-attachments/` and sends
   their paths and filenames. It also sends images and audio directly when agy
   advertises support, and embeds PDFs and video when agy supports embedded
-  context on version 1.5.27 or later. Reading a path may require your approval.
+  context on version 1.5.27 or later. PDFs go by path alone when larger than
+  8 MiB or when embedding them would bring the combined media above 32 MiB.
+  Reading a path may require your approval.
   Files from accepted or unconfirmed sends stay on disk
   for 7 days so queued turns can read them later; the app deletes older ones
   when it starts and once a day. Earlier messages still show the filenames. If Claude is waiting for an answer,
@@ -691,6 +695,6 @@ Use **Start session** for an existing report. Coding fills in the saved
 report ID and description and attaches the recording and any screenshot
 (up to 8 MiB each). These arrive only after the click.
 These attachments may include conversation text, keys and private screen
-contents. The normal attachment limits and Claude Code trust check apply.
+contents. The usual Claude Code trust check applies.
 **Save only** sends no evidence to Coding. Each confirmed session can be
 reopened from Reports. If a start is unconfirmed, check Coding before retrying.

@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { at, claudeAgents, claudeLines, codexLines, gitTarget, permissionRequest, runPermissionHook, said, setup, transcript } from "./fixture.ts";
 
-const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
+const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, documentBytes: 32 * 1024 * 1024,
+  mediaBytes: 32 * 1024 * 1024, messageBytes: 100 * 1024 * 1024 };
 const CLAUDE_CHOICES = { models: [{ id: "default", label: "Default" }, ...["opus", "fable", "sonnet", "haiku"].map((id) => ({ id, label: id }))],
   efforts: ["low", "medium", "high", "xhigh", "max"], permissionModes: [] };
 // The models setup() gives the stand-in's model list.

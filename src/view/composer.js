@@ -3,7 +3,7 @@ import { AgentMark, api, html, pathOf, permissionLabel, useEffect, useLayoutEffe
 import { agentTarget, recordActivity } from './bridge.js';
 import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
-import { readFiles, useAttachments } from './attachments.js';
+import { withFiles, useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
 
 function QuestionChoices({ question, selected, choose }) {
@@ -231,13 +231,13 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     const requestId = startSend(path, { text: delivered, draft: text, answerTo });
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text, sentFiles = files;
-    const payload = { text: delivered, requestId };
+    let payload = { text: delivered, requestId };
     if (answerTo) payload.answerTo = answerTo;
     if (claude && stopped) payload.resume = true;
     if (claude && stopped && clearStale) payload.clearStaleClaim = true;
     let outcome = null;
     if (files.length) {
-      try { payload.files = await readFiles(files); }
+      try { payload = await withFiles(payload, files); }
       catch (error) { outcome = { ok: false, body: { error: error.message }, read: true }; }
     }
     outcome ??= await api(`${path}/messages`, payload);

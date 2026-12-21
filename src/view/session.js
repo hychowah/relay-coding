@@ -4,7 +4,7 @@ import { agentTarget, recordActivity } from './bridge.js';
 import { TrustFolder, useSessionChoices } from './session-choices.js';
 import { Conversation } from './conversation.js';
 import { Composer } from './composer.js';
-import { readFiles, useAttachments } from './attachments.js';
+import { withFiles, useAttachments } from './attachments.js';
 import { useHoldReload, useReloadState } from './refresh.js';
 
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
@@ -59,17 +59,17 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     setTrust(null);
     const target = agentTarget(chosenAgent);
     recordActivity('session.start', { phase: 'started', target });
-    let encoded;
+    const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
+    let payload = { targetId, ...selection, ...named, text, trustDirectory };
     if (files.length) {
-      try { encoded = await readFiles(files); }
+      try { payload = await withFiles(payload, files); }
       catch (failure) {
         setBusy(false);
         recordActivity('session.start', { phase: 'failed', target, code: 'file-read-failed' });
         return setError(failure.message);
       }
     }
-    const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
-    const { body, unanswered } = await api('/api/sessions', { targetId, ...selection, ...named, text, trustDirectory, ...(encoded ? { files: encoded } : {}) });
+    const { body, unanswered } = await api('/api/sessions', payload);
     setBusy(false);
     // A conversation opens when it started. Otherwise the text stays here with the reason.
     if (!body.agent) {

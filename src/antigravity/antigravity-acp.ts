@@ -92,7 +92,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { discardAttachments, stageAttachments, type Staged } from "../attachments.ts";
+import { ATTACHMENT_LIMITS, isMedia, discardAttachments, stageAttachments, type Staged } from "../attachments.ts";
 import { cardOf, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";
 import { agentEnvironment, CONVERSATION_ID, userEnvironment, type MessageFile, type StartOutcome } from "../config.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, RpcUnconfirmed, type Link, type Peer, type RequestId } from "../json-rpc.ts";
@@ -273,7 +273,15 @@ interface SendRecord { key?: string; text: string; pending?: Promise<void | "que
 // Other files travel by staged path alone. A rejected media prompt gets no automatic retry.
 function mediaBlocks(media: Proc["media"], staged?: Staged) {
   const blocks: object[] = [];
-  for (const { mimeType, content, path } of staged?.files ?? []) {
+  // Reserve space for media first. A PDF outside the remaining allowance still has its staged reference.
+  const files = staged?.files ?? [];
+  let remaining = ATTACHMENT_LIMITS.mediaBytes;
+  for (const file of files) if (isMedia(file.mimeType)) remaining -= file.size;
+  for (const { mimeType, content, path, size } of files) {
+    if (mimeType === "application/pdf") {
+      if (size > ATTACHMENT_LIMITS.fileBytes || size > remaining) continue;
+      remaining -= size;
+    }
     if (media.image && mimeType.startsWith("image/")) blocks.push({ type: "image", mimeType, data: content });
     else if (media.audio && mimeType.startsWith("audio/")) blocks.push({ type: "audio", mimeType, data: content });
     else if (media.embedded && (mimeType === "application/pdf" || mimeType.startsWith("video/")))

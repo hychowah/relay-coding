@@ -5,11 +5,11 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ATTACHMENT_LIMITS as attachmentLimits } from "../src/attachments.ts";
 import { MODE_CHOICES } from "../src/antigravity/antigravity-acp.ts";
 import { HOLD, MODELS_LISTING, OBSERVED_MODELS_LISTING, StandInError } from "./agy-stand-in.ts";
 import { agyLines, agyStep, antigravityStore, at, claudeAgents, claudeLines, gitTarget, setup, transcript, updateStream } from "./fixture.ts";
 
-const attachmentLimits = { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 };
 const ID = { working: "a9100001-0000-4000-8000-000000000001", quiet: "a9100002-0000-4000-8000-000000000002",
   untitled: "a9100003-0000-4000-8000-000000000003", listedOnly: "a9100004-0000-4000-8000-000000000004",
   elsewhere: "a9100005-0000-4000-8000-000000000005", longCommand: "a9100007-0000-4000-8000-000000000007" };
@@ -274,6 +274,13 @@ test("Antigravity stages the first request and file-only follow-ups, with native
   assert.deepEqual([last.text, last.filenames], ["", [notes.filename]]);
   assert.equal((await post(`/api/conversations/antigravity/${id}/messages`,
     { text: "Review.", requestId: "x".repeat(300_000), files: [notes] })).status, 413);
+
+  // Large documents go by path even when the process accepts embedded PDFs.
+  const large = { ...pdf, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") };
+  assert.equal((await send(id, "", randomUUID(), { files: [large, image] })).status, 200);
+  const parts = agy.sent("session/prompt").at(-1).prompt;
+  assert.match(parts[0].text, /paper\.pdf/);
+  assert.deepEqual(parts.slice(1), [first[1]]);
 
   for (const [version, embeddedContext] of [["1.5.26", true], ["1.5.27", false]] as const) {
     agy.answers.initialize = () => ({ protocolVersion: 1, agentInfo: { version },

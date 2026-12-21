@@ -129,7 +129,7 @@ export const pathOf = ({ conversation }) => `/api/conversations/${conversation.a
 export async function api(path, body, signal) {
   const release = body === undefined ? null : holdReload();
   try {
-    const response = await fetch(path, body === undefined ? { signal } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const response = await fetch(path, body === undefined ? { signal } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body instanceof Blob ? body : JSON.stringify(body) });
     const parsed = await response.json().catch(() => undefined);
     return { ok: response.ok && (body !== undefined || parsed != null), body: parsed ?? {} };
   } catch {

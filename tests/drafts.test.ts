@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ATTACHMENT_LIMITS as attachmentLimits } from "../src/attachments.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
 import { DraftStore } from "../src/store.ts";
 import { at, claudeAgents, gitTarget, setup } from "./fixture.ts";
@@ -147,7 +148,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
     { id: "yolo", label: "Yolo (full access)" }]);
   assert.deepEqual(codexModels, { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
     { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"],
-    attachmentLimits: { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 } });
+    attachmentLimits });
 
   // Refused: nothing opens, and the reason shows.
   codex.answers["thread/start"] = () => { throw new StandInError("Not connected"); };
@@ -271,7 +272,7 @@ test("the + form's Claude Code choices, and Codex's reason when it cannot list i
     models: ["opus", "fable", "sonnet", "haiku"].map((id) => ({ id, label: id })), efforts: ["low", "medium", "high", "xhigh", "max"],
     permissionModes: [{ id: "acceptEdits", label: "Accept Edits" }, { id: "auto", label: "Auto" }, { id: "bypassPermissions", label: "Yolo" },
       { id: "manual", label: "manual" }, { id: "dontAsk", label: "dontAsk" }, { id: "plan", label: "Plan Mode" }], permissionMode: "auto",
-    attachmentLimits: { files: 10, fileBytes: 8 * 1024 * 1024, messageBytes: 32 * 1024 * 1024 } });
+    attachmentLimits });
   // The stand-in's model/list answers with data that is not a list.
   codex.setModels("not a list" as unknown as object[]);
   const refused = await choices("codex");

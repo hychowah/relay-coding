@@ -6,6 +6,11 @@ import { lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Agent, MessageFile } from "./config.ts";
 
+// Documents travel by path. Media and embedded copies (including PDFs) keep the smaller limits.
+const MiB = 1024 * 1024;
+export const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * MiB, documentBytes: 32 * MiB, mediaBytes: 32 * MiB, messageBytes: 100 * MiB };
+export const isMedia = (mimeType: string) => /^(image|audio|video)\//i.test(mimeType);
+
 /** Where an agent's staged files are kept. */
 export const attachmentRoot = (dataDir: string, agent: Agent) => resolve(dataDir, `${agent}-attachments`);
 

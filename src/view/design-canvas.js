@@ -242,7 +242,7 @@ function useCanvasGestures(area, scale, setZoom) {
 
 // The keyed body drops both frames and their selection on refresh. Keep only
 // the user's own words so a new revision must be picked and addressed again.
-export function DesignCanvas({ file, preview, status, initialTool, close, tools }) {
+export function DesignCanvas({ file, preview, status, initialTool, close, tools, download }) {
   const dialog = useRef(null);
   const [note, setNote] = useState('');
   useHoldReload(!!note);
@@ -255,6 +255,7 @@ export function DesignCanvas({ file, preview, status, initialTool, close, tools 
     <header class="canvas-toolbar">
       <${CanvasIcon} name="palette" />${tools ? tools(!!note) : html`<strong title=${file}>${file?.split('/').pop() || 'Saved version'}</strong>`}
       <span class="spacer"></span>
+      ${download}
       <button type="button" class="canvas-close" onClick=${close}><${CanvasIcon} name="shrink" />Close canvas</button>
     </header>
     ${!preview ? html`<div class="canvas-unavailable" role="status">${status}

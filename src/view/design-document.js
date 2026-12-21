@@ -7,6 +7,8 @@ const head = `<!doctype html><meta name="referrer" content="no-referrer">`;
 const policy = (scripts) => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${scripts}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`;
 
 export function preparePreview(text, workingFile) {
+  // The file's byte order mark is no longer at the beginning once the preview policy goes first.
+  text = text.replace(/^\uFEFF/, '');
   const blocked = policy('none');
   const ordinary = { sandbox: '', srcdoc: head + blocked + text };
   if (/<meta/i.test(text)) {

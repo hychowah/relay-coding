@@ -509,7 +509,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (typeof file !== "string" || !versionTitle(title) || !parentId(parent)
           || typeof source !== "string" || !source.trim() || /[\0\ud800-\udfff]/u.test(source))
           return c.json({ error: "Use a version name of 1–100 characters, a valid parent and nonempty HTML." }, 400);
-        if (Buffer.byteLength(source) > DESIGN_BYTES) return c.json({ error: "A design must fit in 512 KiB." }, 413);
+        if (Buffer.byteLength(source) > DESIGN_BYTES) return c.json({ error: "A saved version must fit in 512 KiB." }, 413);
         const saved = await addVersion(host, root, { file, parent, title: title.trim() }, source);
         if (saved.busy) return c.json({ error: "Another save is in progress." }, 409);
         if (saved.full) return c.json({ error: "The design archive is full (up to 500 versions per worktree)." }, 409);
@@ -553,7 +553,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       if (path.length > 4096 || isAbsolute(path) || /[\x00-\x1f\\]/.test(path)
         || (path && path.split("/").some((part) => !part || [".", "..", ".git"].includes(part))) || (what === "text" && !path))
         return c.json({ error: "Not a relative file or folder in this worktree." }, 400);
-      return c.json(what === "directory" ? await host.directory(root, path) : await host.fileText(root, path));
+      if (what === "directory") return c.json(await host.directory(root, path));
+      const preview = c.req.query("preview") === "1";
+      if (preview && !designName(path)) return c.json({ error: "Choose a working HTML file to preview." }, 400);
+      return c.json(await host.fileText(root, path, preview ? "preview" : undefined));
     } catch (error) {
       const down = unreachable(error);
       return down ? c.json(down, 502) : c.json({ error: "This path is unavailable. It may have moved or be a symbolic link." }, 404);

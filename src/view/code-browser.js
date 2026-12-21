@@ -26,6 +26,8 @@ export function useCodeBrowser(root) {
   const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...all[id] ?? current, ...patch } }));
   const mode = modeOf(current.modes, current.active);
   const diff = mode === 'diff';
+  // Never hand a preview-only response to the source editor when switching modes.
+  const readMode = diff ? 'diff' : mode === 'preview' && isWorkingDesign(current.active) ? 'preview' : 'text';
   const setMode = (value) => {
     update({ modes: { ...current.modes, [current.active]: value } });
     recordActivity('file.mode', { phase: 'succeeded', target: value });
@@ -68,25 +70,27 @@ export function useCodeBrowser(root) {
     let closed = false, loading = false;
     setContents(null); setChanged([]); setError('');
     if (!root) return;
+    const fileUrl = diff ? gitUrl('file', { file: current.active })
+      : url('text', readMode === 'preview' ? { path: current.active, preview: '1' } : { path: current.active });
     const load = async () => {
       if (loading || document.hidden) return;
       loading = true;
       const [files, doc] = await Promise.all([
         root.git ? api(gitUrl('changes')) : Promise.resolve({ ok: true, body: { changes: [] } }),
-        current.pane !== 'design' && current.active ? api(diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active })) : Promise.resolve(null),
+        current.pane !== 'design' && current.active ? api(fileUrl) : Promise.resolve(null),
       ]);
       loading = false;
       if (closed) return;
       setChanged(files.ok ? files.body.changes : []);
       setError(files.ok ? '' : files.body.error);
-      if (doc) setContents(doc.ok ? { ...doc.body, file: current.active, root: id, diffMode: diff }
-        : { unavailable: doc.body.error, file: current.active, root: id, diffMode: diff });
+      if (doc) setContents(doc.ok ? { ...doc.body, file: current.active, root: id, readMode }
+        : { unavailable: doc.body.error, file: current.active, root: id, readMode });
     };
     load();
     const timer = setInterval(load, 5_000);
     document.addEventListener('visibilitychange', load);
     return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', load); };
-  }, [id, current.active, current.pane === 'design', diff, revision]);
+  }, [id, current.active, current.pane === 'design', readMode, revision]);
   const remember = (file, position) => setSaved((all) => {
     const previous = all[id];
     return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: { ...previous.positions?.[file], ...position } } } } : all;
@@ -94,7 +98,7 @@ export function useCodeBrowser(root) {
   // A deployment can restore a checkpoint from before Design, when only changes had a separate view.
   const pane = current.pane ?? (current.review ? 'changes' : 'files');
   return { root, id, ...current, discovery: discovery?.id === id ? discovery : null, pane, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
-    consumeJump: () => setJump(null), contents: contents?.root === id && contents.file === current.active && contents.diffMode === diff ? contents : null,
+    consumeJump: () => setJump(null), contents: contents?.root === id && contents.file === current.active && contents.readMode === readMode ? contents : null,
     changed, error, revision, url, update, open, close, remember, refresh: () => {
       refresh((value) => value + 1);
       recordActivity('files.refresh', { phase: 'succeeded' });
@@ -194,14 +198,14 @@ export function CodePane({ browser, canAsk, onAsk, openVersions, editingDesign }
       : browser.pane === 'changes' ? html`<${Changes} changes=${browser.changed} error=${browser.error} open=${browser.open} />`
       : !active ? html`<div class="code-empty"><span class="code-empty-icon">{ }</span><h2>${root.branch || 'Files'}</h2><p>Open a file from the sidebar, or search this worktree.</p><small>${onDevice(root.folder) ? 'Read only' : 'Only Save version adds files to this worktree.'}</small></div>`
       : html`<div class="breadcrumbs"><span>${active.split('/').join(' › ')}</span><span class="spacer"></span>
-          ${isWorkingDesign(active) && !onDevice(root.folder) && html`<button type="button" disabled=${typeof contents?.text !== 'string'}
+          ${isWorkingDesign(active) && !onDevice(root.folder) && html`<button type="button" disabled=${typeof contents?.text !== 'string' || contents.previewOnly}
             onClick=${() => openVersions(active, contents.text)}>Versions</button>`}
           ${previewable && html`<button type="button" aria-pressed=${browser.mode === 'preview'} onClick=${() => browser.setMode('preview')}>Preview</button>`}
           <button type="button" aria-pressed=${browser.mode === 'code'} onClick=${() => browser.setMode('code')}>${previewable ? 'Source' : 'Code'}</button>
           ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${browser.diff} onClick=${() => browser.setMode('diff')}>Diff</button>`}</div>
         ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>`
           : !contents.diff && browser.mode === 'preview' && isDesign(active) ? html`<${DesignPreview} key=${browser.id + ':' + active} file=${active}
-              text=${contents.text} unavailable=${contents.unavailable} workingFile=${isWorkingDesign(active)} canAsk=${canAsk && isWorkingDesign(active)} onAsk=${onAsk} />`
+              text=${contents.text} unavailable=${contents.unavailable} workingFile=${isWorkingDesign(active)} local=${!onDevice(root.folder)} canAsk=${canAsk && isWorkingDesign(active)} onAsk=${onAsk} />`
           : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
           : contents.diff ? html`<div class="code-diff"><${DiffView} diff=${contents.diff} />${!contents.diff.hunks.length && html`<p class="quiet explorer-note">${contents.diff.added || contents.diff.removed ? 'This diff is too large to display.' : 'No text changes to show.'}</p>`}</div>`
           : browser.mode === 'preview' ? html`<${MarkdownPreview} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} text=${contents.text}

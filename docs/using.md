@@ -151,6 +151,16 @@ five seconds. **Source** shows the read-only HTML. **Request changes** adds the 
 name and preview width to your draft in a matching session. Finish the instruction
 and press Send when ready.
 
+On this computer, the canvas and **Preview** can show working HTML files up to
+8 MiB. **Source**, **Versions** and previews from another device keep the
+512 KiB limit. For a larger local file, choose **Preview** in its tab.
+
+To use an interactive viewer, choose **Download HTML** in the canvas or preview
+toolbar. Inside Relay this opens a new tab. Choose **Save HTML file** there,
+then open the download in your browser. Only open files you trust.
+Scripts can run outside the app. The download contains the local working HTML
+as last loaded, including embedded assets. It does not bundle linked files.
+
 Use a standalone `.html` or `.htm` file with inline CSS, inline SVG and images
 embedded as `data:` URLs. The sandbox supports native controls such as checkboxes
 and expandable sections.
@@ -231,7 +241,7 @@ Search the selected worktree by filename or literal text (case-insensitive), the
 a result at its line. Git searches cover tracked and unignored files; ignored files
 can still be opened in the explorer. Non-Git added folders use a bounded directory
 walk. Git metadata is hidden, symlinks are listed but never followed, and binary,
-non-UTF-8 or files larger than 512 KiB show placeholders. Directories show at most
+non-UTF-8 or files larger than 512 KiB show placeholders in Source. Directories show at most
 2,000 entries. Searches examine at most 10,000 candidates, 16 MiB of text and five
 seconds, and return at most 200 results; partial results are labeled. Claude
 Code's daemon control key is excluded by configured path

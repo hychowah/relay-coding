@@ -33,7 +33,8 @@ export interface WorkspaceHost {
   /** Whether `folder` is still itself: a folder, its own canonical path, not a symbolic link. */
   isRoot(folder: string): Promise<boolean>;
   directory(root: string, path: string, revisionFor?: (name: string) => boolean): ReturnType<typeof codeBrowser.directory>;
-  fileText(root: string, path: string): ReturnType<typeof codeBrowser.fileText>;
+  /** A checked working HTML preview gets a larger read only on this computer. */
+  fileText(root: string, path: string, purpose?: "preview"): ReturnType<typeof codeBrowser.fileText>;
   search(root: string, query: string, mode: "names" | "text", git: boolean): ReturnType<typeof codeBrowser.search>;
 }
 
@@ -53,7 +54,7 @@ export function localHost(protectedPaths: () => string[]): WorkspaceHost {
     lastChange: (folder) => lastChange(folder),
     isRoot: async (folder) => await realpath(folder) === folder,
     directory: (root, path, revisionFor) => codeBrowser.directory(codeBrowser.localFiles(protectedPaths), root, path, revisionFor),
-    fileText: (root, path) => codeBrowser.fileText(codeBrowser.localFiles(protectedPaths), root, path),
+    fileText: (root, path, purpose) => codeBrowser.fileText(codeBrowser.localFiles(protectedPaths), root, path, purpose),
     search: (root, query, mode, git) => codeBrowser.search(codeBrowser.localFiles(protectedPaths), root, query, mode, git),
   };
 }

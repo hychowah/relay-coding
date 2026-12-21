@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Locator, Page } from 'playwright';
+import type { FrameLocator, Locator, Page } from 'playwright';
 import { test } from 'node:test';
 import { chooseWorkspace, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
@@ -15,7 +15,7 @@ async function pick(page: Page, element: Locator, offset?: number) {
 
 // Design opens the canvas only once the worktree's design listing has answered, which its count shows. Pressed
 // before that, it opens the Code only layout's design pane instead.
-async function openCanvas(page: Page, designs: number) {
+async function openCanvas(page: Page | FrameLocator, designs: number) {
   const design = page.getByRole('button', { name: 'Design', exact: true });
   await design.locator('.count').filter({ hasText: new RegExp(`^${designs}$`) }).waitFor();
   await design.click();
@@ -55,6 +55,70 @@ test('desktop and phone designs load embedded images without fetching linked ima
     assert.deepEqual(widths, [1, 1, 1, 0, 0], title);
   }
   assert.deepEqual(requests, []);
+});
+
+test('large local HTML stays isolated in previews and downloads with its own scripts intact', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, 'repo', '.design', 'offline');
+  mkdirSync(folder, { recursive: true });
+  const file = 'Assembly-3D.html';
+  const source = '\uFEFF<h1>Assembly 零件</h1><script>document.querySelector("h1").remove()</script>'
+    + '<script type="application/octet-stream">' + 'A'.repeat(7 * 1024 * 1024) + '</script><p>End</p>';
+  writeFileSync(join(folder, file), source);
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(10_000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await openCanvas(page, 1);
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  for (const title of ['Desktop design', 'Phone design']) {
+    const frame = canvas.frameLocator(`iframe[title="${title}"]`);
+    await frame.getByText('End', { exact: true }).waitFor();
+    assert.equal(await frame.locator('h1').textContent(), 'Assembly 零件');
+  }
+  assert.ok(await canvas.getByRole('button', { name: 'Versions' }).isDisabled());
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const pending = page.waitForEvent('download');
+  await canvas.getByRole('button', { name: 'Download HTML' }).click();
+  const saved = await pending;
+  assert.equal(saved.suggestedFilename(), file);
+  assert.ok(readFileSync(await saved.path()).equals(Buffer.from(source)));
+  await canvas.getByRole('button', { name: 'Source' }).click();
+  await page.getByText(/larger than 512 KiB/).waitFor();
+  await button('Preview').click();
+  await page.frameLocator('iframe[title="Design preview"]').getByText('Assembly 零件').waitFor();
+  await button('Download HTML').waitFor();
+  assert.ok(await button('Versions').isDisabled());
+  await button('Source').click();
+  await page.getByText(/larger than 512 KiB/).waitFor();
+  assert.equal(await page.locator('.cm-content').count(), 0);
+});
+
+test('Relay’s default frame opens an app-owned save link without rendering workspace HTML in the tab', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, 'repo', '.design');
+  mkdirSync(folder);
+  const file = '<em>example.html';
+  const source = '<h2>Site</h2><script>document.body.remove()</script>';
+  writeFileSync(join(folder, file), source);
+  const { page, local } = await servedPage(t, app, { permissions: ['local-network-access'] });
+  page.setDefaultTimeout(8000);
+  await page.route(parent + '/', (route) => route.fulfill({ contentType: 'text/html', body:
+    `<iframe width="1000" height="720" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      src="${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  await page.goto(parent);
+  const screen = page.frameLocator('iframe');
+  await chooseWorkspace(screen, 'Repo');
+  await openCanvas(screen, 1);
+  const popup = page.waitForEvent('popup');
+  await screen.getByRole('button', { name: 'Download HTML' }).click();
+  const tab = await popup;
+  assert.equal(await tab.locator('h1').textContent(), file);
+  assert.equal(await tab.locator('em, h2, script').count(), 0);
+  assert.ok(await tab.evaluate(() => window.opener === null));
+  const pending = tab.waitForEvent('download');
+  await tab.getByRole('link', { name: 'Save HTML file' }).click();
+  assert.equal(readFileSync(await (await pending).path(), 'utf8'), source);
 });
 
 test('the canvas compares interactive layouts and adds a selected element only to the chosen draft', async (t) => {
@@ -230,6 +294,7 @@ test('archived files, version drafts and noscript markup keep empty canvas sandb
     await button('Desktop + phone').last().click();
     const canvas = page.getByRole('dialog', { name: 'Design canvas' });
     await canvas.waitFor();
+    assert.equal(await canvas.getByRole('button', { name: 'Download HTML' }).count(), 0);
     assert.equal(await canvas.getByRole('button', { name: 'Comment' }).count(), 0);
     assert.deepEqual(await canvas.locator('iframe').evaluateAll((frames) => frames.map((frame) => frame.getAttribute('sandbox'))), ['', '']);
     await button('Close canvas').click();

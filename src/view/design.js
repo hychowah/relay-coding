@@ -46,7 +46,7 @@ function useDesignText(browser, file) {
   useEffect(() => {
     if (pending.current || loaded.current === revision) return;
     const controller = pending.current = new AbortController();
-    api(browser.url('text', { path: file }), undefined, controller.signal).then(({ ok, body }) => {
+    api(browser.url('text', { path: file, preview: '1' }), undefined, controller.signal).then(({ ok, body }) => {
       pending.current = null;
       if (controller.signal.aborted) return;
       if (ok) loaded.current = revision;
@@ -63,12 +63,48 @@ function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions 
       <select aria-label="Design file" value=${file} onChange=${(event) => choose(event.target.value)}>
         ${browser.discovery.files.map((name) => html`<option value=${name}>${name}</option>`)}
       </select>
-      ${!onDevice(browser.root.folder) && html`<button type="button" disabled=${typeof doc?.text !== 'string'}
+      ${!onDevice(browser.root.folder) && html`<button type="button" disabled=${typeof doc?.text !== 'string' || doc.previewOnly}
         onClick=${() => openVersions(file, doc.text)}>Versions</button>`}
       <button type="button" onClick=${() => browser.open(file, null, 'code')}>Source</button>
     </div>
-    <${DesignPreview} workingFile=${true} file=${file} text=${doc?.text} unavailable=${doc?.unavailable} canAsk=${canAsk} onAsk=${onAsk} />
+    <${DesignPreview} workingFile=${true} local=${!onDevice(browser.root.folder)} file=${file} text=${doc?.text} unavailable=${doc?.unavailable} canAsk=${canAsk} onAsk=${onAsk} />
   </section>`;
+}
+
+// Relay's default frame permits new tabs but blocks downloads. In a tab of its own, offer a save
+// link for the checked bytes. Only app text and the file name appear in that document.
+function DownloadHTML({ file, text }) {
+  const [blocked, setBlocked] = useState(false);
+  const download = () => {
+    const tab = window === window.top ? window : window.open('about:blank', '_blank');
+    setBlocked(!tab);
+    if (!tab) return;
+    const doc = tab.document;
+    const link = doc.createElement('a');
+    link.download = file.split('/').pop();
+    link.href = tab.URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
+    if (tab === window) {
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      return;
+    }
+    tab.opener = null;
+    doc.title = 'Download HTML';
+    doc.documentElement.lang = 'en';
+    const viewport = doc.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    doc.head.append(viewport);
+    doc.documentElement.style.colorScheme = 'light dark';
+    doc.body.style.cssText = 'font: 1rem/1.5 system-ui; max-width: 34rem; margin: 12vh auto; padding: 1.5rem; overflow-wrap: anywhere';
+    const heading = doc.createElement('h1'), notice = doc.createElement('p');
+    heading.textContent = link.download;
+    notice.textContent = 'Only open this file if you trust it. Its scripts can run in your browser.';
+    link.textContent = 'Save HTML file';
+    doc.body.append(heading, notice, link);
+  };
+  return html`<button type="button" title="Open the downloaded file only if you trust its scripts" onClick=${download}>Download HTML</button>
+    ${blocked && html`<span role="status">Allow pop-ups to download HTML.</span>`}`;
 }
 
 const sizes = [['Fit', 0], ['Phone', 390], ['Tablet', 768], ['Desktop', 1440]];
@@ -78,15 +114,16 @@ export function DesignPreview(props) {
   const preview = useMemo(() => props.text === undefined ? null : preparePreview(props.text, props.workingFile),
     [props.text, props.file, props.workingFile]);
   const status = props.text === undefined ? props.unavailable || 'Loading design…' : 'This file redirects. Preview is off.';
+  const download = preview && props.local && props.workingFile && html`<${DownloadHTML} file=${props.file} text=${props.text} />`;
   return html`<div class="design-preview">
     ${canvas && html`<${DesignCanvas} file=${props.file} preview=${preview} status=${status}
-      initialTool=${canvas} close=${() => setCanvas(false)} />`}
+      initialTool=${canvas} download=${download} close=${() => setCanvas(false)} />`}
     ${!preview ? html`<div class="code-status" role="status">${status}</div>`
-      : html`<${DesignFrame} ...${props} preview=${preview} setCanvas=${setCanvas} />`}
+      : html`<${DesignFrame} ...${props} preview=${preview} download=${download} setCanvas=${setCanvas} />`}
   </div>`;
 }
 
-function DesignFrame({ file, preview, canAsk, onAsk, setCanvas }) {
+function DesignFrame({ file, preview, download, canAsk, onAsk, setCanvas }) {
   const stage = useRef(null);
   const [preset, setPreset] = useState(0), [available, setAvailable] = useState(0);
   useLayoutEffect(() => {
@@ -103,6 +140,7 @@ function DesignFrame({ file, preview, canAsk, onAsk, setCanvas }) {
       <button type="button" class="canvas-open" onClick=${() => setCanvas('pointer')}>Desktop + phone</button>
       ${preview.selectable && html`<button type="button" class="canvas-open comment-open" onClick=${() => setCanvas('comment')}>
         <${CanvasIcon} name="comment" />Comment</button>`}
+      ${download}
       <span class="quiet">${width}px${scale < 1 ? ` · ${Math.round(scale * 100)}%` : ''}</span>
       ${canAsk && html`<button type="button" title="Add this file and preview width to the message draft"
         onClick=${() => onAsk(`Update the design in ${JSON.stringify(file)}. At ${width}px wide, `)}>Request changes</button>`}
@@ -150,7 +188,8 @@ function DesignModeFile({ browser, file, files, choose, canAsk, onAsk, openVersi
         ${canAsk && html`<button type="button" disabled=${busy} onClick=${() => leave(() => onAsk(brief))}>Add design brief to draft</button>`}
       </div>
     </details>
-    ${local && html`<button type="button" disabled=${busy || text === undefined} onClick=${() => leave(() => openVersions(file, text))}>Versions</button>`}
+    ${local && html`<button type="button" disabled=${busy || text === undefined || doc.previewOnly} onClick=${() => leave(() => openVersions(file, text))}>Versions</button>`}
     <button type="button" disabled=${busy} onClick=${() => leave(() => browser.open(file, null, 'code'))}>Source</button>`;
-  return html`<${DesignCanvas} file=${file} preview=${preview} status=${status} initialTool="pointer" close=${close} tools=${menu} />`;
+  return html`<${DesignCanvas} file=${file} preview=${preview} status=${status} initialTool="pointer" close=${close} tools=${menu}
+    download=${local && preview && html`<${DownloadHTML} file=${file} text=${text} />`} />`;
 }

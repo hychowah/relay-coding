@@ -359,7 +359,8 @@
 .canvas-destination-list .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-destination-list small { flex: none; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px), (max-height: 440px) {
-  .canvas-toolbar { padding: 6px 10px; gap: 6px; }
+  .canvas-toolbar { padding: 6px 10px; gap: 6px; flex-wrap: wrap; }
+  .canvas-toolbar .canvas-files { max-width: calc(100% - 40px); }
   .canvas-toolbar strong { font-size: 13px; }
   .canvas-comment { max-height: 65%; left: 50%; transform: translateX(-50%); bottom: 12px; top: auto; }
   .canvas-comment textarea { font-size: 16px; }

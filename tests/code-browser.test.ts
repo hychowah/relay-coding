@@ -79,6 +79,25 @@ test('large and binary files are placeholders; search validates queries and repo
   assert.equal((await request(route(root, 'search', { q: 'x', mode: 'regex' }))).status, 400);
 });
 
+test('only working HTML previews can read up to 8 MiB on this computer', async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), path = 'large.HTM';
+  const read = (path: string) => request(route(root, 'text', { path, preview: '1' }));
+  const full = '<h1>Document</h1>'.padEnd(8 * 1024 * 1024);
+  writeFileSync(join(root, path), full);
+  const preview = await (await read(path)).json();
+  assert.equal(preview.previewOnly, true);
+  assert.equal(preview.text.length, full.length);
+  assert.match((await (await request(route(root, 'text', { path }))).json()).unavailable, /512 KiB/);
+  assert.deepEqual((await (await request(route(root, 'search', { mode: 'text', q: 'Document' }))).json()).results, []);
+  writeFileSync(join(root, path), full + 'x');
+  assert.match((await (await read(path)).json()).unavailable, /8 MiB/);
+  for (const invalid of ['large.txt', '.design/.versions/1.html', '../page.html'])
+    assert.equal((await read(invalid)).status, 400);
+  symlinkSync(path, join(root, 'link.html'));
+  assert.equal((await read('link.html')).status, 404);
+});
+
 test('an added non-git folder can be browsed and searched without a session', async (t) => {
   const { request, post, dir } = await setup(t);
   const root = join(dir, 'plain'); mkdirSync(root);

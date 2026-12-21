@@ -168,6 +168,9 @@ test("on a device, symbolic links, Git metadata and large or binary files stay a
   assert.match((await (await request(route("arm", "text", { worktree, path: "big.txt" }))).json()).unavailable, /512 KiB/);
   assert.match((await (await request(route("arm", "text", { worktree, path: "image.bin" }))).json()).unavailable, /Binary/);
   assert.equal((await (await request(route("arm", "text", { worktree, path: "src/main.c" }))).json()).text, "int main() { return 0; }\n");
+  writeFileSync(join(ws, "large.html"), "x".repeat(512 * 1024 + 1));
+  const preview = await request(route("arm", "text", { worktree, path: "large.html", preview: "1" }));
+  assert.match((await preview.json()).unavailable, /512 KiB/);
   // The worker read only under the workspace, and never through a link.
   const paths = stand.workerCalls("a").flatMap((call: any) => call.path ? [call.path] : []);
   assert.ok(paths.every((path: string) => path.startsWith(REMOTE_WORKSPACE)));

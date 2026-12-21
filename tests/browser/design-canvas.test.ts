@@ -57,6 +57,72 @@ test('desktop and phone designs load embedded images without fetching linked ima
   assert.deepEqual(requests, []);
 });
 
+test('the canvas shows actual progress, detects a pause and retries a stalled design', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, 'repo', '.design');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'slow.html'), '<h1>Ready</h1>');
+  let reads = 0;
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
+  const { page, local } = await servedPage(t, { fetch(request) {
+    if (new URL(request.url).pathname.endsWith('/browser/text') && ++reads === 1)
+      return new Response(body,
+        { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    return app.fetch(request);
+  } });
+  page.setDefaultTimeout(5_000);
+  await page.clock.install();
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  const request = page.waitForRequest('**/browser/text?*');
+  await openCanvas(page, 1);
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const original = await request;
+  await canvas.getByText('Waiting for the design…').waitFor();
+  stream.enqueue(new TextEncoder().encode('{"text":"'.padEnd(2048)));
+  await canvas.getByText(/2.0 KiB received/).waitFor();
+  const retry = canvas.getByRole('button', { name: 'Retry' });
+  assert.equal(await retry.count(), 0);
+  await page.clock.fastForward(11_000);
+  await canvas.getByText(/No new data/).waitFor();
+  await canvas.getByText(/[1-9]\d+s elapsed/).waitFor();
+  assert.equal(reads, 1);
+  stream.enqueue(new TextEncoder().encode(' '.repeat(2048)));
+  await canvas.getByText(/4.0 KiB received/).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  await page.clock.fastForward(11_000);
+  const cancelled = page.waitForEvent('requestfailed', (r) => r === original);
+  await retry.click();
+  await cancelled;
+  await canvas.frameLocator('iframe[title="Desktop design"]').getByText('Ready').waitFor();
+  assert.equal(reads, 2);
+  assert.equal(await retry.count(), 0);
+});
+
+test('an incomplete design response offers Retry instead of staying on the loading screen', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, 'repo', '.design');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'retry.html'), '<h1>Recovered</h1>');
+  const { page, local } = await servedPage(t, app);
+  await page.clock.install();
+  await page.route('**/browser/text?*', (route) => route.fulfill({ contentType: 'application/json', body: '{"text":' }), { times: 1 });
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await openCanvas(page, 1);
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  await canvas.getByText('The design response was incomplete.').waitFor();
+  // Leave no chance for the next discovery poll to mask a broken Retry.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 300)));
+  const next = page.waitForRequest('**/browser/text?*', { timeout: 2000 });
+  await canvas.getByRole('button', { name: 'Retry' }).click();
+  await page.clock.runFor(250);
+  await next;
+  await page.clock.resume();
+  await canvas.frameLocator('iframe[title="Desktop design"]').getByText('Recovered').waitFor();
+});
+
 test('large local HTML stays isolated in previews and downloads with its own scripts intact', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const folder = join(dir, 'repo', '.design', 'offline');
@@ -67,6 +133,12 @@ test('large local HTML stays isolated in previews and downloads with its own scr
   writeFileSync(join(folder, file), source);
   const { page, local } = await servedPage(t, app);
   page.setDefaultTimeout(10_000);
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('.canvas-unavailable')?.textContent?.includes('Preparing preview'))
+        document.documentElement.dataset.preparing = 'seen';
+    }).observe(document, { childList: true, subtree: true });
+  });
   await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');
   await openCanvas(page, 1);
@@ -76,6 +148,7 @@ test('large local HTML stays isolated in previews and downloads with its own scr
     await frame.getByText('End', { exact: true }).waitFor();
     assert.equal(await frame.locator('h1').textContent(), 'Assembly 零件');
   }
+  assert.equal(await page.locator('html').getAttribute('data-preparing'), 'seen');
   assert.ok(await canvas.getByRole('button', { name: 'Versions' }).isDisabled());
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const pending = page.waitForEvent('download');

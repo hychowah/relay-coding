@@ -1,8 +1,9 @@
 // Worktree files and standalone versions share the same preview isolation. Chat stays in the conversation.
+import { designStatus, useDesignText } from './design-load.js';
 import { preparePreview } from './design-document.js';
 import { DesignCanvas, CanvasIcon } from './design-canvas.js';
 import { useMemo } from './preact.js';
-import { ago, api, html, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { ago, html, onDevice, useLayoutEffect, useRef, useState } from './ui.js';
 
 export const isDesign = (file) => /\.html?$/i.test(file);
 export const isWorkingDesign = (file) => isDesign(file) && !file.split('/').includes('.versions');
@@ -36,32 +37,6 @@ export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
   </section>`;
 }
 
-// Read the selected design only when its revision changes. For hosts without timestamps,
-// fall back to the discovery tick. Keep the previous document mounted while loading.
-export function useDesignText(browser, file) {
-  const [doc, setDoc] = useState(null);
-  const url = file ? browser.url('text', { path: file, preview: '1' }) : null;
-  const pending = useRef(null), loaded = useRef(null);
-  useEffect(() => {
-    setDoc(null);
-    loaded.current = null;
-    return () => { pending.current?.abort(); pending.current = null; };
-  }, [url]);
-  useEffect(() => {
-    if (!url || !browser.discovery || pending.current) return;
-    const revision = browser.discovery.revisions?.[file] ?? browser.discovery;
-    if (loaded.current === revision) return;
-    const controller = pending.current = new AbortController();
-    api(url, undefined, controller.signal).then(({ ok, body }) => {
-      if (controller.signal.aborted) return;
-      pending.current = null;
-      loaded.current = ok ? revision : null;
-      setDoc({ url, body: ok ? body : { unavailable: body.error } });
-    });
-  }, [url, browser.discovery]);
-  return doc?.url === url ? doc.body : null;
-}
-
 function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions }) {
   const doc = useDesignText(browser, file);
   return html`<section class="discovered-design">
@@ -73,7 +48,7 @@ function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions 
         onClick=${() => openVersions(file, doc.text)}>Versions</button>`}
       <button type="button" onClick=${() => browser.open(file, null, 'code')}>Source</button>
     </div>
-    <${DesignPreview} workingFile=${true} local=${!onDevice(browser.root.folder)} file=${file} text=${doc?.text} unavailable=${doc?.unavailable} canAsk=${canAsk} onAsk=${onAsk} />
+    <${DesignPreview} workingFile=${true} local=${!onDevice(browser.root.folder)} file=${file} text=${doc?.text} unavailable=${doc?.unavailable} load=${doc?.load} canAsk=${canAsk} onAsk=${onAsk} />
   </section>`;
 }
 
@@ -119,12 +94,12 @@ export function DesignPreview(props) {
   const [canvas, setCanvas] = useState(false);
   const preview = useMemo(() => props.text === undefined ? null : preparePreview(props.text, props.workingFile),
     [props.text, props.file, props.workingFile]);
-  const status = props.text === undefined ? props.unavailable || 'Loading design…' : 'This file redirects. Preview is off.';
+  const status = !preview && designStatus(props);
   const download = preview && props.local && props.workingFile && html`<${DownloadHTML} file=${props.file} text=${props.text} />`;
   return html`<div class="design-preview">
     ${canvas && html`<${DesignCanvas} file=${props.file} preview=${preview} status=${status}
       initialTool=${canvas} download=${download} close=${() => setCanvas(false)} />`}
-    ${!preview ? html`<div class="code-status" role="status">${status}</div>`
+    ${!preview ? html`<div class="code-status">${status}</div>`
       : html`<${DesignFrame} ...${props} preview=${preview} download=${download} setCanvas=${setCanvas} />`}
   </div>`;
 }
@@ -179,7 +154,7 @@ function DesignModeFile({ browser, file, files, choose, canAsk, onAsk, openVersi
   const doc = useDesignText(browser, file);
   const text = typeof doc?.text === 'string' ? doc.text : undefined;
   const preview = useMemo(() => text === undefined ? null : preparePreview(text, true), [text]);
-  const status = !doc ? 'Loading design…' : text === undefined ? doc.unavailable : 'This file redirects. Preview is off.';
+  const status = !preview && designStatus(doc ?? undefined);
   const others = otherHtml(browser);
   const local = !onDevice(browser.root.folder);
   const menu = (busy) => html`<details class="canvas-files">

@@ -258,7 +258,7 @@ export function DesignCanvas({ file, preview, status, initialTool, close, tools,
       ${download}
       <button type="button" class="canvas-close" onClick=${close}><${CanvasIcon} name="shrink" />Close canvas</button>
     </header>
-    ${!preview ? html`<div class="canvas-unavailable" role="status">${status}
+    ${!preview ? html`<div class="canvas-unavailable">${status}
       ${note && html`<p>Your comment is here while the preview is unavailable.</p><textarea aria-label="Comment" readOnly value=${note} />`}</div>`
       : html`<${CanvasBody} key=${preview.revision} ...${{ file, preview, initialTool, close, dialog, note, setNote }} />`}
   </dialog>`;

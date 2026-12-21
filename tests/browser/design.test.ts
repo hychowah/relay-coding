@@ -132,6 +132,34 @@ test('Design refuses meta refresh before creating a preview frame', async (t) =>
   assert.deepEqual(frames, []);
 });
 
+test('Files offers Retry even when the initial design scan stalls before the HTML read', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  writeFileSync(join(dir, 'repo', 'demo.html'), '<h1>Demo</h1>');
+  let scans = 0;
+  const { page, local } = await servedPage(t, { fetch(request) {
+    const url = new URL(request.url);
+    if (url.searchParams.get('watch') === 'demo.html' && ++scans === 1)
+      return new Response(new ReadableStream(), { headers: { 'Cache-Control': 'no-store' } });
+    return app.fetch(request);
+  } });
+  page.setDefaultTimeout(5_000);
+  await page.clock.install();
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await page.locator('.file-entry').filter({ hasText: 'demo.html' }).click();
+  const first = page.waitForRequest('**/browser/designs?*watch=demo.html*');
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  const scan = await first;
+  await page.getByText(/0 B received/).waitFor();
+  await page.clock.fastForward(11_000);
+  const cancelled = page.waitForEvent('requestfailed', (r) => r === scan);
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await cancelled;
+  await page.frameLocator('iframe[title="Design preview"]').getByText('Demo').waitFor();
+  assert.equal(scans, 2);
+});
+
 test('a Files preview outside .design reads HTML only when its revision changes', { timeout: 25_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const path = join(dir, 'repo', 'model.html');

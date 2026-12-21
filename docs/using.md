@@ -156,6 +156,12 @@ On this computer, the canvas and **Preview** can show working HTML files up to
 8 MiB. **Source**, **Versions** and previews from another device keep the
 512 KiB limit. For a larger local file, choose **Preview** in its tab.
 
+While a design loads, the preview shows elapsed time and how much of the
+response has arrived. After 10 seconds without new data, you can keep waiting
+or choose **Retry** to cancel the read and start again. For large files,
+**Preparing preview** means the response is complete and the browser is
+getting the HTML ready to display.
+
 To use an interactive viewer, choose **Download HTML** in the canvas or preview
 toolbar. Inside Relay this opens a new tab. Choose **Save HTML file** there,
 then open the download in your browser. Only open files you trust.

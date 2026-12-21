@@ -370,5 +370,10 @@
   .canvas-board header { gap: 2px; font-size: 11px; }
   .canvas-board header svg, .canvas-board header span { display: none; }
 }
+.design-load { display: grid; justify-items: center; gap: 8px; padding: 16px; text-align: center;
+  color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.design-load strong { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: 15px; }
+.design-load .working-mark { color: var(--accent); }
+.design-load button { margin-top: 6px; }
 .canvas-unavailable { margin: auto; width: min(90%, 380px); text-align: center; }
 .canvas-unavailable textarea { width: 100%; background: var(--surface); }

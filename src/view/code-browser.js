@@ -4,7 +4,8 @@ import { api, DiffView, html, lazy, Markdown, onDevice, useEffect, useLayoutEffe
 import { recordActivity } from './bridge.js';
 import { preserveScroll, useReloadState } from './refresh.js';
 import { SavedDesigns } from './design-versions.js';
-import { DesignList, DesignPreview, isDesign, isWorkingDesign, useDesignText } from './design.js';
+import { DesignList, DesignPreview, isDesign, isWorkingDesign } from './design.js';
+import { useDesignText } from './design-load.js';
 import { Changes } from './changes.js';
 
 // CodeMirror is most of the screen's code, and only a file shown as code needs it.
@@ -39,21 +40,23 @@ export function useCodeBrowser(root) {
   const pane = current.pane ?? (current.review ? 'changes' : 'files');
   const watch = readMode === 'preview' && pane === 'files' ? current.active : undefined;
   // Only the scan for this worktree and tab can tell if its HTML changed.
-  const preview = useDesignText({ url, discovery: discovery?.id === id && discovery.watch === watch ? discovery : null }, watch);
+  const preview = useDesignText({ url, refresh: () => refresh((value) => value + 1),
+    discovery: discovery?.id === id && discovery.watch === watch ? discovery : null }, watch);
   useEffect(() => {
     if (!root) return;
-    let closed = false, loading = false;
+    const controller = new AbortController();
+    let loading = false;
     const scan = async () => {
       if (loading || document.hidden) return;
       loading = true;
-      const { ok, body } = await api(url('designs', watch ? { watch } : {}));
+      const { ok, body } = await api(url('designs', watch ? { watch } : {}), undefined, controller.signal);
       loading = false;
-      if (!closed) setDiscovery({ id, watch, files: ok ? body.files : [], revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: ok ? '' : body.error });
+      if (!controller.signal.aborted) setDiscovery({ id, watch, files: ok ? body.files : [], revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: ok ? '' : body.error });
     };
     scan();
     const timer = setInterval(scan, 5000);
     document.addEventListener('visibilitychange', scan);
-    return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', scan); };
+    return () => { controller.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', scan); };
   }, [id, revision, watch]);
   const open = (file, line, requestedMode) => {
     // Line navigation always reveals source; each tab otherwise retains its presentation.
@@ -207,7 +210,8 @@ export function CodePane({ browser, canAsk, onAsk, openVersions, editingDesign }
           ${browser.changed.some((change) => change.file === active) && html`<button type="button" aria-pressed=${browser.diff} onClick=${() => browser.setMode('diff')}>Diff</button>`}</div>
         ${!contents ? html`<p class="quiet explorer-note">Loading file…</p>`
           : !contents.diff && browser.mode === 'preview' && isDesign(active) ? html`<${DesignPreview} key=${browser.id + ':' + active} file=${active}
-              text=${contents.text} unavailable=${contents.unavailable} workingFile=${isWorkingDesign(active)} local=${!onDevice(root.folder)} canAsk=${canAsk && isWorkingDesign(active)} onAsk=${onAsk} />`
+              text=${contents.text} unavailable=${contents.unavailable} load=${contents.load}
+              workingFile=${isWorkingDesign(active)} local=${!onDevice(root.folder)} canAsk=${canAsk && isWorkingDesign(active)} onAsk=${onAsk} />`
           : contents.unavailable ? html`<p class="quiet explorer-note" role="status">${contents.unavailable}</p>`
           : contents.diff ? html`<div class="code-diff"><${DiffView} diff=${contents.diff} />${!contents.diff.hunks.length && html`<p class="quiet explorer-note">${contents.diff.added || contents.diff.removed ? 'This diff is too large to display.' : 'No text changes to show.'}</p>`}</div>`
           : browser.mode === 'preview' ? html`<${MarkdownPreview} key=${browser.id + ':' + active} identity=${browser.id + ':' + active} text=${contents.text}

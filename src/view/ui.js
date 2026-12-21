@@ -125,12 +125,16 @@ export function oneAtATime(load) {
 export const pathOf = ({ conversation }) => `/api/conversations/${conversation.agent}/${encodeURIComponent(conversation.id)}`;
 
 /** A call to this app's own API. Answers {ok, body}; a failed call carries the app's reason in body.error, and
- * `unanswered` when no answer came, so a write may or may not have happened. */
-export async function api(path, body, signal) {
+ * `unanswered` when no answer came, so a write may or may not have happened. A read can observe
+ * each decoded chunk's byte count while the browser consumes its JSON response. */
+export async function api(path, body, signal, onChunk) {
   const release = body === undefined ? null : holdReload();
   try {
     const response = await fetch(path, body === undefined ? { signal } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body instanceof Blob ? body : JSON.stringify(body) });
-    const parsed = await response.json().catch(() => undefined);
+    const data = onChunk && response.body ? new Response(response.body.pipeThrough(new TransformStream({
+      transform(chunk, out) { onChunk(chunk.byteLength); out.enqueue(chunk); },
+    }))) : response;
+    const parsed = await data.json().catch(() => undefined);
     return { ok: response.ok && (body !== undefined || parsed != null), body: parsed ?? {} };
   } catch {
     return { ok: false, unanswered: true, body: { error: 'The coding app did not answer.' } };

@@ -4,7 +4,7 @@ import { api, DiffView, html, lazy, Markdown, onDevice, useEffect, useLayoutEffe
 import { recordActivity } from './bridge.js';
 import { preserveScroll, useReloadState } from './refresh.js';
 import { SavedDesigns } from './design-versions.js';
-import { DesignList, DesignPreview, isDesign, isWorkingDesign } from './design.js';
+import { DesignList, DesignPreview, isDesign, isWorkingDesign, useDesignText } from './design.js';
 import { Changes } from './changes.js';
 
 // CodeMirror is most of the screen's code, and only a file shown as code needs it.
@@ -35,22 +35,26 @@ export function useCodeBrowser(root) {
   const base = root && `/api/workspaces/${encodeURIComponent(root.targetId)}`;
   const url = (what, params = {}) => `${base}/browser/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
   const gitUrl = (what, params = {}) => `${base}/worktrees/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
-  // Discovery never opens a tab or changes the user's layout. Keep it independent of file loading.
+  // A deployment can restore a checkpoint from before Design, when only changes had a separate view.
+  const pane = current.pane ?? (current.review ? 'changes' : 'files');
+  const watch = readMode === 'preview' && pane === 'files' ? current.active : undefined;
+  // Only the scan for this worktree and tab can tell if its HTML changed.
+  const preview = useDesignText({ url, discovery: discovery?.id === id && discovery.watch === watch ? discovery : null }, watch);
   useEffect(() => {
     if (!root) return;
     let closed = false, loading = false;
     const scan = async () => {
       if (loading || document.hidden) return;
       loading = true;
-      const { ok, body } = await api(url('designs'));
+      const { ok, body } = await api(url('designs', watch ? { watch } : {}));
       loading = false;
-      if (!closed) setDiscovery({ id, files: ok ? body.files : [], revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: ok ? '' : body.error });
+      if (!closed) setDiscovery({ id, watch, files: ok ? body.files : [], revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: ok ? '' : body.error });
     };
     scan();
     const timer = setInterval(scan, 5000);
     document.addEventListener('visibilitychange', scan);
     return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', scan); };
-  }, [id, revision]);
+  }, [id, revision, watch]);
   const open = (file, line, requestedMode) => {
     // Line navigation always reveals source; each tab otherwise retains its presentation.
     const mode = line ? 'code' : requestedMode ?? modeOf(current.modes, file);
@@ -70,14 +74,13 @@ export function useCodeBrowser(root) {
     let closed = false, loading = false;
     setContents(null); setChanged([]); setError('');
     if (!root) return;
-    const fileUrl = diff ? gitUrl('file', { file: current.active })
-      : url('text', readMode === 'preview' ? { path: current.active, preview: '1' } : { path: current.active });
+    const fileUrl = diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active });
     const load = async () => {
       if (loading || document.hidden) return;
       loading = true;
       const [files, doc] = await Promise.all([
         root.git ? api(gitUrl('changes')) : Promise.resolve({ ok: true, body: { changes: [] } }),
-        current.pane !== 'design' && current.active ? api(fileUrl) : Promise.resolve(null),
+        current.pane !== 'design' && current.active && readMode !== 'preview' ? api(fileUrl) : Promise.resolve(null),
       ]);
       loading = false;
       if (closed) return;
@@ -95,10 +98,9 @@ export function useCodeBrowser(root) {
     const previous = all[id];
     return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: { ...previous.positions?.[file], ...position } } } } : all;
   });
-  // A deployment can restore a checkpoint from before Design, when only changes had a separate view.
-  const pane = current.pane ?? (current.review ? 'changes' : 'files');
   return { root, id, ...current, discovery: discovery?.id === id ? discovery : null, pane, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
-    consumeJump: () => setJump(null), contents: contents?.root === id && contents.file === current.active && contents.readMode === readMode ? contents : null,
+    consumeJump: () => setJump(null),
+    contents: readMode === 'preview' ? preview : contents?.root === id && contents.file === current.active && contents.readMode === readMode ? contents : null,
     changed, error, revision, url, update, open, close, remember, refresh: () => {
       refresh((value) => value + 1);
       recordActivity('files.refresh', { phase: 'succeeded' });

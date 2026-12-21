@@ -147,7 +147,8 @@ On a phone, expand the session header first.
 An HTML file opened from the sidebar previews in the code pane. **Fit** uses the pane width. **Phone** (390 px),
 **Tablet** (768 px) and **Desktop** (1440 px) set the layout width and scale down
 to fit. While the page is visible, Design checks for file changes about every
-five seconds. **Source** shows the read-only HTML. **Request changes** adds the file
+five seconds. The canvas and Files preview reuse working HTML until its file
+revision changes when the host provides timestamps. **Source** shows the read-only HTML. **Request changes** adds the file
 name and preview width to your draft in a matching session. Finish the instruction
 and press Send when ready.
 

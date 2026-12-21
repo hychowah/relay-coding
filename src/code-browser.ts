@@ -28,6 +28,8 @@ export interface BrowserFiles {
   isLink(path: string): Promise<boolean>;
   /** `path` with every link resolved. */
   canonical(path: string): Promise<string>;
+  /** The same change indicator as in a directory listing, for one working HTML file. */
+  revision(path: string): Promise<string | undefined>;
   /** At most `limit` of a folder's entries, each with its own kind. */
   list(path: string, limit: number, revisionFor?: (name: string) => boolean): Promise<DirectoryEntry[]>;
   /**
@@ -80,21 +82,22 @@ export function isProtected(scope: Protection, path: string, identity?: FileIden
  */
 export function localFiles(protectedPaths: () => string[]): BrowserFiles {
   let scope: Promise<Protection> | undefined;
+  const revision = async (path: string) => {
+    const info = await lstat(path).catch(() => null);
+    if (!info?.isFile() || isProtected(await (scope ??= protection(protectedPaths())), path, info)) return;
+    // The screen orders designs by the second field, the modification time (docs/api.md).
+    return `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+  };
   return {
     isLink: async (path) => (await lstat(path)).isSymbolicLink(),
     canonical: (path) => realpath(path),
+    revision,
     async list(path, limit, revisionFor) {
       const entries: DirectoryEntry[] = [];
       for await (const item of await opendir(path)) {
         if (entries.length === limit) break;
         const entry: DirectoryEntry = { name: item.name, kind: item.isSymbolicLink() ? 'link' : item.isDirectory() ? 'directory' : item.isFile() ? 'file' : 'unavailable' };
-        if (entry.kind === 'file' && revisionFor?.(entry.name)) {
-          const file = join(path, entry.name);
-          const info = await lstat(file).catch(() => null);
-          if (info?.isFile() && !isProtected(await (scope ??= protection(protectedPaths())), file, info))
-            // The screen orders designs by the second field, the modification time (docs/api.md).
-            entry.revision = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-        }
+        if (entry.kind === 'file' && revisionFor?.(entry.name)) entry.revision = await revision(join(path, entry.name));
         entries.push(entry);
       }
       return entries;
@@ -151,6 +154,19 @@ export async function directory(files: BrowserFiles, root: string, folder: strin
     entries.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name));
     return { entries, truncated: all.length > ENTRY_LIMIT };
   } catch (error) { throw closed(error); }
+}
+
+/** A preview tab can name a working file outside the bounded design listing. */
+export async function fileRevision(files: BrowserFiles, root: string, file: string) {
+  try {
+    const revision = await files.revision(await locate(files, root, file));
+    await locate(files, root, file);
+    return revision;
+  } catch (error) {
+    if (error instanceof DeviceUnavailable) throw error;
+    // Without a revision the screen asks for the checked read again, including its refusal.
+    return undefined;
+  }
 }
 
 /** Text beyond the ordinary limit is for preview and download only, never the editor or version history. */

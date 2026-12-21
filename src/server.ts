@@ -542,7 +542,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const checked = await worktreeRoot(target, c.req.query("worktree")), what = c.req.param("what");
       if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
       const { root, host } = checked;
-      if (what === "designs") return c.json(await discoverDesigns(host, root));
+      if (what === "designs") {
+        const watch = c.req.query("watch");
+        // An invalid tab gets its own refusal from /text without hiding the other designs.
+        return c.json(await discoverDesigns(host, root, designName(watch) ? watch : undefined));
+      }
       if (what === "search") {
         const query = c.req.query("q") ?? "", mode = c.req.query("mode");
         if (!query.trim() || query.length > 200 || /[\x00-\x1f]/.test(query) || !["names", "text"].includes(mode ?? ""))

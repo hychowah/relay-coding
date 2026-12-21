@@ -19,7 +19,7 @@ export const parentId = (id: unknown): id is number | null => id === null ||
   (typeof id === 'number' && Number.isSafeInteger(id) && id > 0);
 
 // Walk a bounded number of folders, even for ignored files or outside Git. A missing .design is normal.
-export async function discoverDesigns(host: WorkspaceHost, root: string) {
+export async function discoverDesigns(host: WorkspaceHost, root: string, watch?: string) {
   const pending = [folder], files: string[] = [];
   const revisions: Record<string, string> = {};
   let truncated = false, hasArchive = false;
@@ -47,6 +47,11 @@ export async function discoverDesigns(host: WorkspaceHost, root: string) {
       if (path !== folder) truncated = true;
     }
   }
+  // A tab outside the listing gets a revision without adding it to the Design menu.
+  if (watch && !files.includes(watch)) {
+    const revision = await host.fileRevision(root, watch);
+    if (revision) revisions[watch] = revision;
+  }
   // A tree created in the editor can have snapshots without a working file.
   let latest;
   if (!files.length && hasArchive && !host.device) {
@@ -56,7 +61,7 @@ export async function discoverDesigns(host: WorkspaceHost, root: string) {
       truncated = true;
     }
   }
-  return { files, revisions: files.length ? revisions : undefined, truncated: truncated || pending.length > 0, latest };
+  return { files, revisions: files.length || watch ? revisions : undefined, truncated: truncated || pending.length > 0, latest };
 }
 
 // Read through the code browser, including its no-link, protected-file and size checks.

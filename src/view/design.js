@@ -38,22 +38,28 @@ export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
 
 // Read the selected design only when its revision changes. For hosts without timestamps,
 // fall back to the discovery tick. Keep the previous document mounted while loading.
-function useDesignText(browser, file) {
+export function useDesignText(browser, file) {
   const [doc, setDoc] = useState(null);
-  const revision = browser.discovery.revisions?.[file] ?? browser.discovery;
+  const url = file ? browser.url('text', { path: file, preview: '1' }) : null;
   const pending = useRef(null), loaded = useRef(null);
-  useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
-    if (pending.current || loaded.current === revision) return;
+    setDoc(null);
+    loaded.current = null;
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [url]);
+  useEffect(() => {
+    if (!url || !browser.discovery || pending.current) return;
+    const revision = browser.discovery.revisions?.[file] ?? browser.discovery;
+    if (loaded.current === revision) return;
     const controller = pending.current = new AbortController();
-    api(browser.url('text', { path: file, preview: '1' }), undefined, controller.signal).then(({ ok, body }) => {
-      pending.current = null;
+    api(url, undefined, controller.signal).then(({ ok, body }) => {
       if (controller.signal.aborted) return;
-      if (ok) loaded.current = revision;
-      setDoc(ok ? body : { unavailable: body.error });
+      pending.current = null;
+      loaded.current = ok ? revision : null;
+      setDoc({ url, body: ok ? body : { unavailable: body.error } });
     });
-  }, [browser.discovery]);
-  return doc;
+  }, [url, browser.discovery]);
+  return doc?.url === url ? doc.body : null;
 }
 
 function DiscoveredPreview({ browser, file, choose, canAsk, onAsk, openVersions }) {

@@ -131,3 +131,36 @@ test('Design refuses meta refresh before creating a preview frame', async (t) =>
   }
   assert.deepEqual(frames, []);
 });
+
+test('a Files preview outside .design reads HTML only when its revision changes', { timeout: 25_000 }, async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const path = join(dir, 'repo', 'model.html');
+  const write = (title: string) => writeFileSync(path, ('<h1>' + title + '</h1>').padEnd(600 * 1024));
+  write('Before');
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(8_000);
+  let reads = 0;
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/browser/text') && url.searchParams.get('preview') === '1') reads++;
+  });
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await page.locator('.file-entry').filter({ hasText: 'model.html' }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  const frame = page.frameLocator('iframe[title="Design preview"]');
+  await frame.getByText('Before').waitFor();
+  // Both polls still run. Give the UI time to apply the new listing before checking the read count.
+  const [scan] = await Promise.all([
+    page.waitForResponse('**/browser/designs?*watch=model.html*'),
+    page.waitForResponse('**/worktrees/changes?*'),
+  ]);
+  await scan.finished();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(reads, 1);
+  write('After!');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await frame.getByText('After!').waitFor();
+  assert.equal(reads, 2);
+});

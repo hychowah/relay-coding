@@ -300,6 +300,10 @@ hosts). The coding mailbox follows its own section.
   allow inline script only by the SHA-256 hash of the app's exact picker
   source, run before the file. In every frame put the restrictive CSP
   ahead of all file bytes, block workspace scripts and refuse meta refresh.
+  On this computer the user's **Download HTML** may offer a working HTML
+  file's checked bytes as an `application/octet-stream` Blob, never rendered
+  in the app's origin, with only the app's own text and the file name in
+  the tab it opens from a frame.
   A pick supplies bounded text from that frame only. Only the user's
   **Add to draft** inserts it in a matching worktree's chosen composer.
   It never sends a message.

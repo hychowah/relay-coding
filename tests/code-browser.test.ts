@@ -94,6 +94,11 @@ test('only working HTML previews can read up to 8 MiB on this computer', async (
   assert.match((await (await read(path)).json()).unavailable, /8 MiB/);
   for (const invalid of ['large.txt', '.design/.versions/1.html', '../page.html'])
     assert.equal((await read(invalid)).status, 400);
+  mkdirSync(join(root, '.design'));
+  writeFileSync(join(root, '.design', 'ok.html'), 'OK');
+  const invalidTab = await (await request(route(root, 'designs', { watch: 'bad\\name.html' }))).json();
+  assert.deepEqual(invalidTab.files, ['.design/ok.html']);
+  assert.deepEqual(Object.keys(invalidTab.revisions), invalidTab.files);
   symlinkSync(path, join(root, 'link.html'));
   assert.equal((await read('link.html')).status, 404);
 });
@@ -130,6 +135,9 @@ test('Claude daemon keys are excluded by configured path and hard-link identity 
   const keyFile = 'local-claude/daemon/control.key';
   writeFileSync(join(root, keyFile), key);
   linkSync(join(root, keyFile), join(root, 'linked-key.txt'));
+  linkSync(join(root, keyFile), join(root, 'hidden.html'));
+  const watched = await (await request(route(root, 'designs', { watch: 'hidden.html' }))).json();
+  assert.equal(watched.revisions?.['hidden.html'], undefined);
   const diff = (file: string) => request('/api/workspaces/repo/worktrees/file?' + new URLSearchParams({ worktree: root, file }));
   claudeAgents.ran();
   for (const path of [keyFile, 'linked-key.txt']) {

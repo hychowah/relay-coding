@@ -49,7 +49,10 @@ const kindOf = (found: RemoteMetadata | undefined): EntryKind =>
 
 /** The device's file system through its worker, as the code browser reads it. */
 function workerFiles(worker: WorkerChannel, git: Git): BrowserFiles {
+  const revisionOf = (info: RemoteMetadata | undefined) => kindOf(info) === "file" && info?.modifiedAtMs !== undefined
+    ? `${info.size}:${info.modifiedAtMs}` : undefined;
   return {
+    revision: async (path) => revisionOf((await worker.metadataBatch([path]))[0]),
     isLink: async (path) => (await worker.metadata(path)).isSymlink,
     canonical: (path) => worker.canonical(path),
     async list(path, limit, revisionFor) {
@@ -59,8 +62,7 @@ function workerFiles(worker: WorkerChannel, git: Git): BrowserFiles {
       return kept.map(({ name }, index) => {
         const info = own[index], kind = kindOf(info);
         // The same `size:modifiedMs` start as on this computer: the screen orders designs by the second field.
-        const revision = kind === "file" && revisionFor?.(name) && info?.modifiedAtMs !== undefined
-          ? `${info.size}:${info.modifiedAtMs}` : undefined;
+        const revision = revisionFor?.(name) ? revisionOf(info) : undefined;
         return { name, kind, revision };
       });
     },
@@ -115,6 +117,7 @@ function hostOn(device: Device, worker: Worker): WorkspaceHost {
       return info.isDirectory && !info.isSymlink && await channel.canonical(path) === path;
     },
     directory: async (root, path, revisionFor) => codeBrowser.directory(await files(), pathOf(root), path, revisionFor),
+    fileRevision: async (root, path) => codeBrowser.fileRevision(await files(), pathOf(root), path),
     fileText: async (root, path) => codeBrowser.fileText(await files(), pathOf(root), path),
     search: async (root, query, mode, inGit) => codeBrowser.search(await files(), pathOf(root), query, mode, inGit),
   };

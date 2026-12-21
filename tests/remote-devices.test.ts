@@ -293,6 +293,12 @@ test("a device reports design revisions without opening its archive", { skip }, 
   const listing = await scan();
   assert.deepEqual(listing.files, [file]);
   assert.match(listing.revisions[file], /^7:\d+$/);
+  const watch = "outside.html";
+  writeFileSync(join(root, watch), "Other");
+  const watched = await (await request(route("arm", "designs", { worktree, watch }))).json();
+  assert.deepEqual(watched.files, [file]);
+  assert.match(watched.revisions[watch], /^5:\d+$/);
+  assert.ok(!stand.workerCalls("a").some((call) => call.method === "fs/readFile" && call.path?.endsWith(watch)));
   assert.deepEqual(await (await request(url)).json(), { designs: [], writable: false });
   assert.equal((await post(url, { file, parent: null, title: "Blocked", source: "New" })).status, 403);
   assert.ok(!stand.workerCalls("a").some((call) => call.path?.includes(".versions")));

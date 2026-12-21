@@ -43,6 +43,14 @@ async function openHistory(t: TestContext, lines: object[], agent: "claude" | "c
   return { page, id, served, add, chat: page.locator(".conversation") };
 }
 
+test("embedded images in agent Markdown stay as alt text outside Design", async (t) => {
+  const { chat } = await openHistory(t, [message(1),
+    tool(2, "assistant", { type: "text", text: "![Chart](data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=)" })]);
+  const reply = chat.locator(".agent .markdown");
+  assert.equal(await reply.innerText(), "Chart");
+  assert.equal(await reply.locator("img").count(), 0);
+});
+
 test("sent messages stay inset and the agent is identified after a tool step", async (t) => {
   const { page, chat } = await openHistory(t, [said("long", 1, "user", "long-filename-".repeat(60)),
     tool(2, "assistant", { type: "tool_use", name: "Read", id: "read", input: { file_path: "notes.txt" } }),

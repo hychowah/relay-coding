@@ -151,8 +151,9 @@ five seconds. **Source** shows the read-only HTML. **Request changes** adds the 
 name and preview width to your draft in a matching session. Finish the instruction
 and press Send when ready.
 
-Use a standalone `.html` or `.htm` file with inline CSS and inline SVG. The
-sandbox supports native controls such as checkboxes and expandable sections.
+Use a standalone `.html` or `.htm` file with inline CSS, inline SVG and images
+embedded as `data:` URLs. The sandbox supports native controls such as checkboxes
+and expandable sections.
 Scripts, form submissions and linked resources such as images, fonts and stylesheets
 are blocked. Files with a meta refresh redirect open only as source or diff.
 Chat snippets stay in the conversation.

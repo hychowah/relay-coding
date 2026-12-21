@@ -41,8 +41,12 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
 markdown.renderer.rules.link_close = (tokens, index, options, env, self) =>
   env.document && !env.externalLink ? '' : self.renderToken(tokens, index, options);
 const renderImage = markdown.renderer.rules.image;
-markdown.renderer.rules.image = (tokens, index, options, env, self) => env.document
-  ? markdown.utils.escapeHtml(tokens[index].content) : renderImage(tokens, index, options, env, self);
+// Design frames inherit the screen’s permission to load data: images. Chat still shows their alt text.
+markdown.renderer.rules.image = (tokens, index, options, env, self) => {
+  const image = tokens[index];
+  if (env.document || /^data:/i.test(image.attrGet('src'))) return markdown.utils.escapeHtml(image.content);
+  return renderImage(tokens, index, options, env, self);
+};
 
 export function Markdown({ text, document = false }) {
   const contents = useMemo(() => ({ __html: markdown.render(text, { document }) }), [text, document]);

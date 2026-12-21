@@ -28,6 +28,35 @@ async function chooseSession(destination: Locator, id: string) {
   await destination.locator('li button').and(destination.getByTitle(new RegExp(id.slice(0, 8)))).click();
 }
 
+test('desktop and phone designs load embedded images without fetching linked images', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const { page, local } = await servedPage(t, app);
+  const images = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    return ['webp', 'png', 'jpeg'].map((type) => canvas.toDataURL('image/' + type));
+  });
+  const folder = join(dir, 'repo', '.design');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'photos.html'), images.map((src) => `<img src="${src}">`).join('') +
+    '<img src="/photo.png"><img src="https://example.test/photo.png">');
+  const requests: string[] = [];
+  await page.route('**/photo.png', (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await openCanvas(page, 1);
+  for (const title of ['Desktop design', 'Phone design']) {
+    const frame = page.frameLocator(`iframe[title="${title}"]`);
+    const widths = await frame.locator('body').evaluate(async () => Promise.all(
+      Array.from(document.images, async (image) => image.decode().then(() => image.naturalWidth, () => 0))));
+    assert.deepEqual(widths, [1, 1, 1, 0, 0], title);
+  }
+  assert.deepEqual(requests, []);
+});
+
 test('the canvas compares interactive layouts and adds a selected element only to the chosen draft', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo');

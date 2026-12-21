@@ -154,7 +154,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
     // xterm draws its colours and cell sizes with <style> elements it writes, so inline styles are allowed.
     // A srcdoc inherits this policy. The picker tightens it before parsing any workspace bytes.
     c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' '${screen.pickerHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
-      `img-src 'self' blob:; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
+      `img-src 'self' blob: data:; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>
 <meta name="app-version" content="${version}">

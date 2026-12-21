@@ -4,7 +4,7 @@ import { uuid } from './drafts.js';
 
 const { source: picker, hash: pickerHash } = import.meta.designPicker;
 const head = `<!doctype html><meta name="referrer" content="no-referrer">`;
-const policy = (scripts) => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${scripts}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
+const policy = (scripts) => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${scripts}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`;
 
 export function preparePreview(text, workingFile) {
   const blocked = policy('none');

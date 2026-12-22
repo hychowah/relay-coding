@@ -185,19 +185,28 @@ Chat snippets stay in the conversation.
 Choose **Comment** in the canvas toolbar, then click the part of the
 desktop or phone layout you want to change. A pin marks the spot. Write
 your comment beside it, or in the sheet at the bottom on a narrow screen.
-Expand the heading to inspect the CSS selector.
+Under the heading you see what is sent with your comment: the file, viewport,
+CSS selector and short label. Click the heading to fold it.
 
 The note goes to the session open in this worktree. **Change**, or no
 open session there, lists the five sessions in the worktree used most
 recently; with more, type part of a title, agent or id to find one, and
 Enter picks the first match. Choosing another session opens that
 conversation.
-**Add to draft** appends the file, viewport, selector, short label and
-comment to its existing draft, closes the canvas and shows **Chat**. Review the message and press **Send** when
-ready. Close the note with **×** or Escape to cancel. If the working file
+**Send** sends the comment to that session as a message of its own. The canvas
+stays open for the next one, and a draft in the session's message box stays as
+it is. The button says **Queue** when the message waits for the current turn, and
+**Resume and send** for a stopped Claude Code session. A session waiting for your
+answer takes no comment until you answer it in **Chat**.
+
+If a send fails, the comment stays with the reason. If the send could not be
+confirmed, check the conversation first: the message may have arrived, and Codex
+keeps a second copy. Then send it again, or choose
+**Add to draft** to put it in the session's message box and open **Chat**.
+Close the note with **×** or Escape to cancel. If the working file
 updates while you type, pick the element again. The canvas
 keeps your words while you do this. Closing the canvas discards any
-comment you haven't added to a draft.
+comment you haven't sent.
 
 ### Compare desktop and phone
 

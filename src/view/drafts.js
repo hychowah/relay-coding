@@ -10,6 +10,8 @@ const prefix = 'coding.draft:', DAY = 24 * 60 * 60 * 1000;
 // A stored send older than this is no longer out anywhere: the tab that made it closed or reloaded before it settled.
 const SEND_OUT = 10 * 60 * 1000;
 const unconfirmed = 'The send could not be confirmed. Check the conversation before trying again.';
+/** Why a send failed, for the user. One that got no answer, for example cut off by a reload, may have been delivered. */
+export const sendError = ({ body, unanswered }) => unanswered ? unconfirmed : body.error || unconfirmed;
 // Where this browser refuses storage, records last as long as this tab.
 const memory = new Map(), files = new Map();
 // The composer that shows a conversation now (its status and the callback a settled send reaches), and this tab's
@@ -130,9 +132,8 @@ export function startSend(path, { text, draft = text, answerTo }) {
  */
 export function settleSend(path, outcome, sent) {
   out.delete(path);
-  const { ok, body, unanswered, read: unread } = outcome;
-  // A send that got no answer, for example cut off by a reload, may have been delivered.
-  const error = ok || unread || body.staleClaim ? '' : unanswered ? unconfirmed : body.error || unconfirmed;
+  const { ok, body, read: unread } = outcome;
+  const error = ok || unread || body.staleClaim ? '' : sendError(outcome);
   // Another tab may have dropped the record meanwhile; a refused send keeps its draft all the same.
   const record = read(path) ?? (error ? { text: sent.text } : null);
   if (record) {

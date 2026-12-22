@@ -315,6 +315,7 @@
 .canvas-area[data-tool=hand] iframe { pointer-events: none; }
 .canvas-controls { display: grid; justify-items: center; padding: 8px 8px 18px; gap: 6px; }
 .canvas-controls [role=status] { min-height: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+.canvas-controls .canvas-sent { color: var(--ink); font-weight: 600; }
 .canvas-dock, .canvas-comment { background: var(--glass); border: 1px solid var(--border); border-radius: 16px;
   box-shadow: 0 0 0 4px #0002, 0 8px 28px #0003; }
 .canvas-dock, .canvas-dock [role=group] { display: flex; align-items: center; padding: 5px; gap: 3px; }
@@ -329,14 +330,17 @@
 .canvas-comment { position: absolute; top: var(--y); left: var(--x); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px;
   width: min(352px, 100% - 24px); max-height: calc(100% - 176px); overflow: auto; }
 .canvas-comment header, .canvas-actions { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.canvas-comment header { align-items: flex-start; }
 .canvas-comment header > svg { color: var(--ink); flex: none; }
+.canvas-comment header > button { margin: -7px 0; }
 .canvas-element { flex: 1; min-width: 0; }
 .canvas-element summary { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .canvas-element summary::after { content: ''; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1px 1px 0; transform: rotate(45deg); }
 .canvas-element[open] summary::after { transform: rotate(225deg); }
 .canvas-element strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.canvas-element code { display: block; overflow-wrap: anywhere; max-height: 100px; overflow: auto; margin-top: 6px; }
+.canvas-element code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 100px; overflow: auto; margin-top: 6px; }
 .canvas-element code, .canvas-comment small { color: var(--muted); font-size: 12px; }
+.canvas-comment .error { margin: 0; font-size: 13px; }
 .canvas-comment textarea { width: 100%; min-width: 0; resize: vertical; padding: 10px 12px; border-radius: 9px;
   background: var(--bg); border: 1px solid var(--border); }
 .canvas-comment textarea:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
@@ -346,12 +350,13 @@
 .canvas-destination { display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 13px; }
 .canvas-destination strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-destination button, .canvas-destination-head button { font-size: 12px; padding: 4px 9px; }
-.canvas-destination-list { display: grid; gap: 6px; min-width: 0; font-size: 13px; }
+/* A grid's own column grows to its widest title; minmax(0, 1fr) keeps the list and its search inside the card. */
+.canvas-destination-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; font-size: 13px; }
 .canvas-destination-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
 .canvas-destination-head button { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-destination-list input { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px;
   background: var(--bg); border: 1px solid var(--border); font-size: 13px; }
-.canvas-destination-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.canvas-destination-list ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .canvas-destination-list li button { display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; padding: 6px 8px;
   border: 0; border-radius: 8px; background: none; text-align: left; font-size: 13px; }
 .canvas-destination-list li button:hover, .canvas-destination-list li button:focus-visible { background: var(--wash); }
@@ -362,7 +367,7 @@
   .canvas-toolbar { padding: 6px 10px; gap: 6px; flex-wrap: wrap; }
   .canvas-toolbar .canvas-files { max-width: calc(100% - 40px); }
   .canvas-toolbar strong { font-size: 13px; }
-  .canvas-comment { max-height: 65%; left: 50%; transform: translateX(-50%); bottom: 12px; top: auto; }
+  .canvas-comment { max-height: 75%; left: 50%; transform: translateX(-50%); bottom: 12px; top: auto; }
   .canvas-comment textarea { font-size: 16px; }
   .canvas-controls { padding: 6px 4px 12px; }
   .canvas-dock button { min-width: 28px; }

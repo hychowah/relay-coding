@@ -1,9 +1,9 @@
 // Only the screen owns pointer positions, notes and destinations. A frame resolves
-// a point to a text reference. Only a user's Add to draft passes it to the composer.
+// a point to a text reference. Only the user's Send passes it, with their note, to the chosen session.
 import { createContext, useContext, useMemo } from './preact.js';
 import { AgentMark, ago, html, pathOf, useLayoutEffect, useRef, useState } from './ui.js';
 import { useHoldReload } from './refresh.js';
-import { uuid } from './drafts.js';
+import { sendError, uuid } from './drafts.js';
 
 export const DesignSessions = createContext(null);
 const devices = [
@@ -78,12 +78,15 @@ function Viewport({ device, scale, preview, tool, selected, choose, pending, loc
   </section>`;
 }
 
+const SEND_LABELS = { send: 'Send', queue: 'Queue', resume: 'Resume and send' };
+const titleOf = (row) => row.title || 'Untitled session';
+
 // Anchor to the screen's own pin. Keep the editor reachable even if the pin
 // scrolls out of view. On small screens CSS docks the editor below the boards.
-function CommentCard({ selection, file, area, note, setNote, cancel, close }) {
-  const { destinations, opened, open, ready, error, append } = useContext(DesignSessions);
+function CommentCard({ selection, file, area, note, edit, delivery, deliver, clearPick, cancel, close }) {
+  const { destinations, opened, open, ready, kind, error, send, append } = useContext(DesignSessions);
   // The conversation already open in this worktree is the usual destination, so it starts chosen.
-  // Adding still waits for the user's press.
+  // Sending still waits for the user's press.
   const [target, setTarget] = useState(() => destinations.some((row) => pathOf(row) === opened) ? opened : '');
   const card = useRef(null), field = useRef(null);
   const { device, selector, label } = selection;
@@ -103,30 +106,40 @@ function CommentCard({ selection, file, area, note, setNote, cancel, close }) {
     field.current.focus({ preventScroll: true });
     return () => { observer.disconnect(); stage.removeEventListener('scroll', position); };
   }, []);
-  const available = destinations.some((row) => pathOf(row) === target);
+  const chosen = destinations.find((row) => pathOf(row) === target), usable = chosen && ready && target === opened;
   const activate = (path) => {
     const row = destinations.find((row) => pathOf(row) === path);
     setTarget(path);
     if (row && path !== opened) open(row.conversation);
   };
-  const add = () => {
-    const reference = `Design element in ${JSON.stringify(file)} · ${device.name} (${device.width} × ${device.height}px)\n`
-      + `Selector: ${JSON.stringify(selector)}` + (label ? `\nLabel: ${JSON.stringify(label)}` : '') + '\nRequested change: ' + note;
-    if (append(target, reference)) close();
+  // The heading shows exactly what the message says before the note, open until the user folds it.
+  const reference = `Design element in ${JSON.stringify(file)} · ${device.name} (${device.width} × ${device.height}px)\n`
+    + `Selector: ${JSON.stringify(selector)}` + (label ? `\nLabel: ${JSON.stringify(label)}` : '');
+  const message = reference + '\nRequested change: ' + note;
+  const submit = async () => {
+    if (await deliver({ send, path: target, text: message, title: titleOf(chosen) })) clearPick();
   };
-  return html`<section ref=${card} class="canvas-comment" aria-label="Element comment">
-    <header><${CanvasIcon} name="comment" /><details class="canvas-element">
-      <summary title="Show selector"><strong>${device.name}${label && ' · ' + label}</strong></summary>
-      <code>${selector}</code></details>
+  // A failure belongs to the session it was sent to, not to one chosen since.
+  const failure = delivery.path === target ? delivery.error : '';
+  // A send under way makes the card inert, which drops the keyboard; a failed one hands it back.
+  useLayoutEffect(() => { if (delivery.error) field.current.focus({ preventScroll: true }); }, [delivery.error]);
+  return html`<section ref=${card} class="canvas-comment" aria-label="Element comment" inert=${delivery.sending}>
+    <header><${CanvasIcon} name="comment" /><details class="canvas-element" open>
+      <summary title="Sent with your comment"><strong>${device.name}${label && ' · ' + label}</strong></summary>
+      <code>${reference}</code></details>
       <button type="button" aria-label="Cancel comment" title="Cancel comment" onClick=${cancel}><${CanvasIcon} name="close" /></button>
     </header>
     <textarea ref=${field} aria-label="Comment" placeholder="What should change here?" rows="3"
-      value=${note} onInput=${(event) => setNote(event.target.value)} />
-    ${destinations.length ? html`<${Destination} destinations=${destinations} target=${available ? target : ''} activate=${activate} />
+      value=${note} onInput=${(event) => edit(event.target.value)} />
+    ${destinations.length ? html`<${Destination} destinations=${destinations} target=${chosen ? target : ''} activate=${activate} />
+      ${failure && html`<p class="error" role="alert">${failure}</p>`}
       <div class="canvas-actions">
-      <button type="button" class="primary" disabled=${!note.trim() || !available || target !== opened || !ready} onClick=${add}>Add to draft</button>
+      ${failure && html`<button type="button" title="Put this comment in the session’s message box and open Chat" disabled=${!usable}
+        onClick=${() => { if (append(target, message)) close(); }}>Add to draft</button>`}
+      <button type="button" class="primary" aria-busy=${delivery.sending} disabled=${!note.trim() || !usable || delivery.sending} onClick=${submit}>${
+        delivery.sending ? 'Sending…' : SEND_LABELS[usable ? kind : 'send']}</button>
       </div>
-      ${available && (!ready || target !== opened) && html`<small role="status">${error || 'Waiting for the selected session’s composer.'}</small>`}`
+      ${chosen && !usable && html`<small role="status">${error || 'Waiting for the selected session to load.'}</small>`}`
       : html`<span class="quiet">Open a session in this worktree to request changes.</span>`}
   </section>`;
 }
@@ -142,15 +155,14 @@ function Destination({ destinations, target, activate }) {
   // Change was the user's press, so the search takes the keyboard. The card's first draw leaves the comment focused.
   useLayoutEffect(() => { if (changing) search.current?.focus({ preventScroll: true }); }, [changing]);
   const chosen = destinations.find((row) => pathOf(row) === target);
-  const label = (row) => row.title || 'Untitled session';
   if (chosen && !changing) return html`<div class="canvas-destination" role="group" aria-label="Destination session">
     <span class="quiet">To</span><${AgentMark} agent=${chosen.conversation.agent} />
-    <strong title=${`${chosen.agentName} · ${label(chosen)} · ${chosen.conversation.id.slice(0, 8)}`}>${label(chosen)}</strong>
+    <strong title=${`${chosen.agentName} · ${titleOf(chosen)} · ${chosen.conversation.id.slice(0, 8)}`}>${titleOf(chosen)}</strong>
     <button type="button" aria-label="Change session" onClick=${() => setChanging(true)}>Change</button>
   </div>`;
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = destinations.filter((row) => {
-    const text = `${row.agentName} ${label(row)} ${row.conversation.id}`.toLowerCase();
+    const text = `${row.agentName} ${titleOf(row)} ${row.conversation.id}`.toLowerCase();
     return words.every((word) => text.includes(word));
   }).sort(recency);
   const choose = (row) => { setChanging(false); setQuery(''); activate(pathOf(row)); };
@@ -162,8 +174,8 @@ function Destination({ destinations, target, activate }) {
       onKeyDown=${(event) => { if (event.key === 'Enter' && matches.length) { event.preventDefault(); choose(matches[0]); } }} />`}
     <ul>${matches.slice(0, SHOWN).map((row) => html`<li key=${pathOf(row)}>
       <button type="button" aria-current=${pathOf(row) === target ? 'true' : undefined} onClick=${() => choose(row)}
-        title=${`${row.agentName} · ${label(row)} · ${row.conversation.id.slice(0, 8)}`}>
-        <${AgentMark} agent=${row.conversation.agent} /><span class="title">${label(row)}</span>
+        title=${`${row.agentName} · ${titleOf(row)} · ${row.conversation.id.slice(0, 8)}`}>
+        <${AgentMark} agent=${row.conversation.agent} /><span class="title">${titleOf(row)}</span>
         ${pathOf(row) === target ? html`<small class="canvas-open-tag">Open</small>` : row.lastUsedAt && html`<small>${ago(row.lastUsedAt)}</small>`}
       </button></li>`)}</ul>
     ${!matches.length ? html`<small>No session matches.</small>`
@@ -246,45 +258,72 @@ export function DesignCanvas({ file, preview, status, initialTool, close, tools,
   const dialog = useRef(null);
   const [note, setNote] = useState('');
   useHoldReload(!!note);
+  // The send lives beside the note, because the session may change the design, which redraws the body, before it
+  // settles: {sending}, then {error, path} with the note kept, or {sent} with it cleared.
+  const [delivery, setDelivery] = useState({});
+  const attempt = useRef(null);
+  const edit = (value) => { setNote(value); setDelivery({}); };
+  const deliver = async ({ send, path, text, title }) => {
+    // A retry of the same message to the same session keeps its request ID, as the composer's does. Claude Code and
+    // agy sends recognise it; Codex keeps every copy, so an unconfirmed send asks the user to check first.
+    if (attempt.current?.path !== path || attempt.current.text !== text) attempt.current = { path, text, requestId: uuid() };
+    setDelivery({ sending: true });
+    const outcome = await send(text, attempt.current.requestId);
+    if (!outcome.ok) { setDelivery({ error: sendError(outcome), path }); return false; }
+    attempt.current = null;
+    setNote('');
+    setDelivery({ sent: `${outcome.body.status === 'queued' ? 'Queued for' : 'Sent to'} ${title}` });
+    return true;
+  };
+  // Closing drops the note, so it waits for a send under way to settle.
+  const leave = (event) => { event.preventDefault(); if (!delivery.sending) close(); };
+  // The browser lets the page refuse only the first of several Escapes, then closes the dialog itself.
+  // The ref is empty once this canvas is gone, whose own close needs no answer.
+  const closed = () => {
+    if (!dialog.current) return;
+    if (delivery.sending) dialog.current.showModal();
+    else close();
+  };
   useLayoutEffect(() => {
     const node = dialog.current;
     node.showModal();
     return () => node.close();
   }, []);
-  return html`<dialog class="design-canvas" aria-label="Design canvas" ref=${dialog} onCancel=${!preview ? close : undefined}>
+  return html`<dialog class="design-canvas" aria-label="Design canvas" ref=${dialog} onCancel=${!preview ? leave : undefined} onClose=${closed}>
     <header class="canvas-toolbar">
       <${CanvasIcon} name="palette" />${tools ? tools(!!note) : html`<strong title=${file}>${file?.split('/').pop() || 'Saved version'}</strong>`}
       <span class="spacer"></span>
       ${download}
-      <button type="button" class="canvas-close" onClick=${close}><${CanvasIcon} name="shrink" />Close canvas</button>
+      <button type="button" class="canvas-close" disabled=${delivery.sending} onClick=${leave}><${CanvasIcon} name="shrink" />Close canvas</button>
     </header>
     ${!preview ? html`<div class="canvas-unavailable">${status}
       ${note && html`<p>Your comment is here while the preview is unavailable.</p><textarea aria-label="Comment" readOnly value=${note} />`}</div>`
-      : html`<${CanvasBody} key=${preview.revision} ...${{ file, preview, initialTool, close, dialog, note, setNote }} />`}
+      : html`<${CanvasBody} key=${preview.revision} ...${{ file, preview, initialTool, close, dialog, note, edit, delivery, deliver }} />`}
   </dialog>`;
 }
 
-function CanvasBody({ file, preview, initialTool, close, dialog, note, setNote }) {
+function CanvasBody({ file, preview, initialTool, close, dialog, note, edit, delivery, deliver }) {
   const area = useRef(null), pending = useRef(null), drag = useRef(null);
   const [fit, setFit] = useState(0.5), [zoom, setZoom] = useState(null);
   const [tool, setTool] = useState(preview.selectable ? (note ? 'comment' : initialTool) : 'pointer'), [selection, choose] = useState(null);
   const picking = preview.selectable && tool === 'comment';
   const editing = !!selection?.device;
-  const locked = editing && !!note;
+  const locked = delivery.sending || (editing && !!note);
   const clearPick = () => { pending.current = null; choose(null); };
-  const cancel = () => { clearPick(); setNote(''); };
+  const cancel = () => { clearPick(); edit(''); };
   const mode = (next) => { clearPick(); setTool(next); };
   useLayoutEffect(() => {
     const node = dialog.current;
     const escape = (event) => {
       event.preventDefault();
+      if (delivery.sending) return;
       if (selection || note) cancel();
       else if (tool !== 'pointer') mode('pointer');
       else close();
     };
     node.addEventListener('cancel', escape);
     return () => node.removeEventListener('cancel', escape);
-  }, [selection, note, tool]);
+  }, [selection, note, tool, delivery]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
       setFit(Math.max(MIN_ZOOM, Math.min(1, (width - 48) / (width > 1100 ? 2150 : 1930), (height - 70) / 900)));
@@ -336,9 +375,11 @@ function CanvasBody({ file, preview, initialTool, close, dialog, note, setNote }
     </div>
   </div>
   <div class="canvas-controls">
-    <span role="status">${selection?.unavailable ? 'No unique selector for this element. Try a nearby element.' :
+    <span role="status" class=${delivery.sent && !editing ? 'canvas-sent' : ''}>${delivery.sending ? 'Sending your comment…' : selection?.unavailable ? 'No unique selector for this element. Try a nearby element.' :
       !preview.selectable ? 'Compare only · Open a working file without noscript to comment.' :
+      note && !editing && delivery.error ? delivery.error + ' Use Comment to pick again and keep your note.' :
       note && !editing ? 'Design changed. Use Comment to pick again and keep your note.' :
+      delivery.sent && !editing ? delivery.sent + (picking ? ' · Click an element to comment again' : '') :
       picking && !editing ? 'Click an element to comment' : tool === 'hand' ? 'Drag to move around the canvas'
       : 'Scroll or pinch to zoom · drag the background to move'}</span>
     <div class="canvas-dock" role="group" aria-label="Canvas tools">
@@ -352,5 +393,5 @@ function CanvasBody({ file, preview, initialTool, close, dialog, note, setNote }
       </div>
     </div>
   </div>
-  ${editing && html`<${CommentCard} key=${selection.request} ...${{ selection, file, area, note, setNote, cancel, close }} />`}`;
+  ${editing && html`<${CommentCard} key=${selection.request} ...${{ selection, file, area, note, edit, delivery, deliver, clearPick, cancel, close }} />`}`;
 }

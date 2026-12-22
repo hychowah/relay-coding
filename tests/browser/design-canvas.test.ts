@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FrameLocator, Locator, Page } from 'playwright';
+import type { FrameLocator, Locator, Page, Route } from 'playwright';
 import { test } from 'node:test';
-import { chooseWorkspace, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeLines, codexLines, gitTarget, parent, setup, transcript } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
 // Click through the screen's overlay at the scaled position of the visible element.
@@ -270,7 +270,7 @@ test('Relay’s default frame opens an app-owned save link without rendering wor
   assert.equal(readFileSync(await (await pending).path(), 'utf8'), source);
 });
 
-test('the canvas compares interactive layouts and adds a selected element only to the chosen draft', async (t) => {
+test('the canvas compares interactive layouts and sends a selected element only to the chosen session', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo');
   const ids = ['11111111', '22222222', '33333333'].map((start) => start + '-aaaa-4111-8111-111111111111');
@@ -332,27 +332,23 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await phone.locator('[contenteditable]').fill('private note');
   await canvas.getByRole('button', { name: 'Comment' }).click();
   await pick(page, phone.locator('input'));
-  await canvas.getByTitle('Show selector').click();
   await canvas.getByText(/input:nth-child/).waitFor();
   assert.doesNotMatch(await canvas.innerText(), /private/);
   await button('Cancel comment').click();
   await pick(page, phone.getByText('Card'), 3);
-  await canvas.getByTitle('Show selector').click();
-  await canvas.getByText('#card', { exact: true }).waitFor();
+  await canvas.locator('.canvas-element code').filter({ hasText: 'Selector: "#card"' }).waitFor();
   assert.doesNotMatch(await canvas.innerText(), /private note/);
   await button('Cancel comment').click();
   await pick(page, phone.getByText('One'));
-  await canvas.getByTitle('Show selector').click();
-  await canvas.locator('.canvas-element code').filter({ hasText: '#\\31' }).waitFor();
+  await canvas.locator('.canvas-element code').filter({ hasText: JSON.stringify('#\\31 ').slice(1, -2) }).waitFor();
   await button('Cancel comment').click();
   await pick(page, phone.getByText('Fallback'));
-  await canvas.getByTitle('Show selector').click();
   await canvas.locator('.canvas-element code').filter({ hasText: 'p:nth-child' }).waitFor();
   assert.doesNotMatch(await canvas.innerText(), /hidden/);
   await button('Cancel comment').click();
   await pick(page, phone.getByText('Hidden tag'));
   await canvas.getByText(/No unique selector/).waitFor();
-  assert.equal(await button('Add to draft').count(), 0);
+  assert.equal(await canvas.getByRole('button', { name: 'Send', exact: true }).count(), 0);
   await pick(page, phone.getByText('Pay now'));
   const comment = canvas.getByRole('textbox', { name: 'Comment' });
   await comment.waitFor();
@@ -361,12 +357,11 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await comment.fill(text);
   await pick(page, desktop.getByText('Menu'));
   assert.equal(await comment.inputValue(), text);
-  await canvas.getByTitle('Show selector').click();
-  await canvas.getByText('#pay', { exact: true }).waitFor();
-  // The open conversation starts chosen, so its draft is one press away.
+  await canvas.locator('.canvas-element code').filter({ hasText: 'Selector: "#pay"' }).waitFor();
+  // The open conversation starts chosen, so sending is one press away.
   const destination = canvas.getByRole('group', { name: 'Destination session' });
   await destination.locator('strong').and(destination.getByTitle(new RegExp(secondId.slice(0, 8)))).waitFor();
-  await canvas.getByRole('button', { name: 'Add to draft', disabled: false }).waitFor();
+  await canvas.getByRole('button', { name: 'Send', exact: true, disabled: false }).waitFor();
   await destination.getByRole('button', { name: 'Change session' }).click();
   assert.equal(await destination.locator('li').count(), 2);
   assert.equal(await destination.getByTitle(/33333333/).count(), 0);
@@ -380,19 +375,63 @@ test('the canvas compares interactive layouts and adds a selected element only t
   try {
     await chooseSession(destination, other);
     await loading;
-    assert.ok(await button('Add to draft').isDisabled());
+    assert.ok(await canvas.getByRole('button', { name: 'Send', exact: true }).isDisabled());
   } finally { release(); }
-  await canvas.getByRole('button', { name: 'Add to draft', disabled: false }).waitFor();
+  await canvas.getByRole('button', { name: 'Send', exact: true, disabled: false }).waitFor();
   for (const value of ['', '  ']) {
     await comment.fill(value);
-    assert.ok(await button('Add to draft').isDisabled());
+    assert.ok(await canvas.getByRole('button', { name: 'Send', exact: true }).isDisabled());
   }
   await comment.fill(text);
-  await button('Add to draft').click();
+  // A send under way holds the card and the canvas; one that got no answer keeps the note, and its retry the request ID.
+  const sends: { path: string; text: string; requestId: string }[] = [];
+  let answer!: (route: Route) => Promise<void>, held = Promise.resolve();
+  await page.route('**/messages', async (route) => {
+    sends.push({ path: new URL(route.request().url()).pathname, ...route.request().postDataJSON() });
+    await held;
+    await answer(route);
+  });
+  held = new Promise<void>((resolve) => { release = resolve; });
+  answer = (route) => route.abort();
+  await canvas.getByRole('button', { name: 'Send', exact: true }).click();
+  await canvas.getByText('Sending your comment…').waitFor();
+  assert.ok(await button('Close canvas').isDisabled());
+  // Chromium closes a dialog itself on a second Escape, so the canvas has to come back.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  assert.ok(await canvas.evaluate((node) => node.matches(':modal')));
+  release();
+  await canvas.getByRole('alert').filter({ hasText: 'The send could not be confirmed.' }).waitFor();
+  assert.equal(await comment.inputValue(), text);
+  assert.ok(await comment.evaluate((el) => el === document.activeElement));
+  answer = (route) => route.fulfill({ json: {} });
+  await canvas.getByRole('button', { name: 'Send', exact: true }).click();
+  await canvas.getByText(/^Sent to .* · Click an element to comment again$/).waitFor();
+  assert.equal(await comment.count(), 0);
+  assert.equal(sends.length, 2);
+  assert.deepEqual(sends[0], sends[1]);
+  assert.equal(sends[0].path, target + '/messages');
+  assert.equal(sends[0].text, 'Design element in ".design/demo.html" · Phone (390 × 844px)\nSelector: "#pay"\nLabel: "Pay now"\nRequested change: ' + text);
+  assert.doesNotMatch(sends[0].text, /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u0085]/u);
+  // The canvas stays for the next comment, which is a message of its own. A refused one can move to the draft.
+  await pick(page, phone.getByText('Card'), 3);
+  await comment.fill('Round the card.');
+  answer = (route) => route.fulfill({ status: 502, json: { error: 'The message was not sent: no worker.' } });
+  assert.equal(await button('Add to draft').count(), 0);
+  await canvas.getByRole('button', { name: 'Send', exact: true }).click();
+  await canvas.getByRole('alert').filter({ hasText: 'no worker' }).waitFor();
+  // The reason belongs to the session that refused, not to another one chosen since.
+  await chooseSession(destination, secondId);
+  await canvas.getByRole('button', { name: 'Send', exact: true, disabled: false }).waitFor();
+  assert.equal(await canvas.getByRole('alert').count() + await button('Add to draft').count(), 0);
+  await chooseSession(destination, other);
+  assert.notEqual(sends[2].requestId, sends[0].requestId);
+  await canvas.getByRole('button', { name: 'Add to draft', disabled: false }).click();
   await canvas.waitFor({ state: 'hidden' });
-  assert.ok((await message.inputValue()).endsWith('Requested change: ' + text));
-  assert.match(await message.inputValue(), /^First draft\n\nDesign element in "\.design\/demo.html" · Phone \(390 × 844px\)\nSelector: "#pay"\nLabel: "Pay now"\nRequested change: /);
-  assert.doesNotMatch(await message.inputValue(), /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u0085]/u);
+  // The sent comment never reached the draft the session already had.
+  assert.match(await message.inputValue(), /^First draft\n\nDesign element in .*\nSelector: "#card"\n(Label: .*\n)?Requested change: Round the card\.$/);
   await row.nth(1).click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value === 'Second draft');
   await button('Design').click();
@@ -405,7 +444,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await chooseSession(destination, other);
   await canvas.getByText('Session unreachable').waitFor();
   assert.equal(await comment.inputValue(), 'Tighten the menu');
-  assert.ok(await button('Add to draft').isDisabled());
+  assert.ok(await canvas.getByRole('button', { name: 'Send', exact: true }).isDisabled());
   await chooseSession(destination, secondId);
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value === 'Second draft');
   writeFileSync(join(root, '.design', 'ahead.html'), '<h1>Different file</h1>');
@@ -481,6 +520,7 @@ test('choosing a session through a second listing of its worktree keeps the canv
   ids.forEach((each, n) => {
     const lines = codexLines(each);
     lines[0].payload.cwd = folder;
+    lines[2].payload.content[0].text = `Session ${n + 1}: check the meeting we had two or three weeks ago on the gearbox`;
     transcript(dir, 'codex', each, lines, Date.now() - (ids.length - n) * 60_000);
   });
   mkdirSync(join(folder, '.design'));
@@ -500,6 +540,10 @@ test('choosing a session through a second listing of its worktree keeps the canv
   assert.deepEqual((await destination.locator('li button').evaluateAll((rows) => rows.map((row) => (row as HTMLElement).title.split(' · ').at(-1)))),
     ids.slice(2).reverse().map((each) => each.slice(0, 8)));
   await destination.getByText('2 more. Type to narrow.').waitFor();
+  // A title longer than the card is cut short inside it, so nothing scrolls sideways out of reach.
+  const card = page.getByRole('region', { name: 'Element comment' });
+  assert.ok(await destination.locator('.title').first().evaluate((el) => el.scrollWidth > el.clientWidth));
+  assert.equal(await card.evaluate((el) => el.scrollWidth - el.clientWidth), 0);
   const search = destination.getByRole('searchbox', { name: 'Find a session' });
   await search.fill('no such session');
   await destination.getByText('No session matches.').waitFor();
@@ -511,9 +555,66 @@ test('choosing a session through a second listing of its worktree keeps the canv
   await destination.getByRole('button', { name: 'Change session' }).click();
   await destination.getByRole('button', { name: 'Cancel' }).click();
   await destination.locator('strong').and(destination.getByTitle(new RegExp(id.slice(0, 8)))).waitFor();
-  await page.getByRole('button', { name: 'Add to draft', disabled: false }).click();
-  const message = page.getByRole('textbox', { name: 'Message', exact: true });
-  assert.match(await message.inputValue(), /alias.html.*Desktop.*\nSelector: "#buy"/);
+  const sent = page.waitForRequest('**/messages');
+  await page.route('**/messages', (route) => route.fulfill({ json: {} }));
+  await page.getByRole('dialog').getByRole('button', { name: 'Send', exact: true, disabled: false }).click();
+  assert.match((await sent).postDataJSON().text, /alias.html.*Desktop.*\nSelector: "#buy"/);
+  await page.getByText(/^Sent to /).waitFor();
+});
+
+test('the comment button follows the status of its Claude Code session, and its send goes on when the design changes meanwhile', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = '88888888-aaaa-4111-8111-111111111111', root = join(dir, 'repo');
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
+  mkdirSync(join(root, '.design'));
+  const file = join(root, '.design', 'card.html');
+  writeFileSync(file, '<button id="buy">Buy</button>');
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(6000);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/messages', async (route) => { await held; await route.fulfill({ json: { status: 'queued' } }); });
+  // The transcript alone reads as stopped; the page is told the other states.
+  let status: string | undefined = 'blocked';
+  await page.route(`**/api/conversations/claude/${id}`, async (route) => {
+    const response = await route.fetch(), json = await response.json();
+    if (status) json.session.status = status;
+    await route.fulfill({ response, json });
+  });
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await page.locator('.session-row .session').click();
+  await openCanvas(page, 1);
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  await pick(page, canvas.frameLocator('[title="Desktop design"]').getByText('Buy'));
+  const comment = canvas.getByRole('textbox', { name: 'Comment' });
+  await comment.fill('Rename this');
+  await canvas.getByText('This session is waiting for your answer. Answer it in Chat first.').waitFor();
+  assert.ok(await canvas.getByRole('button', { name: 'Send', exact: true }).isDisabled());
+  status = 'running';
+  await refresh();
+  await canvas.getByRole('button', { name: 'Queue', exact: true, disabled: false }).waitFor();
+  status = undefined;
+  await refresh();
+  const sent = page.waitForRequest('**/messages');
+  await canvas.getByRole('button', { name: 'Resume and send', disabled: false }).click();
+  assert.equal((await sent).postDataJSON().resume, true);
+  // The session rewrites the design before the send settles, which redraws both boards.
+  writeFileSync(file, '<button id="buy">Order</button>');
+  await refresh();
+  const redrawn = canvas.frameLocator('[title="Desktop design"]').getByText('Order');
+  await redrawn.waitFor();
+  await canvas.getByText('Sending your comment…').waitFor();
+  // No second pick takes the note while it is being sent.
+  await pick(page, redrawn);
+  await page.waitForTimeout(100);
+  assert.equal(await comment.count(), 0);
+  release();
+  await canvas.getByText(/^Queued for Login fix/).waitFor();
+  assert.equal(await comment.count(), 0);
 });
 
 test('panning a zoomed design keeps a phone comment on its target and the editor on screen', async (t) => {
@@ -542,7 +643,6 @@ test('panning a zoomed design keeps a phone comment on its target and the editor
   await canvas.getByRole('button', { name: 'Comment' }).click();
   await pick(page, phone);
   const card = canvas.getByRole('region', { name: 'Element comment' });
-  await canvas.getByTitle('Show selector').click();
   await card.getByText('#edge').waitFor();
   const bounds = await card.boundingBox();
   assert.ok(bounds && bounds.x + bounds.width < after.x + after.width && bounds.y + bounds.height < 740);

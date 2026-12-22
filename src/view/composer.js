@@ -6,6 +6,34 @@ import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uu
 import { withFiles, useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
 
+/** What a plain message to this session does now: 'resume' a stopped Claude Code conversation first, 'queue' behind
+ * the turn under way, or 'send'. */
+export function followUpKind({ conversation, status, turnStartedAt }) {
+  const agent = conversation?.agent;
+  if (agent === 'claude' && status === 'stopped') return 'resume';
+  if (agent === 'claude' && status === 'running') return 'queue';
+  if (agent === 'antigravity' && (status === 'running' || turnStartedAt)) return 'queue';
+  return 'send';
+}
+
+/** Posts the user's message to this session, resuming a stopped one as its button said. Answers the API's outcome, with
+ * `read` when the files could not be read and nothing was posted. */
+export async function postMessage(session, payload, files = []) {
+  const target = agentTarget(session.conversation?.agent);
+  recordActivity('message.send', { phase: 'started', target });
+  if (followUpKind(session) === 'resume') payload = { ...payload, resume: true };
+  let outcome = null;
+  if (files.length) {
+    try { payload = await withFiles(payload, files); }
+    catch (error) { outcome = { ok: false, body: { error: error.message }, read: true }; }
+  }
+  outcome ??= await api(`${pathOf(session)}/messages`, payload);
+  if (outcome.ok) recordActivity('message.send', { phase: 'succeeded', target });
+  else recordActivity('message.send', { phase: 'failed', target, code: outcome.read ? 'file-read-failed'
+    : outcome.body.staleClaim ? 'stale-claim' : outcome.unanswered ? 'network-error' : 'send-failed' });
+  return outcome;
+}
+
 function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
   return html`<div class="pending-question" role="radiogroup" aria-labelledby=${group}>
@@ -159,15 +187,14 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   // Resume and send: a stopped Claude Code conversation is resumed only when this send asks for it, and the server delivers only after the resume is confirmed. Resume alone sends nothing.
   const stopped = session.status === 'stopped';
   const pending = session.messageQueue;
-  const queueAgy = session.conversation?.agent === 'antigravity' && (session.status === 'running' || !!session.turnStartedAt);
-  const queues = queueAgy || (claude && session.status === 'running');
+  const kind = followUpKind(session), queues = kind === 'queue', queueAgy = queues && !claude;
   const remove = async (requestId) => {
     const { ok, body } = await api(`${path}/withdraw`, { requestId });
     if (!mounted.current) return;
     if (!ok) setError(body.error);
     app.refresh();
   };
-  const resumable = claude && stopped, [resuming, setResuming] = useState(false);
+  const resumable = kind === 'resume', [resuming, setResuming] = useState(false);
   // When Claude Code would answer a resume with a copy because of a stale record, the button the user pressed becomes
   // a confirmation ('resume' or 'send') for about 10 seconds. Only a click on it confirms; Enter never does.
   const [offer, setOffer] = useState(null), staleOffer = offer?.button ?? null, offerText = useRef('');
@@ -224,26 +251,15 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
     setOffer(null);
-    const target = agentTarget(session.conversation?.agent);
-    recordActivity('message.send', { phase: 'started', target });
     // A retry uses the same request ID until the draft, its mentions or delivery choice changes.
     const delivered = mentions.message;
     const requestId = startSend(path, { text: delivered, draft: text, answerTo });
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text, sentFiles = files;
-    let payload = { text: delivered, requestId };
+    const payload = { text: delivered, requestId };
     if (answerTo) payload.answerTo = answerTo;
-    if (claude && stopped) payload.resume = true;
-    if (claude && stopped && clearStale) payload.clearStaleClaim = true;
-    let outcome = null;
-    if (files.length) {
-      try { payload = await withFiles(payload, files); }
-      catch (error) { outcome = { ok: false, body: { error: error.message }, read: true }; }
-    }
-    outcome ??= await api(`${path}/messages`, payload);
-    if (outcome.ok) recordActivity('message.send', { phase: 'succeeded', target });
-    else recordActivity('message.send', { phase: 'failed', target, code: outcome.read ? 'file-read-failed'
-      : outcome.body.staleClaim ? 'stale-claim' : outcome.unanswered ? 'network-error' : 'send-failed' });
+    if (resumable && clearStale) payload.clearStaleClaim = true;
+    const outcome = await postMessage(session, payload, files);
     if (!settleSend(path, outcome, { text: sent, message: delivered, files: sentFiles })) app.reloadBar();
   };
   // `failure`: what to show for a send that failed; the draft keeps it until its text changes or another send starts.

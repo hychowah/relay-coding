@@ -7,6 +7,7 @@ import { VersionDialog } from './design-versions.js';
 import { CanvasIcon, DesignSessions } from './design-canvas.js';
 import { DesignMode } from './design.js';
 import { CodePane } from './code-browser.js';
+import { followUpKind, postMessage } from './composer.js';
 
 // xterm loads only when the user first opens a terminal.
 const TerminalTab = lazy(() => import('./terminal.js'), 'TerminalTab', html`<p class="quiet line" role="status">Opening the terminal…</p>`);
@@ -74,12 +75,21 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
     onModeChange('focus'); app.askCode(reference);
     recordActivity('code.ask', { phase: 'succeeded' });
   };
-  // A destination choice opens a conversation. Insertion requires a separate press after
-  // that exact conversation's snapshot and matching composer have arrived.
+  // A destination choice opens a conversation. Sending requires a separate press after that exact
+  // conversation's snapshot and matching composer have arrived. A comment goes as a message of its own and
+  // leaves the composer's draft alone; `append` puts one that could not be sent into that draft.
   const designSessions = {
     destinations, opened, open: (conversation) => app.openConversation(conversation, true),
     ready: matchingComposer && !snapshotError && !session.asking && session.status !== 'blocked' && pathOf(session) === opened,
-    error: snapshotError,
+    kind: session && followUpKind(session),
+    error: snapshotError || session?.cannotSend
+      || (session && (session.asking || session.status === 'blocked') ? 'This session is waiting for your answer. Answer it in Chat first.' : ''),
+    async send(text, requestId) {
+      const outcome = await postMessage(session, { text, requestId });
+      app.refresh();
+      app.reloadBar();
+      return outcome;
+    },
     append(path, text) {
       if (!designSessions.ready || opened !== path || !destinations.some((row) => pathOf(row) === path)) return false;
       onModeChange('focus'); app.askCode(text);

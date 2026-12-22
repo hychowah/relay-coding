@@ -305,8 +305,10 @@ hosts). The coding mailbox follows its own section.
   in the app's origin, with only the app's own text and the file name in
   the tab it opens from a frame.
   A pick supplies bounded text from that frame only. Only the user's
-  **Add to draft** inserts it in a matching worktree's chosen composer.
-  It never sends a message.
+  **Send** on the comment card sends it, with their comment, to the chosen
+  session of the matching worktree, as one message whose added lines the
+  card shows under its heading. It never touches the composer's draft.
+  After a failed send, only the user's **Add to draft** puts it there.
 - The transcript formats stay in
   `src/claude/claude-transcript.ts`, `src/codex/codex-transcript.ts` and `src/antigravity/antigravity-transcript.ts`, Claude Code's command and daemon channel in
   `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`, agy's ACP in `src/antigravity/antigravity-acp.ts`; the page draws only the server's snapshots. Run commands with

@@ -167,7 +167,8 @@ test('Design discovers and previews ignored HTML automatically as it appears and
   assert.equal(await page.locator('.discovered-design').count(), 0);
 });
 
-test('discovery leaves a slow preview read in flight across refreshes', async (t) => {
+for (const timestamps of [true, false]) test(
+  'discovery leaves a slow preview read in flight across refreshes ' + (timestamps ? 'with timestamps' : 'without timestamps'), async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const folder = join(dir, 'repo', '.design');
   mkdirSync(folder);
@@ -176,6 +177,8 @@ test('discovery leaves a slow preview read in flight across refreshes', async (t
   page.setDefaultTimeout(8_000);
   let release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });
+  if (!timestamps) await page.route('**/browser/designs?*', (route) =>
+    route.fulfill({ json: { files: ['.design/slow.html'], truncated: false } }));
   let requests = 0;
   await page.route('**/browser/text?*', async (route) => {
     requests++;
@@ -198,15 +201,17 @@ test('discovery leaves a slow preview read in flight across refreshes', async (t
   await preview.getByText('Slow preview').waitFor();
   assert.equal(requests, 1);
 
-  // A completed read is reused through another discovery tick. A same-size edit refreshes it.
+  // Only a timestamp lets discovery reuse a completed read. A same-size edit refreshes it either way.
   const scan = async () => {
     const response = page.waitForResponse('**/browser/designs?*');
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await (await response).finished();
   };
-  await scan();
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  assert.equal(requests, 1);
+  if (timestamps) {
+    await scan();
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(requests, 1);
+  }
   writeFileSync(join(folder, 'slow.html'), '<h1>Fast preview</h1>');
   await scan();
   await preview.getByText('Fast preview').waitFor();

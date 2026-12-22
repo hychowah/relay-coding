@@ -1,30 +1,48 @@
 // A working preview follows one URL and reads it once per revision. Hosts without
 // timestamps use the discovery tick. A refresh keeps the previous preview mounted.
-import { api, html, useEffect, useRef, useState, WorkingMark } from './ui.js';
+import { api, html, useEffect, useLayoutEffect, useRef, useState, WorkingMark } from './ui.js';
+
+// The worktree keeps the last few completed files across canvas and tab changes.
+// Keep only one revision per preview URL. Each local file can be up to 8 MiB.
+function remember(cache, url, revision, body) {
+  cache.delete(url);
+  cache.set(url, { revision, body });
+  if (cache.size > 3) cache.delete(cache.keys().next().value);
+}
 
 export function useDesignText(browser, file) {
   const [doc, setDoc] = useState(null);
   const [attempt, restart] = useState(0);
   const url = file ? browser.url('text', { path: file, preview: '1' }) : null;
+  const { discovery, designCache } = browser;
+  const revision = discovery?.revisions?.[file];
   const pending = useRef(null), loaded = useRef(null);
-  useEffect(() => {
-    setDoc(null);
+  // A newer revision supersedes even a stalled read. A scan with no timestamps
+  // must still let a slow read finish before it starts another.
+  useLayoutEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
     loaded.current = null;
-    return () => { pending.current?.abort(); pending.current = null; };
-  }, [url, attempt]);
-  useEffect(() => {
-    if (!url || pending.current) return;
-    const revision = browser.discovery?.revisions?.[file] ?? browser.discovery;
-    if (browser.discovery && loaded.current === revision) return;
+  }, [url, revision, attempt]);
+  useLayoutEffect(() => {
+    if (!url) { setDoc(null); return; }
+    if (pending.current || (revision && loaded.current === revision)) return;
+    const cached = designCache.get(url);
+    if (revision && cached?.revision === revision) {
+      loaded.current = revision;
+      setDoc({ url, body: cached.body });
+      return;
+    }
+    if (discovery) designCache.delete(url);
     const retry = () => {
-      if (!browser.discovery) browser.refresh();
+      if (!discovery) browser.refresh();
       restart((n) => n + 1);
     };
     const started = performance.now();
     const load = { started, last: started, bytes: 0, retry };
     setDoc((old) => old?.url === url && typeof old.body.text === 'string' ? old : { url, body: { load } });
     // Files first needs a scan for the chosen tab. Retry that scan if it is still outstanding.
-    if (!browser.discovery) return;
+    if (!discovery) return;
     const controller = pending.current = new AbortController();
     const received = (bytes) => {
       load.bytes += bytes;
@@ -39,10 +57,11 @@ export function useDesignText(browser, file) {
         return;
       }
       loaded.current = revision;
+      if (revision && typeof body.text === 'string') remember(designCache, url, revision, body);
       const ready = { url, body };
       setDoc((old) => body.previewOnly && old?.body.load ? { url, body: { load: { preparing: true } }, ready } : ready);
     });
-  }, [url, browser.discovery, attempt]);
+  }, [url, discovery, attempt]);
   // Give the large file's status a paint before parsing the HTML on the UI thread.
   useEffect(() => {
     if (doc?.ready) setDoc((current) => current === doc ? doc.ready : current);

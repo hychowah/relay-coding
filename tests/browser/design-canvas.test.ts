@@ -100,6 +100,77 @@ test('the canvas shows actual progress, detects a pause and retries a stalled de
   assert.equal(await retry.count(), 0);
 });
 
+test('a newer design revision supersedes a stalled read and stays cached only in this worktree', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const file = join(dir, 'repo', '.design', 'demo.html');
+  for (const repo of ['repo', 'repo-fix-x']) mkdirSync(join(dir, repo, '.design'));
+  writeFileSync(file, '<h1>One</h1>');
+  writeFileSync(join(dir, 'repo-fix-x', '.design', 'demo.html'), '<h1>Fix</h1>');
+  let reads = 0;
+  const { page, local } = await servedPage(t, { fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith('/browser/text') && url.searchParams.has('preview') && ++reads === 2)
+      return new Response(new ReadableStream(), { headers: { 'Cache-Control': 'no-store' } });
+    return app.fetch(request);
+  } });
+  page.setDefaultTimeout(5000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const desktop = page.frameLocator('[title="Desktop design"]');
+  await openCanvas(page, 1);
+  await desktop.getByText('One').waitFor();
+  const edit = async (title: string) => {
+    writeFileSync(file, '<h1>' + title + '</h1>');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  const next = page.waitForRequest('**/browser/text?*preview=1');
+  await edit('Two');
+  const stalled = await next;
+  const cancelled = page.waitForEvent('requestfailed', (request) => request === stalled);
+  await edit('New');
+  await cancelled;
+  await desktop.getByText('New').waitFor();
+  await button('Close canvas').click();
+  await openCanvas(page, 1);
+  await desktop.getByText('New').waitFor();
+  assert.equal(reads, 3);
+  for (const [branch, title] of [['fix-x', 'Fix'], ['main', 'New']]) {
+    await button('Close canvas').click();
+    await button('Browse ' + branch).click();
+    await openCanvas(page, 1);
+    await desktop.getByText(title).waitFor();
+  }
+  assert.equal(reads, 5);
+});
+
+test('the canvas keeps at most three downloaded designs', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, 'repo', '.design');
+  mkdirSync(folder);
+  for (const name of ['A', 'B', 'C', 'D']) writeFileSync(join(folder, name + '.html'), '<h1>' + name + '</h1>');
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(5000);
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const params = new URL(request.url()).searchParams;
+    if (params.has('preview')) reads.push(params.get('path')!);
+  });
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await openCanvas(page, 4);
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const heading = canvas.frameLocator('[title="Desktop design"]').locator('h1');
+  const first = await heading.innerText();
+  const others = ['A', 'B', 'C', 'D'].filter((name) => name !== first);
+  for (const name of [...others, others[0], first]) {
+    await canvas.getByLabel(/^Design file:/).click();
+    await canvas.getByRole('button', { name: new RegExp(name + '\\.html') }).click();
+    await heading.filter({ hasText: name }).waitFor();
+  }
+  assert.deepEqual(reads, [first, ...others, first].map((name) => '.design/' + name + '.html'));
+});
+
 test('an incomplete design response offers Retry instead of staying on the loading screen', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const folder = join(dir, 'repo', '.design');
@@ -133,6 +204,10 @@ test('large local HTML stays isolated in previews and downloads with its own scr
   writeFileSync(join(folder, file), source);
   const { page, local } = await servedPage(t, app);
   page.setDefaultTimeout(10_000);
+  let previewReads = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).searchParams.has('preview')) previewReads++;
+  });
   await page.addInitScript(() => {
     new MutationObserver(() => {
       if (document.querySelector('.canvas-unavailable')?.textContent?.includes('Preparing preview'))
@@ -161,6 +236,7 @@ test('large local HTML stays isolated in previews and downloads with its own scr
   await button('Preview').click();
   await page.frameLocator('iframe[title="Design preview"]').getByText('Assembly 零件').waitFor();
   await button('Download HTML').waitFor();
+  assert.equal(previewReads, 1, 'Files reuses the large preview from the canvas');
   assert.ok(await button('Versions').isDisabled());
   await button('Source').click();
   await page.getByText(/larger than 512 KiB/).waitFor();
@@ -212,9 +288,12 @@ test('the canvas compares interactive layouts and adds a selected element only t
     <img src="/canvas-probe"><form name="elementFromPoint" action="/canvas-probe"><button>Submit</button></form>
     <a href="/canvas-probe">Link</a><input type="password"><p id="1">One</p><p id="hidden${hidden}">Fallback</p>
     <x-\u200Btag>Hidden tag</x-\u200Btag><div id="card">Card <span contenteditable="true">Editable</span></div>`);
+  let previewReads = 0;
   const unexpected: string[] = [];
   const { page, local } = await servedPage(t, { fetch(request) {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path.endsWith('/browser/text') && url.searchParams.has('preview')) previewReads++;
     if ((request.method !== 'GET' && !path.startsWith('/api/events/')) || path.includes('canvas-probe')) unexpected.push(path);
     return app.fetch(request);
   } }, { viewport: { width: 1440, height: 900 } });
@@ -319,6 +398,7 @@ test('the canvas compares interactive layouts and adds a selected element only t
   await button('Design').click();
   await button('Comment').click();
   await pick(page, desktop.getByText('Menu'));
+  assert.equal(previewReads, 1, 'returning after Add to draft reuses the working HTML');
   await comment.fill('Tighten the menu');
   await destination.waitFor();
   await page.route('**' + target, (route) => route.fulfill({ status: 502, json: { error: 'Session unreachable' } }));

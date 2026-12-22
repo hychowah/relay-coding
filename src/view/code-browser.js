@@ -1,6 +1,7 @@
 // Worktree-owned navigation survives session changes. Every request captures its root; late replies cannot
-// replace the next worktree. Only relative paths and UI preferences are retained, never file contents.
+// replace the next worktree. Only relative paths and UI preferences survive a page reload.
 import { api, DiffView, html, lazy, Markdown, onDevice, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { useMemo } from './preact.js';
 import { recordActivity } from './bridge.js';
 import { preserveScroll, useReloadState } from './refresh.js';
 import { SavedDesigns } from './design-versions.js';
@@ -21,6 +22,7 @@ export function useCodeBrowser(root) {
   const [saved, setSaved] = useReloadState('code-browser', () => ({}));
   const [contents, setContents] = useState(null), [changed, setChanged] = useState([]), [error, setError] = useState('');
   const [jump, setJump] = useState(null); // A consumed navigation intent, never a reload preference.
+  const designCache = useMemo(() => new Map(), [id]);
   const [discovery, setDiscovery] = useState(null);
   const [revision, refresh] = useState(0);
   const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, modes: {}, pane: 'files' };
@@ -40,7 +42,7 @@ export function useCodeBrowser(root) {
   const pane = current.pane ?? (current.review ? 'changes' : 'files');
   const watch = readMode === 'preview' && pane === 'files' ? current.active : undefined;
   // Only the scan for this worktree and tab can tell if its HTML changed.
-  const preview = useDesignText({ url, refresh: () => refresh((value) => value + 1),
+  const preview = useDesignText({ url, designCache, refresh: () => refresh((value) => value + 1),
     discovery: discovery?.id === id && discovery.watch === watch ? discovery : null }, watch);
   useEffect(() => {
     if (!root) return;
@@ -101,7 +103,7 @@ export function useCodeBrowser(root) {
     const previous = all[id];
     return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: { ...previous.positions?.[file], ...position } } } } : all;
   });
-  return { root, id, ...current, discovery: discovery?.id === id ? discovery : null, pane, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
+  return { root, id, ...current, designCache, discovery: discovery?.id === id ? discovery : null, pane, mode, diff, setMode, jump: jump?.id === id && jump.file === current.active ? jump : null,
     consumeJump: () => setJump(null),
     contents: readMode === 'preview' ? preview : contents?.root === id && contents.file === current.active && contents.readMode === readMode ? contents : null,
     changed, error, revision, url, update, open, close, remember, refresh: () => {

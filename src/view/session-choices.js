@@ -10,17 +10,22 @@ export function TrustFolder({ directory, disabled, approve }) {
   </div>`;
 }
 
-// The + and report forms submit exactly the choices they show. Only a confirmed start remembers them.
+// The + and report forms submit exactly the choices they show. Only a confirmed start remembers them: the server keeps
+// each agent's model and effort for every workspace and browser (`last` in its choices), and this browser keeps the
+// workspace's worktree, agent and permission mode. `settings` holds a model or effort only once the user changes it
+// here, '' for Default; until then the form shows the server's.
 export function useSessionChoices(targetId, workspace, { settings: keptSettings, report = false } = {}) {
   const storageKey = `coding-sessions:new-session:${targetId}`;
   const [settings, setSettings] = useReloadState(`new:${targetId}:settings`, () => {
     if (keptSettings) return keptSettings;
-    try { return JSON.parse(localStorage.getItem(storageKey)) ?? {}; }
-    catch { return {}; } // Storage may be unavailable in an embedded browser.
+    try {
+      const { worktree, agent, permissionMode } = JSON.parse(localStorage.getItem(storageKey)) ?? {};
+      return { worktree, agent, permissionMode };
+    } catch { return {}; } // Storage may be unavailable in an embedded browser.
   });
   // Report evidence may contain untrusted page content. A permission override belongs to this attempt only.
   const [reportMode, setReportMode] = useState('');
-  const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes, permissionMode?}
+  const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes, permissionMode?, last}
   const chosenAgent = workspace?.agents.includes(settings.agent) ? settings.agent : workspace?.agents[0];
   const loadChoices = async (agent) => {
     const { ok, body, unanswered } = await api(`/api/choices/${agent}`);
@@ -37,11 +42,12 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
   // Antigravity, whose own model this app does not know). A model change keeps the effort when the new model has it.
   // An Antigravity model with efforts names the one it takes (`effort`), shown chosen instead of Default, so the form
   // always sends the effort it shows.
-  const list = choices[chosenAgent] ?? { models: [], efforts: [] };
+  const list = choices[chosenAgent] ?? { models: [], efforts: [], last: {} };
   const agentSettings = settings.agent === chosenAgent ? settings : {};
-  const chosenModel = list.models.find((entry) => entry.id === agentSettings.model);
+  const { model = list.last.model, effort = list.last.effort } = agentSettings;
+  const chosenModel = list.models.find((entry) => entry.id === model);
   const efforts = chosenModel?.efforts ?? list.efforts;
-  const chosenEffort = efforts.includes(agentSettings.effort) ? agentSettings.effort : chosenModel?.effort ?? '';
+  const chosenEffort = efforts.includes(effort) ? effort : chosenModel?.effort ?? '';
   const chosenPermission = report ? reportMode || (chosenAgent === 'claude' ? 'manual' : 'default')
     : list.permissionModes?.find((mode) => mode.id === agentSettings.permissionMode)?.id ?? list.permissionMode ?? '';
   const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? 'Default';
@@ -71,7 +77,7 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
     ...(chosenPermission ? { permissionMode: chosenPermission } : {}) };
   const remember = () => {
     // A form without a worktree picker leaves the + form's last worktree alone.
-    try { localStorage.setItem(storageKey, JSON.stringify({ ...selection, worktree,
+    try { localStorage.setItem(storageKey, JSON.stringify({ worktree, agent: chosenAgent,
       permissionMode: report ? agentSettings.permissionMode : selection.permissionMode })); }
     catch { /* The session still opens when the browser cannot save preferences. */ }
   };

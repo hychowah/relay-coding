@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type Target } from "./config.ts";
+import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
@@ -194,6 +194,32 @@ export class DismissedFollowUps {
     if (this.keys.has(key)) return;
     save(this.file, [...this.keys, key]);
     this.keys = new Set([...this.keys, key]);
+  }
+}
+
+type LastModel = Pick<SessionSettings, "model" | "effort">;
+
+/**
+ * The model and effort of each agent's last session started from the + or report form, for every workspace and device.
+ * A missing model or effort means the user started with Default. Values are as the form names them and may no longer be
+ * offered; the form decides what it can still show. This is a convenience: a file that cannot be read counts as empty,
+ * and a failed save keeps the value in memory, so neither stops the server or a start.
+ */
+export class LastModels {
+  private readonly file: string;
+  private last: Partial<Record<DrivenAgent, LastModel>> = {};
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "last-models.json");
+    try { this.last = JSON.parse(readFileSync(this.file, "utf8")) ?? {}; } catch { /* No file, or one that cannot be read. */ }
+  }
+
+  get(agent: DrivenAgent): LastModel { return this.last[agent] ?? {}; }
+
+  set(agent: DrivenAgent, { model, effort }: LastModel) {
+    this.last = { ...this.last, [agent]: { model, effort } };
+    try { save(this.file, this.last); } catch { /* The next start saves again. */ }
   }
 }
 

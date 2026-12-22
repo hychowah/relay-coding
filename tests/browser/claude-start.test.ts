@@ -70,6 +70,42 @@ test('the + form keeps its unstarted request while the user visits another view,
   assert.equal(await name.inputValue(), '');
 });
 
+test('the + form opens with the model and effort last started, in another workspace and another browser, and sends a choice of Default', { timeout: 20_000 }, async (t) => {
+  const { app } = await setup(t, (dir) => {
+    const repo = gitTarget(dir);
+    return [repo, { ...repo, id: 'other', name: 'Other' }];
+  });
+  const { browser, page: first, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
+  const open = async (page: typeof first, workspace: string) => {
+    page.setDefaultTimeout(7_000);
+    await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+    await chooseWorkspace(page, workspace);
+    await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+    await page.locator('option[value="opus"]').waitFor({ state: 'attached' }); // the choices have loaded
+    return { model: page.getByRole('combobox', { name: 'Model', exact: true }), effort: page.getByRole('combobox', { name: 'Effort', exact: true }) };
+  };
+  const start = async (page: typeof first) => {
+    await page.getByRole('textbox', { name: 'Request', exact: true }).fill('Fix x.');
+    const answered = page.waitForResponse((response) => response.url() === `${origin}/api/sessions` && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    const response = await answered;
+    assert.equal(response.status(), 200);
+    return response.request().postDataJSON();
+  };
+  const here = await open(first, 'Repo');
+  await here.model.selectOption('opus');
+  await here.effort.selectOption('high');
+  await start(first);
+
+  const second = await browser.newPage({ viewport: { width: 1000, height: 800 } }); // its own storage, as another device
+  const there = await open(second, 'Other');
+  assert.deepEqual([await there.model.inputValue(), await there.effort.inputValue()], ['opus', 'high']);
+  await there.model.selectOption('');
+  assert.deepEqual([await there.model.inputValue(), await there.effort.inputValue()], ['', 'high']);
+  const sent = await start(second);
+  assert.deepEqual([sent.model, sent.effort], [undefined, 'high']);
+});
+
 test('the + form picks its agent from cards, and only Claude Code takes a name', { timeout: 20_000 }, async (t) => {
   const { app } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['claude', 'codex'] }]);
   const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });

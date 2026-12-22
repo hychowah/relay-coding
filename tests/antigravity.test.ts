@@ -480,7 +480,7 @@ test("a conversation this app never ran shows and sends in its workspace's mode,
 });
 
 test("+ takes a model and effort from agy's list as agy's entry: set_mode, then set_model, before the prompt, recorded and shown split; a model alone takes the first effort agy lists; without one none is sent; a refused set_model refuses the start", async (t) => {
-  const { agy, repo, post, snapshot, methods, start } = await driven(t);
+  const { agy, repo, post, request, snapshot, methods, start } = await driven(t);
   const plus = (body: object) => post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo, text: "Go", permissionMode: "plan", ...body });
   const response = await plus({ model: FLASH, effort: "medium" }), { id } = await response.json();
   assert.equal(response.status, 200);
@@ -488,6 +488,8 @@ test("+ takes a model and effort from agy's list as agy's entry: set_mode, then 
   assert.deepEqual(agy.sent("session/set_model"), [{ sessionId: id, modelId: LISTED[1].id }]);
   const { session } = await snapshot(id);
   assert.deepEqual([session.model, session.effort, session.choices.efforts, session.permissionMode], [FLASH, "medium", ["medium", "high"], "plan"]);
+  // The next + form opens with the pair as it names them, not agy's entry.
+  assert.deepEqual((await (await request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json()).last, { model: FLASH, effort: "medium" });
   // agy lists Flash's high first.
   const first = await (await plus({ model: FLASH })).json();
   assert.deepEqual(agy.sent("session/set_model").at(-1), { sessionId: first.id, modelId: LISTED[0].id });
@@ -509,11 +511,11 @@ test("choices answer agy's entries as models with their own efforts; when agy ca
   const listed = await driven(t);
   const choices = async (app: typeof listed) => (await app.request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.deepEqual(await choices(listed), { models: SPLIT, efforts: [],
-    permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits });
+    permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits, last: {} });
 
   const failing = await driven(t);
   failing.agyModels.commands[MODELS_COMMAND] = () => ({ stdout: "", code: 1 });
-  assert.deepEqual(await choices(failing), { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits });
+  assert.deepEqual(await choices(failing), { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits, last: {} });
   const plus = await failing.post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: failing.repo, text: "Go",
     permissionMode: "default", model: FLASH });
   const unlisted = { error: "Antigravity's models could not be listed." };

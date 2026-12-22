@@ -30,7 +30,7 @@ import { createConversationFollow, type ConversationFollow } from "./conversatio
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, LastModels, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -302,7 +302,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return c.json({ draft: view(draft) });
   });
 
-  // A new session from "+" uses the chosen worktree and settings.
+  // A new session from "+" uses the chosen worktree and settings. A confirmed start is what the form opens with next.
+  const lastModels = new LastModels(dataDir);
   app.post("/api/sessions", async (c) => {
     const input = await body(c);
     if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
@@ -326,6 +327,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (input.name !== undefined && !name) return c.json({ error: nameRule }, 400);
     let choice = chosen(input, ["model", "effort", "permissionMode"]);
     if (!choice) return c.json({ error: "Not a model, effort or permission mode." }, 400);
+    const shown = choice; // as the form names them, before agy's own entry replaces them
     if (choice.permissionMode !== undefined && !MODES[agent].is(choice.permissionMode))
       return c.json({ error: `Not one of ${agentNames[agent]}'s permission modes.` }, 400);
     switch (agent) {
@@ -357,7 +359,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json({ error: "Invalid trust directory." }, 400);
     const result = await start(target, agent, input.worktree, text,
       { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted }, files);
-    return result.kind === "started" ? c.json({ agent, id: result.conversationId }) : c.json({ error: result.reason, ...(result.kind === "unknown" ? { uncertain: true } : {}), trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
+    if (result.kind === "started") {
+      lastModels.set(agent, shown);
+      return c.json({ agent, id: result.conversationId });
+    }
+    return c.json({ error: result.reason, ...(result.kind === "unknown" ? { uncertain: true } : {}), trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
   });
 
   const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir);
@@ -631,23 +637,24 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
   // Antigravity's are agy's entries split into models, each with its own efforts; none when agy cannot list them, so
-  // + still starts in agy's own model.
+  // + still starts in agy's own model. `last` is the model and effort of the agent's last start from the form.
   app.get("/api/choices/:agent{claude|codex|antigravity}", async (c) => {
     const agent = c.req.param("agent") as DrivenAgent;
+    const common = { attachmentLimits: ATTACHMENT_LIMITS, last: lastModels.get(agent) };
     switch (agent) {
       case "claude": return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS,
-        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default, attachmentLimits: ATTACHMENT_LIMITS });
+        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default, ...common });
       case "codex": {
         let models: CodexModel[];
         try { models = await codex.models(); }
         catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
         return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, attachmentLimits: ATTACHMENT_LIMITS });
+          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, ...common });
       }
       case "antigravity": {
         const models = await antigravityModels.list().catch(() => []);
         return c.json({ models: catalogOf(models).models, efforts: [],
-          permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default, attachmentLimits: ATTACHMENT_LIMITS });
+          permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default, ...common });
       }
       default: return noCase(agent);
     }

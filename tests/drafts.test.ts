@@ -148,7 +148,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
     { id: "yolo", label: "Yolo (full access)" }]);
   assert.deepEqual(codexModels, { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
     { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"],
-    attachmentLimits });
+    attachmentLimits, last: { model: "gpt-5-codex", effort: "high" } });
 
   // Refused: nothing opens, and the reason shows.
   codex.answers["thread/start"] = () => { throw new StandInError("Not connected"); };
@@ -272,11 +272,40 @@ test("the + form's Claude Code choices, and Codex's reason when it cannot list i
     models: ["opus", "fable", "sonnet", "haiku"].map((id) => ({ id, label: id })), efforts: ["low", "medium", "high", "xhigh", "max"],
     permissionModes: [{ id: "acceptEdits", label: "Accept Edits" }, { id: "auto", label: "Auto" }, { id: "bypassPermissions", label: "Yolo" },
       { id: "manual", label: "manual" }, { id: "dontAsk", label: "dontAsk" }, { id: "plan", label: "Plan Mode" }], permissionMode: "auto",
-    attachmentLimits });
+    attachmentLimits, last: {} });
   // The stand-in's model/list answers with data that is not a list.
   codex.setModels("not a list" as unknown as object[]);
   const refused = await choices("codex");
   assert.deepEqual([refused.status, await refused.json()], [502, { error: "Codex's models could not be listed: Codex did not list its models." }]);
+});
+
+test("each agent's choices give the model and effort of its last start from +, in any workspace and after a restart", async (t) => {
+  const { codex, post, request, dir, draft, action, restart } = await setup(t, (dir) => {
+    const repo = { ...gitTarget(dir), agents: ["claude" as const, "codex" as const] };
+    return [repo, { ...repo, id: "other", name: "Other" }];
+  });
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const start = async (fields: object) => (await post("/api/sessions", { targetId: "repo", worktree: join(dir, "repo-fix-x"), text: "Fix x.", ...fields })).status;
+  const last = async (agent: string) => (await (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()).last;
+  assert.equal(await start({ agent: "claude", model: "opus", effort: "max" }), 200);
+  assert.equal(await start({ agent: "codex", model: "gpt-5-mini", effort: "low" }), 200);
+  assert.equal(await start({ agent: "codex", targetId: "other", model: "gpt-5-codex", effort: "high" }), 200);
+  // A draft names no model, so its start is not a choice of Default.
+  assert.equal((await action((await draft()).draftId, "start", { text: "x" })).status, 200);
+  codex.answers["thread/start"] = () => { throw new StandInError("model not available"); };
+  assert.equal(await start({ agent: "codex", model: "gpt-5-mini", effort: "low" }), 502);
+  restart();
+  assert.deepEqual([await last("claude"), await last("codex")], [{ model: "opus", effort: "max" }, { model: "gpt-5-codex", effort: "high" }]);
+  // Default is a choice too.
+  assert.equal(await start({ agent: "claude" }), 200);
+  assert.deepEqual([await last("claude"), await last("codex")], [{}, { model: "gpt-5-codex", effort: "high" }]);
+  // A session that started is answered as started when the choice cannot be saved.
+  const file = join(dir, "data", "last-models.json");
+  rmSync(file);
+  mkdirSync(file);
+  restart();
+  assert.equal(await start({ agent: "claude", model: "sonnet" }), 200);
+  assert.deepEqual(await last("claude"), { model: "sonnet" });
 });
 
 test("Claude Code starts its own background session in the folder, always with an explicit permission mode", async (t) => {

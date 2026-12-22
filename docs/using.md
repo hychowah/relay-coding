@@ -453,10 +453,13 @@ A message whose answer did not come back is not sent again: check the conversati
   versions whose pin code has been checked. On any other version the setting is
   greyed out and names the version, until that version is checked and added to
   `PIN_VERSIONS` in `src/claude/claude-retention.ts`.
-- **New-session settings.** After **+** creates a session, this browser remembers
-  its worktree, agent, model, effort and permission choice for that workspace.
-  After a Start, the next **+** form opens with those choices and a blank request. If a choice
-  is no longer available, the form shows the current default.
+- **New-session settings.** After **+** or the report form creates a session, the app
+  remembers its model and effort for that agent. The next **+** form opens with them in every
+  workspace, browser and device. This browser remembers the worktree, agent and
+  permission choice for that workspace. If a choice is no longer available, the
+  form shows the current default. The report form opens with the same agent,
+  model and effort. Starting a draft or changing the model of an open
+  conversation does not change them.
 - **Unstarted request.** The **+** form keeps its request, name and choices for
   each workspace while you open other sessions or views in the same tab: **+**
   brings them back until Start creates the session. Closing or reloading the

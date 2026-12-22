@@ -43,7 +43,7 @@ test('a click consumes one saved report in the mapped project with the selected 
   await page.addInitScript((tree) => {
     localStorage.setItem('coding-sessions:report-app:example', 'removed');
     const key = 'coding-sessions:new-session:repo';
-    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ worktree: tree, agent: 'claude', permissionMode: 'bypassPermissions' }));
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ worktree: tree, agent: 'claude', permissionMode: 'bypassPermissions', model: 'haiku', effort: 'max' }));
   }, otherTree);
   await page.goto(parent);
   const form = page.frameLocator('iframe');
@@ -55,6 +55,9 @@ test('a click consumes one saved report in the mapped project with the selected 
   const permission = setting('Permission');
   const selected = form.getByRole('button', { name: /Repo .*Change/ });
   assert.equal(await permission.locator('span').innerText(), 'manual');
+  // Only the server's last model and effort count, not those an earlier build kept in this browser.
+  assert.equal(await setting('Model').locator('span').innerText(), 'Default');
+  assert.equal(await setting('Effort').locator('span').innerText(), 'Default');
   await form.getByRole('button', { name: 'Antigravity' }).click();
   await permission.getByText('Default').waitFor();
   await choose('Permission', 'always-proceed');

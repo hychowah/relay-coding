@@ -617,6 +617,71 @@ test('the comment button follows the status of its Claude Code session, and its 
   assert.equal(await comment.count(), 0);
 });
 
+test('a comment sends only what its card shows and keeps its element, note and reason through late picks and failed checks', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = '99999999-aaaa-4111-8111-111111111111', root = join(dir, 'repo');
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
+  mkdirSync(join(root, '.design'));
+  const file = join(root, '.design', 'odd\u202E\u200B\u{E0041}.html');
+  writeFileSync(file, '<button id="first">First</button><button id="second">Second</button>');
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(6000);
+  // Holds a frame's answer to a click until the test lets it through.
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const late = window as any;
+    window.addEventListener('message', (event) => {
+      if (!late.hold || !event.data?.selector) return;
+      event.stopImmediatePropagation();
+      late.answer = { data: event.data, origin: event.origin, source: event.source };
+    });
+  });
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await page.locator('.session-row .session').click();
+  await openCanvas(page, 1);
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const desktop = canvas.frameLocator('[title="Desktop design"]');
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  await pick(page, desktop.getByText('First'));
+  const comment = canvas.getByRole('textbox', { name: 'Comment' });
+  await comment.waitFor();
+  await page.evaluate(() => { (window as any).hold = true; });
+  await pick(page, desktop.getByText('Second'));
+  await page.waitForFunction(() => (window as any).answer);
+  await comment.fill('Rename this');
+  await page.evaluate(() => {
+    const late = window as any;
+    late.hold = false;
+    window.dispatchEvent(new MessageEvent('message', late.answer));
+  });
+  await page.waitForTimeout(100);
+  const shown = await canvas.locator('.canvas-element code').innerText();
+  assert.equal(shown, 'Design element in ".design/odd\\u{202e}\\u{200b}\\u{e0041}.html" · Desktop (1440 × 900px)\nSelector: "#first"\nLabel: "First"\nRequested change:');
+  await page.route('**/messages', (route) => route.fulfill({ status: 409, json: { error: 'A stale record.', staleClaim: true } }));
+  const sent = page.waitForRequest('**/messages');
+  await canvas.getByRole('button', { name: 'Resume and send', disabled: false }).click();
+  assert.equal((await sent).postDataJSON().text, shown + ' Rename this');
+  const reason = canvas.getByRole('alert').filter({ hasText: 'A stale record. Choose Add to draft, then finish it in Chat.' });
+  await reason.waitFor();
+  // A check that fails once says nothing about the files.
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.route('**/browser/designs?*', (route) => route.fulfill({ status: 502, json: { error: 'Try later.' } }));
+  const failed = page.waitForResponse((response) => response.url().includes('/browser/designs?') && response.status() === 502);
+  await refresh();
+  await failed;
+  await page.waitForTimeout(100);
+  assert.equal(await comment.inputValue(), 'Rename this');
+  assert.ok(await reason.isVisible());
+  await page.unroute('**/browser/designs?*');
+  writeFileSync(file, '<meta http-equiv="refresh" content="0;url=/">');
+  await refresh();
+  await canvas.getByText(/This file redirects/).waitFor();
+  assert.equal(await comment.inputValue(), 'Rename this');
+  assert.ok(await reason.isVisible());
+});
+
 test('panning a zoomed design keeps a phone comment on its target and the editor on screen', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo', '.design');

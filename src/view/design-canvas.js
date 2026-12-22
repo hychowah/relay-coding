@@ -11,6 +11,10 @@ const devices = [
   { name: 'Phone', width: 390, height: 844 },
 ];
 
+// Characters that do not show, so the card would hide them from the user. Nothing sent from a design may carry one.
+const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+const visible = (text) => JSON.stringify(text).replace(unsafe, (char) => `\\u{${char.codePointAt(0).toString(16)}}`);
+
 const icons = {
   palette: 'M12 3a9 9 0 0 0 0 18c2 0 2.5-1.1 2-2.6-.6-2 .4-3.1 2.4-3.1H18c2 0 3-1.5 3-3.5C21 6.8 17 3 12 3ZM7 12h.5M9 8h.5M13 7h.5M17 10h.5',
   desktop: 'M3 4h18v13H3zM12 17v3m-4 0h8',
@@ -53,9 +57,10 @@ function Viewport({ device, scale, preview, tool, selected, choose, pending, loc
       if (event.source !== frame.current?.contentWindow || event.origin !== 'null' || event.data?.key !== key
         || click?.key !== key || event.data.request !== click.request) return;
       pending.current = null;
+      // The user has started on the note, or sent it, since that click: the element they saw stays.
+      if (locked) return post({ picking, selected: false });
       const { selector, label } = event.data;
-      const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
-      if (typeof selector !== 'string' || !selector.trim() || selector.length > 600 || unsafe.test(selector)
+      if (typeof selector !== 'string' || !selector.trim() || selector.length > 600 || selector.search(unsafe) >= 0
         || typeof label !== 'string' || label.length > 100) {
         post({ picking, selected: false });
         return choose({ unavailable: true });
@@ -64,7 +69,7 @@ function Viewport({ device, scale, preview, tool, selected, choose, pending, loc
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [picking, selected]);
+  }, [picking, selected, locked]);
   return html`<section class="canvas-board" style=${{ width: width * scale + 'px' }}>
     <header><${CanvasIcon} name=${name.toLowerCase()} />${name} <span>${width} × ${height}</span></header>
     <div class="canvas-screen" style=${{ height: height * scale + 'px' }}>
@@ -113,9 +118,9 @@ function CommentCard({ selection, file, area, note, edit, delivery, deliver, cle
     if (row && path !== opened) open(row.conversation);
   };
   // The heading shows exactly what the message says before the note, open until the user folds it.
-  const reference = `Design element in ${JSON.stringify(file)} · ${device.name} (${device.width} × ${device.height}px)\n`
-    + `Selector: ${JSON.stringify(selector)}` + (label ? `\nLabel: ${JSON.stringify(label)}` : '');
-  const message = reference + '\nRequested change: ' + note;
+  const reference = `Design element in ${visible(file)} · ${device.name} (${device.width} × ${device.height}px)\n`
+    + `Selector: ${JSON.stringify(selector)}` + (label ? `\nLabel: ${JSON.stringify(label)}` : '') + '\nRequested change:';
+  const message = reference + ' ' + note;
   const submit = async () => {
     if (await deliver({ send, path: target, text: message, title: titleOf(chosen) })) clearPick();
   };
@@ -264,12 +269,16 @@ export function DesignCanvas({ file, preview, status, initialTool, close, tools,
   const attempt = useRef(null);
   const edit = (value) => { setNote(value); setDelivery({}); };
   const deliver = async ({ send, path, text, title }) => {
-    // A retry of the same message to the same session keeps its request ID, as the composer's does. Claude Code and
-    // agy sends recognise it; Codex keeps every copy, so an unconfirmed send asks the user to check first.
+    // A retry of the same message to the same session keeps its request ID, as the composer's does. Claude Code and agy
+    // sends recognise it and answer for the first one; Codex keeps every copy, so the user is asked to check first.
     if (attempt.current?.path !== path || attempt.current.text !== text) attempt.current = { path, text, requestId: uuid() };
     setDelivery({ sending: true });
     const outcome = await send(text, attempt.current.requestId);
-    if (!outcome.ok) { setDelivery({ error: sendError(outcome), path }); return false; }
+    if (!outcome.ok) {
+      // Only the composer offers to clear a stale record (composer.js).
+      setDelivery({ error: sendError(outcome) + (outcome.body.staleClaim ? ' Choose Add to draft, then finish it in Chat.' : ''), path });
+      return false;
+    }
     attempt.current = null;
     setNote('');
     setDelivery({ sent: `${outcome.body.status === 'queued' ? 'Queued for' : 'Sent to'} ${title}` });
@@ -297,7 +306,8 @@ export function DesignCanvas({ file, preview, status, initialTool, close, tools,
       <button type="button" class="canvas-close" disabled=${delivery.sending} onClick=${leave}><${CanvasIcon} name="shrink" />Close canvas</button>
     </header>
     ${!preview ? html`<div class="canvas-unavailable">${status}
-      ${note && html`<p>Your comment is here while the preview is unavailable.</p><textarea aria-label="Comment" readOnly value=${note} />`}</div>`
+      ${note && html`<p>${delivery.sending ? 'Sending your comment…' : 'Your comment is here while the preview is unavailable.'}</p>
+        ${delivery.error && html`<p class="error" role="alert">${delivery.error}</p>`}<textarea aria-label="Comment" readOnly value=${note} />`}</div>`
       : html`<${CanvasBody} key=${preview.revision} ...${{ file, preview, initialTool, close, dialog, note, edit, delivery, deliver }} />`}
   </dialog>`;
 }

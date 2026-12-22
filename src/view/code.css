@@ -338,7 +338,7 @@
 .canvas-element summary::after { content: ''; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1px 1px 0; transform: rotate(45deg); }
 .canvas-element[open] summary::after { transform: rotate(225deg); }
 .canvas-element strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.canvas-element code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 100px; overflow: auto; margin-top: 6px; }
+.canvas-element code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; }
 .canvas-element code, .canvas-comment small { color: var(--muted); font-size: 12px; }
 .canvas-comment .error { margin: 0; font-size: 13px; }
 .canvas-comment textarea { width: 100%; min-width: 0; resize: vertical; padding: 10px 12px; border-radius: 9px;

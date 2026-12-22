@@ -140,7 +140,7 @@ const recentDesigns = (discovery) => [...(discovery?.files ?? [])]
 
 // The Design button's full-screen mode: the most recent working design on both boards, with the
 // pane's other tools in its file menu. Choosing another file or HTML preview spends an unsent note,
-// so the menu waits until the comment is added or cancelled.
+// so the menu waits until the comment is sent or cancelled.
 export function DesignMode({ browser, canAsk, onAsk, openVersions, close, leave }) {
   const files = recentDesigns(browser.discovery);
   const [choice, setChoice] = useState(files[0]);
@@ -160,7 +160,7 @@ function DesignModeFile({ browser, file, files, choose, canAsk, onAsk, openVersi
   const menu = (busy) => html`<details class="canvas-files">
       <summary title=${file} aria-label=${`Design file: ${file}`}><strong>${file.split('/').pop()}</strong><span aria-hidden="true">▾</span></summary>
       <div class="canvas-files-menu">
-        ${busy && html`<p class="quiet">Add or cancel your comment to change files.</p>`}
+        ${busy && html`<p class="quiet">Send or cancel your comment to change files.</p>`}
         <ul aria-label="Designs">${files.map((name) => html`<li key=${name}><button type="button" disabled=${busy}
           aria-current=${name === file ? 'true' : undefined} onClick=${(event) => { event.currentTarget.closest('details').open = false; choose(name); }}>
           <span>${name.replace(/^\.design\//, '')}</span>${modified(browser.discovery, name) ? html`<small>${ago(modified(browser.discovery, name))}</small>` : ''}</button></li>`)}</ul>

@@ -148,7 +148,7 @@ An HTML file opened from the sidebar previews in the code pane. **Fit** uses the
 **Tablet** (768 px) and **Desktop** (1440 px) set the layout width and scale down
 to fit. While the page is visible, Design checks for file changes about every
 five seconds. If the host provides file timestamps, the canvas and Files preview
-share up to three recent HTML files in this tab. After **Add to draft**, reopen
+share up to three recent HTML files in this tab. Close and reopen
 **Design** to reuse the preview. When Design detects a change, it downloads
 the updated file in full. Switching worktrees or reloading the page clears
 the cache.
@@ -186,7 +186,8 @@ Choose **Comment** in the canvas toolbar, then click the part of the
 desktop or phone layout you want to change. A pin marks the spot. Write
 your comment beside it, or in the sheet at the bottom on a narrow screen.
 Under the heading you see what is sent with your comment: the file, viewport,
-CSS selector and short label. Click the heading to fold it.
+CSS selector and short label. Characters of a file name that would not show
+appear as codes such as `\u{200b}`. Click the heading to fold it.
 
 The note goes to the session open in this worktree. **Change**, or no
 open session there, lists the five sessions in the worktree used most
@@ -199,10 +200,12 @@ it is. The button says **Queue** when the message waits for the current turn, an
 **Resume and send** for a stopped Claude Code session. A session waiting for your
 answer takes no comment until you answer it in **Chat**.
 
-If a send fails, the comment stays with the reason. If the send could not be
-confirmed, check the conversation first: the message may have arrived, and Codex
-keeps a second copy. Then send it again, or choose
+If a send fails, the comment stays with the reason. Send it again, or choose
 **Add to draft** to put it in the session's message box and open **Chat**.
+If the send could not be confirmed, check the conversation first: the message
+may have arrived. If it isn't there, choose **Add to draft** and send it from
+**Chat**. If a stale record stops a Claude Code session from resuming, **Chat**
+is also where you clear it.
 Close the note with **×** or Escape to cancel. If the working file
 updates while you type, pick the element again. The canvas
 keeps your words while you do this. Closing the canvas discards any

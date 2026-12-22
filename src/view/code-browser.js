@@ -53,7 +53,10 @@ export function useCodeBrowser(root) {
       loading = true;
       const { ok, body } = await api(url('designs', watch ? { watch } : {}), undefined, controller.signal);
       loading = false;
-      if (!controller.signal.aborted) setDiscovery({ id, watch, files: ok ? body.files : [], revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: ok ? '' : body.error });
+      if (controller.signal.aborted) return;
+      // A failed scan says nothing about the files, so this worktree keeps what the last good one found.
+      setDiscovery((last) => ok ? { id, watch, files: body.files, revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: '' }
+        : { ...(last?.id === id ? last : { id, files: [] }), watch, error: body.error });
     };
     scan();
     const timer = setInterval(scan, 5000);

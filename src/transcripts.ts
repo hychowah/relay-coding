@@ -55,7 +55,8 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
 
 /** What a sidebar listing keeps of one transcript: its size and mtime when its agent described it, the key it was
     described with, the description, and its reply revision once read. Its agent may keep more of the same reads on it. */
-interface Described<About> { size: number; mtime: number; key?: string; about: About; replyRevision?: number }
+interface Described<About> { size: number; mtime: number; key?: string; about: About; replyRevision?: number;
+  checked?: { after: number; found: boolean } }
 const unreadable = Symbol("unreadable");
 
 /**
@@ -87,6 +88,31 @@ export function listingCache<About, Kept extends object = {}>() {
 
 /** One listing's `describe` (see listingCache). */
 export type Listing<About, Kept extends object = {}> = ReturnType<ReturnType<typeof listingCache<About, Kept>>>;
+
+/** Finish records the transcript end. Only check bytes appended since then, independently of the page
+ * shown. A shorter or unreadable file cannot confirm the mark. Keep the check with the listing's other
+ * reads until the file changes. A new Finish on the same file has its own offset.
+ */
+export function messages(entry: Described<unknown>, file: TranscriptFile, decoder: () => (line: Line) => Entry | undefined) {
+  return { end: file.size, async since(after: number) {
+    if (after >= file.size) return after > file.size;
+    if (entry.checked?.after === after) return entry.checked.found;
+    const handle = await open(file.path, "r");
+    try {
+      const decode = decoder();
+      // lineBatches skips through the first newline at nonzero offsets. Include the preceding newline.
+      for await (const batch of lineBatches(handle, Math.max(0, after - 1), file.size)) for (const line of batch) {
+        const next = decode(line);
+        if (next && (next.unread || next.parts.some((part) => part.type === "user"))) {
+          entry.checked = { after, found: true };
+          return true;
+        }
+      }
+      entry.checked = { after, found: false };
+      return false;
+    } finally { await handle.close(); }
+  } };
+}
 
 /** A described transcript's reply revision, read once (a failed read is tried again at the next look). */
 export async function replyRevision<E extends Entry>(entry: { replyRevision?: number }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {

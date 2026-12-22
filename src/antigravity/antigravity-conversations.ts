@@ -10,7 +10,7 @@ import { RpcUnavailable } from "../json-rpc.ts";
 import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type SettingsChange } from "./antigravity-acp.ts";
 import { catalogOf, type AntigravityModels } from "./antigravity-models.ts";
 import * as agy from "./antigravity-transcript.ts";
-import { listingCache, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
 
 export interface AntigravityConversations extends AgentConversations {
   /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
@@ -100,7 +100,8 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
           const entry = await described(file, () => agy.describe(file.path, file.size, acp.attachmentRoot));
           if (!entry) return;
           return { row: rowOf(summary, file, entry.about.prompt, listed ? await replyRevision(entry, file, decode) ?? 0 : 0,
-            activityOf(summary, file, acp.live(file.id))), listed };
+            activityOf(summary, file, acp.live(file.id))), listed,
+            messages: messages(entry, file, decode) };
         } };
       }), ...(unreadable ? { warning: UNREADABLE } : {}) };
     },

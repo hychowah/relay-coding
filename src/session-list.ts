@@ -1,7 +1,7 @@
-import type { AgentConversations, Candidate, Listed, SessionActivity } from "./agent-conversations.ts";
+import type { AgentConversations, Listed, SessionActivity } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
-import type { ConversationNames, ConversationPins } from "./store.ts";
+import type { ConversationNames, ConversationPins, SessionCleanup } from "./store.ts";
 
 const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
@@ -38,34 +38,61 @@ async function activityByWorkspace(rows: Row[], latest: Map<string, number>, pla
   return { activity: [...workspaces.values()], workspaceOrder };
 }
 
+/** Finishing never hides a turn, a prompt or an approval. An idle worker may still have a process. */
+export const canFinish = (activity: SessionActivity) =>
+  !activity.asking && (activity.status === "idle" || activity.status === "stopped");
+
 /**
- * The sidebar's rows: the LISTED_SESSIONS most recently written conversations of every agent whose folder `accept`s,
- * and pinned ones beyond that cut, newest first, each with its activity as its agent answers it and this app's name and
- * pin. Menu order includes idle sessions beyond that cut. Activity also counts conversations that may still run or ask,
- * in any folder. `place` supplies the menu IDs and worktree lookup. `warning` says what could not be read.
+ * Recent and Finished each get their own cut. A manual choice brings a session to the front of its list,
+ * without changing the transcript's age or the workspace order. Pins beyond the recent cut still show.
+ * Activity counts include conversations outside either list. An agent with an uncertain roster stays visible.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
-  place: Placement) {
+  cleanup: SessionCleanup, place: Placement) {
   const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking } }: Listed): Row =>
     ({ agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision, status, asking, pinned: pins.has(agent, id) });
   return async function sessions(accept: (folder: string) => boolean = () => true) {
     const answers = await Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
       .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
-    // Newest first; the agents table's order breaks a tie.
-    const candidates: { agent: Agent; candidate: Candidate }[] = answers
-      .flatMap(({ agent, candidates }) => candidates.map((candidate) => ({ agent, candidate })))
-      .sort((a, b) => b.candidate.lastWriteAt - a.candidate.lastWriteAt);
-    const rows: Row[] = [], live: Row[] = [];
+    const days = cleanup.days, cutoff = days === null ? -Infinity : Date.now() - days * 86_400_000;
+    const candidates = answers.flatMap(({ agent, candidates, warning }) => candidates.map((candidate) => {
+      const choice = cleanup.choice(agent, candidate.id);
+      const at = Math.max(candidate.lastWriteAt, choice?.at ?? 0);
+      return { agent, candidate, choice, at, warning };
+    })).sort((a, b) => b.at - a.at);
+    const rows: Row[] = [], finished: Row[] = [], live: Row[] = [];
     const latest = new Map<string, number>();
-    for (const { agent, candidate } of candidates) {
-      const listable = rows.length < LISTED_SESSIONS || pins.has(agent, candidate.id);
-      const looked = await candidate.look((folder) => {
-        if (!latest.has(folder)) latest.set(folder, candidate.lastWriteAt);
+    for (const { agent, candidate, choice, at, warning } of candidates) {
+      const pinned = pins.has(agent, candidate.id);
+      const old = !warning && !pinned && at <= cutoff;
+      const revision = warning ? undefined : choice?.finishedAtByte;
+      // Once Finished fills up, an old transcript needs only the agent's usual activity check.
+      const listable = pinned || (!old && rows.length < LISTED_SESSIONS)
+        || ((old || revision !== undefined) && finished.length < LISTED_SESSIONS);
+      const checkActivity = old && rows.length < LISTED_SESSIONS ? accept : undefined;
+      let looked = await candidate.look((folder) => {
+        latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
         return listable && accept(folder);
-      });
-      if (looked) (looked.listed ? rows : live).push(rowOf(agent, looked.row));
+      }, checkActivity);
+      if (!looked) continue;
+      // A waiting or working row still belongs in Recent even when older than a full Finished list.
+      if (!looked.listed && checkActivity?.(looked.row.folder) && !canFinish(looked.row.activity)) {
+        looked = await candidate.look(accept);
+        if (!looked) continue;
+      }
+      const row = rowOf(agent, looked.row);
+      if (!looked.listed) {
+        live.push(row);
+        continue;
+      }
+      const marked = canFinish(row) && revision !== undefined && looked.messages
+        && !await looked.messages.since(revision).catch(() => true);
+      if (marked || (old && canFinish(row))) {
+        if (finished.length < LISTED_SESSIONS) finished.push(row);
+      } else if (pinned || rows.length < LISTED_SESSIONS) rows.push(row);
+      else live.push(row);
     }
     const warnings = answers.flatMap(({ warning }) => warning ? [warning] : []);
-    return { rows, ...await activityByWorkspace([...rows, ...live], latest, place), warning: warnings.length ? warnings.join(" ") : undefined };
+    return { rows, finished, days, ...await activityByWorkspace([...rows, ...live], latest, place), warning: warnings.length ? warnings.join(" ") : undefined };
   }
 }

@@ -10,7 +10,7 @@ import * as claudeTranscript from "./claude-transcript.ts";
 import type { MessageFile } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import type { DismissedQuestions } from "../store.ts";
-import { listingCache, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -98,7 +98,7 @@ function claudeSettings({ saved, lastUsedModel }: { saved?: SavedSelections; las
  * for the screen.
  */
 export function createClaudeConversations(claudePath: string, attachmentRoot: string, dismissed: Pick<DismissedQuestions, "get">,
-  permissions: Pick<ClaudePermissions, "held" | "watch">) {
+  permissions: Pick<ClaudePermissions, "held" | "watch">, onWork?: (id: string) => void) {
   // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their display metadata
   // between listings. Claude Code's list of running sessions is applied anew on every listing.
   const listing = listingCache<About>();
@@ -128,7 +128,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, (receipt) => deliver(claudePath, id, { text, answerTo,
       resume: resume ? "first" : "never", clearStaleClaim, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt },
     ))).then<SendOutcome, SendOutcome>(
-      (delivery) => ({ kind: "accepted", delivery }),
+      (delivery) => { onWork?.(id); return { kind: "accepted", delivery }; },
       (error) => {
         if (error instanceof claudeCode.UnconfirmedSend) return { kind: "unconfirmed", reason: error.message };
         if (sends.get(key) === sending) sends.delete(key);
@@ -159,6 +159,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const context = await conversationContext(id, false);
       if (!context) return { kind: "missing" as const };
       await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim });
+      onWork?.(id);
       return { kind: "running" as const };
     });
   }
@@ -175,7 +176,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     return inTurn(id, async () => {
       const context = await conversationContext(id, false);
       if (!context) return { kind: "missing" };
-      const worker = await claudeCode.resume(claudePath, id, context.folder);
+      const worker = await claudeCode.resume(claudePath, id, context.folder, { onResumed: () => onWork?.(id) });
       // `claude attach` takes the short id, so it must reach this conversation's own worker, as a send does.
       const how = claudeCode.standing(worker, id);
       if (how === "unclear") return { kind: "unavailable", reason: "Claude Code could not uniquely identify this background session." };
@@ -214,7 +215,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     // Only an asking conversation needs its reply here, to tell whether the user set that reply aside.
     if (!listed) return { row: rowOf(conversation(file, about, running, running.get(file.id)?.asking ? await readReply() ?? 0 : 0)), listed };
     await readReply();
-    return { row: rowOf(conversation(file, about, running, entry.replyRevision ?? 0)), listed };
+    return { row: rowOf(conversation(file, about, running, entry.replyRevision ?? 0)), listed,
+      messages: messages(entry, file, () => claudeTranscript.decoder()) };
   }
 
   // Claude Code's part of a conversation's snapshot, with `activity`'s answer for it. Its model and effort come from its

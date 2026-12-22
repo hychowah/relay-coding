@@ -348,6 +348,20 @@ A message whose answer did not come back is not sent again: check the conversati
   none; it reads what it shows again when it returns. A browser opens at most six connections to this app for all
   its tabs, and each shown screen and each open terminal holds one, so keep at most five of them open at once, or
   the screens' requests wait.
+- **Finish a session.** Under **Sessions → Recent**, click the check mark below
+  the pin on an idle or stopped session. It moves to **Finished**. You can
+  still open it and read its history. The arrow beside it restores it to
+  **Recent**. Sending a message, resuming it or a new prompt or reply in its
+  transcript also brings it back. Finishing leaves the worker and its files
+  alone. Each list shows the latest 30 sessions, with pins kept beyond the
+  Recent limit. The session's age still shows the last transcript write.
+- **Automatic cleanup** starts off. Click the sliders beside **Finished**,
+  enter the number of days without activity and choose **Save**. On each
+  refresh, idle and stopped sessions that old move to **Finished** across
+  all projects and browsers. Cleanup skips pins, working sessions and
+  sessions waiting for you. Restoring a session starts the clock again.
+  Clear the field and save to turn cleanup off. Sessions you finished by
+  hand stay finished. Neither choice deletes history.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Pins are kept in this

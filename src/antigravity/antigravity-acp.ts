@@ -164,7 +164,7 @@ export interface AntigravityAcp {
    * held, agy too old or unreadable, start or resume refused, the mode, the model or the prompt refused). Throws
    * RpcUnconfirmed when the message was written and is not confirmed.
    */
-  send(id: string, message: { text: string; requestId: string; files?: MessageFile[] }, guard: Guard): Promise<void | "queued">;
+  send(id: string, message: { text: string; requestId: string; files?: MessageFile[]; onSent?: () => void }, guard: Guard): Promise<void | "queued">;
   /** Remove a waiting or halted entry. A send already in progress needs Stop. */
   withdraw(id: string, requestId: string): boolean;
   /** Halt the queue and cancel preparation, or end a running turn with session/cancel, then the held requests answered as cancelled (the
@@ -685,7 +685,13 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       return { kind: "started", conversationId };
     },
 
-    async send(id, { text, requestId, files }, guard) {
+    async send(id, { text, requestId, files, onSent }, guard) {
+      // Only a fresh direct delivery reports work. Replaying an earlier receipt does not reopen the session.
+      const submit = async (record: SendRecord) => {
+        const result = await admit(id, record, requestId, guard, files);
+        if (result !== "queued") onSent?.();
+        return result;
+      };
       const key = JSON.stringify([id, requestId]), prior = records.get(key);
       const queue = conversations.get(id)?.messageQueue;
       const waiting = queue?.queued.find((item) => item.requestId === requestId);
@@ -696,7 +702,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       if (!prior) {
         const record: SendRecord = { key, text };
         records.set(key, record);
-        return track(record, admit(id, record, requestId, guard, files));
+        return track(record, submit(record));
       }
       if (prior.pending) return prior.pending;
       return track(prior, stateOf(id, prior).then((state) => {
@@ -705,7 +711,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
         // Nothing reached agy. Restage from this press, never cache the upload in SendRecord.
         prior.text = text;
         prior.prompt = undefined;
-        return admit(id, prior, requestId, guard, files);
+        return submit(prior);
       }));
     },
 

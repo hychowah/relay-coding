@@ -130,7 +130,8 @@ function followed() {
   return conversation ? { agent: conversation.agent, id: conversation.id } : null;
 }
 
-const barSessions = (bar = state.bar) => !bar ? [] : bar.groups ? bar.groups.flatMap((group) => group.sessions) : bar.sessions;
+const barSessions = (bar = state.bar) => !bar ? [] :
+  [...(bar.groups ? bar.groups.flatMap((group) => group.sessions) : bar.sessions), ...(bar.finished ?? [])];
 let barRequest, fullBarRequested = false, barFailed = false;
 const readBar = oneAtATime(async () => {
   const space = state.space;
@@ -159,7 +160,7 @@ const readBar = oneAtATime(async () => {
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
-  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, warning: body.warning } : body, barError: '' });
+  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, finished: body.finished, cleanupDays: body.cleanupDays, warning: body.warning } : body, barError: '' });
 });
 const loadBar = () => {
   if (barRequest && barRequest.space !== state.space) {
@@ -257,6 +258,13 @@ const app = {
     if (state.space === id) app.chooseSpace(state.workspaces[0]?.id ?? 'all');
     else draw();
   },
+  async finishSession(session, finished) {
+    const space = state.space;
+    const { ok, body } = await api(`${pathOf(session)}/finish`, { finished, lastUsedAt: session.lastUsedAt });
+    if (ok) await readBar();
+    else if (space === state.space) update({ barError: body.error || 'The session list could not be updated.' });
+  },
+  refreshRows: readBar,
   async pinSession(session) {
     const space = state.space, target = session.pinned ? 'unpin' : 'pin';
     recordActivity('session.pin', { phase: 'started', target });

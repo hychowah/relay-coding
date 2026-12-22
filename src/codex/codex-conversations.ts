@@ -11,7 +11,7 @@ import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, t
 import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { listingCache, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -141,12 +141,12 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection
   // follows it.
   async function look(file: TranscriptFile, indexedTitle: string | undefined, followed: boolean, mayRun: boolean,
-    described: Listing<About, Kept>, accept: (folder: string) => boolean) {
+    described: Listing<About, Kept>, accept: (folder: string) => boolean, checkActivity?: (folder: string) => boolean) {
     const entry = await described(file, () => describe(file, indexedTitle), indexedTitle);
     if (!entry) return;
     const about = { ...entry.about, folder: placed(file.id, entry.about) };
     const listed = accept(about.folder);
-    if (!listed && !mayRun) return;
+    if (!listed && !mayRun && !checkActivity?.(about.folder)) return;
     // A failed read is kept as nothing, so the next look reads it again.
     entry.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
     entry.followUps ??= await codexTranscript.followUps(file.path, file.size).then((questions) => questions.map((question) => question.id), () => undefined);
@@ -155,7 +155,8 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || followUps.length
         ? { row: rowOf(conversation(file, about, 0, entry.turn, followUps)), listed } : undefined;
     }
-    return { row: rowOf(conversation(file, about, await replyRevision(entry, file, codexTranscript.decoder) ?? 0, entry.turn, followUps)), listed };
+    return { row: rowOf(conversation(file, about, await replyRevision(entry, file, codexTranscript.decoder) ?? 0, entry.turn, followUps)), listed,
+      messages: messages(entry, file, codexTranscript.decoder) };
   }
 
   // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
@@ -184,7 +185,8 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       return { candidates: files.map((file) => {
         const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING;
         return { id: file.id, lastWriteAt: file.mtime,
-          look: (accept: (folder: string) => boolean) => look(file, titles.get(file.id), followed, mayRun, described, accept) };
+          look: (accept: (folder: string) => boolean, checkActivity?: (folder: string) => boolean) =>
+            look(file, titles.get(file.id), followed, mayRun, described, accept, checkActivity) };
       }) };
     },
 

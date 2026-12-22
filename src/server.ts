@@ -30,12 +30,12 @@ import { createConversationFollow, type ConversationFollow } from "./conversatio
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
-import { createSessionList, listed } from "./session-list.ts";
+import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { relistFor, type Change, type Worktree } from "./workspace.ts";
 import { localHost } from "./workspace-host.ts";
 import { DeviceUnavailable, deviceOf, LOCAL_DEVICE, placeKey, placeOf as pathOf } from "./devices.ts";
@@ -361,7 +361,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
 
   const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir);
-  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, dismissed, claudePermissions);
+  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, dismissed, claudePermissions, (id) => reopen("claude", id));
   // The workspace's own Codex mode, which a conversation whose rollout records no settings loads in.
   const codexConversations = createCodexConversations(codex, dismissedFollowUps, dismissed, async (folder) => {
     const mode = (await placeOf(folder))?.target.permissionMode;
@@ -430,6 +430,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     else folders.setVisible(target.id, false);
     return c.json({ ok: true });
   });
+  const cleanup = new SessionCleanup(dataDir);
+  app.post("/api/session-cleanup", async (c) => {
+    const { days } = await body(c);
+    if (days !== null && (typeof days !== "number" || !Number.isSafeInteger(days) || days < 1))
+      return c.json({ error: "Enter a whole number of days greater than zero." }, 400);
+    try { cleanup.setDays(days); }
+    catch { return c.json({ error: "The cleanup setting could not be saved." }, 500); }
+    return c.json({ ok: true });
+  });
   app.get("/api/workspaces/:targetId", async (c) => {
     const target = findWorkspace(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
@@ -441,11 +450,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const branches = new Map(foldersOf(target, trees).map((folder) =>
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
-        const { rows, activity, workspaceOrder, warning } = await sessions((folder) => branches.has(folder));
+        const { rows, finished, days, activity, workspaceOrder, warning } = await sessions((folder) => branches.has(folder));
         // `branch` only for a worktree on a branch: a mention's reference names no folder (mentions.js).
         const branchOf = (folder: string) => trees.find((tree) => tree.folder === folder)?.branch;
-        return { sessions: rows.map((row) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: row.folder,
-          ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) })), activity, workspaceOrder,
+        const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: row.folder,
+          ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) });
+        return { sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
+          ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder,
           ...(warning ? { warning } : {}) };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
@@ -570,7 +581,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // repository's project. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
     try {
-      const { rows, activity, workspaceOrder, warning } = await sessions();
+      const { rows, finished, days, activity, workspaceOrder, warning } = await sessions();
       // Each row's visible workspace and branch, from the worktrees last listed, for a mention's reference (mentions.js).
       const spaces = (await listings(workspaces())).map(({ target, trees }) => ({ target, trees, folders: foldersOf(target, trees) }));
       const groups = new Map<string, { project: string; sessions: (ReturnType<typeof listed> & { targetId?: string; branch?: string })[] }>();
@@ -581,12 +592,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         groups.get(project)!.sessions.push({ ...listed(row),
           ...(space ? { targetId: space.target.id, ...(branch ? { branch } : {}) } : {}) });
       }
-      return c.json({ groups: [...groups.values()], activity, workspaceOrder, ...(warning ? { warning } : {}) });
+      return c.json({ groups: [...groups.values()], ...(finished.length ? { finished: finished.map(listed) } : {}),
+        ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder, ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });
   // Both sidebar views use the same worktree listing for the activity badges and the menu order.
-  const sessions = createSessionList(agents, pins, names, async (sessionFolders) => {
+  const sessions = createSessionList(agents, pins, names, cleanup, async (sessionFolders) => {
     // A hidden target's new worktrees still need its permission mode on a later send. Only this computer's folders.
     await relistFor(allWorkspaces().filter((target) => !target.device), sessionFolders.filter((folder) => pathOf(folder).device === LOCAL_DEVICE));
     const listed = await listings(workspaces());
@@ -652,9 +664,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!isConversation(c.req.param("agent"), c.req.param("id"))) return c.json({ error: "Not a conversation." }, 404);
     await next();
   });
-  // Every action on a conversation is for the agents this app drives, except pin, rename and Not waiting, which only
+  // Every action on a conversation is for the agents this app drives, except pin, finish, rename and Not waiting, which only
   // this app keeps; inside the action routes the agent is a DrivenAgent. A new action route is refused here by default.
-  const ownActions = ["pin", "rename", "not-waiting"];
+  const ownActions = ["pin", "finish", "rename", "not-waiting"];
   app.post(`${CONVERSATION}/:action/*`, async (c, next) => {
     const agent = c.req.param("agent") as Agent;
     if (!isDriven(agent) && !ownActions.includes(c.req.param("action")))
@@ -708,6 +720,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     } catch { return c.json({ error: "Could not update the native pin. Refresh the conversation and try again." }, 409); }
     return c.json({ ok: true });
   });
+  // A resume may leave no transcript entry, and an accepted message may take time to appear.
+  // Failure to update the sidebar must never turn a successful delivery into a failed send.
+  function reopen(agent: Agent, id: string) {
+    if (cleanup.days === null && cleanup.choice(agent, id)?.finishedAtByte === undefined) return;
+    try { cleanup.set(agent, id); }
+    catch { console.warn("The session reopened but its sidebar status could not be saved."); }
+  }
   // The user's Resume: a stopped Claude Code conversation runs again without a prompt, so other agents' and later
   // messages can reach it. A conversation Claude Code lists as running is left as it is. `clearStaleClaim`: the
   // user's second press, after the screen offered to clear a stale record.
@@ -717,7 +736,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (clearStaleClaim !== undefined && clearStaleClaim !== true) return c.json({ error: "Expected a confirmation." }, 400);
     try {
       const result = await claudeConversations.resume(c.req.param("id")!, clearStaleClaim === true);
-      return result.kind === "missing" ? c.json({ error: "This conversation has no transcript here." }, 404) : c.json({ ok: true });
+      if (result.kind === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
+      return c.json({ ok: true });
     } catch (error) {
       return staleClaim(c, "The conversation was not resumed", error) ?? c.json(failed("The conversation was not resumed", error), 502);
     }
@@ -814,6 +834,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json({ status: "queued" });
         }
         receipt.outcome = "sent";
+        if (method === "codex") reopen(agent, id);
         return c.json({});
       } catch (error) {
         if (error instanceof RpcUnconfirmed) return c.json(unconfirmed(agent, error), 502);
@@ -828,7 +849,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (input.answerTo !== undefined || input.resume !== undefined || input.clearStaleClaim !== undefined)
           return c.json({ error: "Antigravity messages cannot answer a question or request a resume." }, 400);
         if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
-        return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId }));
+        return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id) }));
       case "claude": {
         const answerTo = input.answerTo;
         if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
@@ -859,6 +880,22 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (typeof asked !== "string" || !asked || asked.length > QUESTION_LENGTH) return c.json({ error: "Invalid question." }, 400);
     try { dismissed.set(agent, id, asked); return c.json({ ok: true }); }
     catch { return c.json({ error: "The choice could not be saved." }, 500); }
+  });
+  app.post(`${CONVERSATION}/finish`, async (c) => {
+    const agent = c.req.param("agent") as Agent, id = c.req.param("id")!;
+    const { finished, lastUsedAt } = await body(c);
+    if (typeof finished !== "boolean" || typeof lastUsedAt !== "number" || !Number.isFinite(lastUsedAt))
+      return c.json({ error: "Expected a finish choice and the session’s last write time." }, 400);
+    const { candidates, warning } = await agents[agent].candidates();
+    if (warning) return c.json({ error: warning }, 502);
+    const candidate = candidates.find((entry) => entry.id === id);
+    const current = await candidate?.look(() => true);
+    if (!current) return c.json({ error: "This session could not be found." }, 404);
+    if (current.row.lastWriteAt !== lastUsedAt || !canFinish(current.row.activity) || !current.messages)
+      return c.json({ error: "The session changed or is busy. Check the session and try again." }, 409);
+    try { cleanup.set(agent, id, finished ? current.messages.end : undefined); }
+    catch { return c.json({ error: "The session’s finish status could not be saved." }, 500); }
+    return c.json({ ok: true });
   });
   app.post(`${CONVERSATION}/pin`, async (c) => {
     const { pinned } = await body(c);

@@ -94,6 +94,34 @@ export class DeviceBindings {
   }
 }
 
+/** The sidebar's app-wide inactivity period and the last explicit choice for each conversation.
+    A finish belongs to a particular message. A restore starts a fresh period of inactivity. */
+type SessionChoice = { at: number; finishedAtByte?: number };
+export class SessionCleanup {
+  private readonly file: string;
+  private state: { days: number | null; choices: Record<string, SessionChoice> };
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "session-cleanup.json");
+    this.state = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : { days: null, choices: {} };
+  }
+
+  get days() { return this.state.days; }
+  choice(agent: Agent, id: string): SessionChoice | undefined { return this.state.choices[`${agent}:${id}`]; }
+
+  setDays(days: number | null) { this.update({ ...this.state, days }); }
+  set(agent: Agent, id: string, finishedAtByte?: number) {
+    const choices = { ...this.state.choices, [`${agent}:${id}`]: { at: Date.now(), finishedAtByte } };
+    this.update({ ...this.state, choices });
+  }
+
+  private update(state: typeof this.state) {
+    save(this.file, state);
+    this.state = state;
+  }
+}
+
 /** The sidebar's pins, by conversation. */
 export class ConversationPins {
   private readonly file: string;

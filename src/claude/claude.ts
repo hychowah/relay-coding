@@ -285,7 +285,7 @@ async function waitForBackground(claudePath: string, short: string, conversation
  * Answers the conversation's worker. A failed list throws, and nothing is resumed.
  */
 export async function resume(claudePath: string, conversationId: string, folder: string,
-  { clearStaleClaim = false }: { clearStaleClaim?: boolean } = {}): Promise<Running> {
+  { clearStaleClaim = false, onResumed }: { clearStaleClaim?: boolean; onResumed?: () => void } = {}): Promise<Running> {
   let { running, withoutProcess } = await listing(claudePath, true);
   if (!running.has(conversationId) && withoutProcess.has(conversationId)) {
     await new Promise((done) => setTimeout(done, RECHECK));
@@ -310,6 +310,7 @@ export async function resume(claudePath: string, conversationId: string, folder:
     ? `Claude Code exited with an error while resuming ${ran.id}. Check the conversation before trying again` : phrase(ran.said));
   const started = await waitForBackground(claudePath, ran.id, conversationId);
   if (!started) throw new Error("Claude Code has not confirmed the resume. Check the conversation before trying again");
+  onResumed?.();
   return started[1];
 }
 

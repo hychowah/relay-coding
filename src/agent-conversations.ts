@@ -28,9 +28,12 @@ export interface AgentConversations {
 export interface Candidate {
   id: string; lastWriteAt: number;
   /** Report the folder of every root conversation to `accept` for menu ordering. `listed` says whether it took this folder.
+      A listed row gives a position for Finish and a check for prompts or replies since that position.
+      `checkActivity` asks for activity even on older files that would usually be skipped.
       A row not listed comes back only while it runs or asks (it counts in its workspace's activity). A row the sidebar
       never shows (a subagent's) never comes back. */
-  look(accept: (folder: string) => boolean): Promise<{ row: Listed; listed: boolean } | undefined>;
+  look(accept: (folder: string) => boolean, checkActivity?: (folder: string) => boolean): Promise<{
+    row: Listed; listed: boolean; messages?: { end: number; since(after: number): Promise<boolean> } } | undefined>;
 }
 
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with

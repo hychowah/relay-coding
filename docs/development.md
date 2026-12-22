@@ -233,6 +233,9 @@ That a closed update stream's follow leaves no watch, also one still starting, i
 watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch order is tested with their real
 `watch` and a recorded `fs.watch`, against the stand-ins only: Claude Code's in `tests/claude-conversations.test.ts`,
 Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
+`tests/session-cleanup.test.ts` uses synthetic transcripts and stand-ins for Finish, Restore,
+inactivity, and the return to Recent on a new message. `tests/browser/session-cleanup.test.ts`
+checks the sidebar controls in Chromium at desktop and phone widths.
 That a sidebar refresh opens only the transcripts that changed, after another workspace's listing too, is tested by
 counting opened files over synthetic Codex rollouts in `tests/workspaces.test.ts`; the subagent rollout there
 (`codexSubagentLines`) is shaped after what `codex-transcript.ts` checks, not copied from a real one. A refresh

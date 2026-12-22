@@ -450,6 +450,12 @@ rename priority and the browser update. Live notification timing, model
 output and usage remain unverified. A synthetic rollout covers an image
 larger than the 1 MiB title read limit.
 
+The [Codex 0.179.0 sampling code](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/app-server/src/thread_sample.rs)
+starts a temporary session with the parent’s settings. It applies `disableMcp`
+only when the model uses Responses Lite and the parent history includes
+`AdditionalTools`. MCP servers and session-start hooks may run again.
+This comes from reading the source. We have not observed it in a live session.
+
 Codex conversations go through Codex's shared app-server (0.172.0's protocol). Scratch runs against a real
 0.172.0 daemon, in a throwaway `CODEX_HOME` and without model calls, showed: the socket speaks WebSocket JSON-RPC;
 `daemon start` survives the caller's service only when started through `systemd-run --user --scope`; a conversation

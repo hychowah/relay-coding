@@ -384,6 +384,8 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Codex session titles.** When you start a local Codex session from **+**,
   the app asks Codex for a short title in the background. This uses one extra
   model request on a temporary copy of the first turn, including attachments.
+  Codex may start your MCP servers and run your session-start hooks again
+  for that copy.
   The title appears in the sidebar and chat header. A name you set here takes
   priority, followed by Codex’s own name, then the generated title.
   Until a title is available, the app shows the start of your request without

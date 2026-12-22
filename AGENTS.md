@@ -56,6 +56,12 @@ hosts). The coding mailbox follows its own section.
   never asked anything else. A send loads a conversation no Codex program has
   loaded in an explicit policy (below) and joins a loaded one with its own
   settings. Codex keeps every copy of a message, so a send is never repeated.
+  Only a local Codex **+** start whose form showed the app's fixed title
+  prompt may send one `thread/sample` with that prompt for the confirmed
+  first turn. Never repeat it or request it for a read, listing, draft,
+  report, device, follow-up, mailbox or Relay operation. Failure never
+  affects Start. Use the text only as a title, after the user's name for
+  the session and Codex's own title.
   Hold only the approvals Codex asks this connection, answer one only with the
   user's accept or decline on the screen, and drop it when Codex says another
   client answered it or the connection closes; leave every other request of

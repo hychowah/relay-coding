@@ -141,12 +141,12 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection
   // follows it.
   async function look(file: TranscriptFile, indexedTitle: string | undefined, followed: boolean, mayRun: boolean,
-    described: Listing<About, Kept>, accept: (folder: string) => boolean, checkActivity?: (folder: string) => boolean) {
+    described: Listing<About, Kept>, accept: (folder: string) => boolean) {
     const entry = await described(file, () => describe(file, indexedTitle), indexedTitle);
     if (!entry) return;
     const about = { ...entry.about, folder: placed(file.id, entry.about) };
     const listed = accept(about.folder);
-    if (!listed && !mayRun && !checkActivity?.(about.folder)) return;
+    if (!listed && !mayRun) return;
     // A failed read is kept as nothing, so the next look reads it again.
     entry.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
     entry.followUps ??= await codexTranscript.followUps(file.path, file.size).then((questions) => questions.map((question) => question.id), () => undefined);
@@ -185,8 +185,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       return { candidates: files.map((file) => {
         const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING;
         return { id: file.id, lastWriteAt: file.mtime,
-          look: (accept: (folder: string) => boolean, checkActivity?: (folder: string) => boolean) =>
-            look(file, titles.get(file.id), followed, mayRun, described, accept, checkActivity) };
+          look: (accept: (folder: string) => boolean) => look(file, titles.get(file.id), followed, mayRun, described, accept) };
       }) };
     },
 

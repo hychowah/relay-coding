@@ -94,19 +94,29 @@ test("a finished session frees a recent slot and a confirmed send brings it back
   assert.equal(recent.sessions[0].conversation.id, id);
 });
 
-test("a full Finished list leaves room in Recent for an older waiting session", async (t) => {
+test("cleanup filters the same recent rows without surfacing older questions or changing activity", async (t) => {
   const { post, request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
-  for (let i = 0; i < 30; i++) transcript(dir, "claude", randomUUID(), claudeIn(dir), now - day - i * 1000);
-  const id = randomUUID();
-  transcript(dir, "codex", id, [...codexIn(dir, id),
-    { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask", arguments: "{}" } }], now - 4 * day);
-  assert.equal((await post("/api/session-cleanup", { days: 1 })).status, 200);
-  for (const path of [workspace, "/api/sessions"]) {
+  const fresh = randomUUID(), inside = randomUUID(), outside = randomUUID();
+  transcript(dir, "codex", fresh, [...codexIn(dir, fresh), complete], now);
+  const old = Array.from({ length: 28 }, () => randomUUID());
+  old.forEach((id, i) => transcript(dir, "claude", id, claudeIn(dir), now - 30 * day - i * 1000));
+  // Questions on either side of the cut, both past Codex's three-day activity window.
+  for (const [id, age] of [[inside, 31], [outside, 32]] as const)
+    transcript(dir, "codex", id, [...codexIn(dir, id),
+      { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask", arguments: "{}" } }], now - age * day);
+  const listing = async (path: string) => {
     const bar = await (await request(path)).json();
-    const rows = bar.sessions ?? bar.groups.flatMap((group: any) => group.sessions);
-    assert.equal(bar.finished.length, 30);
-    assert.deepEqual(ids(rows), [id]);
-    assert.equal(rows[0].status, "waiting");
+    return { recent: ids(bar.sessions ?? bar.groups.flatMap((group: any) => group.sessions)),
+      finished: ids(bar.finished), activity: bar.activity };
+  };
+  for (const path of [workspace, "/api/sessions"]) {
+    const before = await listing(path);
+    assert.deepEqual(before, { recent: [fresh, ...old, inside], finished: [],
+      activity: [{ id: "repo", working: [], waiting: [`codex:${inside}`] }] });
+    assert.equal((await post("/api/session-cleanup", { days: 7 })).status, 200);
+    assert.deepEqual(await listing(path), { recent: [fresh, inside], finished: old, activity: before.activity });
+    assert.equal((await post("/api/session-cleanup", { days: null })).status, 200);
+    assert.deepEqual(await listing(path), before);
   }
 });
 

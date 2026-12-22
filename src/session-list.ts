@@ -43,7 +43,8 @@ export const canFinish = (activity: SessionActivity) =>
   !activity.asking && (activity.status === "idle" || activity.status === "stopped");
 
 /**
- * Recent and Finished each get their own cut. A manual choice brings a session to the front of its list,
+ * Manual finishes free a Recent slot. Automatic cleanup filters the same Recent selection at any age
+ * setting, so it never pulls in older questions. A manual choice brings a session to the front of its list,
  * without changing the transcript's age or the workspace order. Pins beyond the recent cut still show.
  * Activity counts include conversations outside either list. An agent with an uncertain roster stays visible.
  */
@@ -61,25 +62,19 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       return { agent, candidate, choice, at, warning };
     })).sort((a, b) => b.at - a.at);
     const rows: Row[] = [], finished: Row[] = [], live: Row[] = [];
+    // Track the two cuts before cleanup. Neither a lookup nor its activity depends on the age setting.
+    let recentCount = 0, manualCount = 0;
     const latest = new Map<string, number>();
     for (const { agent, candidate, choice, at, warning } of candidates) {
       const pinned = pins.has(agent, candidate.id);
-      const old = !warning && !pinned && at <= cutoff;
       const revision = warning ? undefined : choice?.finishedAtByte;
-      // Once Finished fills up, an old transcript needs only the agent's usual activity check.
-      const listable = pinned || (!old && rows.length < LISTED_SESSIONS)
-        || ((old || revision !== undefined) && finished.length < LISTED_SESSIONS);
-      const checkActivity = old && rows.length < LISTED_SESSIONS ? accept : undefined;
-      let looked = await candidate.look((folder) => {
+      const inRecent = pinned || recentCount < LISTED_SESSIONS;
+      const listable = inRecent || (revision !== undefined && manualCount < LISTED_SESSIONS);
+      const looked = await candidate.look((folder) => {
         latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
         return listable && accept(folder);
-      }, checkActivity);
+      });
       if (!looked) continue;
-      // A waiting or working row still belongs in Recent even when older than a full Finished list.
-      if (!looked.listed && checkActivity?.(looked.row.folder) && !canFinish(looked.row.activity)) {
-        looked = await candidate.look(accept);
-        if (!looked) continue;
-      }
       const row = rowOf(agent, looked.row);
       if (!looked.listed) {
         live.push(row);
@@ -87,10 +82,15 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       }
       const marked = canFinish(row) && revision !== undefined && looked.messages
         && !await looked.messages.since(revision).catch(() => true);
-      if (marked || (old && canFinish(row))) {
+      if (marked) manualCount++;
+      else if (inRecent) recentCount++;
+      else {
+        live.push(row);
+        continue;
+      }
+      if (marked || (!warning && !pinned && at <= cutoff && canFinish(row))) {
         if (finished.length < LISTED_SESSIONS) finished.push(row);
-      } else if (pinned || rows.length < LISTED_SESSIONS) rows.push(row);
-      else live.push(row);
+      } else rows.push(row);
     }
     const warnings = answers.flatMap(({ warning }) => warning ? [warning] : []);
     return { rows, finished, days, ...await activityByWorkspace([...rows, ...live], latest, place), warning: warnings.length ? warnings.join(" ") : undefined };

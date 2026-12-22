@@ -1,11 +1,9 @@
 // Own agy's documented stream-json stdin. Other sessions submit to this particular worker by UUID.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { sendToSession } from "./session-message.ts";
+import { prepareMailboxEnvironment, sendToSession } from "./session-message.ts";
 import type { ReturnAddress } from "./antigravity-delivery.ts";
 import { defaultDirectory, liveOwner, openWorkers, savedFolder } from "./antigravity-delivery.ts";
 
@@ -48,20 +46,11 @@ async function run() {
       return;
     }
     const cwd = id ? savedFolder(id) : process.cwd();
-    const env = { ...process.env };
-    // GUI-launched MCP servers can inherit only the system PATH. Keep its search order.
-    const userBin = join(homedir(), ".local", "bin");
-    const searchPath = env.PATH ?? "/usr/bin:/bin";
-    if (!searchPath.split(delimiter).includes(userBin)) {
-      env.PATH = searchPath ? searchPath + delimiter + userBin : userBin;
-    }
-    delete env.CODEX_THREAD_ID;
-    delete env.CLAUDE_CODE_SESSION_ID;
-    delete env.ANTIGRAVITY_CONVERSATION_ID;
-    const child = spawn(env.AGY_PATH || "agy", [
+    prepareMailboxEnvironment();
+    const child = spawn(process.env.AGY_PATH || "agy", [
       "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
       ...(id ? ["--conversation", id] : []),
-    ], { cwd, env, stdio: ["pipe", "pipe", "inherit"] });
+    ], { cwd, stdio: ["pipe", "pipe", "inherit"] });
     await new Promise<void>((resolve, reject) => {
       let busy = !resume;
       let message: string | undefined;

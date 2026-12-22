@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -34,8 +34,15 @@ const script = fileURLToPath(import.meta.url);
  * sender's session; the app's service, whose commands these are, never has them.
  */
 const SESSION_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
-export function dropSessionMarkers() {
+export function prepareMailboxEnvironment() {
   for (const name of SESSION_MARKERS) delete process.env[name];
+
+  // GUI-launched MCP servers can inherit only the system PATH. Keep its search order.
+  const userBin = join(homedir(), ".local", "bin");
+  const searchPath = process.env.PATH ?? "/usr/bin:/bin";
+  if (!searchPath.split(delimiter).includes(userBin)) {
+    process.env.PATH = searchPath ? searchPath + delimiter + userBin : userBin;
+  }
 }
 
 export async function sendToSession(senderId: unknown, input: z.input<typeof sessionInput>, senderProvider: Provider = "codex", directory?: string) {
@@ -87,7 +94,7 @@ if (import.meta.main) {
     if (!values.from && hosts.length > 1) throw new Error("Multiple providers are present. Select this shell’s provider with --from.");
     const from = providerName.parse(values.from ?? hosts[0] ?? "codex");
     const sender = identities[from];
-    dropSessionMarkers();
+    prepareMailboxEnvironment();
     let body = "";
     for await (const chunk of process.stdin.setEncoding("utf8")) {
       body += chunk;

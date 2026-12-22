@@ -2,7 +2,7 @@ import { openMailbox } from "./private-store.ts";
 import { isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { dropSessionMarkers, messageBody, sendToSession, sessionInput } from "./session-message.ts";
+import { prepareMailboxEnvironment, messageBody, sendToSession, sessionInput } from "./session-message.ts";
 import { z } from "zod";
 
 // One stdio process per client. Only the launch configuration selects the store and endpoints.
@@ -15,7 +15,7 @@ if (process.argv.length !== 5 || !isAbsolute(directory) || !label.safeParse(self
 
 // Claude Code names its session only in the environment it launches this server with.
 const claudeSender = process.env.CLAUDE_CODE_SESSION_ID;
-dropSessionMarkers();
+prepareMailboxEnvironment();
 
 const db = openMailbox(directory);
 db.exec(`

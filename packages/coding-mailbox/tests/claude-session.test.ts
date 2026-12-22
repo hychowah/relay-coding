@@ -23,7 +23,7 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   const ok = { ok: true, op: "reply" };
   // Each `claude` command the mailbox runs: its arguments and the Claude, Codex and agy variables it was given.
   const seen = join(root, "commands.log"), claude = join(root, "claude-command");
-  writeFileSync(claude, `#!/bin/sh\necho "$* | $(env | cut -d= -f1 | grep -E '^(CLAUDE|CODEX_THREAD_ID|ANTIGRAVITY)' | sort | tr '\\n' ' ')" >> '${seen}'\nexec '${claudeAgents.command}' "$@"\n`);
+  writeFileSync(claude, `#!/bin/sh\nPATH="$PATH:/usr/bin:/bin"\necho "$* | $(env | cut -d= -f1 | grep -E '^(CLAUDE|CODEX_THREAD_ID|ANTIGRAVITY)' | sort | tr '\\n' ' ') | $0" >> '${seen}'\nexec '${claudeAgents.command}' "$@"\n`);
   chmodSync(claude, 0o755);
   const commands = () => existsSync(seen) ? readFileSync(seen, "utf8").split("\n").filter(Boolean) : [];
 
@@ -39,7 +39,13 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   const listed = (...workers: object[]) => writeFileSync(claudeAgents.list, JSON.stringify(workers));
   t.after(() => listed());
 
-  const environment = { CLAUDE_CODE_SESSION_ID: sender, CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CONFIG_DIR: config, CLAUDE_PATH: claude };
+  // A client launched with a minimal PATH can find Node but Claude is only in the user's install folder.
+  const bin = join(root, "bin"), userBin = join(root, ".local", "bin");
+  mkdirSync(bin);
+  mkdirSync(userBin, { recursive: true });
+  symlinkSync(process.execPath, join(bin, "node"));
+  symlinkSync(claude, join(userBin, "claude"));
+  const environment = { CLAUDE_CODE_SESSION_ID: sender, CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CONFIG_DIR: config, HOME: root, PATH: bin };
   const client = new Client({ name: "claude-test", version: "1" });
   t.after(async () => { await client.close(); rmSync(root, { recursive: true, force: true }); });
   await client.connect(new StdioClientTransport({
@@ -76,12 +82,15 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   const legacy = join(root, "coding-mailbox");
   symlinkSync(fileURLToPath(new URL("..", import.meta.url)), legacy, "dir");
   listed(worker(running));
+  // The helper's explicit CLAUDE_PATH still takes priority over the local install.
+  const beforeHelper = commands().length;
   // The stand-in daemon answers in this process, so the helper runs without blocking it.
   const cliReply = JSON.parse(await new Promise<string>((done, failed) => {
     const child = execFile(process.execPath, [join(legacy, "src", "session-message.ts"), "--from", "claude", `claude:${running}`, original],
-      { cwd: root, encoding: "utf8", env: { ...process.env, ...environment } }, (error, stdout, stderr) => error ? failed(new Error(stderr)) : done(stdout));
+      { cwd: root, encoding: "utf8", env: { ...process.env, ...environment, CLAUDE_PATH: claude } }, (error, stdout, stderr) => error ? failed(new Error(stderr)) : done(stdout));
     child.stdin!.end("Ready");
   }));
+  assert.equal(commands()[beforeHelper].split(" | ")[2], claude);
   assert.equal(cliReply.status, "accepted");
   assert.equal(cliReply.recipient, running);
   assert.equal(cliReply.delivery, "sent");

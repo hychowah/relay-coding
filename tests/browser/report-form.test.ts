@@ -78,6 +78,7 @@ test('a click consumes one saved report in the mapped project with the selected 
   await save.click();
   await page.waitForFunction('events.length === 1');
   assert.equal(starts.length, 0);
+  for (const control of [selected, form.getByRole('button', { name: 'Codex' }), form.getByRole('checkbox'), save]) assert.ok(await control.isDisabled());
   await page.evaluate(`send({requestId: 'wrong'}); send({...events[0], token:'wrong'});`);
   await page.evaluate('for (let i = 0; i < 2; i++) send({...events[0], ...report})');
   await page.waitForFunction('events.length === 2');
@@ -109,11 +110,20 @@ test('a click consumes one saved report in the mapped project with the selected 
     assert.ok(await start.isDisabled());
   }
   await page.locator('iframe').evaluate((frame) => frame.setAttribute('width', '305'));
+  // The page's root scrolls, returns to the top and takes the focus when a workspace is chosen.
+  const box = form.locator('#root');
+  const scrolled = () => box.evaluate((el) => el.scrollTop);
   await form.getByText('More workspaces').click();
+  await form.locator('details[open]').waitFor();
+  await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  assert.ok(await scrolled() > 0);
   await form.getByRole('button', { name: /Documentation/ }).press('Enter');
   const longRow = form.getByRole('button', { name: /Documentation .*Change/ });
+  await longRow.waitFor();
+  assert.equal(await scrolled(), 0);
+  assert.ok(await box.evaluate((el) => el === document.activeElement));
   assert.ok(await longRow.evaluate(el => el.scrollWidth <= el.clientWidth));
-  assert.ok(await form.locator('fieldset').evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await box.evaluate(el => el.scrollWidth <= el.clientWidth));
   await longRow.click();
   await form.getByRole('button', { name: /^Repo / }).click();
   await selected.waitFor();

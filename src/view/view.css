@@ -524,9 +524,9 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 
 /* Keep Start after the attachment disclosure, even in a short frame. */
 .report-form {
-  height: 100%; overflow: auto; scrollbar-width: thin; min-width: 0;
-  margin: 0; padding: 0; border: 0; background: var(--surface); font-size: 13px;
+  overflow: auto; scrollbar-width: thin; background: var(--surface); font-size: 13px;
 }
+.report-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .report-form :focus-visible { outline-offset: -2px; }
 .report-form summary { cursor: pointer; list-style: none; color: var(--muted); }
 .report-form summary::-webkit-details-marker { display: none; }

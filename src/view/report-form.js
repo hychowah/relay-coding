@@ -14,18 +14,17 @@ function suggested(workspaces, appId) {
   return matches.length === 1 ? matches[0].id : '';
 }
 
-function ReportForm({ workspaces, appId, saved, exchange }) {
+function ReportForm({ box, workspaces, appId, saved, exchange }) {
   const [target, setTarget] = useState(() => suggested(workspaces, appId));
   const [remember, setRemember] = useState(false);
   const [isSaved, setSaved] = useState(saved);
   const [busy, setBusy] = useState(false);
   const workspace = workspaces.find((item) => item.id === target);
-  const list = useRef(null);
   const choose = (id) => {
     setTarget(id);
     setRemember(false);
-    list.current.scrollTop = 0;
-    list.current.focus({ preventScroll: true });
+    box.scrollTop = 0;
+    box.focus({ preventScroll: true });
   };
   const row = (item) => html`<button type="button" key=${item.id} class="report-project"
     onClick=${() => choose(workspace ? '' : item.id)}>
@@ -34,7 +33,7 @@ function ReportForm({ workspaces, appId, saved, exchange }) {
     ${workspace ? html`<b>Change</b>` : html`<i class="chevron" aria-hidden="true"></i>`}
   </button>`;
   const action = isSaved ? 'Start session' : 'Save & start';
-  return html`<fieldset class="report-form" ref=${list} tabindex="-1" disabled=${busy}>
+  return html`<fieldset disabled=${busy}>
     ${workspace ? html`
       <div class="report-projects selected">${row(workspace)}</div>
       ${appId && html`<label class="report-remember"><input type="checkbox" checked=${remember} onChange=${(e) => setRemember(e.target.checked)} />
@@ -149,7 +148,11 @@ function ReportStart({ workspace, action, setSaved, exchange, setBusy, rememberA
 // It has no route from the normal workspace, the agent's operations or a presentation intent.
 export function mountReportForm() {
   const params = new URLSearchParams(location.search);
+  // The page's own root scrolls. In the Mac's web view, a scrolling box added once the page has drawn stays blank
+  // until something in it redraws, such as a row under the mouse.
   const root = document.getElementById('root');
+  root.className = 'report-form';
+  root.tabIndex = -1;
   let state = {}, initialized = false;
   const publish = (value) => {
     state = value;
@@ -185,7 +188,7 @@ export function mountReportForm() {
       if (initialized || typeof data.saved !== 'boolean') return;
       initialized = true;
       const { ok, body } = await api('/api/report-workspaces');
-      render(ok ? html`<${ReportForm} workspaces=${body.workspaces} appId=${data.appId} saved=${data.saved} exchange=${exchange} />`
+      render(ok ? html`<${ReportForm} box=${root} workspaces=${body.workspaces} appId=${data.appId} saved=${data.saved} exchange=${exchange} />`
         : html`<p role="alert">Could not load workspaces.</p>`, root);
     },
   });

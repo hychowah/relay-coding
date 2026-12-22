@@ -10,7 +10,7 @@ import type { MessageFile } from "../config.ts";
 import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode, type Policy } from "./codex.ts";
 import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
-import type { DismissedFollowUps, DismissedQuestions } from "../store.ts";
+import type { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../store.ts";
 import { listingCache, messages, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
@@ -48,7 +48,7 @@ const rollouts = async () => present(await codexTranscript.files());
 /** The newest rollout of a conversation whose id the caller has checked. */
 const find = async (id: string) => (await rollouts()).find((file) => file.id === id);
 
-/** A conversation's folder, start and title, or none for a subagent's. `name` is Codex's own name for it. */
+/** A conversation's folder, start and title, or none for a subagent's. `name` takes precedence over a prompt excerpt. */
 async function describe(file: TranscriptFile, name: string | undefined) {
   const about = await codexTranscript.describe(file.path, file.size, name);
   return about && { ...about, title: oneLine(about.title, 200) };
@@ -62,7 +62,7 @@ const codexRuns = (file: TranscriptFile, turn?: codexTranscript.Turn) =>
 function conversation(file: TranscriptFile, about: { folder: string; title: string }, replyRevision: number, turn?: codexTranscript.Turn,
   followUps?: string[]): Conversation {
   const runs = codexRuns(file, turn);
-  return { id: file.id, title: oneLine(about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
+  return { id: file.id, title: about.title, folder: about.folder, lastWriteAt: file.mtime, replyRevision,
     running: runs, busy: runs && turn === "working", asking: typeof turn === "object",
     ...(typeof turn === "object" ? { question: turn.question } : {}), ...(followUps?.length ? { followUps } : {}) };
 }
@@ -103,11 +103,16 @@ interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
  */
 export function createCodexConversations(codex: Codex, dismissedFollowUps: DismissedFollowUps, dismissed: DismissedQuestions,
   workspaceMode: (folder: string) => Promise<PermissionMode | undefined>,
-  place: (id: string, folder: string, onDevice: boolean) => string): CodexConversations {
+  place: (id: string, folder: string, onDevice: boolean) => string, suggestions: CodexTitles): CodexConversations {
+  // A screen rename overrides this whole choice. A name supplied by Codex wins over our generated title.
+  async function titles() {
+    const indexed = await codexTranscript.titles();
+    return (id: string) => indexed.get(id) ?? suggestions.get("codex", id);
+  }
   // A conversation's folder as a place key (devices.ts), where `codex` runs it (codex-remote.ts).
   const placed = (id: string, about: { folder: string; onDevice: boolean }) => place(id, about.folder, about.onDevice);
   // A sidebar refresh can pass many older rollouts looking for one workspace. Keep only their display metadata between
-  // listings, described again when Codex's own title changes.
+  // listings, described again when the chosen title changes.
   const listing = listingCache<About, Kept>();
   const loadPolicy = (id: string): LoadPolicy => async () => {
     const recorded = await recordedPolicy(id);
@@ -180,18 +185,18 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     // Every rollout. A conversation waiting for an answer stops writing, so one from the last 3 days may still ask. One
     // this app's connection follows may run however long it has been quiet.
     async candidates() {
-      const [files, titles] = await Promise.all([rollouts(), codexTranscript.titles()]);
+      const [files, title] = await Promise.all([rollouts(), titles()]);
       const described = listing(files);
       return { candidates: files.map((file) => {
         const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING;
         return { id: file.id, lastWriteAt: file.mtime,
-          look: (accept: (folder: string) => boolean) => look(file, titles.get(file.id), followed, mayRun, described, accept) };
+          look: (accept: (folder: string) => boolean) => look(file, title(file.id), followed, mayRun, described, accept) };
       }) };
     },
 
     async read(id) {
       const file = await find(id);
-      const about = file && await describe(file, (await codexTranscript.titles()).get(id));
+      const about = file && await describe(file, (await titles())(id));
       if (!file || !about) return;
       const newest = await page(file, codexTranscript.decoder);
       const latest = await codexTranscript.latest(file.path, file.size);
@@ -211,7 +216,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       return { blocks: pageBlocks(entries, about.folder).blocks, before: earlier };
     },
 
-    // Codex's status and approvals on this app's connection, then the rollout.
+    // Codex's status, approvals and saved title on this app's connection, then the rollout.
     watch: (id, onChange) => watchAll([() => codex.watch(id, onChange), () => watchTranscript(async () => (await find(id))?.path, onChange)]),
 
     send: (id, message) => codex.send(id, message, loadPolicy(id)),

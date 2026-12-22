@@ -1,7 +1,7 @@
 // Codex conversations through the shared app-server, against a stand-in daemon only (tests/codex-stand-in.ts).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, writeFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -13,9 +13,9 @@ import type { RecordedPolicy } from "../src/codex/codex-transcript.ts";
 import { createConversationFollow } from "../src/conversation-follow.ts";
 import { fromPatch } from "../src/diff.ts";
 import { RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
-import { DismissedFollowUps, DismissedQuestions } from "../src/store.ts";
+import { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../src/store.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
-import { codexLines, setup, transcript } from "./fixture.ts";
+import { codexLines, gitTarget, recentConversation, setup, transcript } from "./fixture.ts";
 
 const ID = "019f0000-0000-7000-8000-000000000001";
 const policy = (mode: PermissionMode) => async () => PERMISSION_MODES[mode].policy;
@@ -62,6 +62,73 @@ test("a start creates the conversation in the chosen mode and sends the first me
   assert.equal((await codex.start("/work", "Hello", { permissionMode: "default" })).kind, "unknown");
   daemon.answers["thread/start"] = () => { throw new StandInError("no such folder"); };
   assert.deepEqual(await codex.start("/work", "Hello", { permissionMode: "default" }), { kind: "refused", reason: "no such folder" });
+});
+
+test("a local + Start samples once after confirmation, with lower priority than a Codex or screen name", async (t) => {
+  const { request, post, dir, restart, codex } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["codex"] }]);
+  const { titlePrompt } = await (await request("/api/choices/codex")).json();
+  const start = () => post("/api/sessions", { targetId: "repo", agent: "codex", worktree: join(dir, "repo"), text: "Add a test.", titlePrompt });
+  let id = ID;
+  codex.answers["thread/start"] = () => ({ thread: { id } });
+  codex.answers["turn/start"] = () => {
+    // This event can also precede the reply to turn/start.
+    codex.notify("item/completed", { threadId: id, turnId: "first", item: { type: "userMessage" } });
+    return { turn: { id: "first" } };
+  };
+  const title = "Test video playback";
+  codex.answers["thread/sample"] = () => ({ text: title, sourceTurnId: "first" });
+  const titles = async () => [(await recentConversation(request, id)).title,
+    (await (await request(`/api/conversations/codex/${id}`)).json()).session.title];
+  assert.equal((await start()).status, 200);
+  transcript(dir, "codex", id, codexLines(id));
+  const saved = join(dir, "data", "codex-titles.json");
+  await waitFor(() => existsSync(saved));
+  restart();
+  assert.deepEqual(await titles(), [title, title]);
+  writeFileSync(join(dir, "codex", "session_index.jsonl"), JSON.stringify({ id, thread_name: "Native" }));
+  assert.deepEqual(await titles(), ["Native", "Native"]);
+  assert.deepEqual(codex.calls.filter((call) => call.method === "thread/sample").map((call) => call.params),
+    [{ threadId: id, expectedTurnId: "first", prompt: titlePrompt, allowInProgressTurn: true, disableMcp: true, effort: "low" }]);
+
+  id = randomUUID();
+  let finish!: (reply: object) => void;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  codex.answers["thread/sample"] = () => pending;
+  assert.equal((await start()).status, 200);
+  transcript(dir, "codex", id, codexLines(id));
+  assert.deepEqual(await titles(), ["Add a test.", "Add a test."]);
+  assert.equal((await post(`/api/conversations/codex/${id}/rename`, { title: "Mine" })).status, 200);
+  finish({ text: title, sourceTurnId: "first" });
+  await waitFor(() => readFileSync(saved, "utf8").includes(id));
+  assert.deepEqual(await titles(), ["Mine", "Mine"]);
+  assert.equal(codex.calls.filter((call) => call.method === "turn/start").length, 2);
+});
+
+test("missing or invalid title samples never retry the first turn or change its outcome", async (t) => {
+  const { daemon, codex, sent } = await setUp(t);
+  const titles: string[] = [];
+  const start = () => codex.start("/work", "One", { permissionMode: "default", onTitle: (_, title) => titles.push(title) });
+  let id = "";
+  daemon.answers["thread/start"] = () => ({ thread: { id: id = randomUUID() } });
+  const item = () => daemon.notify("item/completed", { threadId: id, turnId: "turn-1", item: { type: "userMessage" } });
+  for (const reply of [null, { sourceTurnId: "other", text: "Wrong" }, { sourceTurnId: "turn-1", text: "Two\nlines" },
+    { sourceTurnId: "turn-1", text: "a".repeat(81) }, { sourceTurnId: "turn-1", text: null }]) {
+    daemon.answers["thread/sample"] = () => { if (!reply) throw new StandInError("Unsupported"); return reply; };
+    assert.equal((await start()).kind, "started");
+    const before = sent("thread/sample").length;
+    item();
+    item();
+    await waitFor(() => sent("thread/sample").length > before);
+  }
+  daemon.answers["turn/start"] = () => { item(); return { turn: { id: "different" } }; };
+  assert.equal((await start()).kind, "started");
+  daemon.answers["turn/start"] = () => { item(); return {}; };
+  assert.equal((await start()).kind, "started");
+  daemon.answers["turn/start"] = () => { item(); throw new StandInError("No"); };
+  assert.equal((await start()).kind, "refused");
+  assert.deepEqual(titles, []);
+  assert.equal(sent("thread/sample").length, 5);
+  assert.equal(sent("turn/start").length, 8);
 });
 
 test("a send loads a conversation no Codex program has in the given mode, joins it once, and delivers the files by path", async (t) => {
@@ -273,7 +340,7 @@ test("a followed Codex conversation's watches start in order, report its changes
   } };
   await client.send(a, { text: "Go on.", files: [], requestId: randomUUID() }, policy("default"));
   const conversations = createCodexConversations(connection, new DismissedFollowUps(join(dir, "data")), new DismissedQuestions(join(dir, "data")),
-    async () => undefined, (_id, folder) => folder);
+    async () => undefined, (_id, folder) => folder, new CodexTitles(join(dir, "data")));
   let changed = 0;
   const following = createConversationFollow(({ id }, onChange) => conversations.watch(id, onChange), () => { changed++; });
   await following.follow({ agent: "codex", id: a });

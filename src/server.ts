@@ -19,7 +19,7 @@ import { StaleClaim } from "./claude/claude-claims.ts";
 import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
 import { ATTACHMENT_LIMITS, isMedia, attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
-import { createCodex, sharedRuntime, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
+import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
 import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
@@ -30,7 +30,7 @@ import { createConversationFollow, type ConversationFollow } from "./conversatio
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, LastModels, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, LastModels, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -221,19 +221,22 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return draft ? c.json(view(draft)) : c.json({ error: "This request no longer exists." }, 404);
   });
 
+  const codexTitles = new CodexTitles(dataDir);
+
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
   // in the chosen mode, then gets the text; a new `agy acp` process creates one in the chosen mode, then gets the text.
   // Files from "+" go with the first message as each agent's send stages them.
   // Each reason is a sentence the screen shows.
   async function start(target: Target, agent: DrivenAgent, directory: string, text: string,
-    choice: SessionSettings & { name?: string; acceptedDirectory?: string } = {}, files: MessageFile[] = []) {
+    choice: SessionSettings & { name?: string; acceptedDirectory?: string; suggestTitle?: boolean } = {}, files: MessageFile[] = []) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     let outcome: StartOutcome;
     switch (agent) {
       case "claude": outcome = await claudeCode.start(claudePath, directory, text, { ...choice, permissionMode,
         ...(files.length ? { attachments: { root: attachmentRoot, files } } : {}) }); break;
-      case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode, files }); break;
+      case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode, files,
+        onTitle: choice.suggestTitle ? (id, title) => codexTitles.set("codex", id, title) : undefined }); break;
       case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model, files }); break;
       default: return noCase(agent);
     }
@@ -321,6 +324,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       if (parsed instanceof Response) return parsed;
       files = parsed.files;
     }
+    // Only the local Codex + form shows this second request. Never forward browser text as a model instruction.
+    if (input.titlePrompt !== undefined && (agent !== "codex" || deviceOf(target) !== LOCAL_DEVICE || input.titlePrompt !== TITLE_PROMPT))
+      return c.json({ error: "Invalid title request." }, 400);
     // Claude Code takes a name only at its start.
     const name = input.name === undefined ? undefined : singleLineName(input.name);
     if (input.name !== undefined && agent !== "claude") return c.json({ error: "Only a Claude Code session takes a name here." }, 400);
@@ -358,7 +364,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (accepted !== undefined && (agent !== "claude" || typeof accepted !== "string" || !isAbsolute(accepted)))
       return c.json({ error: "Invalid trust directory." }, 400);
     const result = await start(target, agent, input.worktree, text,
-      { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted }, files);
+      { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted, suggestTitle: input.titlePrompt !== undefined }, files);
     if (result.kind === "started") {
       lastModels.set(agent, shown);
       return c.json({ agent, id: result.conversationId });
@@ -372,7 +378,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const codexConversations = createCodexConversations(codex, dismissedFollowUps, dismissed, async (folder) => {
     const mode = (await placeOf(folder))?.target.permissionMode;
     return isCodexMode(mode) ? mode : undefined;
-  }, codex.place);
+  }, codex.place, codexTitles);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
   const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels,
@@ -649,7 +655,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         try { models = await codex.models(); }
         catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
         return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, ...common });
+          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, titlePrompt: TITLE_PROMPT, ...common });
       }
       case "antigravity": {
         const models = await antigravityModels.list().catch(() => []);
@@ -759,7 +765,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const send = (event: object) => stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {});
     // The followed conversation refreshes when its watch starts, when its transcript changes, when its Claude Code
     // job's saved model or effort changes, and when what this app holds for it live changes: a tool permission request
-    // held for the screen, or Codex's status and approvals.
+    // held for the screen, Codex's status and approvals, or a generated Codex title saved here.
     const following = createConversationFollow(watch, () => { void send({ type: "conversation-changed" }); });
     // The stream stays open until the screen closes it. A comment line every 25 seconds makes a screen that left
     // without closing it fail a write, which closes it, and keeps a proxy's idle timeout from cutting a quiet stream.

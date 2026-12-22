@@ -3,12 +3,12 @@
 // A rollout holds each reply twice, as the model's raw message and as Codex's completed item;
 // only the completed item is read, so no reply waits for its copy. Rollouts from before Codex wrote completed items
 // show their tool steps only.
-import { readdir, readFile } from "node:fs/promises";
+import { open, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { outputText, type Entry, type Part } from "../blocks.ts";
 import { CONVERSATION_ID, QUESTION_LENGTH } from "../config.ts";
-import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
+import { lineBatches, lines, parse, WINDOW, type Line } from "../jsonl.ts";
 
 const home = () => process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${CONVERSATION_ID.source.slice(1, -1)})\\.jsonl$`);
@@ -44,24 +44,59 @@ export async function titles() {
  */
 export const DEVICE_CLIENT = "relay_coding_sessions_device";
 
+// A title read can end inside a large image. Keep the complete text parts before it without
+// reading the image into memory. Only use this abbreviated record to recover a user prompt.
+function promptRecord(text: string) {
+  const image = text.search(/,\s*\{\s*"type"\s*:\s*"input_image"/);
+  if (image < 0) return;
+  const record = parse(text.slice(0, image) + "]}}");
+  if (record?.type === "response_item") return record;
+}
+
+function firstRequest(record: any) {
+  const payload = record?.payload;
+  let said = "";
+  if (record?.type === "response_item" && payload?.type === "message" && payload.role === "user") {
+    // Codex places an image label and its staged path in a separate text part beside the image.
+    said = textOf(payload.content).split("<image name=[Image #", 1)[0];
+    if (said.startsWith("# AGENTS.md instructions") || said.startsWith("<environment_context>")) return "";
+  } else if (record?.type === "event_msg") {
+    if (payload?.type === "user_message") said = textOf(payload.message);
+    if (payload?.type === "item_completed" && payload.item?.type === "UserMessage") said = textOf(payload.item.content);
+  }
+  // Only the title omits the app's staged paths. The transcript still shows exactly what was sent.
+  return said.replace(/^(?:Attached file "(?:[^"\\\n]|\\.)*" at "(?:[^"\\\n]|\\.)*"\n)+\n/, "").trim();
+}
+
+// Listing and device routing must see the same session metadata, even with long instructions.
+// Stop as soon as the caller has what it needs, usually in the first batch.
+async function* openingRecords(path: string, size: number) {
+  const end = Math.min(size, 4 * WINDOW);
+  const handle = await open(path, "r");
+  try {
+    for await (const batch of lineBatches(handle, 0, end)) for (const { at, text } of batch) {
+      const record = parse(text);
+      if (record) yield record;
+      else if (size > end && at + Buffer.byteLength(text) === end) yield promptRecord(text);
+    }
+  } finally { await handle.close(); }
+}
+
 /**
- * A conversation's folder, start and title (Codex's own name, else its first prompt), and whether it ran on another
+ * A conversation's folder, start and title (a supplied name, else its first prompt), and whether it ran on another
  * device (`onDevice`); none for a subagent's.
  */
 export async function describe(path: string, size: number, name: string | undefined) {
   let folder = "", startedAt = 0, prompt = "", onDevice = false;
-  for (const { text } of await lines(path, 0, Math.min(size, WINDOW))) {
-    const record = parse(text), payload = record?.payload;
+  for await (const record of openingRecords(path, size)) {
     if (record?.type === "session_meta") {
+      const payload = record.payload;
       if (payload?.source?.subagent !== undefined || payload?.parent_thread_id) return;
       folder ||= typeof payload?.cwd === "string" ? payload.cwd : "";
       onDevice ||= payload?.originator === DEVICE_CLIENT;
       startedAt ||= Date.parse(payload?.timestamp ?? record.timestamp) || 0;
-    } else if (record?.type === "response_item" && payload?.type === "message" && payload.role === "user" && !prompt) {
-      const said = (Array.isArray(payload.content) ? payload.content : []).map((part: any) => typeof part?.text === "string" ? part.text : "").join(" ").trim();
-      if (said && !said.startsWith("# AGENTS.md instructions") && !said.startsWith("<environment_context>")) prompt = said;
-    }
-    if (folder && prompt) break;
+    } else if (!name && !prompt) prompt = firstRequest(record);
+    if (folder && (name || prompt)) break;
   }
   return folder ? { folder, startedAt, title: name || prompt.slice(0, 80) || basename(folder), onDevice } : undefined;
 }
@@ -71,8 +106,7 @@ export async function describe(path: string, size: number, name: string | undefi
  * client as its originator.
  */
 export async function originatedOnDevice(path: string, size: number) {
-  for (const { text } of await lines(path, 0, Math.min(size, WINDOW))) {
-    const record = parse(text);
+  for await (const record of openingRecords(path, size)) {
     if (record?.type === "session_meta") return record.payload?.originator === DEVICE_CLIENT;
   }
   return false;

@@ -83,6 +83,11 @@ export interface CodexLive extends SessionActivity { turnStartedAt?: number; req
 /** The policy a conversation loads in, asked for only when Codex has to load it; it may throw RpcUnavailable. */
 export type LoadPolicy = () => Promise<Policy>;
 
+/** The + form shows this exact request before Start. It goes only to a temporary copy of the first turn. */
+export const TITLE_PROMPT = "Return only a short title for the task in the user’s language. Omit file paths.";
+
+type OnTitle = (id: string, title: string) => void;
+
 export interface Codex {
   /**
    * The models Codex offers, from a short-lived app-server of its own (the shared one is not started for this). Only
@@ -90,8 +95,9 @@ export interface Codex {
    * the last good list at once and read a new one in the background when it is ten minutes old.
    */
   models(): Promise<CodexModel[]>;
-  /** A new conversation in `folder` with the user's first message. Its id is Codex's thread id. */
-  start(folder: string, text: string, settings: { model?: string; effort?: string; permissionMode: PermissionMode; files?: MessageFile[] }): Promise<StartOutcome>;
+  /** A new conversation in `folder` with the user's first message. Its id is Codex's thread id.
+   * With onTitle, ask once for a title in the background. A missing title never affects Start. */
+  start(folder: string, text: string, settings: { model?: string; effort?: string; permissionMode: PermissionMode; files?: MessageFile[]; onTitle?: OnTitle }): Promise<StartOutcome>;
   /**
    * The user's message, once: Codex keeps every copy it gets, so nothing here sends it again. A conversation no Codex
    * program has loaded loads in `policy()`; a loaded one keeps its own settings. Throws RpcUnconfirmed only when
@@ -115,7 +121,7 @@ export interface Codex {
   answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone" | { unreadable: string };
   /** What this connection knows of a conversation, or nothing when it has not heard of it since it opened. */
   live(id: string): CodexLive | undefined;
-  /** Calls `onChange` when what `live(id)` answers may have changed. Returns the function that stops it. */
+  /** Calls `onChange` when `live(id)` may have changed or a generated title was saved. Returns the function that stops it. */
   watch(id: string, onChange: () => void): () => void;
   close(): void;
 }
@@ -127,7 +133,13 @@ const MODELS_KEPT = 10 * 60_000; // ms
 const SANDBOX_POLICIES = { "read-only": { type: "readOnly" }, "workspace-write": { type: "workspaceWrite" }, "danger-full-access": { type: "dangerFullAccess" } };
 
 // `changes` are each file change item's changes, by item id, from its item/started and patchUpdated notifications.
-interface Thread { status?: SessionActivity; turnStartedAt?: number; held: Map<string, Held>; changes: Map<string, unknown[]> }
+interface Thread {
+  status?: SessionActivity;
+  turnStartedAt?: number;
+  held: Map<string, Held>;
+  changes: Map<string, unknown[]>;
+  firstUser?: (turnId: string) => void;
+}
 interface Held { nativeId: RequestId; callId: string; method: string; params: any; request: Request }
 
 /**
@@ -173,7 +185,16 @@ export function createCodex(codexPath: string, runtime: CodexRuntime): Codex {
   function onNotification(method: string, params: any) {
     const id = typeof params?.threadId === "string" ? params.threadId : undefined;
     if (!id) return;
-    if (method === "thread/status/changed") thread(id).status = activityOf(params.status);
+    if (method === "item/completed" && params.item?.type === "userMessage") {
+      const known = threads.get(id);
+      known?.firstUser?.(params.turnId);
+      if (known) delete known.firstUser;
+      return;
+    }
+    if (method === "turn/completed") {
+      const known = threads.get(id);
+      if (known) delete known.firstUser;
+    } else if (method === "thread/status/changed") thread(id).status = activityOf(params.status);
     else if (method === "turn/started") thread(id).turnStartedAt = startOf(params.turn);
     else if (method === "item/started" || method === "item/completed" || method === "item/fileChange/patchUpdated") {
       const item = method === "item/fileChange/patchUpdated" ? { type: "fileChange", id: params.itemId, changes: params.changes } : params.item;
@@ -191,7 +212,7 @@ export function createCodex(codexPath: string, runtime: CodexRuntime): Codex {
       const held = thread(id).held;
       for (const [requestId, entry] of held) if (entry.nativeId === params.requestId) held.delete(requestId);
     } else if (method === "thread/closed") { threads.delete(id); joined.delete(id); }
-    else if (method !== "turn/completed" && method !== "thread/settings/updated") return;
+    else if (method !== "thread/settings/updated") return;
     changed(id);
   }
 
@@ -244,6 +265,18 @@ export function createCodex(codexPath: string, runtime: CodexRuntime): Codex {
     return { directory: staged.directory, parts: [{ type: "text", text: lines.join("\n") + (text ? `\n\n${text}` : ""), text_elements: [] }, ...images] };
   }
 
+  // A turn/start acknowledgement can precede the user item in the snapshot. Wait for both, in either
+  // order, without delaying Start or asking another connection. A sample never writes a chat message.
+  async function suggestTitle(rpc: CodexChannel, id: string, turn: string, user: Promise<string>, save: OnTitle) {
+    if (await user !== turn || closing) return;
+    const sample = await rpc.request("thread/sample", { threadId: id, expectedTurnId: turn, allowInProgressTurn: true,
+      prompt: TITLE_PROMPT, disableMcp: true, effort: "low" });
+    const title = typeof sample?.text === "string" ? sample.text.trim() : "";
+    if (closing || sample?.sourceTurnId !== turn || !title || title.length > 80 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(title)) return;
+    save(id, title);
+    changed(id);
+  }
+
   // Every snapshot shows the model list. `listing` is the one being read, `kept` the last good one and when it was read.
   let listing: Promise<CodexModel[]> | undefined, kept: { at: number; models: CodexModel[] } | undefined;
   async function listModels() {
@@ -274,7 +307,7 @@ export function createCodex(codexPath: string, runtime: CodexRuntime): Codex {
       return kept ? Promise.resolve(kept.models) : listing!;
     },
 
-    async start(folder, text, { model, effort, permissionMode, files = [] }) {
+    async start(folder, text, { model, effort, permissionMode, files = [], onTitle }) {
       let rpc: CodexChannel, id: string, message: Awaited<ReturnType<typeof input>>;
       try { message = await input(text, files); }
       catch (error) { return { kind: "refused", reason: (error as Error).message }; }
@@ -295,9 +328,16 @@ export function createCodex(codexPath: string, runtime: CodexRuntime): Codex {
       }
       // Codex writes nothing of a conversation until its first turn, so a refused first message leaves nothing behind.
       joined.add(id);
+      const known = thread(id);
+      const first = onTitle && new Promise<string>((resolve) => { known.firstUser = resolve; });
       try {
-        await rpc.request("turn/start", { threadId: id, input: message.parts, ...runtime.turn(id), ...(effort ? { effort } : {}) });
+        const result = await rpc.request("turn/start", { threadId: id, input: message.parts, ...runtime.turn(id), ...(effort ? { effort } : {}) });
+        const turn = result?.turn?.id;
+        if (first && onTitle && typeof turn === "string" && turn)
+          void suggestTitle(rpc, id, turn, first, onTitle).catch(() => {}); // Unsupported or failed: keep the prompt excerpt.
+        else delete known.firstUser;
       } catch (error) {
+        delete known.firstUser;
         if (!(error instanceof RpcRefused)) return { kind: "unknown", reason: (error as Error).message };
         await discard();
         return { kind: "refused", reason: error.message };

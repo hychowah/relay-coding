@@ -381,6 +381,14 @@ A message whose answer did not come back is not sent again: check the conversati
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Pins are kept in this
   app’s data folder.
+- **Codex session titles.** When you start a local Codex session from **+**,
+  the app asks Codex for a short title in the background. This uses one extra
+  model request on a temporary copy of the first turn, including attachments.
+  The title appears in the sidebar and chat header. A name you set here takes
+  priority, followed by Codex’s own name, then the generated title.
+  Until a title is available, the app shows the start of your request without
+  the attachment paths. This also works for older sessions. Opening a session
+  never requests a title.
 - **Rename** a session by clicking its title in the session header: Enter or
   clicking elsewhere saves, Escape keeps the old name. The name is saved in this
   app's data folder only; Claude Code and Codex keep their own names.

@@ -47,7 +47,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
   // Files for the first message, as the composer's Attach and paste take them.
   const [files, setFiles] = useState(() => kept.files ?? []);
   useHoldReload(!!files.length);
-  const { settings, folder, selection, remember, cards, pills, retry, ready, attachmentLimits, runsIn, branch } = useSessionChoices(targetId, workspace, kept);
+  const { settings, folder, selection, remember, cards, pills, retry, ready, titlePrompt, attachmentLimits, runsIn, branch } = useSessionChoices(targetId, workspace, kept);
   useEffect(() => { if (targetId) unstarted.set(targetId, { text, name, settings, files }); }, [targetId, text, name, settings, files]);
   if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
   if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
@@ -60,7 +60,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
     const target = agentTarget(chosenAgent);
     recordActivity('session.start', { phase: 'started', target });
     const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
-    let payload = { targetId, ...selection, ...named, text, trustDirectory };
+    let payload = { targetId, ...selection, ...named, text, titlePrompt, trustDirectory };
     if (files.length) {
       try { payload = await withFiles(payload, files); }
       catch (failure) {
@@ -102,6 +102,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
         placeholder="What should the session do?" onPaste=${attachments.onPaste}></textarea>
       ${attachments.tray}
       ${pills}
+      ${titlePrompt && html`<small class="quiet">One extra Codex request uses the first turn and its attachments. <q>${titlePrompt}</q></small>`}
       <div class="composer-row">${attachments.attach('attach', html`<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none"
           stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 9.5l-6 6a4 4 0 0 1-5.7-5.7l6.5-6.5a2.7 2.7 0 0 1 3.8 3.8l-6.4 6.4a1.3 1.3 0 0 1-1.9-1.9L12 5.9" /></svg>Attach`)}
         <span class="runs-in quiet">Runs in <code>${runsIn ? '⑂ ' : ''}${branch}</code></span>

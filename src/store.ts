@@ -166,6 +166,11 @@ class ConversationValues {
   }
 }
 
+/** Suggestions stay separate so neither a late result nor a restart can override a rename. */
+export class CodexTitles extends ConversationValues {
+  constructor(dataDir: string) { super(dataDir, "codex-titles.json"); }
+}
+
 /** Screen names for conversations. */
 export class ConversationNames extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "conversation-names.json"); }

@@ -25,7 +25,7 @@ const run = promisify(execFile);
  * Every method this app calls on Codex, over either connection. Any other (archive, delete, fork, rollback, compact,
  * rename, config) is never sent.
  */
-export type Method = "initialize" | "thread/loaded/list" | "thread/turns/list" | "thread/start"
+export type Method = "initialize" | "thread/loaded/list" | "thread/turns/list" | "thread/start" | "thread/sample"
   | "thread/resume" | "thread/settings/update" | "turn/start" | "turn/interrupt" | "model/list" | "account/rateLimits/read"
   | "config/read" | "experimentalFeature/list";
 

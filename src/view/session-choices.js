@@ -97,5 +97,6 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
       <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : '';
   return { settings, folder, selection, remember, cards, pills, retry, ready: !!choices[chosenAgent] && (!report || list.permissionModes.some((mode) => mode.id === chosenPermission)),
     resetReportMode: () => setReportMode(''),
+    titlePrompt: !report && !workspace.device ? list.titlePrompt : undefined,
     attachmentLimits: list.attachmentLimits, runsIn, branch: branch(runsIn ?? { folder }) };
 }

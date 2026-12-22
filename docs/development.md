@@ -442,6 +442,14 @@ inside the Mac client, in light and dark, beside the chat; links opening in the
 external browser; a remote client; the folder browser and an added folder's
 sessions against real Claude Code and Codex.
 
+For a local Codex **+** start, the app waits for both the first turn ID and
+its completed user item before requesting a title with experimental
+`thread/sample`. The fields match the offline 0.179.0 schema. Tests use only
+the stand-in daemon for sampling, including both event orders, failures,
+rename priority and the browser update. Live notification timing, model
+output and usage remain unverified. A synthetic rollout covers an image
+larger than the 1 MiB title read limit.
+
 Codex conversations go through Codex's shared app-server (0.172.0's protocol). Scratch runs against a real
 0.172.0 daemon, in a throwaway `CODEX_HOME` and without model calls, showed: the socket speaks WebSocket JSON-RPC;
 `daemon start` survives the caller's service only when started through `systemd-run --user --scope`; a conversation

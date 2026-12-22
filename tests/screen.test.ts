@@ -68,6 +68,24 @@ test("a targets file is refused with a reason that names the target and what it 
   assert.deepEqual(parseTargets([target]), [{ ...target, permissionMode: "default" }]);
 });
 
+test("a screenshot larger than the title window still leaves the request as the Codex title", async (t) => {
+  const { request, dir, codex } = await setup(t);
+  const id = randomUUID(), records = codexLines(id);
+  const text = 'Attached file "screen.png" at "/staged/screen.png"\nAttached file "log.txt" at "/staged/log.txt"\n\nFix the video preview.';
+  records[2].payload.content = [{ type: "input_text", text },
+    { type: "input_text", text: '<image name=[Image #1] path="/staged/screen.png">' },
+    { type: "input_image", image_url: "data:image/png;base64," + "A".repeat(1_100_000) }];
+  records[3].payload.item.content[0].text = text;
+  records.splice(2, 0, { type: "response_item", payload: { type: "message", role: "user",
+    content: [{ type: "input_text", text: "# AGENTS.md instructions" + " ".repeat(300_000) }] } });
+  transcript(dir, "codex", id, records);
+  assert.equal((await recentConversation(request, id)).title, "Fix the video preview.");
+  const snapshot = await (await request(`/api/conversations/codex/${id}`)).json();
+  assert.equal(snapshot.session.title, "Fix the video preview.");
+  assert.equal(snapshot.blocks[0].text, text);
+  assert.equal(codex.calls.length, 0);
+});
+
 test("a Codex conversation shows the latest name Codex's index gives it, in its row and its snapshot", async (t) => {
   const { request, dir } = await setup(t);
   const id = randomUUID(), index = join(dir, "codex", "session_index.jsonl");

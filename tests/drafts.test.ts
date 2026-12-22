@@ -134,8 +134,11 @@ test("a new session from + starts in an existing worktree, with the same outcome
   assert.deepEqual(sent("thread/start"), [{ cwd: fix.folder, approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" }]);
   assert.deepEqual(sent("turn/start").map((params) => params.input[0].text), ["Fix x."]);
 
+  // A Start that did not show the title prompt cannot cause a sample.
+  codex.notify("item/completed", { threadId: sent("turn/start")[0].threadId, turnId: "turn-1", item: { type: "userMessage" } });
   // The form can override the workspace mode for this session.
   await create({ model: "gpt-5-codex", effort: "high", permissionMode: "yolo" });
+  assert.deepEqual(sent("thread/sample"), []);
   assert.deepEqual(sent("thread/start").at(-1), { cwd: fix.folder, model: "gpt-5-codex", approvalPolicy: "never", sandbox: "danger-full-access", approvalsReviewer: "user" });
   assert.equal(sent("turn/start").at(-1)!.effort, "high");
   // The form's lists: Claude's presets and permission modes, and Codex's models with each one's efforts.
@@ -143,7 +146,10 @@ test("a new session from + starts in an existing worktree, with the same outcome
   const claudeChoices = await choices("claude");
   assert.ok(claudeChoices.models.some((model: { id: string }) => model.id === "opus") && claudeChoices.efforts.includes("max"));
   assert.ok(claudeChoices.permissionMode === "auto" && claudeChoices.permissionModes.some((mode: { id: string }) => mode.id === "plan"));
-  const { permissionModes, ...codexModels } = await choices("codex");
+  const { permissionModes, titlePrompt, ...codexModels } = await choices("codex");
+  assert.match(titlePrompt, /short title/);
+  assert.equal((await create({ titlePrompt: "Use another prompt" })).status, 400);
+  assert.equal((await create({ agent: "claude", titlePrompt })).status, 400);
   assert.deepEqual(permissionModes, [{ id: "default", label: "Default" }, { id: "read-only", label: "Read Only" }, { id: "autoReview", label: "Auto" },
     { id: "yolo", label: "Yolo (full access)" }]);
   assert.deepEqual(codexModels, { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },

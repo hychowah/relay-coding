@@ -86,6 +86,7 @@ test('a click consumes one saved report in the mapped project with the selected 
   assert.equal(outcome.intent.viewId, 'conversation');
   assert.equal(outcome.intent.state.agent, 'codex');
   assert.equal(starts.length, 1);
+  assert.equal(starts[0].titlePrompt, undefined);
   assert.equal(starts[0].permissionMode, 'yolo');
   assert.equal(starts[0].model, 'gpt-5-mini');
   assert.equal(starts[0].effort, 'low');

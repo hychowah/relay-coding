@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, codexLines, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
 test('a new Claude Code conversation opens when its transcript arrives after the session starts', { timeout: 20_000 }, async (t) => {
@@ -107,7 +107,7 @@ test('the + form opens with the model and effort last started, in another worksp
 });
 
 test('the + form picks its agent from cards, and only Claude Code takes a name', { timeout: 20_000 }, async (t) => {
-  const { app } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['claude', 'codex'] }]);
+  const { app, dir, codex: daemon } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['claude', 'codex'] }]);
   const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(7_000);
 
@@ -125,9 +125,21 @@ test('the + form picks its agent from cards, and only Claude Code takes a name',
   assert.deepEqual([await claude.getAttribute('aria-pressed'), await codex.getAttribute('aria-pressed')], ['false', 'true']);
   await name.waitFor({ state: 'detached' });
   await page.getByRole('textbox', { name: 'Request', exact: true }).fill('Add a test.');
+  const prompt = await page.locator('.start-form q').innerText();
+  daemon.answers['thread/sample'] = () => ({ sourceTurnId: 'turn-1', text: 'Add regression coverage' });
+  const started = page.waitForResponse((response) => response.url() === origin + '/api/sessions');
   const sent = page.waitForRequest((request) => request.url() === `${origin}/api/sessions` && request.method() === 'POST');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  assert.equal((await sent).postDataJSON().agent, 'codex');
+  const body = (await sent).postDataJSON();
+  assert.deepEqual([body.agent, body.titlePrompt], ['codex', prompt]);
+  const { id } = await (await started).json();
+  const records = codexLines(id);
+  records[0].payload.cwd = join(dir, 'repo');
+  transcript(dir, 'codex', id, records);
+  await page.getByRole('button', { name: 'Rename Add a test.' }).waitFor();
+  daemon.notify('item/completed', { threadId: id, turnId: 'turn-1', item: { type: 'userMessage' } });
+  await page.getByRole('button', { name: 'Rename Add regression coverage' }).waitFor();
+  await page.locator('#session-sidebar').getByText('Add regression coverage', { exact: true }).waitFor();
 });
 
 test('the + form attaches files for all three agents and sends them with the request', { timeout: 20_000 }, async (t) => {

@@ -415,8 +415,10 @@ test("a message whose outcome is unclear is not sent again", { skip }, async (t)
 });
 
 test("files, other agents, the coding mailbox and a stray executor setting never reach a device's conversation", { skip }, async (t) => {
-  const { startOn, reply, post, dir, codex, call, action, stand, restart } = await withCodexDevices(t, { a: {} });
+  const { startOn, reply, post, dir, codex, call, action, stand, restart, request } = await withCodexDevices(t, { a: {} });
   const file = { filename: "a.txt", mimeType: "text/plain", content: Buffer.from("x").toString("base64"), size: 1 };
+  const { titlePrompt } = await (await request("/api/choices/codex")).json();
+  assert.equal((await startOn("a", "hello", { titlePrompt })).status, 400);
   // Codex's client for the device refuses files before anything starts there.
   const withFile = await startOn("a", "run cat README.md", { files: [file] });
   assert.equal(withFile.status, 502);
@@ -435,7 +437,8 @@ test("files, other agents, the coding mailbox and a stray executor setting never
   // So is a conversation Codex ran on a device that this app has no record of.
   const orphan = "019f0000-0000-7000-8000-00000000beef";
   transcript(dir, "codex", orphan, [{ timestamp: "2026-12-15T00:00:00.000Z", type: "session_meta",
-    payload: { id: orphan, cwd: REMOTE_WORKSPACE, originator: DEVICE_CLIENT, timestamp: "2026-12-15T00:00:00.000Z", source: "vscode" } }]);
+    // The metadata alone spans two read batches. Display and routing must agree on its origin.
+    payload: { id: orphan, cwd: REMOTE_WORKSPACE, base_instructions: { text: "x".repeat(300_000) }, originator: DEVICE_CLIENT, timestamp: "2026-12-15T00:00:00.000Z", source: "vscode" } }]);
   const stray = await post(`/api/conversations/codex/${orphan}/messages`, { text: "hello", requestId: "019f0000-0000-7000-8000-000000000006" });
   assert.equal(stray.status, 502);
   assert.match((await stray.json()).error, /no record of which/);

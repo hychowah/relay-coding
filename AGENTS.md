@@ -306,8 +306,9 @@ hosts). The coding mailbox follows its own section.
   permitted. The screen and canvas allow inline script only by the SHA-256
   hash of the app's exact frame script (`src/view/design-frame.js`), run
   before the file. CSS animations and transitions play only in a frame that
-  script limits; the app's style sheet turns them off in every other. In every frame put the restrictive CSP
-  ahead of all file bytes, block workspace scripts and refuse meta refresh.
+  script limits; the app's style sheet turns them off in every other. In
+  every frame put the restrictive CSP ahead of all file bytes, block
+  workspace scripts and refuse meta refresh.
   On this computer the user's **Download HTML** may offer a working HTML
   file's checked bytes as an `application/octet-stream` Blob, never rendered
   in the app's origin, with only the app's own text and the file name in

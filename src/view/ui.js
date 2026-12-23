@@ -60,6 +60,7 @@ const icons = {
   finish: 'M4 10l4 4 8-9',
   restore: 'M7 3L3 7l4 4M3 7h9a5 5 0 0 1 0 10H7',
   usage: 'M2 15h15M4 12V8m5 4V3m5 9V6',
+  search: 'M3.5 9a5.5 5.5 0 1 0 11 0 5.5 5.5 0 1 0-11 0M13 13l4 4',
 };
 /** One of the left bar's icons, by name. */
 export const BarIcon = ({ name }) => html`<svg class="bar-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"

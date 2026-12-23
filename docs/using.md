@@ -319,8 +319,20 @@ without asking for you, until you show that workspace; the closed picker sums th
 other workspaces. A listing whose `warning` says it could not tell which sessions run
 raises no mark, and the marks stay in this browser across reloads. A workspace with none of these shows its folder there
 instead, one in your home folder as `~/…`. A click anywhere else on this screen closes the open
-workspace menu, and that click still does what it would have done. The server owns the
-session model: its readers turn Claude Code's and Codex's transcripts into blocks, and
+workspace menu, and that click still does what it would have done.
+
+Typing while the workspace menu is open searches it: the picker becomes the search field, and the
+menu lists the matching workspaces with the matched text underlined; one found by its folder or device shows that line
+in place of its counts. Every typed word must be in the workspace's
+name, its folder's own name or its device's name (the folders above it do not count), or be close to a word of them, as
+in Relay's tab search without its picks and its search by meaning: the word's letters in order (`rsrch` finds
+research), or a typo away (`stokc` finds stock; none in a word of up to three letters, one in up to seven, two in a longer
+one). An exact name comes first, then names that start with the text, then the rest, close spellings last; among
+equals the open workspace is last. **↑** and **↓** move the highlight, **Enter** opens it, **Esc** clears the search and,
+pressed again, closes the menu. The arrows and **Enter** also work on the whole menu before you type. When nothing matches, **Choose a folder…** takes the highlight. On a touch
+screen the search button in the open picker brings up the field and the keyboard.
+
+The server owns the session model: its readers turn Claude Code's and Codex's transcripts into blocks, and
 the page draws the server's snapshots.
 
 ## Remote devices

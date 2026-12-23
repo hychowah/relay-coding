@@ -81,16 +81,32 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 
 /* Workspace picker */
 .workspace { display: flex; align-items: center; gap: 4px; padding: 12px 8px 12px 12px; }
-.workspace-picker { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; text-align: left; background: var(--raised); border-radius: 10px; }
-.workspace-picker[aria-expanded="true"] { border-color: var(--accent); }
+.workspace-card { position: relative; flex: 1; min-width: 0; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; }
+.workspace-card[data-open="true"] { border-color: var(--accent); }
+.workspace-picker { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: none; border-radius: inherit; text-align: left; }
 .workspace-name { flex: 1; min-width: 0; display: grid; }
 .workspace-name strong, .workspace-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-name strong { font-size: 16px; line-height: 1.4; }
-.workspace-name small { color: var(--muted); font: 11px/1.5 var(--mono); }
+.workspace-name small { min-height: 1.5em; color: var(--muted); font: 11px/1.5 var(--mono); }
 .bar-icon { flex: none; }
 .picker-label { display: flex; min-width: 0; gap: 5px; align-items: center; color: var(--accent); font-size: 12px; font-weight: 600; }
 .picker-label .bar-icon { width: 15px; height: 15px; }
 .workspace-picker .chevron, .usage .chevron, .worktrees .chevron { flex: none; color: var(--muted); }
+/* While the menu is searched, the field lies over the picker's name line and nothing changes size. Until then it is there
+   unseen and takes what is typed. */
+.picker-label { min-height: 18px; }
+.workspace-search { position: absolute; top: 26px; left: 12px; width: calc(100% - 48px); height: 22px; padding: 0; border: none; outline: none; background: none; color: var(--text); font: 16px/22px var(--font); }
+/* The accent border of the open card shows that it takes the keyboard. */
+.workspace-search:focus-visible { outline: none; }
+.workspace-search:not(.shown) { color: transparent; caret-color: transparent; pointer-events: none; }
+.workspace-search::placeholder { color: var(--muted); opacity: 1; }
+div.workspace-picker { cursor: text; }
+div.workspace-picker .workspace-name { padding-right: 20px; }
+.workspace-name small.search-hint { font-family: var(--font); }
+.search-hint kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+.search-end, .search-start { position: absolute; top: 0; bottom: 0; right: 0; width: 36px; padding: 0; border: none; color: var(--muted); }
+.search-start { right: 28px; width: 44px; color: var(--accent); }
+.workspace-card:has(.search-start) .workspace-name { padding-right: 40px; }
 .menu { list-style: none; margin: 0 12px 10px; padding: 4px; max-height: 32vh; overflow-y: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
 /* Each row keeps to one line and fills on hover; the shown one also gets the accent rail. The two actions sit apart. */
 .menu li { display: flex; align-items: center; border-radius: 6px; }
@@ -98,6 +114,11 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .menu li.chosen { background: var(--tint); box-shadow: inset 3px 0 var(--accent); }
 .menu li.chosen > button:not(.remove) { color: var(--accent); font-weight: 600; }
 .menu li:not(.menu-action) + .menu-action { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+.menu li.pick { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.menu li.menu-action.pick > button { color: var(--text); }
+.menu .none { padding: 7px 10px; color: var(--muted); overflow-wrap: anywhere; }
+.menu .none + .menu-action { padding-top: 0; border-top: none; }
+.menu mark { background: none; color: inherit; font-weight: 700; text-decoration: underline 2px var(--accent); text-underline-offset: 3px; }
 .menu .menu-action > button { color: var(--muted); font-size: 13px; }
 .menu button { display: block; width: 100%; text-align: left; border: none; padding: 7px 10px; overflow-wrap: anywhere; }
 .menu button.space { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
@@ -455,7 +476,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .settings-menu[hidden] { display: grid; visibility: hidden; opacity: 0; transform: translateY(4px) scale(.98); }
 @media (hover: hover) {
   button:enabled:not(.primary, .session, .tab):hover { background-color: var(--raised); }
-  .menu li:not(.chosen):hover { background-color: color-mix(in srgb, var(--text) 7%, transparent); }
+  .menu li:not(.chosen, .pick, .none):hover { background-color: color-mix(in srgb, var(--text) 7%, transparent); }
   .menu li > button:enabled:hover { color: var(--text); background-color: transparent; }
   .menu li.chosen > button:not(.remove):hover { color: var(--accent); }
   button.primary:enabled:hover { background-color: color-mix(in srgb, var(--accent) 92%, var(--text)); }

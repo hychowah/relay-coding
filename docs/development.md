@@ -62,7 +62,7 @@ and Relay bug-recording activity (`relay.recording` and `relay.activity`) stayin
 
 The design motion limit (`src/view/design-frame.js`) answers a crash of Relay on an Android phone on 2026-12-23. In
 headless Chromium that design made about 3,650 graphics layers as it loaded and 4,000 at each press of its control, and
-makes 6 now. The crash itself was not reproduced on a phone, so that the layers caused it is an inference. Known to get past
+makes 7 now. The crash itself was not reproduced on a phone, so that the layers caused it is an inference. Known to get past
 the limit, all seen in headless Chromium unless noted: an inline `style` with `!important` animations; animations inside
 a symbol that many SVG `<use>` elements show, or in declarative shadow DOM, which `document.getAnimations()` leaves out;
 motion started after the load by another animation (a container query), or in a `content-visibility: auto` section

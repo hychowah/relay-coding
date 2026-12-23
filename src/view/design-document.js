@@ -6,10 +6,11 @@ const { source: frameScript, hash: frameScriptHash } = import.meta.designFrame;
 const head = `<!doctype html><meta name="referrer" content="no-referrer">`;
 const policy = (scripts) => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${scripts}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`;
 // The browser gives each element whose opacity, transform or filter animates a graphics layer, from its first frame
-// until its animation ends. A design that animates every letter makes thousands at once, enough to run a phone out of
-// memory. With no duration an animation is over before it needs one, and rests where it would have ended (one without an
-// end, at its element's own style). Pausing would keep every layer, and so does a scroll timeline. First in the document and in a layer, these rules win over the file's own !important ones in a
-// style sheet; only an inline !important escapes them.
+// until its animation ends. A design that animates every letter makes thousands at once, which likely ran a phone out
+// of memory. With no duration an animation is over before it needs one, and rests where it would have ended (one
+// without an end, at its element's own style). Pausing would keep every layer, and so does a scroll timeline. First
+// in the document and in a layer, these rules win over the file's own !important ones in a style sheet; only an
+// inline !important escapes them.
 const still = '@layer{*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;'
   + 'animation-timeline:auto!important;transition:none!important}}';
 

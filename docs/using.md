@@ -177,7 +177,11 @@ Use a standalone `.html` or `.htm` file with inline CSS, inline SVG and images
 embedded as `data:` URLs. The sandbox supports native controls such as checkboxes
 and expandable sections.
 Scripts, form submissions and linked resources such as images, fonts and stylesheets
-are blocked. Files with a meta refresh redirect open only as source or diff.
+are blocked. CSS animations and transitions play only in the **Design** canvas.
+There, a design that moves, fades or filters more than 200 elements at once is shown
+without motion, as each animation ends, and the canvas says so in interaction mode: that many can use up a phone's memory and
+close the app. Its controls still work. Choose **Download HTML** to see all of its
+motion in your browser. Files with a meta refresh redirect open only as source or diff.
 Chat snippets stay in the conversation.
 
 ### Comment on a design
@@ -227,7 +231,7 @@ animations. Workspace scripts, external assets and form submissions
 stay blocked.
 
 Saved and edited snapshots and files containing `<noscript>` support comparison
-only. Pick elements from a working file without `<noscript>` so that the
+only, without motion. Pick elements from a working file without `<noscript>` so that the
 redirect check and the browser parse the same markup.
 
 For a larger design, keep templates and styles in separate source files, for

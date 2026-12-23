@@ -152,8 +152,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
     const parent = c.req.query("parentOrigin");
     if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
     // xterm draws its colours and cell sizes with <style> elements it writes, so inline styles are allowed.
-    // A srcdoc inherits this policy. The picker tightens it before parsing any workspace bytes.
-    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' '${screen.pickerHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
+    // A srcdoc inherits this policy. The frame script comes with a tighter one before parsing any workspace bytes.
+    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' '${screen.frameScriptHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
       `img-src 'self' blob: data:; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding sessions</title>

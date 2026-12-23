@@ -302,9 +302,11 @@ hosts). The coding mailbox follows its own section.
   Preview a worktree's HTML file only in an isolated iframe, never in the
   screen's own document. Keep the sandbox empty except in the desktop and
   phone canvas for picking an element of a working file here or on a
-  device. There only `allow-scripts` is permitted. The screen and canvas
-  allow inline script only by the SHA-256 hash of the app's exact picker
-  source, run before the file. In every frame put the restrictive CSP
+  device and for limiting its motion. There only `allow-scripts` is
+  permitted. The screen and canvas allow inline script only by the SHA-256
+  hash of the app's exact frame script (`src/view/design-frame.js`), run
+  before the file. CSS animations and transitions play only in a frame that
+  script limits; the app's style sheet turns them off in every other. In every frame put the restrictive CSP
   ahead of all file bytes, block workspace scripts and refuse meta refresh.
   On this computer the user's **Download HTML** may offer a working HTML
   file's checked bytes as an `application/octet-stream` Blob, never rendered

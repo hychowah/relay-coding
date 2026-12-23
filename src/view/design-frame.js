@@ -1,7 +1,9 @@
-// This fixed script runs before any file bytes in an opaque canvas frame. The parent
-// supplies frame-local points in comment mode. Never read form values or send markup or coordinates.
+// The app's one fixed script in an opaque canvas frame, run before any file bytes. It picks the element under a
+// point the parent supplies in comment mode, and stops the file's motion when there is too much of it. It tells the
+// parent only a bounded pick, or that motion stopped. Never read form values or send markup or coordinates.
 (() => {
   const key = document.currentScript.dataset.key;
+  limitMotion(document.currentScript.previousElementSibling);
   let picking = false, hovered, picked;
   // These greens mirror view.css's light --accent fallback (the frame cannot read the screen's variables);
   // change them with it.
@@ -64,4 +66,38 @@
   for (const type of ['click', 'auxclick']) addEventListener(type, (event) => {
     if (picking || event.target.closest?.('a,area')) event.preventDefault();
   }, true);
+
+  // Ordinary designs run a handful of animations at once. One that crashed Relay ran thousands.
+  function limitMotion(stillSheet) {
+    const MOST_ANIMATIONS = 200;
+    // Only these take a graphics layer each. A theme change fades hundreds of colours at no such cost.
+    const layered = ['opacity', 'transform', 'translate', 'rotate', 'scale', 'filter', 'backdropFilter'];
+    // An element named getAnimations would shadow the method.
+    const animations = document.getAnimations.bind(document);
+    let due = false, loaded = false, stopped = false;
+    // Paused animations hold their layers too.
+    const holdsLayer = (animation) => animation.playState !== 'finished'
+      && animation.effect.getKeyframes().some((keyframe) => layered.some((property) => property in keyframe));
+    // A frame callback sees the animations this frame starts before any of them is painted.
+    function count() {
+      due = false;
+      const running = animations();
+      if (running.length > MOST_ANIMATIONS && running.filter(holdsLayer).length > MOST_ANIMATIONS) {
+        stopped = true;
+        stillSheet.media = 'all';
+        parent.postMessage({ key, still: true }, '*');
+      } else if (!loaded) soon();
+    }
+    function soon() {
+      if (due || stopped) return;
+      due = true;
+      requestAnimationFrame(count);
+    }
+    soon();
+    addEventListener('load', () => { loaded = true; soon(); });
+    // Without scripts, little else can start motion once the file has loaded. The last two catch most of the rest, but
+    // only after its first frame or its delay.
+    for (const type of ['pointerdown', 'pointerover', 'click', 'change', 'keydown', 'focusin', 'scroll', 'resize',
+      'animationstart', 'transitionrun']) addEventListener(type, soon, true);
+  }
 })();

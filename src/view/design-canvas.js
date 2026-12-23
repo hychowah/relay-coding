@@ -30,7 +30,7 @@ export const CanvasIcon = ({ name }) => html`<svg aria-hidden="true" width="20" 
 
 // The overlay handles selection instead of activating a control inside the mockup.
 // Keep just the latest pending click across both boards and project it into CSS pixels.
-function Viewport({ device, scale, preview, tool, selected, choose, pending, locked }) {
+function Viewport({ device, scale, preview, tool, selected, choose, pending, locked, onStill }) {
   const { name, width, height } = device;
   const picking = tool === 'comment';
   const frame = useRef(null);
@@ -49,13 +49,19 @@ function Viewport({ device, scale, preview, tool, selected, choose, pending, loc
     if (pick) pending.current = { key, request, x, y };
     post({ x: x * width, y: y * height, request });
   }
+  const fromFrame = (event) => event.source === frame.current?.contentWindow && event.origin === 'null' && event.data?.key === key;
+  // In place before the frame runs, because a file can start too much motion as it loads.
+  useLayoutEffect(() => {
+    const receive = (event) => { if (fromFrame(event) && event.data.still === true) onStill(); };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, []);
   useLayoutEffect(() => {
     sync();
     if (!picking || !preview.selectable) return;
     const receive = (event) => {
       const click = pending.current;
-      if (event.source !== frame.current?.contentWindow || event.origin !== 'null' || event.data?.key !== key
-        || click?.key !== key || event.data.request !== click.request) return;
+      if (!fromFrame(event) || click?.key !== key || event.data.request !== click.request) return;
       pending.current = null;
       // The user has started on the note, or sent it, since that click: the element they saw stays.
       if (locked) return post({ picking, selected: false });
@@ -316,6 +322,7 @@ function CanvasBody({ file, preview, initialTool, close, dialog, note, edit, del
   const area = useRef(null), pending = useRef(null), drag = useRef(null);
   const [fit, setFit] = useState(0.5), [zoom, setZoom] = useState(null);
   const [tool, setTool] = useState(preview.selectable ? (note ? 'comment' : initialTool) : 'pointer'), [selection, choose] = useState(null);
+  const [still, setStill] = useState(false);
   const picking = preview.selectable && tool === 'comment';
   const editing = !!selection?.device;
   const locked = delivery.sending || (editing && !!note);
@@ -380,17 +387,18 @@ function CanvasBody({ file, preview, initialTool, close, dialog, note, edit, del
   return html`<div class="canvas-area" ref=${area} data-tool=${tool} onPointerDown=${pan} onPointerMove=${move}
     onPointerUp=${end} onPointerCancel=${end} onLostPointerCapture=${end} onMouseDown=${(event) => { if (event.button === 1) event.preventDefault(); }}>
     <div class="canvas-pair">
-      ${devices.map((device) => html`<${Viewport} key=${device.name} ...${{ device, scale, preview, tool, choose, pending, locked }}
+      ${devices.map((device) => html`<${Viewport} key=${device.name} ...${{ device, scale, preview, tool, choose, pending, locked, onStill: () => setStill(true) }}
         selected=${selection?.device === device ? selection : null} />`)}
     </div>
   </div>
   <div class="canvas-controls">
     <span role="status" class=${delivery.sent && !editing ? 'canvas-sent' : ''}>${delivery.sending ? 'Sending your comment…' : selection?.unavailable ? 'No unique selector for this element. Try a nearby element.' :
-      !preview.selectable ? 'Compare only · Open a working file without noscript to comment.' :
+      !preview.selectable ? 'Compare only, without motion · Open a working file without noscript to comment.' :
       note && !editing && delivery.error ? delivery.error + ' Use Comment to pick again and keep your note.' :
       note && !editing ? 'Design changed. Use Comment to pick again and keep your note.' :
       delivery.sent && !editing ? delivery.sent + (picking ? ' · Click an element to comment again' : '') :
       picking && !editing ? 'Click an element to comment' : tool === 'hand' ? 'Drag to move around the canvas'
+      : still ? 'Motion is off: this design runs too many animations at once'
       : 'Scroll or pinch to zoom · drag the background to move'}</span>
     <div class="canvas-dock" role="group" aria-label="Canvas tools">
       ${tools.map(([id, name]) => html`<button type="button" title=${name} aria-label=${name}

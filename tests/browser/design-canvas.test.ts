@@ -471,6 +471,72 @@ test('the canvas compares interactive layouts and sends a selected element only 
   assert.deepEqual(unexpected, []);
 });
 
+test('a design that animates hundreds of elements at once is shown at its end state, and a few animations still play', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, 'repo', '.design');
+  mkdirSync(folder);
+  const write = (name: string, start: string, count: number, rules = '') => writeFileSync(join(folder, name), `<style>i { display: inline-block }
+    @keyframes arrive { from { opacity: 0 } to { opacity: .5 } } ${start} { animation: arrive 60s both !important }
+    ${rules}</style><img name="getAnimations"><input type="checkbox">${'<i>x</i>'.repeat(count)}`);
+  // One starts its motion as it loads, one on a press, one follows the scroll, and one is light but fades every colour
+  // on a press. The last written opens first.
+  const files: [string, string, number, string?][] = [['light.html', 'i:nth-of-type(-n+20)', 600, ':checked ~ i { color: red } i { transition: color 60s }'],
+    ['scroll.html', 'i', 600, 'i { animation-timeline: view() !important }'], ['press.html', ':checked ~ i', 600], ['load.html', 'i', 600]];
+  files.forEach(([name, start, count, rules], index) => {
+    write(name, start, count, rules);
+    utimesSync(join(folder, name), index + 1, index + 1);
+  });
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(6000);
+  const devtools = await page.context().newCDPSession(page);
+  let layers = 0;
+  devtools.on('LayerTree.layerTreeDidChange', (event) => { layers = Math.max(layers, event.layers?.length ?? 0); });
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await devtools.send('LayerTree.enable');
+  await openCanvas(page, 4);
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const status = canvas.getByText('Motion is off: this design runs too many animations at once');
+  const frame = canvas.frameLocator('iframe[title="Desktop design"]');
+  const opacity = () => frame.locator('i').first().evaluate((element) => getComputedStyle(element).opacity);
+  const choose = async (name: string) => {
+    await canvas.locator('.canvas-files summary').click();
+    await canvas.getByRole('list', { name: 'Designs' }).getByRole('button', { name }).click();
+  };
+  await status.waitFor();
+  assert.equal(await opacity(), '0.5');
+  // Its elements can still be picked.
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  await pick(page, frame.locator('i').first());
+  await canvas.getByText('i:nth-child(3)').waitFor();
+  await canvas.getByRole('button', { name: 'Cancel comment' }).click();
+
+  await choose('press.html');
+  await frame.locator('input').waitFor();
+  assert.equal(await status.count(), 0);
+  assert.equal(await opacity(), '1');
+  await frame.locator('input').click();
+  await status.waitFor();
+  assert.equal(await opacity(), '0.5');
+
+  await choose('scroll.html');
+  await status.waitFor();
+  assert.equal(await opacity(), '0.5');
+  await page.waitForTimeout(100);
+  assert.ok(layers > 0 && layers < 200, `${layers} layers`);
+
+  await choose('light.html');
+  await frame.locator('input').click();
+  await page.waitForTimeout(300);
+  assert.ok(Number(await opacity()) < .1);
+  assert.equal(await status.count(), 0);
+  // The code pane's frame runs no script to count with, so nothing moves there.
+  await canvas.getByRole('button', { name: 'Source' }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  assert.equal(await page.frameLocator('iframe[title="Design preview"]').locator('i').first()
+    .evaluate((element) => getComputedStyle(element).opacity), '0.5');
+});
+
 test('archived files, version drafts and noscript markup keep empty canvas sandboxes', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const folder = join(dir, 'repo', '.design');

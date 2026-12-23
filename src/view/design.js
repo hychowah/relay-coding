@@ -130,7 +130,7 @@ function DesignFrame({ file, preview, download, canAsk, onAsk, setCanvas }) {
       <iframe title="Design preview" referrerpolicy="no-referrer" ...${preview.ordinary}
         style=${{ width: width + 'px', height: (100 / scale) + '%', transform: `scale(${scale})` }}></iframe>
     </div>
-    <div class="code-status">HTML and inline CSS only · Scripts and external assets blocked</div>`;
+    <div class="code-status">HTML and inline CSS only · No CSS motion, scripts or external assets</div>`;
 }
 
 // A working design's revision is `size:modified:changed`; the most recently modified opens first.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { Locator } from 'playwright';
 import { parent, setup } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
@@ -80,9 +81,14 @@ test('Weekly usage draws every account the reading has, one row per platform wit
   const summary = page.locator('.usage-summary');
   await summary.getByRole('img', { name: 'Antigravity Gemini Models 58% left', exact: true }).waitFor();
   assert.equal(await summary.locator('li').nth(2).getAttribute('title'), 'Antigravity · Gemini Models · Resets in 3d 22h · 4% used in the past 24 hours');
-  // Its bar is what is left, then in the danger colour what the past 24 hours used.
-  assert.deepEqual(await summary.locator('li').nth(2).locator('.usage-bar > span').evaluateAll((spans) =>
-    spans.map((span) => [span.className, (span as HTMLElement).style.width])), [['', '58%'], ['day', '4%']]);
+  // Its bar is what is left, then what the past 24 hours used. On show it fills to both, then drains to what is left, the
+  // two parts together keeping their width.
+  const parts = (bar: Locator, at: number) => bar.evaluate((bar, at) => {
+    for (const animation of bar.getAnimations({ subtree: true })) { animation.pause(); animation.currentTime = at; }
+    return [...bar.children].map((part) => [part.className, Math.round(parseFloat(getComputedStyle(part).width) / bar.clientWidth * 100)]);
+  }, at);
+  const antigravity = summary.locator('li').nth(2).locator('.usage-bar');
+  assert.deepEqual(await parts(antigravity, 850), [['rest', 62], ['day', 0]]);
   assert.deepEqual(await summary.locator('.mark').allTextContents(), ['✱', '>_', '▲']);
   // A reset under a day reads in hours and minutes; under 1% reads as <1%, over the span the server's oldest reading covers.
   assert.equal(await summary.locator('li').first().getAttribute('title'), 'Claude Code · Resets in 4h 12m · <1% used in the past 9 hours');
@@ -94,7 +100,17 @@ test('Weekly usage draws every account the reading has, one row per platform wit
   const groups = page.locator('.usage-groups').filter({ hasText: 'Antigravity' });
   const gemini = groups.locator('.usage-meter').filter({ hasText: 'Gemini Models' });
   await gemini.getByText('58% left', { exact: true }).waitFor();
-  assert.equal(await gemini.locator('.usage-bar .day').count(), 1);
+  assert.deepEqual(await parts(gemini.locator('.usage-bar'), 5_000), [['rest', 58], ['day', 4]]);
+  // The past 24 hours' use is named under the bar, so it needs no pointer; nothing when there is no figure.
+  assert.equal(await gemini.getByText('4% used in 24 h', { exact: true }).getAttribute('title'), '4% used in the past 24 hours');
+  assert.equal(await page.locator('.usage-row').filter({ hasText: 'Claude Code' }).getByText('<1% used in 9 h', { exact: true }).count(), 1);
+  assert.equal(await page.locator('.usage-meter .past').count(), 2);
+  // With reduced motion the bars stand at their figures at once.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await panel.click();
+  await panel.click();
+  assert.equal(await page.locator('.usage').evaluate((usage) => usage.getAnimations({ subtree: true }).length), 0);
+  assert.deepEqual(await parts(gemini.locator('.usage-bar'), 0), [['rest', 58], ['day', 4]]);
   // The time to the reset, with the local time as its tooltip, then the 5-hour figure.
   assert.equal(await gemini.getByText('Resets in 3d 22h · 5-hour: 60% left', { exact: true }).getAttribute('title'), shown);
   // Each platform is a row of the list, marked as the sidebar marks its sessions.

@@ -187,31 +187,36 @@ function resetsIn(at) {
   const minutes = Math.max(0, Math.round((at - Date.now()) / 60_000)), days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24;
   return minutes < 1 ? 'now' : days ? `in ${days}d ${hours}h` : minutes >= 60 ? `in ${hours}h ${minutes % 60}m` : `in ${minutes}m`;
 }
-// What a window used in the past 24 hours, or over the shorter span the server's oldest reading covers.
-function pastDay(window) {
+// What a window used in the past 24 hours, or over the shorter span the server's oldest reading covers: in full for a
+// tooltip, short for the line under a bar.
+function pastDay(window, short = false) {
   if (!(window.dayPercent > 0)) return '';
   const hours = Math.min(24, Math.max(1, Math.round((Date.now() - window.daySince) / 3_600_000)));
-  return `${window.dayPercent < 1 ? '<1' : Math.round(window.dayPercent)}% used in the past ${hours === 1 ? 'hour' : `${hours} hours`}`;
+  return `${window.dayPercent < 1 ? '<1' : Math.round(window.dayPercent)}% used in ${short ? `${hours} h` : `the past ${hours === 1 ? 'hour' : `${hours} hours`}`}`;
 }
 
-// A window's bar: what is left, shading from the accent to the danger colour as it runs out, then in the danger
-// colour what the past 24 hours used. An empty track when there is no window.
+// A window's bar: what is left, shading from the accent to the danger colour as it runs out, then, striped and set apart
+// by a gap, what the past 24 hours used. An empty track when there is no window. The bar holds both figures, because each
+// part's opening motion needs both.
 function UsageBar({ week }) {
   const rest = week ? left(week) : 0, day = Math.min(week?.dayPercent ?? 0, 100 - rest);
-  return html`<span class="usage-bar" aria-hidden="true"><span style=${{ width: `${rest}%`,
-    background: `color-mix(in oklch, var(--accent) ${rest}%, var(--danger))` }}></span>${day > 0 && html`<span class="day" style=${{ width: `${day}%` }}></span>`}</span>`;
+  return html`<span class="usage-bar" style=${{ '--rest': `${rest}%`, '--day': `${day}%` }} aria-hidden="true"><span class="rest"></span>
+    ${day > 0 && html`<span class=${rest ? 'day' : 'day alone'}></span>`}</span>`;
 }
 
 // One account's, or one group's, weekly figure left with its bar, then the time to its reset (the local time as its
-// tooltip) and any note on one line; "Unavailable" when there is none, and "Checking…" while its first read runs. An
-// account's name is a heading.
+// tooltip) and any note, and what the past 24 hours used beside a sample of its stripes; "Unavailable" when there is
+// none, and "Checking…" while its first read runs. An account's name is a heading.
 function Meter({ name, week, note, checking = false, heading = false }) {
   const figure = checking ? 'Checking…' : week ? left(week) + '% left' : 'Unavailable';
   const reset = week?.resetsAt && `Resets ${resetsIn(week.resetsAt)}`;
+  const past = week && pastDay(week, true);
   return html`<div class="usage-meter">
     ${heading ? html`<strong title=${name}>${name}</strong>` : html`<span class="group-name" title=${name}>${name}</span>`}<span class="figure">${figure}</span>
     ${week && html`<${UsageBar} week=${week} />`}
-    ${(reset || note) && html`<small title=${week?.resetsAt ? when(week.resetsAt) : undefined}>${[reset, note].filter(Boolean).join(' · ')}</small>`}
+    ${(reset || note || past) && html`<small>
+      ${(reset || note) && html`<span title=${week?.resetsAt ? when(week.resetsAt) : undefined}>${[reset, note].filter(Boolean).join(' · ')}</span>`}
+      ${past && html`<span class="past" title=${pastDay(week)}><i aria-hidden="true"></i>${past}</span>`}</small>`}
   </div>`;
 }
 

@@ -459,13 +459,14 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Weekly usage** at the foot of the sidebar shows, while closed, one row with each platform's mark, the percentage
   of its weekly allowance left and a bar; point at one for the time to its next reset, what the past 24 hours used and,
   for a saved reading, when it was read (for Antigravity, its most used group's figure, named). Each bar shades from
-  the accent colour to the danger colour (green to red by default) as the allowance runs out, and a red segment beside it marks what the past 24 hours used: the difference
+  the accent colour to the danger colour (green to red by default) as the allowance runs out, and a grey striped segment after a small gap marks what the past 24 hours used: the difference
   from the server's own oldest reading of the same weekly window in that day. The server logs its readings in its data
   folder, so the figure survives a restart, but it reads only while a screen shows the sidebar, so when its oldest
-  reading in the day is younger the tooltip names the shorter span ("in the past 9 hours"). There is no figure until
+  reading in the day is younger the tooltip and the open panel's label name the shorter span ("in the past 9 hours", "in 9 h"). There is no figure until
   it has read usage an hour apart within the past day, nor after a reset. The panel's chevron points up while closed. With reduced
-  motion off, the list slides in and the bars fill when it opens.
-  Open it to see the percentage left and the time to the next reset (point at it for the local time) for each CLI
+  motion off, the panel slides in when it opens or closes, and each bar fills to where it stood before the use its striped segment marks, then drains to what is left; without that figure it only fills.
+  Open it to see the percentage left, the time to the next reset (point at it for the local time) and what the past
+  24 hours used, beside a sample of its stripes, for each CLI
   account on the app server, one row per platform with its mark.
   Antigravity's row lists each group of models agy names (such as Gemini Models) under its name, with the weekly
   figure left as its meter, then the time to its reset and the 5-hour figure left in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows

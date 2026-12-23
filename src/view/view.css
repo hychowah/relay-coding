@@ -202,6 +202,9 @@ div.workspace-picker .workspace-name { padding-right: 20px; }
 .usage-meter .usage-bar, .usage-meter small { grid-column: 1 / -1; }
 .usage-meter .group-name, .usage-meter small, .usage .read-at, .usage p { color: var(--muted); }
 .usage-meter small, .usage .read-at { font-size: 11px; line-height: 1.4; }
+.usage-meter small { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.usage-meter .past { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.usage-meter .past i { width: 10px; height: 6px; border-radius: 1px; }
 .usage-meter .usage-bar { height: 6px; border-radius: 3px; }
 .usage p { margin: 0 4px 8px; }
 .usage-summary { list-style: none; margin: 0; padding: 0 4px 10px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; font-size: 12px; }
@@ -210,7 +213,14 @@ div.workspace-picker .workspace-name { padding-right: 20px; }
 .usage-summary .mark { width: auto; }
 .usage-bar { display: flex; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
 .usage-bar > span { display: block; flex: none; height: 100%; }
-.usage-bar > .day { background: color-mix(in srgb, var(--danger) 85%, transparent); }
+.usage-bar > .rest { width: var(--rest); background: color-mix(in oklch, var(--accent) var(--rest), var(--danger)); }
+/* Colour says only how much is left, so the past day's use is grey stripes after a gap in the panel's own background. */
+.usage-bar > .day { width: var(--day); min-width: 5px; border-left: 2px solid var(--bg); }
+.usage-bar > .day.alone { border-left: 0; }
+.usage-bar > .day, .usage-meter .past i {
+  background: repeating-linear-gradient(135deg, var(--muted) 0 1.5px, transparent 1.5px 4px) padding-box,
+    color-mix(in srgb, var(--muted) 22%, var(--raised));
+}
 
 /* The session */
 .session-view { display: flex; flex-direction: column; height: 100%; }
@@ -522,11 +532,20 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
   .usage-in > li { animation: usage-item .4s cubic-bezier(.22, 1.25, .36, 1) both; animation-delay: var(--d, 0s); }
   .usage-in > li:nth-child(2) { --d: .06s; }
   .usage-in > li:nth-child(3) { --d: .12s; }
-  .usage-in .usage-bar > span { animation: usage-grow .7s cubic-bezier(.2, .85, .25, 1) both; animation-delay: calc(var(--d, 0s) + .12s); }
-  .usage-in .usage-bar > .day { animation-duration: .35s; animation-delay: calc(var(--d, 0s) + .7s); }
+  /* A bar fills to where it stood a day ago, then drains to what is left now and leaves the stripes. Both parts drain on
+     one easing, so together they keep their width. */
+  .usage-in .usage-bar > .rest { animation: usage-drain 1.5s calc(var(--d, 0s) + .12s) both; }
+  .usage-in .usage-bar > .day { animation: usage-spent 1.5s calc(var(--d, 0s) + .12s) both; }
+  .usage-in .past { animation: usage-named .3s calc(var(--d, 0s) + 1.2s) both; }
   @keyframes usage-in { from { opacity: 0; transform: translateY(6px); } }
   @keyframes usage-item { from { opacity: 0; transform: translateY(8px) scale(.97); } }
-  @keyframes usage-grow { from { width: 0; } }
+  @keyframes usage-drain {
+    0% { width: 0; background: color-mix(in oklch, var(--accent) calc(var(--rest) + var(--day)), var(--danger)); animation-timing-function: cubic-bezier(.2, .85, .25, 1); }
+    35% { width: calc(var(--rest) + var(--day)); background: color-mix(in oklch, var(--accent) calc(var(--rest) + var(--day)), var(--danger)); }
+    45% { width: calc(var(--rest) + var(--day)); background: color-mix(in oklch, var(--accent) calc(var(--rest) + var(--day)), var(--danger)); animation-timing-function: cubic-bezier(.45, 0, .2, 1); }
+  }
+  @keyframes usage-spent { 0%, 45% { width: 0; min-width: 0; border-left-width: 0; animation-timing-function: cubic-bezier(.45, 0, .2, 1); } }
+  @keyframes usage-named { from { opacity: 0; } }
   .pin-session[data-pinned="true"] svg { transform: rotate(20deg); }
   .fold { transition: grid-template-rows var(--reveal) var(--ease-out), opacity var(--reveal) ease; }
   .composer { transition: border-color var(--reveal) ease, box-shadow var(--reveal) ease; }

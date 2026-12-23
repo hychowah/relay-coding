@@ -2,19 +2,8 @@
 import { Explorer } from './code-browser.js';
 import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
-import { AGENT_NAMES, AgentMark, Counts, Fold, StatusBadge, WorkingMark, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
-import { workspaceActivity } from './workspace-activity.js';
-
-const icons = {
-  folder: 'M2 5h5l2 2h8v8H2z',
-  branch: 'M5 4v12M5 12c5 0 8-2 8-7M11 6l2-2 2 2',
-  settings: 'M3 6h3m4 0h7M3 14h7m4 0h3M6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m4 8a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
-  finish: 'M4 10l4 4 8-9',
-  restore: 'M7 3L3 7l4 4M3 7h9a5 5 0 0 1 0 10H7',
-  usage: 'M2 15h15M4 12V8m5 4V3m5 9V6',
-};
-const BarIcon = ({ name }) => html`<svg class="bar-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
-  fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d=${icons[name]} /></svg>`;
+import { AGENT_NAMES, AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useEffect, useRef, useState } from './ui.js';
+import { WorkspaceMenu } from './workspace-menu.js';
 
 // Bind to the main pane. Leave text editing, terminal input, dividers, drawing and panning surfaces (touch-action: none)
 // and a box a right swipe would scroll back alone. Buttons and links stay in: a swipe never taps them, and a
@@ -45,22 +34,7 @@ export function useBarSwipe(enabled, open) {
 }
 
 export function Bar({ app, state, current, browser, section, onSectionChange }) {
-  const [menu, setMenu] = useState(false);
-  useEffect(() => { if (!state.barOpen) setMenu(false); }, [state.barOpen]);
-  // A press anywhere outside the picker and its menu closes the menu; that press still does its own job.
-  const picker = useRef(null), list = useRef(null);
-  useEffect(() => {
-    if (!menu) return;
-    const outside = (event) => {
-      if (!picker.current?.contains(event.target) && !list.current?.contains(event.target)) setMenu(false);
-    };
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [menu]);
-  const { workspaces, space, bar, barError } = state;
-  const workspace = workspaces.find((entry) => entry.id === space);
-  const { byId: activity, elsewhere } = workspaceActivity(space, workspaces.map((entry) => entry.id));
-  const choose = (id) => { setMenu(false); app.chooseSpace(id); };
+  const { space, bar, barError } = state;
   const trees = space === 'all' ? [] : bar?.worktrees ?? [];
   // A session names its worktree by branch, or by folder when detached. A filter for a worktree that is gone shows all.
   const filter = trees.some((tree) => treeName(tree) === state.filter) ? state.filter : '';
@@ -88,27 +62,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   }
   const activeTrees = new Set([...(bar?.sessions ?? []), ...(bar?.finished ?? [])].filter((session) => session.active).map((session) => session.worktree));
   return html`<aside class="bar" id="session-sidebar" aria-label="Session sidebar" inert=${!state.barOpen}>
-    <div class="workspace" ref=${picker}>
-      <button type="button" class="workspace-picker" aria-expanded=${menu} onClick=${() => setMenu(!menu)}>
-        <span class="workspace-name"><span class="picker-label"><${BarIcon} name="folder" /><span class="picker-text">Open workspace…</span>
-          <${Activity} compact tally=${elsewhere} label=${space === 'all' ? 'In all workspaces' : 'In other workspaces'} /></span>
-          <strong>${workspace?.name ?? 'All projects'}</strong>
-          <small title=${bar?.folder ?? ''}>${space === 'all' ? 'Recent sessions' : bar?.device ? `${bar.device.name} · ${bar.folder}` : bar?.folder ?? ''}</small></span>
-        <span class="chevron" aria-hidden="true"></span></button>
-      <button type="button" class="icon hide-bar" aria-expanded="true" aria-controls="session-sidebar" title="Hide the sidebar" onClick=${app.toggleBar}>«</button>
-    </div>
-    <${Fold} open=${menu}><ul class="menu" ref=${list}>
-      ${workspaces.map((entry) => { const busy = counts(activity.get(entry.id)); return html`<li key=${entry.id} class=${entry.id === space ? 'chosen' : ''}><button type="button" class="space" aria-label=${entry.name}
-        aria-current=${entry.id === space ? 'true' : undefined}
-        aria-describedby=${busy ? `activity-${entry.id}` : undefined} onClick=${() => choose(entry.id)}>
-        <span class="space-name" title=${entry.name}>${entry.name}</span>${busy
-          ? html`<${Activity} id=${`activity-${entry.id}`} tally=${activity.get(entry.id)} label=${entry.name} />`
-          : html`<small class="space-folder" title=${entry.folderLabel}>${entry.folderLabel}</small>`}</button>
-        <${Remove} onRemove=${() => app.removeWorkspace(entry.id)} /></li>`; })}
-      <li class="menu-action ${space === 'all' ? 'chosen' : ''}"><button type="button" aria-current=${space === 'all' ? 'true' : undefined}
-        onClick=${() => choose('all')}>Recent sessions in all projects</button></li>
-      <li class="menu-action"><button type="button" onClick=${() => { setMenu(false); app.chooseFolder(); }}>Choose a folder…</button></li>
-    </ul></${Fold}>
+    <${WorkspaceMenu} app=${app} state=${state} />
     <div class="bar-body">
     ${trees.length ? html`<details class="worktrees" open>
       <summary><${BarIcon} name="branch" />Worktrees <span class="count">${trees.length}</span>
@@ -142,25 +96,6 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
     ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
     <${WeeklyUsage} visible=${state.barOpen} />
   </aside>`;
-}
-
-// Session counts and the finished flag for a workspace, or for the ones not shown. Nothing when there is none.
-// The picker's narrow line shows only the numbers; its label and title say what they count.
-const counts = (tally) => !!(tally?.working || tally?.waiting || tally?.finished);
-function Activity({ id, tally, label, compact = false }) {
-  if (!counts(tally)) return '';
-  const finished = compact ? `${tally.finished} with an agent finished` : 'an agent finished';
-  const text = `${label}: ${[tally.working && `${tally.working} working`, tally.waiting && `${tally.waiting} waiting for you`,
-    tally.finished && finished].filter(Boolean).join(', ')}`;
-  // The picker's badges are compact; a menu row says it in words on its second line.
-  if (!compact) return html`<span class="workspace-status" id=${id} role="img" aria-label=${text} title=${text}>
-    ${tally.working ? html`<span class="working"><${WorkingMark} />${tally.working} working</span>` : ''}
-    ${tally.waiting ? html`<span class="waiting"><span class="dot"></span>${tally.waiting} waiting</span>` : ''}
-    ${tally.finished ? html`<span class="finished">✓ Finished</span>` : ''}</span>`;
-  return html`<span class="workspace-activity" id=${id} role="img" aria-label=${text} title=${text}>
-    ${tally.working ? html`<span class="badge running"><${WorkingMark} />${tally.working}</span>` : ''}
-    ${tally.waiting ? html`<span class="badge waiting">${tally.waiting}</span>` : ''}
-    ${tally.finished ? html`<span class="badge finished">✓${tally.finished}</span>` : ''}</span>`;
 }
 
 // Read account usage while the sidebar shows. Closed, the panel shows each platform's weekly figure in one row; open, the
@@ -278,14 +213,6 @@ function Meter({ name, week, note, checking = false, heading = false }) {
     ${week && html`<${UsageBar} week=${week} />`}
     ${(reset || note) && html`<small title=${week?.resetsAt ? when(week.resetsAt) : undefined}>${[reset, note].filter(Boolean).join(' · ')}</small>`}
   </div>`;
-}
-
-// Forgets an added folder: the first click turns the button into a red Confirm in place, the second removes it.
-// It grows to the left, so the pointer stays on it. Leaving it cancels.
-function Remove({ onRemove }) {
-  const [armed, setArmed] = useState(false);
-  return html`<button type="button" class="remove ${armed ? 'armed' : ''}" title="Remove from this menu"
-    onMouseLeave=${() => setArmed(false)} onClick=${() => armed ? onRemove() : setArmed(true)}>${armed ? 'Confirm' : '✕'}</button>`;
 }
 
 const treeName = (tree) => tree.branch || tree.folder.split('/').filter(Boolean).at(-1);

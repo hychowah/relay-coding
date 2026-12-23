@@ -53,6 +53,18 @@ export function Markdown({ text, document = false }) {
   return html`<div class="markdown" dangerouslySetInnerHTML=${contents} />`;
 }
 
+const icons = {
+  folder: 'M2 5h5l2 2h8v8H2z',
+  branch: 'M5 4v12M5 12c5 0 8-2 8-7M11 6l2-2 2 2',
+  settings: 'M3 6h3m4 0h7M3 14h7m4 0h3M6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m4 8a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  finish: 'M4 10l4 4 8-9',
+  restore: 'M7 3L3 7l4 4M3 7h9a5 5 0 0 1 0 10H7',
+  usage: 'M2 15h15M4 12V8m5 4V3m5 9V6',
+};
+/** One of the left bar's icons, by name. */
+export const BarIcon = ({ name }) => html`<svg class="bar-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
+  fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d=${icons[name]} /></svg>`;
+
 // Keep the outgoing contents just long enough for the grid row to collapse. Closed diffs and
 // nested steps can be large. Release them immediately when there is no transition.
 export function Fold({ open, children }) {

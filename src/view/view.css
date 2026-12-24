@@ -194,7 +194,7 @@ div.workspace-picker .workspace-name { padding-right: 20px; }
 .usage-row + .usage-row { border-top: 1px solid var(--line); }
 .usage-row > .mark { width: 18px; text-align: center; line-height: 18px; }
 .usage-groups > strong { line-height: 18px; }
-.usage-groups .read-at, .usage-group-list { grid-column: 2; }
+.usage-row > .read-at, .usage-group-list { grid-column: 2; }
 .usage-group-list { display: grid; gap: 8px; }
 .usage-meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; min-width: 0; }
 .usage-meter strong, .usage-meter .group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

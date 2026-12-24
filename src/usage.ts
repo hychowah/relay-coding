@@ -25,14 +25,16 @@ export interface UsageGroup { name: string; windows: UsageWindow[] }
 export const USAGE_GROUPS = 10;
 export const groupName = (name: unknown) => typeof name === "string" ? oneLine(name, 100).trimEnd() : "";
 
-/** An account whose limits come in groups of models (Antigravity's). `readAt` (epoch ms) marks a reading over five
-    minutes old, such as one saved before a restart, while a new one runs. */
-export interface GroupedUsage { groups: UsageGroup[]; readAt?: number }
+/** An account whose limits come in groups of models (Antigravity's). */
+export interface GroupedUsage { groups: UsageGroup[] }
+/** A reading as the screens get it: `readAt` (epoch ms) is when it was read, for them to show once it is old. */
+type Dated<T> = T & { readAt: number };
 
 /** Each account's usage, or null when its CLI could not be read. Antigravity's is `{pending: true}` while its first
     read runs. `updating` marks a reading being replaced or still pending. */
 export interface AccountUsage {
-  claude: WeeklyUsage | null; codex: WeeklyUsage | null; antigravity: GroupedUsage | null | { pending: true }; updating?: true;
+  claude: Dated<WeeklyUsage> | null; codex: Dated<WeeklyUsage> | null; antigravity: Dated<GroupedUsage> | null | { pending: true };
+  updating?: true;
 }
 interface Readers {
   claude: () => Promise<WeeklyUsage | null>; codex: () => Promise<WeeklyUsage | null>; antigravity: () => Promise<GroupedUsage | null>;
@@ -41,8 +43,9 @@ type Account = "claude" | "codex" | "antigravity";
 const ACCOUNTS: Account[] = ["claude", "codex", "antigravity"];
 const WINDOWS: UsageWindow["window"][] = ["weekly", "5h"];
 const FRESH = 60_000; // ms a reading is kept before a read starts a new one
-// The age past which a reading shows when it was read (`readAt`): older than the bar's two-minute re-ask leaves it.
-const DATED = 5 * 60_000;
+// How long one read may take before it counts as failed. Each reader kills its own CLI at 15 s, so this ends only a read
+// that lost its CLI's end: without it, that read would hold back every later one until the server restarts.
+const LIMIT = 20_000;
 // The past day's use compares a reading with the oldest good one of the same window at least an hour older and no more
 // than 24 hours: the server reads only while a screen asks, so a reading exactly a day older is often missing.
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
@@ -109,15 +112,29 @@ function usageHistory(log: Pick<UsageLog, "append" | "since">) {
   };
 }
 
+/** One read of an account: its reading, or null when it fails or passes `LIMIT`. A failure logs one line with fixed words
+    and how long it took, so a CLI killed at its deadline tells itself apart; Antigravity's reader logs its own failures. */
+async function attempt<T>(account: Account, read: () => Promise<T | null>): Promise<T | null> {
+  const started = performance.now();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((done) => { timer = setTimeout(done, LIMIT, undefined).unref(); });
+  const value = await Promise.race([read().catch(() => null), late]);
+  clearTimeout(timer);
+  if (value === undefined || value === null && account !== "antigravity")
+    console.info(JSON.stringify({ event: "usage-read", at: new Date().toISOString(), account,
+      failed: value === undefined ? "did not end" : "no reading", ms: Math.round(performance.now() - started) }));
+  return value ?? null;
+}
+
 /** A reading kept for a minute: each call starts one new reading when none is kept or the kept one is a minute old
     and none runs, and gives what is kept and the reading that runs, if any. A failure is kept as null; a good reading
     is given to `remember` with the time it is kept under. `saved` is a reading from before a restart, kept as from when
     it was read. */
-function keptReading<T>(read: () => Promise<T | null>, remember: (at: number, value: T) => void, saved?: { at: number; value: T }) {
+function keptReading<T>(account: Account, read: () => Promise<T | null>, remember: (at: number, value: T) => void, saved?: { at: number; value: T }) {
   let kept: { at: number; value: T | null } | undefined = saved, reading: Promise<T | null> | undefined;
   return () => {
     if (!reading && (!kept || Date.now() - kept.at >= FRESH))
-      reading = read().catch(() => null).then((value) => {
+      reading = attempt(account, read).then((value) => {
         kept = { at: Date.now(), value };
         if (value) remember(kept.at, value);
         return value;
@@ -127,43 +144,44 @@ function keptReading<T>(read: () => Promise<T | null>, remember: (at: number, va
 }
 
 /**
- * One reading of every account, shared by every screen on this server, since they share the CLI accounts. Claude
- * Code's and Codex's come together: the first read waits for them; later reads answer the kept reading at once, and
- * a read of one over a minute old starts one new reading in the background and adds `updating: true`. Antigravity's
- * is kept apart, so its slower CLI (about 5 s, killed at 15 s) never holds the others back: no read waits for it, and
+ * One reading of every account, shared by every screen on this server, since they share the CLI accounts. Each account
+ * is read and kept apart, so one that is slow or fails holds back no other. The first read waits for Claude Code's and
+ * Codex's; later reads answer the kept readings at once, and a read of one over a minute old starts one new reading in
+ * the background and adds `updating: true`. No read waits for Antigravity's slower CLI (about 5 s, killed at 15 s):
  * while its reading runs the answer adds `updating: true` (with `{pending: true}` before its first). So each CLI runs
- * at most once a minute, one at a time, and a failed read (null) is kept for that minute too. The readers are given,
- * because claude.ts imports this module.
+ * at most once a minute, one at a time, and a failed read (null) is kept for that minute too. Each reading says
+ * when it was read (`readAt`). The readers are given, because claude.ts imports this module.
  *
  * Every good reading is appended to the usage log (`UsageLog`, usage-log.jsonl), which is kept for good; the past day
  * of it is read back at start, so each weekly window's past day's use (`dayPercent`) survives a restart.
  *
- * Antigravity's last reading in the log, when under a day old, stands in after a restart, with its `readAt` when over
- * five minutes old, only until the first read after the restart ends, good or failed: a failed read shows
- * Unavailable, as for the other two accounts. The model list instead keeps its saved copy when a read fails, because
+ * Antigravity's last reading in the log, when under a day old, stands in after a restart, only until the first read
+ * after the restart ends, good or failed: a failed read shows Unavailable, as for the other two accounts. The model list instead keeps its saved copy when a read fails, because
  * an old list still names models agy accepts or refuses at the send itself, while an old usage figure shown after a
  * failure would pass for a current one.
  */
 export function accountUsage(readers: Readers, log: Pick<UsageLog, "append" | "since">) {
   const history = usageHistory(log);
-  const accounts = keptReading(() => Promise.all([readers.claude().catch(() => null), readers.codex().catch(() => null)])
-    .then(([claude, codex]) => ({ claude, codex })), (at, { claude, codex }) => {
-    if (claude) history.record("claude", at, claude);
-    if (codex) history.record("codex", at, codex);
-  });
-  const antigravity = keptReading(readers.antigravity, (at, value) => history.record("antigravity", at, value), history.lastAntigravity());
+  const claude = keptReading("claude", readers.claude, (at, value) => history.record("claude", at, value));
+  const codex = keptReading("codex", readers.codex, (at, value) => history.record("codex", at, value));
+  const antigravity = keptReading("antigravity", readers.antigravity, (at, value) => history.record("antigravity", at, value), history.lastAntigravity());
   return {
     async read(): Promise<AccountUsage> {
-      // Both start at once; Antigravity's is looked at again after the others' wait, so one it finished meanwhile shows.
-      const both = accounts();
+      // All start at once; each is looked at again after the wait for a first reading, so one that ended meanwhile shows.
+      const first = [claude(), codex()];
       antigravity();
-      const { claude, codex } = both.kept?.value ?? await both.reading ?? { claude: null, codex: null };
-      const at = accounts().kept?.at ?? 0, agy = antigravity(), kept = agy.kept?.value;
-      const shown = kept && { ...kept, groups: kept.groups.map((group) => ({ ...group, windows: group.windows.map((window) =>
-        window.window === "weekly" ? history.since(window, "antigravity", agy.kept!.at, group.name) : window) })) };
-      return { claude: claude && history.since(claude, "claude", at), codex: codex && history.since(codex, "codex", at),
-        antigravity: !agy.kept ? { pending: true } : shown && Date.now() - agy.kept.at >= DATED ? { ...shown, readAt: agy.kept.at } : shown ?? null,
-        ...(both.kept && both.reading || agy.reading ? { updating: true } : {}) };
+      await Promise.all(first.map(({ kept, reading }) => kept ? undefined : reading));
+      const now = { claude: claude(), codex: codex(), antigravity: antigravity() };
+      const weekly = (account: "claude" | "codex") => {
+        const kept = now[account].kept;
+        return kept?.value ? { ...history.since(kept.value, account, kept.at), readAt: kept.at } : null;
+      };
+      const grouped = ({ at, value }: { at: number; value: GroupedUsage | null }) => value && { readAt: at,
+        groups: value.groups.map((group) => ({ ...group, windows: group.windows.map((window) =>
+          window.window === "weekly" ? history.since(window, "antigravity", at, group.name) : window) })) };
+      return { claude: weekly("claude"), codex: weekly("codex"),
+        antigravity: now.antigravity.kept ? grouped(now.antigravity.kept) : { pending: true },
+        ...(Object.values(now).some(({ reading }) => reading) ? { updating: true } : {}) };
     },
     /** Starts Antigravity's reading when one is due, as a read would, answering nothing: the read at server start. */
     start() { antigravity(); },

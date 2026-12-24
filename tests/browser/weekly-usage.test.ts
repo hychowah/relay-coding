@@ -12,7 +12,7 @@ test('Weekly usage reads while the sidebar shows, keeps its last reading on scre
   page.on('pageerror', (error) => failures.push(error.message));
   // The server's answers in turn: a reading, the same reading while the server reads again, the new reading, then
   // a failure.
-  const reading = (usedPercent: number) => ({ claude: { usedPercent, resetsAt: null }, codex: null });
+  const reading = (usedPercent: number) => ({ claude: { usedPercent, resetsAt: null, readAt: Date.now() }, codex: null });
   const answers = [reading(10), { ...reading(10), updating: true }, reading(25)];
   let asked = 0, release!: () => void;
   const held = new Promise<void>((done) => { release = done; });
@@ -54,6 +54,12 @@ test('Weekly usage reads while the sidebar shows, keeps its last reading on scre
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   assert.equal(await claude.getByText('75% left', { exact: true }).count(), 1);
   assert.equal(asked, 4);
+  // Once that reading is over five minutes old, it says when it was read.
+  assert.equal(await claude.locator('.read-at').count(), 0);
+  await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 6 * 60_000; });
+  await showAgain();
+  assert.match(await claude.locator('.read-at').innerText(), /^Read \S/);
+  assert.equal(await claude.getByText('75% left', { exact: true }).count(), 1);
   assert.deepEqual(failures, []);
 });
 
@@ -181,14 +187,15 @@ test('Weekly usage shows an account still being checked as Unavailable when the 
   assert.equal(await page.locator('.usage-platforms > .usage-row').filter({ hasText: 'Claude Code' }).getByText('90% left', { exact: true }).count(), 1);
 });
 
-test('Weekly usage shows a saved Antigravity reading with when it was read, until the 2 s re-ask finds the new one', { timeout: 20_000 }, async (t) => {
+test('Weekly usage shows an old reading with when it was read, until the 2 s re-ask finds the new one', { timeout: 20_000 }, async (t) => {
   const { app } = await setup(t);
   const { page, local } = await servedPage(t, app);
   page.setDefaultTimeout(5_000);
   const groups = (usedPercent: number) => [{ name: 'Gemini Models', windows: [{ window: 'weekly', usedPercent, resetsAt: null }] }];
   const answers = [
-    { claude: null, codex: null, antigravity: { groups: groups(3), readAt: Date.now() - 3 * 60 * 60_000 }, updating: true },
-    { claude: null, codex: null, antigravity: { groups: groups(4) } },
+    { claude: { usedPercent: 10, resetsAt: null, readAt: Date.now() - 3 * 60 * 60_000 }, codex: null,
+      antigravity: { groups: groups(3), readAt: Date.now() - 3 * 60 * 60_000 }, updating: true },
+    { claude: { usedPercent: 17, resetsAt: null }, codex: null, antigravity: { groups: groups(4) } },
   ];
   let asked = 0;
   await page.route('**/api/usage', (route) => route.fulfill({ json: answers[Math.min(asked++, answers.length - 1)] }));
@@ -196,10 +203,14 @@ test('Weekly usage shows a saved Antigravity reading with when it was read, unti
   // Closed, the saved reading's tooltip says when it was read.
   await page.locator('.usage-summary').getByRole('img', { name: 'Antigravity Gemini Models 97% left', exact: true }).waitFor();
   assert.match((await page.locator('.usage-summary li').nth(2).getAttribute('title'))!, /^Antigravity · Gemini Models · Read \S/);
+  assert.match((await page.locator('.usage-summary li').first().getAttribute('title'))!, /^Claude Code · Read \S/);
   await page.getByRole('button', { name: /Weekly usage/ }).click();
   const group = page.locator('.usage-groups .usage-meter').filter({ hasText: 'Gemini Models' });
   await group.getByText('97% left', { exact: true }).waitFor();
   assert.match(await page.locator('.usage-groups > .read-at').innerText(), /^Read \S/);
+  const claude = page.locator('.usage-row').filter({ hasText: 'Claude Code' });
+  assert.match(await claude.locator('.read-at').innerText(), /^Read \S/);
   await group.getByText('96% left', { exact: true }).waitFor();
-  assert.equal(await page.locator('.usage-groups').getByText(/^Read /).count(), 0);
+  await claude.getByText('83% left', { exact: true }).waitFor();
+  assert.equal(await page.locator('.usage-platforms').getByText(/^Read /).count(), 0);
 });

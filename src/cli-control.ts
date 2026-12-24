@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 
-/** One bounded CLI control exchange. Close stdin as soon as the requested answer arrives. */
+/** One bounded CLI control exchange: null when the command ends, or is killed after `timeout` ms, without the requested
+    answer. Close stdin as soon as that arrives. */
 export async function cliControl<T>(command: string, args: string[], cwd: string, initialize: object,
-  onMessage: (message: any, send: (request: object) => void) => T | null | undefined, env?: NodeJS.ProcessEnv) {
-  const child = execFile(command, args, { cwd, env, timeout: 15_000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 });
+  onMessage: (message: any, send: (request: object) => void) => T | null | undefined, timeout = 15_000) {
+  const child = execFile(command, args, { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 });
   const input = child.stdin!, lines = createInterface({ input: child.stdout! });
-  child.once("error", () => lines.close()); // A missing executable closes stdout without an end event.
+  // The lines end with stdout's own end, which comes neither from a missing executable nor from a command killed at its
+  // deadline or over `maxBuffer` (execFile destroys stdout then). The child's "close" follows all of them.
+  child.once("close", () => lines.close());
   input.on("error", () => {}); // The command may exit before it reads the request.
   const send = (request: object) => input.write(JSON.stringify(request) + "\n");
   try {

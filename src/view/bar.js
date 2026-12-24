@@ -140,10 +140,10 @@ function WeeklyUsage({ visible }) {
     ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<ul class="usage-platforms usage-in" aria-label="Weekly usage by platform">${Object.keys(usage)
       .filter((agent) => agent !== 'updating').map((agent) => {
         const name = AGENT_NAMES[agent] ?? agent, reading = usage[agent];
+        const read = readTime(reading), readAt = read && html`<small class="read-at">${read}</small>`;
         // An account whose limits come in groups of models (Antigravity's): its groups under its name.
-        // A reading over five minutes old, such as one saved before a restart, says when it was read.
         if (reading?.groups) return html`<li class="usage-row usage-groups" key=${agent}><${AgentMark} agent=${agent} /><strong>${name}</strong>
-          ${reading.readAt ? html`<small class="read-at">Read ${when(reading.readAt)}</small>` : ''}
+          ${readAt}
           <div class="usage-group-list">${reading.groups.map((group) => {
             const window = (kind) => group.windows.find((entry) => entry.window === kind);
             const week = window('weekly'), hours = window('5h');
@@ -152,7 +152,7 @@ function WeeklyUsage({ visible }) {
           })}</div></li>`;
         // An account whose first read is still running (Antigravity's, which no reading waits for).
         return html`<li class="usage-row" key=${agent}><${AgentMark} agent=${agent} />
-          <${Meter} name=${name} week=${reading?.pending ? undefined : reading} checking=${!!reading?.pending} heading /></li>`;
+          <${Meter} name=${name} week=${reading?.pending ? undefined : reading} checking=${!!reading?.pending} heading />${readAt}</li>`;
       })}</ul>`)}
   </section>`;
 }
@@ -172,7 +172,7 @@ function UsageSummary({ agent, reading }) {
   const figure = reading?.pending ? 'Checking…' : week ? left(week) + '%' : 'Unavailable';
   const label = [name, group].filter(Boolean).join(' ');
   const tip = [name, group, reading?.pending ? 'Checking…' : !week ? 'Unavailable' : week.resetsAt && `Resets ${resetsIn(week.resetsAt)}`,
-    week && pastDay(week), reading?.readAt && `Read ${when(reading.readAt)}`].filter(Boolean).join(' · ');
+    week && pastDay(week), readTime(reading)].filter(Boolean).join(' · ');
   return html`<li title=${tip}>
     <span class="figure" role="img" aria-label=${`${label} ${week ? figure + ' left' : figure}`}><${AgentMark} agent=${agent} />${week ? figure : '–'}</span>
     <${UsageBar} week=${week} />
@@ -180,6 +180,9 @@ function UsageSummary({ agent, reading }) {
 }
 
 const when = (at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// When a reading over five minutes old was read, such as one kept while the server does not answer or saved before its
+// restart; nothing for a newer one, which the two-minute re-ask replaces.
+const readTime = (reading) => reading?.readAt && Date.now() - reading.readAt >= 5 * 60_000 ? `Read ${when(reading.readAt)}` : '';
 // What a window has left, to one decimal at most.
 const left = (window) => +Math.min(100, Math.max(0, 100 - window.usedPercent)).toFixed(1);
 // The time until a reset, in its two largest units: "in 3d 22h", "in 4h 12m", "in 9m".

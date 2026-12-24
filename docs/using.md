@@ -475,13 +475,14 @@ A message whose answer did not come back is not sent again: check the conversati
   Antigravity's row lists each group of models agy names (such as Gemini Models) under its name, with the weekly
   figure left as its meter, then the time to its reset and the 5-hour figure left in small text. Its first reading (agy takes about 5 seconds) never holds the others back: the row shows
   **Checking…** until it arrives a few seconds later. After the app restarts, the last reading from before
-  the restart (at most a day old) shows at once, with **Read** and the time it was read when that is over five
-  minutes ago, until the new one arrives a few seconds later. A failed new reading shows **Unavailable**. The panel
+  the restart (at most a day old) shows at once until the new one arrives a few seconds later. Any agent's reading
+  over five minutes old shows **Read** and the time it was read, also while the app server does not answer. A failed new reading shows **Unavailable**. The panel
   keeps showing its last reading, also after the screen reloads for a new build, and checks again
   every two minutes while the sidebar shows, open or closed. When the server is reading again, the new reading follows a few seconds later.
   It uses Claude Code’s `get_usage` control request, Codex’s `account/rateLimits/read` and agy’s `/usage`
   command (`agy --output-format json -p /usage`, which starts no conversation). The server reads each at most once a
-  minute. A missing weekly window, unsupported CLI or failed CLI read shows **Unavailable** for that agent (for an
+  minute and apart from the others, so one that is slow or fails holds back no other; a read that has not ended after 20
+  seconds counts as failed, and the next one runs a minute later. A missing weekly window, unsupported CLI or failed CLI read shows **Unavailable** for that agent (for an
   Antigravity group without a weekly window, for that group). When the app server does not
   answer, the panel keeps its last reading, or shows **Unavailable** when it has none.
 - **Keep running when idle.** Open the Claude Code settings in the composer and check

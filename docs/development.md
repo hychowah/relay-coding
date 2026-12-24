@@ -53,7 +53,8 @@ an approval card showing what it asks whole, a pending change open however long,
 and the Weekly usage panel reading while the sidebar shows, its closed one-row summary per platform (Antigravity's most used group, the percentage left, its bar with the past 24 hours' segment, and the time to the reset and the past 24 hours' use in the tooltip; the chevron up while closed), the open panel naming the past 24 hours' use under a bar, a bar filling to both its parts and then draining (their widths at set times of the animation) and none of it moving with reduced motion, keeping its reading, also when the server does not answer, asking again soon after
 an `updating` answer, and drawing every account the reading has, one row per platform with its mark, Antigravity with one meter per group (with canned
 `/api/usage` answers, Antigravity's **Checking…** row included; the server's shared reading, agy's `/usage` read at
-most once a minute in a slot of its own that no answer waits for, a held agy delaying nothing, are tested in
+most once a minute in a slot of its own that no answer waits for, a held agy delaying nothing, and a read that never
+ends (failed after 20 seconds, logged, holding back no other account, the next one recovering) are tested in
 `tests/usage.test.ts`, and its parsing against the stand-in `agy` in `tests/antigravity-models.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
@@ -343,7 +344,9 @@ driver's header):
 11. Look at **Weekly usage** (closed or open): the figures read as left, and a grey striped segment after a bar shows only once the server has read usage an hour apart. Antigravity shows **Checking…** (or, after a restart, its saved groups with **Read** and a
     time), then its groups a few seconds later, and the service journal shows one
     `"event":"antigravity-usage"` line with a `groups` count at most once a minute. A `failed` line names why agy's
-    `/usage` could not be read under the service.
+    `/usage` could not be read under the service. A `"event":"usage-read"` line names Claude Code or Codex when its
+    read failed, with how long it took: about 15000 `ms` is a CLI killed at its deadline.
+    One naming `antigravity` means that its read did not end; its other failures are on its own line.
 Claude Code background settings, **Resume**, **Resume and send**, the restart of a worker left on an earlier
 build, attachment delivery (also files given with a **+** start), stopping a copy that a resume started, a **+** name, and the Claude Code name and
 other sessions under it in the header have been verified

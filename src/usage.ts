@@ -49,6 +49,11 @@ const LIMIT = 20_000;
 // The past day's use compares a reading with the oldest good one of the same window at least an hour older and no more
 // than 24 hours: the server reads only while a screen asks, so a reading exactly a day older is often missing.
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
+// What tells a reset from noise between two readings of a window (seen in the usage log, December 2026). Codex's reset
+// time can be a second off for a reading, so only one a minute or more away is another window. An early reset can keep
+// the reset time (Claude Code), so more than one point less used is a reset too; Antigravity's rounded figure dips by one.
+const SAME_RESET = 60_000, DIP = 1;
+const sameReset = (a: number | null, b: number | null) => a === b || a !== null && b !== null && Math.abs(a - b) < SAME_RESET;
 
 /** One line of the usage log: one window of one account at one reading (for Antigravity, of one of its groups, by the
     name agy gives it). Only what the screen shows of usage, and nothing of any conversation. */
@@ -102,11 +107,13 @@ function usageHistory(log: Pick<UsageLog, "append" | "since">) {
       rows = [...rows.filter((row) => row.at >= at - DAY), ...added];
     },
     /** A weekly window read at `at`, with what it used since the oldest good reading of the same window (the same account,
-        group and reset time, and not more used) an hour to 24 hours older; as it is when there is none, as after a
-        reset. The screen draws it on weekly bars only. */
+        group and reset time, after its last early reset, and not more used) an hour to 24 hours older; as it is when
+        there is none, as in the hour after a reset. The screen draws it on weekly bars only. */
     since<W extends WeeklyUsage>(now: W, account: Account, at: number, group?: string): W {
-      const from = rows.find((row) => row.account === account && row.group === group && row.window === "weekly" && row.at <= at - HOUR
-        && row.at >= at - DAY && row.resetsAt === now.resetsAt && row.usedPercent <= now.usedPercent);
+      const day = rows.filter((row) => row.account === account && row.group === group && row.window === "weekly" && row.at <= at
+        && row.at >= at - DAY && sameReset(row.resetsAt, now.resetsAt));
+      const reset = day.findLastIndex((row, index) => index > 0 && row.usedPercent < day[index - 1].usedPercent - DIP);
+      const from = day.slice(Math.max(reset, 0)).find((row) => row.at <= at - HOUR && row.usedPercent <= now.usedPercent);
       return from ? { ...now, dayPercent: +(now.usedPercent - from.usedPercent).toFixed(1), daySince: from.at } : now;
     },
   };

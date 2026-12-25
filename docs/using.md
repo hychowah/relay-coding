@@ -467,7 +467,7 @@ A message whose answer did not come back is not sent again: check the conversati
   from the server's own oldest reading of the same weekly window in that day. The server logs its readings in its data
   folder, so the figure survives a restart, but it reads only while a screen shows the sidebar, so when its oldest
   reading in the day is younger the tooltip and the open panel's label name the shorter span ("in the past 9 hours", "in 9 h"). There is no figure until
-  it has read usage an hour apart within the past day, nor after a reset. The panel's chevron points up while closed. With reduced
+  it has read usage an hour apart within the past day, nor in the first hour after a reset; an early reset that keeps the reset date counts too, once a reading shows more than one point less used. The panel's chevron points up while closed. With reduced
   motion off, the panel slides in when it opens or closes, and each bar fills to where it stood before the use its striped segment marks, then drains to what is left; without that figure it only fills.
   Open it to see the percentage left, the time to the next reset (point at it for the local time) and what the past
   24 hours used, beside a sample of its stripes, for each CLI

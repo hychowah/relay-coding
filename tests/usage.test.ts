@@ -228,6 +228,32 @@ test("each window says what it used since this server's oldest reading of it in 
   assert.equal((await at(60 * 60)).claude.dayPercent, undefined);
 });
 
+test("the past day's use counts from an early reset that keeps the reset time, and not from a dip of one point or a reset time a second off", async (t) => {
+  const start = 1_800_000_000_000, resetsAt = start + 5 * 24 * 60 * 60_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  let claude = { usedPercent: 20, resetsAt }, codex = { usedPercent: 28, resetsAt };
+  const usage = undatedUsage({ claude: async () => claude, codex: async () => codex, antigravity: async () => null }, emptyLog(t));
+  /** What Claude Code and Codex used in the past day, as [points, hours since], after a new reading at that hour. */
+  const at = async (hour: number, claudeUsed: number, codexUsed: number, codexReset = resetsAt) => {
+    claude = { usedPercent: claudeUsed, resetsAt }; codex = { usedPercent: codexUsed, resetsAt: codexReset };
+    t.mock.timers.setTime(start + hour * 60 * 60_000);
+    await usage.read();
+    await new Promise((done) => setImmediate(done));
+    const reading = await usage.read();
+    return [reading.claude, reading.codex].map(({ dayPercent, daySince }) => dayPercent === undefined ? undefined : [dayPercent, (daySince - start) / (60 * 60_000)]);
+  };
+  await at(0, 20, 28);
+  // Codex's figure dips by a point, as a rounded one does, and its reset time is a second off for one reading.
+  assert.deepEqual(await at(10, 39, 27), [[19, 0], undefined]);
+  assert.deepEqual(await at(11, 39, 30, resetsAt + 1_000), [[19, 0], [2, 0]]);
+  // Claude Code resets early and keeps its reset time: nothing for an hour, then only what it used since.
+  assert.deepEqual(await at(12, 0, 30), [undefined, [2, 0]]);
+  assert.deepEqual(await at(12.5, 21, 30), [undefined, [2, 0]]);
+  assert.deepEqual(await at(14, 25, 31), [[25, 12], [3, 0]]);
+  // Another reset time is another window, also when more is used by then.
+  assert.deepEqual(await at(15, 26, 40, resetsAt + 24 * 60 * 60_000), [[26, 12], undefined]);
+});
+
 test("a reading of Antigravity over a minute old answers at once while one new reading runs, also while Claude Code and Codex are fresh", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   let agyCalls = 0, release!: () => void;

@@ -76,8 +76,13 @@ Codex's through `userEnvironment` too is a change of its own, with Codex's tests
 
 ## Checks
 
-The pre-commit hook runs `python3 tools/check_structure.py --staged`. It fails
-on an import that breaks a rule above: fix the import; allowing it is the
-orchestrator's or the user's decision. It only notes a file over `maxLines`
+The pre-commit hook runs `python3 tools/check_structure.py --staged`. It checks
+the import boundaries above and rejects native forms in `src/view/`. Relay’s
+sandbox blocks form submission before the browser fires a submit event.
+Handle clicks on the button. If Enter saves, handle it in the input field.
+Check the field’s validity before reading its value.
+
+Fix a violation where it occurs. Only the orchestrator or the user can allow
+an exception. The check only notes a file over `maxLines`
 in `tools/structure.json`, and `--report` lists them. `AGENTS.md` says when to
 restructure.

@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { at, chooseWorkspace, claudeAgents, codexLines, gitTarget, parent, setup, shells, transcript } from '../fixture.ts';
-import { servedPage } from './served-page.ts';
+import { servedFrame, servedPage } from './served-page.ts';
 
 // Optional real-browser suite: npm run test:browser. Every session and shell is a local stand-in.
 test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 45_000 }, async (t) => {
@@ -636,4 +636,29 @@ test('read-only browsing, draft insertion, reload and terminal lifetime stay ind
     await late.close();
   });
   assert.deepEqual(failures, []);
+});
+
+test('Enter in Relay saves the session name once, after input method composition', async (t) => {
+  const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const id = '88888888-8888-4888-8888-888888888888', lines = codexLines(id);
+  lines[0].payload.cwd = join(dir, 'repo');
+  transcript(dir, 'codex', id, lines);
+  const { page, frame } = await servedFrame(t, app);
+  const renames: unknown[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/rename')) renames.push(request.postDataJSON());
+  });
+  await chooseWorkspace(frame, 'Repo');
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await frame.locator('.session-row .session').click();
+  await frame.getByRole('button', { name: /^Rename / }).click();
+  const field = frame.getByRole('textbox', { name: 'Session name' });
+  await field.fill('Composing');
+  await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await field.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+  assert.deepEqual(renames, []);
+  await field.fill('Ready');
+  await field.press('Enter');
+  await frame.getByRole('button', { name: 'Rename Ready' }).waitFor();
+  assert.deepEqual(renames, [{ title: 'Ready' }]);
 });

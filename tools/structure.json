@@ -33,6 +33,16 @@
       "allow": []
     },
     {
+      "name": "Screen controls work in Relay’s sandbox",
+      "files": [
+        "src/view/**/*.js"
+      ],
+      "forbid": "(?i)<form(?=[\\s/>]|$)|\\b(?:onSubmit|requestSubmit)\\b|\\btype\\s*=\\s*[\"']?submit\\b|\\bcreateElement\\(\\s*[\"']form[\"']",
+      "why": "Relay’s sandbox blocks native form submission before the screen receives a submit event.",
+      "fix": "Use a button with type=\"button\" and onClick. Handle Enter in the field and check validity before saving.",
+      "allow": []
+    },
+    {
       "name": "App and build code stay independent of tests",
       "files": [
         "build.ts",

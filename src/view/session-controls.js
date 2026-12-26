@@ -232,13 +232,16 @@ function SessionName({ session, app }) {
       setError(body.error || 'The name could not be saved.');
     }
   };
-  return html`<form class="rename-session" onSubmit=${(event) => { event.preventDefault(); save(); }}>
+  return html`<div class="rename-session">
     <input ref=${input} aria-label="Session name" value=${name} maxLength="200" disabled=${saving}
       onInput=${(event) => setName(event.target.value)} onBlur=${save}
-      onKeyDown=${(event) => { if (event.key === 'Escape' && !saving) { event.stopPropagation(); close(); } }} />
+      onKeyDown=${(event) => {
+        if (event.key === 'Escape' && !saving) { event.stopPropagation(); close(); }
+        if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); save(); }
+      }} />
     ${saving ? html`<span class="quiet" role="status">Saving…</span>` : ''}
     ${error ? html`<span class="error" role="alert">${error}</span>` : ''}
     <span class="rename-hint quiet">Enter saves, Escape cancels. Shown only in this app.${session.claudeName
       ? html` Other Claude Code sessions still reach it as <code>${session.claudeName}</code>.` : ''}</span>
-  </form>`;
+  </div>`;
 }

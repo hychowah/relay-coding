@@ -14,9 +14,9 @@ Consumption by live agy and how it records a mixed-media prompt are unverified. 
 
 Install the repository's pre-commit hook once per clone with
 `git config core.hooksPath tools/hooks`. It requires Python 3.8 or later and
-checks the import boundaries of staged files; a large file gets a note and
-never fails it. Run `python3 tools/check_structure.py` to check the working
-tree.
+checks staged files for imports that cross boundaries and for native forms
+that Relay’s sandbox blocks. Large files get a note. Run
+`python3 tools/check_structure.py` to check the working tree.
 
 `npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
 app server and daemon socket, a stand-in `agy` (`tests/agy-stand-in.ts`, as `agy acp`, `agy models` and agy's `/usage`) and
@@ -46,7 +46,7 @@ stand-in `agy` and a question shaped as hapi's 1.5.3 recording),
 typing in the open workspace menu: the search in the picker's place with nothing moving, a typo, the arrow keys, **Enter**, **Esc** and a click, removing a match, the folder chooser when nothing matches, and a phone's search button (`tests/browser/workspace-search.test.ts`, in Chromium; what matches and its order in `tests/workspace-search.test.ts` in the default suite; an input method, a real phone's keyboard and WebKit are not tested),
 @ mentions in a Claude Code conversation's composer: no list for an @ inside a word, this workspace's other sessions, **Esc** keeping the text, a query's matches with other workspaces' under their name, **Tab** to every workspace grouped by its name, clicks from another workspace, **×** on a name that starts a longer one, mentions kept across another session, and the exact text and reference block (workspace name and branch) the stand-in daemon receives, with the mentions gone after the send (`tests/browser/mention-session.test.ts`; the draft record's typed text and message in `tests/composer-drafts.test.ts`; the agent then calling the coding mailbox is not exercised here, and a session on another device showing greyed out is checked only through the listing's `onDevice` flag in `tests/workspaces.test.ts`),
 a phone's folded header and composer, with **Reply** for a Claude Code question, and a right swipe opening the sidebar from tool-call rows, an unscrolled code block and along a slant, but not from a code block scrolled sideways, a `touch-action: none` surface or a vertical scroll, and a vertical swipe the browser does not pan (forced with `touch-action: pan-x`) scrolled by the screen with a `conversation.swipe` note, but not a swipe the browser scrolled, a short drag, a sideways swipe, one past the conversation's end or one over a box inside it that scrolls the same way (`tests/browser/phone-layout.test.ts`, synthetic touch events in a parent page styled like Relay's Android host page; not tried on a real phone, and the Android freeze it works around was not reproduced: headless Chromium kept scrolling after the sidebar, the design canvas, the composer and viewport resizes),
-the session header's title as the rename control (Enter, Escape, leaving the field, an unchanged name sending nothing), its details card and its copy button's text (`tests/browser/code-browser.test.ts`, `tests/browser/phone-layout.test.ts`),
+the session header's title as the rename control (Enter, Escape, leaving the field, an unchanged name sending nothing, and synthetic Enter events during input method composition in a sandboxed frame), its details card and its copy button's text (`tests/browser/code-browser.test.ts`, `tests/browser/phone-layout.test.ts`),
 the **Terminal** layout opening the worktree's one shell only when chosen, kept by **Code only**, offering it instead of opening one after another worktree is chosen in the sidebar or the workspace picker, after All projects, on coming back and after a deployment reload, each shell in its worktree's folder, **Open a new shell** after `exit`, **Files** keeping the layout, a file opened from the sidebar's explorer or search showing in **Code only**, and **Code only** with no worktree (`tests/browser/terminal-layout.test.ts`),
 a Claude Code tool permission request's card, its input shown as text, and **Approve** (`tests/browser/claude-answers.test.ts`),
 an approval card showing what it asks whole, a pending change open however long, and only **Deny** for one it cannot show (`tests/browser/code-browser.test.ts`, with canned snapshots),
@@ -247,7 +247,9 @@ watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch 
 Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
 `tests/session-cleanup.test.ts` uses synthetic transcripts and stand-ins for Finish, Restore,
 inactivity, and the return to Recent on a new message. `tests/browser/session-cleanup.test.ts`
-checks the sidebar controls in Chromium at desktop and phone widths.
+checks the sidebar controls in Chromium at desktop and phone widths. In a sandboxed Relay
+frame it checks that Save and Enter each send one request and that incomplete or out-of-range
+numbers leave the setting alone.
 That a sidebar refresh opens only the transcripts that changed, after another workspace's listing too, is tested by
 counting opened files over synthetic Codex rollouts in `tests/workspaces.test.ts`; the subagent rollout there
 (`codexSubagentLines`) is shaped after what `codex-transcript.ts` checks, not copied from a real one. A refresh

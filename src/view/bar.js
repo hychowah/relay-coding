@@ -234,28 +234,31 @@ function TreeCounts({ tree }) {
 }
 
 function Cleanup({ days, refresh, close }) {
-  const [value, setValue] = useState(days ?? '');
+  const input = useRef(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  async function save(event) {
-    event.preventDefault();
-    if (saving) return;
+  async function save() {
+    // An incomplete number also reads as empty. Only a valid empty field turns cleanup off.
+    if (saving || !input.current.reportValidity()) return;
+    const { value, valueAsNumber } = input.current;
     setSaving(true);
-    const { ok, body } = await api('/api/session-cleanup', { days: value === '' ? null : Number(value) });
+    const { ok, body } = await api('/api/session-cleanup', { days: value === '' ? null : valueAsNumber });
     if (ok) { await refresh(); close(); }
     else { setError(body.error || 'The cleanup setting could not be saved.'); setSaving(false); }
   }
-  return html`<form class="session-cleanup" onSubmit=${save}>
+  return html`<div class="session-cleanup">
     <strong>Automatic cleanup</strong>
     <label>Days without activity
-      <input type="number" min="1" step="1" placeholder="Off" value=${value} disabled=${saving}
-        onInput=${(event) => setValue(event.target.value)} /></label>
+      <input ref=${input} type="number" min="1" step="1" placeholder="Off" defaultValue=${days ?? ''} disabled=${saving}
+        onKeyDown=${(event) => {
+          if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); save(); }
+        }} /></label>
     <p>Move idle and stopped sessions to Finished across all projects. Pinned sessions stay put. History is kept.</p>
     <p>Leave blank to turn off.</p>
     ${error && html`<p class="error" role="alert">${error}</p>`}
     <div><button type="button" class="ghost" disabled=${saving} onClick=${close}>Cancel</button>
-      <button class="primary" disabled=${saving}>Save</button></div>
-  </form>`;
+      <button type="button" class="primary" disabled=${saving} onClick=${save}>Save</button></div>
+  </div>`;
 }
 
 function Row({ session, current, app, finished }) {

@@ -389,8 +389,9 @@ live-only delivery.
 
 - Read [the architecture map](docs/architecture.md) before adding code and use
   it to choose where the code belongs.
-- The pre-commit hook runs the structure check. It fails only on an import
-  that crosses a boundary in the map: fix the import, never allow it.
+- The pre-commit hook runs the structure check. It fails only on a broken rule
+  in `tools/structure.json`: an import that crosses a boundary in the map, or a
+  native form in `src/view/`. Fix the code, never allow it.
 - Never split or move code because a file is long. Restructure where a change
   costs too much: one decision kept in several places, files that always
   change together, a file whose parts change for different reasons, repeated

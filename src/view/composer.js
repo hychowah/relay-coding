@@ -135,15 +135,15 @@ export function FollowUp({ approval, session, app, dismissed }) {
     setBusy(false);
   };
   if (notice) return html`<p class="quiet" role="status">${notice}</p>`;
-  return html`<form class="composer" onSubmit=${(e) => { e.preventDefault(); submit(false); }}>
+  return html`<div class="composer">
     <${QuestionChoices} question=${approval.followUp} selected=${text} choose=${edit} />
     <textarea rows="2" aria-label="Your answer" placeholder="Choose an option or type your answer…" value=${text}
       disabled=${busy} onInput=${(e) => edit(e.target.value)} />
     <div class="composer-row"><span class="spacer"></span>
       <button type="button" disabled=${busy} onClick=${() => submit(true)}>Dismiss</button>
-      <button type="submit" class="primary" disabled=${busy || !text.trim()}>Send reply</button></div>
+      <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${() => submit(false)}>Send reply</button></div>
     ${error && html`<p class="error" role="status">${error}</p>`}
-  </form>`;
+  </div>`;
 }
 
 export function Composer({ session, blocks, app, busy, stop, initial, initialFiles }) {

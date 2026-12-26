@@ -3,24 +3,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { roster } from '../../src/claude/claude.ts';
-import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, permissionRequest, recentConversation, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
-import { servedPage } from './served-page.ts';
+import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, permissionRequest, recentConversation, runPermissionHook, setup, standInDaemon, transcript } from '../fixture.ts';
+import { servedFrame } from './served-page.ts';
 
 // The screen in a sandboxed Relay frame, served by `app`, with the Repo workspace's "Login fix" conversation open.
 async function openLoginFix(t: { after: (fn: () => unknown) => void }, app: { fetch: (request: Request) => Response | Promise<Response> }) {
-  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 900 } });
-  const origin = 'https://coding.example.test';
-  page.setDefaultTimeout(5_000);
-  await page.route(`${origin}/**`, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
-  });
-  await page.route(`${parent}/answers-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
-    <iframe style="width:100%;height:870px" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-      src="${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
-  await page.goto(`${parent}/answers-test`);
-  const frame = page.frameLocator('iframe');
+  const { page, frame, origin } = await servedFrame(t, app);
   await chooseWorkspace(frame, 'Repo');
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();

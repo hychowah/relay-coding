@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { serve } from '@hono/node-server';
 import { chromium, type BrowserContextOptions } from 'playwright';
-import { base } from '../fixture.ts';
+import { base, parent } from '../fixture.ts';
 
 /**
  * A page in a new headless Chromium, and a local listener that serves `app` under the fixture's checked origin, at
@@ -22,4 +22,22 @@ export async function servedPage(t: { after: (fn: () => unknown) => void }, app:
   await new Promise<void>((done) => server.once('listening', done));
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   return { browser, page, local: `http://127.0.0.1:${address.port}` };
+}
+
+// Relay's sandbox blocks native form submission before a submit event reaches the screen.
+export async function servedFrame(t: { after: (fn: () => unknown) => void }, app: { fetch: (request: Request) => Response | Promise<Response> }) {
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 900 } });
+  const origin = 'https://coding.example.test';
+  page.setDefaultTimeout(5_000);
+  await page.route(`${origin}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+  });
+  await page.route(`${parent}/answers-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
+    <iframe style="width:100%;height:870px" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      src="${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  await page.goto(`${parent}/answers-test`);
+  const frame = page.frameLocator('iframe');
+  return { page, frame, origin };
 }

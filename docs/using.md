@@ -778,5 +778,7 @@ report ID and description and attaches the recording and any screenshot
 (up to 8 MiB each). These arrive only after the click.
 These attachments may include conversation text, keys and private screen
 contents. The usual Claude Code trust check applies.
+The request also asks the agent to tell you when the recording lacks data it
+should have logged, and to suggest how to improve the logging.
 **Save only** sends no evidence to Coding. Each confirmed session can be
 reopened from Reports. If a start is unconfirmed, check Coding before retrying.

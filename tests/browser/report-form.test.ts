@@ -100,6 +100,7 @@ test('a click consumes one saved report in the mapped project with the selected 
   assert.equal(starts[0].text, prompt.replace('[Investigate and fix this bug / Implement this feature request]', 'Investigate and fix this bug')
     .replace('[report ID]', '2026-12-17T01-02-03-456Z-1234abcd').replace('[description]', 'Missing button'));
   assert.match(starts[0].text, /^\$deliver-change.*1234abcd.*Missing button/s);
+  assert.match(starts[0].text, /Tell the user what is missing and suggest how to improve the logging/);
   await page.reload();
   assert.equal(await setting('Effort').locator('span').innerText(), 'low');
   assert.equal(await permission.locator('span').innerText(), 'Default');

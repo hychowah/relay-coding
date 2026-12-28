@@ -104,8 +104,8 @@ No other route takes a `caller`. This is not a security boundary: any program ru
 as this user can already call these routes, with or without a name.
 
 relay-anki relies on `GET /api/choices/:agent`, `GET /api/usage`, `POST /api/sessions`,
-`GET /api/conversations/:agent/:id` and `POST /api/conversations/:agent/:id/stop`, so
-consider it when you change any of them.
+`GET /api/workspaces/:targetId?sessions=only` and
+`POST /api/conversations/:agent/:id/stop`, so consider it when you change any of them.
 
 ## Embedded report form
 

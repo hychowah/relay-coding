@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { cliControl } from "../cli-control.ts";
 import type { SendReceipt } from "../send-log.ts";
@@ -15,6 +15,7 @@ import { weeklyWindow } from "../usage.ts";
 import { discardAttachments } from "../attachments.ts";
 import { stageClaudeAttachments } from "./claude-attachments.ts";
 import { settleStaleRecords } from "./claude-claims.ts";
+import { claudeConfig } from "./claude-config.ts";
 import { inOwnScope, type MessageFile, type StartOutcome } from "../config.ts";
 
 const run = promisify(execFile);
@@ -324,9 +325,8 @@ export async function pendingPrompt(id: string, running: Running | undefined, qu
   const fallback = { reason: running.waitingFor || "Claude Code is waiting for input." };
   const short = id.slice(0, 8);
   if (running.terminal || running.id !== short) return fallback;
-  const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   try {
-    const job = JSON.parse(await readFile(join(config, "jobs", short, "state.json"), "utf8"));
+    const job = JSON.parse(await readFile(claudeConfig("jobs", short, "state.json"), "utf8"));
     if (job?.sessionId !== id || job.tempo !== "blocked") return fallback;
     const reason = typeof job.needs === "string" && job.needs.trim() ? job.needs.slice(0, 4096) : fallback.reason;
     const raw = job.block?.questions;
@@ -426,7 +426,7 @@ export async function send(claudePath: string, conversationId: string, receipt: 
 
 /** The configured daemon credential path; looking it up never reads the credential. */
 export function daemonControlKeyPath(): string {
-  return join(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")), "daemon", "control.key");
+  return claudeConfig("daemon", "control.key");
 }
 
 /**
@@ -436,8 +436,7 @@ export function daemonControlKeyPath(): string {
  * only to the socket. Text starting with "/" or "!" must not come here: the daemon skips commands.
  */
 async function steer(short: string, text: string, answerQuestion: boolean, stillCurrent: () => Promise<boolean>): Promise<"ok" | "unavailable" | "unconfirmed" | "skewed"> {
-  const config = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
-  const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(config).digest("hex").slice(0, 8), "control.sock");
+  const socket = join("/tmp", `cc-daemon-${process.getuid?.() ?? 0}`, createHash("sha256").update(claudeConfig()).digest("hex").slice(0, 8), "control.sock");
   const auth = (await readFile(daemonControlKeyPath(), "utf8").catch(() => "")).trim();
   if (!auth) return "unavailable";
   // Claude routes a regular reply to its pending question. nextTurn explicitly queues a separate user turn.

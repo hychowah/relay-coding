@@ -6,8 +6,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, open, readdir, readFile, readlink, rename, unlink } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { claudeConfig } from "./claude-config.ts";
 import { versionGate } from "./claude-version.ts";
 
 /**
@@ -21,7 +21,7 @@ const MAX_RECORD_BYTES = 256 * 1024; // Claude Code's own limit for a record
 
 interface Found { name: string; dev: number; ino: number }
 
-const sessionsFolder = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "sessions");
+const sessionsFolder = () => claudeConfig("sessions");
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 
 /**

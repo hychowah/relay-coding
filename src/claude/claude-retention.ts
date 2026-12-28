@@ -3,11 +3,11 @@
 // Claude Code's agent view and supervisor share a set of pinned short job IDs.
 // A native pin exempts a saved job from normal idle retirement, including after its next start.
 import { claudeModelId } from "./claude.ts";
+import { claudeConfig } from "./claude-config.ts";
 import { versionGate } from "./claude-version.ts";
 import { randomUUID } from "node:crypto";
 import { constants, watch } from "node:fs";
 import { lstat, open, rename, unlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
 
@@ -22,7 +22,7 @@ const SAVED_SETTINGS_VERSIONS = new Set(["2.1.332", "2.1.333", "2.1.334", "2.1.3
 // The effort levels those versions accept for a saved `--effort` (their own list, read with their code).
 const SAVED_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const MAX_JOB_BYTES = 8 * 1024 * 1024;
-const jobsRoot = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "jobs");
+const jobsRoot = () => claudeConfig("jobs");
 const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
 async function readJson(path: string) {

@@ -2,16 +2,16 @@
 // screen (blocks.ts): the root conversation's user and assistant lines, once each. Claude Code writes a reply's text,
 // thinking and each tool call on lines of their own, each with its own uuid, and a tool's result on a user line.
 import { readdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { outputText, type Entry, type Part } from "../blocks.ts";
 import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { claudeModelId } from "./claude.ts";
+import { claudeConfig } from "./claude-config.ts";
 import { CONVERSATION_ID } from "../config.ts";
 import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
 import { present } from "../transcripts.ts";
 
-const projects = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+const projects = () => claudeConfig("projects");
 
 /** Every root transcript, by conversation id; a subagent's log is a level deeper. */
 export async function files() {

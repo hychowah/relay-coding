@@ -214,7 +214,7 @@ test('Not waiting clears a Claude Code reply that asks from the header', { timeo
   await notWaiting.click();
   await notWaiting.waitFor({ state: 'hidden' });
   assert.equal(await heading.locator('.badge').getAttribute('class'), 'badge idle');
-  assert.equal(await frame.locator('.activity', { hasText: 'Waiting for your reply' }).count(), 0);
+  await frame.locator('.activity', { hasText: 'Waiting for your reply' }).waitFor({ state: 'detached' }); // with the next listing
   assert.deepEqual(failures, []);
 });
 

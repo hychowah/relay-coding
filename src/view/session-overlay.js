@@ -38,8 +38,8 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
   } else {
     title = found?.session.title || snapshot?.session.title || 'Untitled session';
     sub = [found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName].filter(Boolean).join(' · ');
-    const cards = own.length > 0 && html`<${WaitingList} items=${own} sessions=${sessions} app=${app} stamp=${stamp} />`;
-    body = chatting ? html`<div class="overlay-chat chat-panel">${chat(own.some((item) => item.kind !== 'request') && html`<div class="chat-cards">
+    const cards = html`<${WaitingList} items=${own} sessions=${sessions} app=${app} stamp=${stamp} />`;
+    body = chatting ? html`<div class="overlay-chat chat-panel">${chat(html`<div class="chat-cards">
         <${WaitingList} items=${own.filter((item) => item.kind !== 'request')} sessions=${sessions} app=${app} stamp=${stamp} /></div>`)}</div>`
       : html`<${Summary} graph=${graph} found=${found} names=${names} snapshot=${snapshot} cards=${cards} app=${app} />`;
   }

@@ -6,6 +6,7 @@ import { recordActivity } from './bridge.js';
 import { FollowUp, GroupReply, QuestionChoices, postMessage } from './composer.js';
 import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
 import { useAnswer } from './answers.js';
+import { showStatus } from './drafts.js';
 import { namesSessions } from './mentions.js';
 
 /** The one message Continue sends. */
@@ -17,22 +18,32 @@ function answerTo({ id, text }, answer) {
   return `Answer to your question “${line.length > 120 ? `${line.slice(0, 119)}…` : line}” (question ID ${id}):\n\n${answer.trim()}`;
 }
 
-// How long the cards take no click after one before them left or came: the next card moves under a pointer that was
+// How long the cards take no click after a form among them left or came: the next one moves under a pointer that was
 // meant for the one that was there. As long as a new permission request waits.
 const SETTLE = PERMISSION_READ_TIME;
-/** The ref of the element that holds the things named by `keys`, in order. One added after others moves nothing. */
-function useSettling(keys) {
-  const box = useRef(null), before = useRef(keys), timer = useRef(null);
+// What a card's buttons stand in: its own row, an approval's, or a grouped or follow-up answer's form.
+const FORMS = '.actions, .approval, .composer';
+/**
+ * The ref of the list. It watches the forms themselves, because a card may lose its own and stay. A form added after the
+ * others moves none. Give a form that something may appear above a key: typing must not make it a new one.
+ */
+function useSettling() {
+  const box = useRef(null);
   useLayoutEffect(() => {
-    const moved = before.current.length ? before.current.some((key, index) => key !== keys[index]) : keys.length > 0;
-    before.current = keys;
-    if (!moved || !box.current) return;
-    // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
-    box.current.style.pointerEvents = 'none';
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => { if (box.current) box.current.style.pointerEvents = ''; }, SETTLE);
-  }, [keys.join('\n')]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+    const list = box.current, forms = () => [...list.querySelectorAll(FORMS)];
+    let before = forms(), timer;
+    const observer = new MutationObserver(() => {
+      const now = forms(), moved = before.length ? before.some((form, index) => form !== now[index]) : now.length > 0;
+      before = now;
+      if (!moved) return;
+      // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
+      list.style.pointerEvents = 'none';
+      clearTimeout(timer);
+      timer = setTimeout(() => { list.style.pointerEvents = ''; }, SETTLE);
+    });
+    observer.observe(list, { childList: true, subtree: true });
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, []);
   return box;
 }
 
@@ -73,7 +84,7 @@ function QuestionCard({ item, session, app, ...frame }) {
       <textarea rows="2" aria-label="Your answer" placeholder=${item.choices.length ? 'Choose an answer or write your own…' : 'Write your answer…'} value=${answer.text}
         disabled=${busy} onInput=${(event) => edit(event.target.value)} />
       ${answer.whole && html`<div class="receives"><span>The session receives:</span><pre>${answer.whole}</pre></div>`}
-      <div class="actions"><button type="button" disabled=${busy} title="Take this question off your list. The session gets no message." onClick=${dismiss}>Dismiss</button>
+      <div class="actions" key="actions"><button type="button" disabled=${busy} title="Take this question off your list. The session gets no message." onClick=${dismiss}>Dismiss</button>
         <button type="button" class="primary" disabled=${busy || !answer.text.trim()} onClick=${send}>${answer.sending ? 'Sending…' : 'Send answer'}</button></div>`}
     <${Outcome} error=${failure || answer.error} sent=${item.answering ? false : answer.sent} />
     ${answer.error && !failure && !item.answering && html`<p class="quiet">The question stays open. If Chat shows your answer, dismiss the question; otherwise send again.</p>`}
@@ -94,7 +105,7 @@ function HaltedCard({ item, session, app, ...frame }) {
   return html`<${Card} kind="Stopped before it finished" ...${frame} when=${`Last active ${since(item.at)}, with no question and nothing to wait for`}>
     ${next.length ? html`<p>Still to do:</p><ul>${next.map((step) => html`<li>${step}</li>`)}</ul>` : session.lastReply ? html`<p class="asked">${session.lastReply}</p>` : ''}
     ${go.sent ? '' : html`<div class="receives"><span>Continue sends:</span><pre>${CONTINUE}</pre></div>
-      <div class="actions"><button type="button" class="primary" disabled=${busy} onClick=${() => go.send(CONTINUE)}>${go.sending ? 'Sending…' : 'Continue'}</button>
+      <div class="actions" key="actions"><button type="button" class="primary" disabled=${busy} onClick=${() => go.send(CONTINUE)}>${go.sending ? 'Sending…' : 'Continue'}</button>
         <button type="button" disabled=${busy} title="Hide it from this list until tomorrow" onClick=${() => choose('later')}>Remind me tomorrow</button>
         <button type="button" disabled=${busy} title="Take it off the graph. The session and its worktree stay as they are." onClick=${() => choose('closed')}>Close</button></div>`}
     <${Outcome} error=${go.error} sent=${go.sent} />
@@ -105,7 +116,7 @@ function HaltedCard({ item, session, app, ...frame }) {
 // asks. It is the conversation's next message, so it is the conversation's own draft, as in Chat and in Workspace.
 function Reply({ session, app, question, asked }) {
   const path = pathOf(session);
-  const answer = useAnswer(path, { question: question?.id, status: session.status, done: app.refresh,
+  const answer = useAnswer(path, { question: question?.id, about: question?.id ?? session.asked, status: session.status, done: app.refresh,
     post: (payload) => postMessage(session, question ? { ...payload, answerTo: question.id } : payload) });
   const [saving, setSaving] = useState(false);
   const notWaiting = async () => { setSaving(true); answer.fail(await app.notWaiting(session)); setSaving(false); };
@@ -113,7 +124,7 @@ function Reply({ session, app, question, asked }) {
   const skip = asked && html`<button type="button" disabled=${saving || answer.sending} title="Stop counting this question as waiting for you" onClick=${notWaiting}>Not waiting</button>`;
   // Only the message box shows files and the references of named sessions, and sends exactly what it shows.
   if (answer.files.length || namesSessions(path, answer.text)) return html`<p>Your unsent message to this session has ${answer.files.length ? 'files' : 'mentions of other sessions'}. Finish it in Chat.</p>
-    <div class="actions">${skip}<button type="button" class="primary" onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session.conversation)}>Open Chat</button></div>
+    <div class="actions" key="actions">${skip}<button type="button" class="primary" onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session.conversation)}>Open Chat</button></div>
     <${Outcome} error=${answer.error} />`;
   // Words left in the message box before this was asked answer it only once the user says so.
   const earlier = !!question && !!answer.text && answer.draftQuestion !== question.id;
@@ -121,7 +132,7 @@ function Reply({ session, app, question, asked }) {
     <textarea rows="2" aria-label="Your answer" placeholder=${question ? 'Choose an option or type your answer…' : 'Write your answer…'} value=${answer.text}
       disabled=${answer.sending} onInput=${(event) => answer.edit(event.target.value)} />
     ${earlier && html`<p class="quiet">This is your unsent message from before the question. Choose an option or edit it to answer.</p>`}
-    <div class="actions">${skip}
+    <div class="actions" key="actions">${skip}
       <button type="button" class="primary" disabled=${answer.sending || earlier || !answer.text.trim()} onClick=${() => answer.send()}>${answer.sending ? 'Sending…' : 'Send answer'}</button></div>
     <${Outcome} error=${answer.error} />`;
 }
@@ -134,16 +145,13 @@ function RequestCard({ item, session, app, stamp, ...frame }) {
   const load = async () => {
     const { ok, body } = await api(pathOf(session));
     if (!shown.current) return;
-    if (ok && body.session) setSnapshot(body);
+    // Before the drawing, which may close the form that shows the draft.
+    if (ok && body.session) { showStatus(pathOf(session), body.session.status); setSnapshot(body); }
     setError(ok && body.session ? '' : body.error || 'What it asks could not be read.');
   };
   useEffect(() => { shown.current = true; load(); return () => { shown.current = false; }; }, [stamp]);
   const own = { ...app, refresh: () => Promise.all([load(), app.reloadBar()]) }, asks = snapshot?.session, blocks = snapshot?.blocks ?? [];
   const approvals = pendingApprovals(blocks), permission = asks?.permissionRequest, followUps = pendingFollowUps(blocks), prompt = asks?.prompt;
-  // A new approval waits a moment before its buttons answer, and so does whatever moves up when something above it leaves.
-  const allowed = [...permission ? [permission.requestId] : [], ...approvals.map((step) => step.approval.requestId)];
-  const settling = useSettling([...(allowed.length ? allowed : ['no approval']), ...followUps.map((step) => step.approval.requestId),
-    ...[prompt?.group?.id, prompt?.question?.id].filter(Boolean)]);
   let body;
   if (!asks) body = html`<p class=${error ? 'error' : 'quiet'} role="status">${error || 'Reading what it asks…'}</p>`;
   else {
@@ -162,20 +170,21 @@ function RequestCard({ item, session, app, stamp, ...frame }) {
       : offered.current ? html`<p class="quiet" role="status">Nothing more to answer here just now.</p>`
       : html`<p>${prompt?.reason || asks.cannotSend || 'It waits at a prompt. Open the session to answer it.'}</p>`;
   }
-  return html`<${Card} kind="Needs your answer" ...${frame} when=${`Since ${time(item.at)}`}><div class="answers" ref=${settling}>${body}</div></${Card}>`;
+  return html`<${Card} kind="Needs your answer" ...${frame} when=${`Since ${time(item.at)}`}>${body}</${Card}>`;
 }
 
 const CARDS = { question: QuestionCard, request: RequestCard, halted: HaltedCard };
 /**
  * The cards for `items`, some of the graph's `waiting`, in its order. `sessions` gives each its session by key. `see`
- * opens a session from its card, for a list of several sessions. `stamp` changes with each reading of the graph.
+ * opens a session from its card, for a list of several sessions. Keep it mounted with no items too, so that a card that
+ * arrives settles. `stamp` changes with each reading of the graph.
  */
 export function WaitingList({ items, sessions, app, stamp, see }) {
   const cards = items.flatMap((item) => {
     const found = sessions.get(item.session);
     return found ? [{ item, found, key: `${item.kind}:${item.id ?? item.session}:${item.kind === 'halted' ? found.session.replyRevision : ''}` }] : [];
   });
-  const box = useSettling(cards.map(({ key }) => key));
+  const box = useSettling();
   // A keyboard that opens leaves the cards less room: the field it writes in stays in sight.
   useEffect(() => {
     const keep = () => { if (box.current?.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' }); };

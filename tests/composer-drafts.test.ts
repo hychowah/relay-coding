@@ -97,7 +97,7 @@ test('files stay with an unshown draft in this tab, and a confirmed send clears 
   assert.equal(again.files, list);
   drafts.startSend(path, { text: 'With a picture.' });
   assert.equal(drafts.settleSend(path, { ok: true, body: {} }, { text: 'With a picture.', files: list }), true);
-  assert.deepEqual(taken.slice(1), ['', 'With a picture.', 'With a picture.']);
+  assert.deepEqual(taken.slice(1), ['', 'With a picture.', 'With a picture.', undefined]);
   assert.equal(stored(path), null);
   assert.deepEqual(drafts.openDraft(path, 'idle', settled).files, []);
 });
@@ -113,7 +113,7 @@ test('a send whose message adds to the typed text keeps the typed text as the dr
   assert.equal(stored(path).text, typed);
   assert.equal(drafts.startSend(path, { text: message, draft: typed }), id);
   drafts.settleSend(path, { ok: true, body: {} }, { text: typed, message, files: [] });
-  assert.deepEqual(taken.slice(1), ['', typed, message]);
+  assert.deepEqual(taken.slice(1), ['', typed, message, undefined]);
   assert.equal(stored(path), null);
 });
 
@@ -169,4 +169,30 @@ test('drafts this browser refuses to store go over a reload in the checkpoint', 
   drafts.editDraft('/private', { text: '', files: [] });
   drafts.restoreDrafts(kept);
   assert.equal(drafts.openDraft('/private', 'idle', () => {}).text, 'Kept here only.');
+});
+
+test('a page that opened as stopped, as while Claude Code’s list fails, does not count as a stop seen', () => {
+  const settled = () => {}, path = '/opened-stopped', draft = { text: 'Kept.', files: [] };
+  drafts.openDraft(path, 'idle', settled);
+  drafts.editDraft(path, draft);
+  drafts.closeDraft(path, settled, draft);
+  drafts.openDraft(path, 'stopped', settled);
+  drafts.showStatus(path, 'stopped');
+  drafts.closeDraft(path, settled, draft);
+  assert.equal(stored(path).status, 'idle');
+});
+
+test('a stop seen while a form shows the draft keeps it after the form closes, and the next stop drops it', () => {
+  const settled = () => {}, path = '/stopped-shown';
+  drafts.openDraft(path, 'idle', settled);
+  drafts.editDraft(path, { text: 'Half an answer.', files: [] });
+  drafts.showStatus(path, 'stopped');
+  drafts.closeDraft(path, settled, { text: 'Half an answer.', files: [] });
+  drafts.noteStatus(path, 'stopped');
+  assert.equal(stored(path).text, 'Half an answer.');
+  drafts.showStatus(path, 'idle'); // nothing shows it now
+  assert.equal(stored(path).status, 'stopped');
+  drafts.noteStatus(path, 'idle');
+  drafts.noteStatus(path, 'stopped');
+  assert.equal(stored(path), null);
 });

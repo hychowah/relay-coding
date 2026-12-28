@@ -1,8 +1,9 @@
 // The graph of all running projects: sessions, the lines between them, and you. It draws the server's answer
 // (`Graph`, src/session-graph.ts) where graph-layout.js puts it, and holds no rule about a session of its own. Loaded
 // when the graph first opens.
-import { api, html, oneAtATime, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, html, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { useMemo } from './preact.js';
+import { showStatus } from './drafts.js';
 import { crosses, curveOf, layoutOf, YOU } from './graph-layout.js';
 import { KIND_LABELS, Overlay } from './session-overlay.js';
 
@@ -40,8 +41,11 @@ export function Graph({ app, phone, panel, open, snapshot, chat }) {
   const load = useRef(null);
   load.current ??= oneAtATime(async () => {
     const { ok, body } = await api('/api/graph', undefined, AbortSignal.timeout(READ_LIMIT));
-    if (ok) { setGraph(body); setError(''); setStamp((count) => count + 1); }
-    else setError(body.error || 'The graph could not be read.');
+    if (ok) {
+      // A stop seen while a card shows the session's draft keeps it, also when this reading takes the card away.
+      if (!body.warning) for (const { orchestrator, sessions } of body.projects) for (const session of [orchestrator, ...sessions]) if (session) showStatus(pathOf(session), session.status);
+      setGraph(body); setError(''); setStamp((count) => count + 1);
+    } else setError(body.error || 'The graph could not be read.');
   });
   useEffect(() => {
     load.current();

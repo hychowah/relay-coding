@@ -18,7 +18,8 @@ export const sendError = ({ body, unanswered }) => unanswered ? unconfirmed : bo
 const memory = new Map(), files = new Map();
 // The composer that shows a conversation now (its status and the callback a settled send reaches), and this tab's
 // sends that are still out. A composer opened while one is out waits for it, so this tab never sends a message twice.
-const shown = new Map(), out = new Set();
+// `out` gives each what it answers (startSend's `about`).
+const shown = new Map(), out = new Map();
 
 // crypto.randomUUID needs a secure context, which a remote client over plain HTTP is not.
 export const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
@@ -64,8 +65,8 @@ try {
 /**
  * A composer starts showing the conversation at `path`. `status` is its page's status, which only a new record takes:
  * the page cannot tell when Claude Code's list failed, so later changes come from `noteStatus`. `settled(outcome,
- * error, text)` is called when a send from this conversation settles while this composer shows it. Answers the draft
- * as {exists, text, draftQuestion, files, error, sending}. A send this tab did not see settle (from before a reload or
+ * error, text, delivered, about)` is called when a send from this conversation settles while this composer shows it.
+ * Answers the draft as {exists, text, draftQuestion, files, error, sending}. A send this tab did not see settle (from before a reload or
  * in another tab) may have been delivered, so it becomes that error.
  */
 export function openDraft(path, status, settled) {
@@ -81,10 +82,17 @@ export function openDraft(path, status, settled) {
     error: record?.error ?? '', sending: out.has(path) };
 }
 
-/** The page's status changed while a composer shows the conversation. */
+/**
+ * The page's status while a composer shows the conversation. A change to stopped is the record's too, so a listing that
+ * sees the stop only after the composer closed does not drop the draft. A page that opened as stopped says nothing: that
+ * is also how one looks while Claude Code's list fails. Any other status waits for `noteStatus`.
+ */
 export function showStatus(path, status) {
   const entry = shown.get(path);
-  if (entry) entry.status = status;
+  if (!entry || entry.status === status) return;
+  entry.status = status;
+  const record = status === 'stopped' && read(path);
+  if (record && record.status !== status) store(path, { ...record, status });
 }
 
 /**
@@ -118,15 +126,16 @@ export function editDraft(path, { text, draftQuestion, files: list }) {
 
 /**
  * A send of `text` starts; `draft`, when it differs, is the typed text it was made from (text with mentions added,
- * mentions.js). Answers its request ID: the last attempt's, while the text, files and question are the same.
+ * mentions.js), and `about` names what it answers for `settled`. Answers its request ID: the last
+ * attempt's, while the text, files and question are the same.
  */
-export function startSend(path, { text, draft = text, answerTo }) {
+export function startSend(path, { text, draft = text, answerTo, about = answerTo }) {
   const record = read(path) ?? { text: draft };
   if (record.attempt?.text !== text || record.attempt?.answerTo !== answerTo)
     record.attempt = { text, answerTo, requestId: uuid() };
   record.sending = Date.now();
   delete record.error;
-  out.add(path);
+  out.set(path, about);
   store(path, record);
   return record.attempt.requestId;
 }
@@ -137,6 +146,7 @@ export function startSend(path, { text, draft = text, answerTo }) {
  * it sent; a failed one keeps the draft with its error. Answers whether a shown composer took the outcome.
  */
 export function settleSend(path, outcome, sent) {
+  const about = out.get(path);
   out.delete(path);
   const { ok, body, read: unread } = outcome;
   const error = ok || unread || body.staleClaim ? '' : sendError(outcome);
@@ -155,7 +165,7 @@ export function settleSend(path, outcome, sent) {
   }
   const entry = shown.get(path);
   if (!entry) return false;
-  entry.settled(outcome, unread ? body.error : error, sent.text, sent.message ?? sent.text);
+  entry.settled(outcome, unread ? body.error : error, sent.text, sent.message ?? sent.text, about);
   return true;
 }
 

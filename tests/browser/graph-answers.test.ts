@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { Page } from 'playwright';
 import { chooseWorkspace } from '../fixture.ts';
+import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { PHONE, graphScene, message, overlay, tab } from './graph-scene.ts';
 
 // The cards that answer, and the one draft they share with Chat and Workspace. The rest of the graph is in graph.test.ts.
@@ -224,6 +226,142 @@ test('a follow-up under an approval waits when it moves up, shows the newest err
   assert.deepEqual(s.failures, []);
 });
 
+/** Whether the button `name` of the card with `text` would take a click at its middle, read in the page as soon as `text` without `gone` shows. */
+const takesClick = (page: Page, text: string, name: string, gone: string) => page.evaluate(([text, name, gone]) => new Promise<boolean>((done) => {
+  const look = () => {
+    const card = [...document.querySelectorAll('.waiting-card')].find((card) => card.textContent!.includes(text));
+    const button = [...card?.querySelectorAll('button') ?? []].find((button) => button.textContent === name);
+    if (!button || (gone && document.querySelector('.waiting-list')!.textContent!.includes(gone))) return;
+    observer.disconnect();
+    const { x, y, width, height } = button.getBoundingClientRect();
+    done(document.elementFromPoint(x + width / 2, y + height / 2) === button);
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, { childList: true, subtree: true });
+}), [text, name, gone] as const);
+
+test('an approval that moves up under one just given waits, though the first card stays, and typing stops no click', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, approved: string[] = [], waiting: object[] = [];
+  for (const [title, request] of [['Copy the notes', 'ra'], ['Remove the copies', 'rb']]) {
+    const side = s.session(title!, '/srv/example/atlas', 5, 'busy', 'Working.'), id = side.slice('claude:'.length);
+    waiting.push({ kind: 'request', session: side, at: Date.now() });
+    await page.route(`**/api/conversations/claude/${id}`, async (route) => {
+      const snapshot = await (await s.request(`/api/conversations/claude/${id}`)).json();
+      if (!approved.includes(request!)) snapshot.blocks.push({ kind: 'step', id: 'run', at: 1, title: 'Run', detail: 'make', state: 'pending', approval: { requestId: request, state: 'pending', asks: `make ${request}` } });
+      await route.fulfill({ json: snapshot });
+    });
+    await page.route(`**/approvals/${request}`, (route) => { approved.push(request!); return route.fulfill({ json: {} }); });
+  }
+  const answer = await (await s.request('/api/graph')).json();
+  let slow = false;
+  await page.route('**/api/graph', async (route) => { if (slow) await new Promise((done) => setTimeout(done, 3_000)); await route.fulfill({ json: { ...answer, waiting: [...waiting, ...answer.waiting] } }).catch(() => {}); });
+  await s.openGraph();
+  await page.getByRole('button', { name: /^You, / }).click();
+  const list = overlay(page).locator('.waiting-list'), first = list.getByRole('button', { name: 'Approve' }).first();
+  await list.getByText('make rb').waitFor();
+  await page.waitForTimeout(1_100); // the forms that came settle
+  slow = true;
+  const live = takesClick(page, 'make rb', 'Approve', 'make ra');
+  const { x, y, width, height } = (await first.boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  assert.equal(await live, false);
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await list.getByText('Nothing more to answer here just now.').waitFor();
+  assert.deepEqual(approved, ['ra']);
+  await first.click(); // waits until the second is over
+  await list.getByText('make rb').waitFor({ state: 'detached' });
+  assert.deepEqual(approved, ['ra', 'rb']);
+  await page.waitForTimeout(1_100);
+  await list.getByRole('textbox').first().fill('Refuse it');
+  await list.getByText('The session receives:').waitFor();
+  assert.equal(await list.evaluate((element: HTMLElement) => element.style.pointerEvents), '');
+  await list.getByRole('textbox').first().fill('');
+  assert.equal(await list.evaluate((element: HTMLElement) => element.style.pointerEvents), '');
+  assert.deepEqual(s.failures, []);
+});
+
+test('a card that arrives in Summary or Chat waits too', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, undefined, true), { page } = s;
+  await s.openGraph();
+  for (const [title, side, view] of [['Speed up the import', s.sides.works, 'Summary'], ['Draw the coast lines', s.sides.atlas, 'Chat']] as const) {
+    await s.node(title).click();
+    await tab(page, view).click();
+    await overlay(page).getByText(view === 'Chat' ? 'The parser reads the new format.' : 'The import takes minutes.').waitFor();
+    const live = takesClick(page, 'Which way?', 'Dismiss', '');
+    askUser(s.db, side, { question: 'Which way?', choices: [] });
+    assert.equal(await live, false, view);
+    await page.keyboard.press('Escape');
+  }
+  assert.deepEqual(s.failures, []);
+});
+
+test('Sent stands only for the question that was answered, after a reload and when an earlier answer settles late', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, side = s.session('Pick a colour', '/srv/example/atlas', 5, 'busy', 'Working.'), id = side.slice('claude:'.length), path = `/api/conversations/claude/${id}`;
+  let asked = 'q2', release!: () => void;
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route(`**${path}`, async (route) => {
+    const snapshot = await (await s.request(path)).json();
+    Object.assign(snapshot.session, { status: 'blocked', prompt: { question: { id: asked, text: `Which colour, ${asked}?`, options: [] } } });
+    await route.fulfill({ json: snapshot });
+  });
+  await page.route('**/messages', async (route) => { await held; await route.fulfill({ json: { status: 'sent' } }); });
+  const answer = await (await s.request('/api/graph')).json();
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, waiting: [{ kind: 'request', session: side, at: Date.now() }] } }));
+  await s.openGraph();
+  const card = overlay(page).locator('.waiting-card'), field = card.getByRole('textbox', { name: 'Your answer' });
+  const reload = async (about: string) => {
+    await page.evaluate(({ id, path, about }) => history.replaceState({ 'coding-sessions:reload': { view: 'graph', panel: { kind: 'session', tab: 'summary' }, space: 'repo', filter: '',
+      barOpen: true, text: '', notice: '', route: { view: 'conversation', agent: 'claude', id }, fields: { [`${path}:sent`]: { about, how: 'sent' } } } }, ''), { id, path, about });
+    await page.reload();
+  };
+  await reload('q2');
+  await card.getByText('Sent.').waitFor();
+  await reload('q1');
+  await field.waitFor();
+  assert.equal(await card.getByText('Sent.').count(), 0);
+
+  await field.fill('Green');
+  await card.getByRole('button', { name: 'Send answer' }).click();
+  await card.getByRole('button', { name: 'Sending…' }).waitFor();
+  asked = 'q3';
+  await tab(page, 'Chat').click();
+  await tab(page, 'Summary').click();
+  await card.getByText('Which colour, q3?').waitFor();
+  release();
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.waiting-card textarea')?.disabled === false);
+  assert.deepEqual([await field.inputValue(), await card.getByText('Sent.').count()], ['', 0]);
+  await field.fill('Blue');
+  assert.equal(await card.getByRole('button', { name: 'Send answer' }).isEnabled(), true);
+  assert.deepEqual(s.failures, []);
+});
+
+test('a stop that takes the card away keeps its half-typed answer', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, side = s.session('Pick a colour', '/srv/example/atlas', 5, 'busy', 'Working.'), id = side.slice('claude:'.length), path = `/api/conversations/claude/${id}`;
+  let stopped = false;
+  await page.route(`**${path}`, async (route) => {
+    const snapshot = await (await s.request(path)).json();
+    Object.assign(snapshot.session, stopped ? { status: 'stopped' } : { status: 'blocked', prompt: { question: { id: 'q1', text: 'Which colour?', options: [] } } });
+    await route.fulfill({ json: snapshot });
+  });
+  const answer = await (await s.request('/api/graph')).json();
+  const own = answer.projects.flatMap(({ sessions }: any) => sessions).find((session: any) => session.key === side);
+  await page.route('**/api/graph', (route) => {
+    own.status = stopped ? 'stopped' : 'blocked';
+    return route.fulfill({ json: { ...answer, waiting: [...answer.waiting, ...stopped ? [] : [{ kind: 'request', session: side, at: Date.now() }]] } });
+  });
+  await page.route('**/dismiss', (route) => route.fulfill({ json: {} }));
+  await s.openGraph();
+  await page.getByRole('button', { name: /^You, / }).click();
+  const card = overlay(page).locator('.waiting-card').filter({ hasText: 'Which colour?' });
+  await card.getByRole('textbox').fill('Green, but');
+  stopped = true;
+  await overlay(page).getByRole('button', { name: 'Dismiss' }).click(); // the graph is read again
+  await card.waitFor({ state: 'detached' });
+  const kept = await page.evaluate((path) => JSON.parse(localStorage.getItem(`coding.draft:${path}`)!), path);
+  assert.deepEqual([kept.text, kept.status], ['Green, but', 'stopped']);
+  assert.deepEqual(s.failures, []);
+});
+
 test('on a phone the answer in Chat can be finished, also over a keyboard', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t, PHONE), { page } = s;
   await s.openGraph();
@@ -244,7 +382,30 @@ test('on a phone the answer in Chat can be finished, also over a keyboard', { ti
     assert.equal(await send.evaluate((element) => { const { x, y, width, height } = element.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === element; }), true);
   }
   await send.tap();
-  await card.waitFor({ state: 'detached' });
+  await card.waitFor({ state: 'hidden' });
   assert.equal(s.daemon.requests.length, 1);
+  assert.deepEqual(s.failures, []);
+});
+
+test('on a phone two questions leave some of the conversation in sight', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, PHONE), { page } = s;
+  askUser(s.db, s.sides.asks, { question: 'And should a file with two versions count as the newer one, or be refused as well?', choices: ['The newer one', 'Refuse it'] });
+  await s.openGraph();
+  await s.node('Read the new export format').tap();
+  await tab(page, 'Chat').tap();
+  const cards = overlay(page).locator('.chat-cards'), talk = overlay(page).locator('.conversation');
+  await cards.locator('.waiting-card').nth(1).waitFor();
+  for (const height of [844, 450]) {
+    await page.setViewportSize({ width: 390, height });
+    for (const index of [0, 1]) {
+      const card = cards.locator('.waiting-card').nth(index), field = card.getByRole('textbox'), send = card.getByRole('button', { name: 'Send answer' });
+      await field.fill('Refuse it, with a clear error that names the file.');
+      await field.scrollIntoViewIfNeeded();
+      const button = (await send.boundingBox())!, box = (await cards.boundingBox())!, input = (await field.boundingBox())!, own = (await talk.boundingBox())!;
+      assert.ok(input.y >= box.y && input.y + input.height <= button.y && button.y + button.height <= box.y + box.height, `card ${index} at ${height}`);
+      assert.ok(own.height >= (height === 844 ? 150 : 48) && own.y + own.height <= box.y + 1, `the conversation at ${height}: ${own.height}`);
+    }
+    assert.equal(await talk.evaluate((element) => { element.scrollTop = 0; const top = element.scrollTop; element.scrollTop = 1e6; return element.scrollTop > top; }), true);
+  }
   assert.deepEqual(s.failures, []);
 });

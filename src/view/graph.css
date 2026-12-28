@@ -120,7 +120,7 @@
 
 .waiting-list { display: flex; flex-direction: column; gap: 18px; }
 .chat-cards .waiting-list { gap: 8px; }
-.answers { display: flex; flex-direction: column; gap: 10px; }
+.waiting-list:empty { display: none; }
 .waiting-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; border-radius: 12px; background: var(--raised); min-width: 0; }
 .waiting-card p, .waiting-card ul { margin: 0; overflow-wrap: anywhere; }
 .waiting-card > header { display: flex; gap: 6px; font-size: 13px; color: var(--muted); }
@@ -137,6 +137,7 @@
 .receives { font-size: 13px; color: var(--muted); }
 .receives pre { margin: 4px 0 0; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .overlay-chat { min-height: 0; border-top: 1px solid var(--line); }
+.chat-cards:not(:has(.waiting-card)) { display: none; }
 .chat-cards { flex: none; max-height: 45%; overflow-y: auto; padding: 8px 18px 0; }
 
 @media (max-width: 760px) {
@@ -157,13 +158,14 @@
   .waiting-card .from { order: 1; flex: 1 0 100%; }
   .waiting-card .actions button, .waiting-card .choices button { padding-block: 11px; }
   .chat-cards { padding-inline: 12px; }
-  /* A card in Chat takes the room it needs before the conversation does, and its buttons stay in sight while it scrolls,
-     also over a keyboard. The folded composer's button has a row of its own below, clear of the card. */
+  /* A card in Chat takes the room it needs, but some of the conversation always shows. Its buttons stay in
+     sight while it scrolls, also over a keyboard. The folded composer's button has a row of its own below, clear of the card. */
   .overlay-chat .chat-cards { flex: 0 1 auto; min-height: 0; max-height: none; scroll-padding-block: 8px 70px; }
   .chat-cards .waiting-card { padding-bottom: 6px; }
   .chat-cards .actions { position: sticky; bottom: 0; padding-block: 4px 10px; background: var(--raised); }
-  .overlay-chat .chat-cards ~ .composer-area.folded { position: static; padding: 6px 12px; }
-  .overlay-chat .session-view:has(> .chat-cards) > .conversation > .column { padding-bottom: 12px; }
+  .overlay-chat .chat-cards:has(.waiting-card) ~ .composer-area.folded { position: static; padding: 6px 12px; }
+  .overlay-chat .session-view:has(.waiting-card) > .conversation { flex-shrink: 0; min-height: min(30%, max(48px, 100% - 200px)); }
+  .overlay-chat .session-view:has(.waiting-card) > .conversation > .column { padding-bottom: 12px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   /* Only where it moves: a hidden light would go on costing its animation. */

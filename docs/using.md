@@ -116,7 +116,7 @@ Choose **You** for everything that waits, in all projects:
 
 An unsent answer is kept like an unsent message. An answer to a session's own words is that conversation's unsent message,
 so it is the same in Chat and in Workspace; when that message has files or mentions, the card opens Chat to finish it. When
-a card leaves the list or comes in above others, the cards take no click for a second. A merged change leaves the graph 12 hours after the merge. When the
+a card leaves, comes in above others or has nothing more to answer, the cards take no click for a second. A merged change leaves the graph 12 hours after the merge. When the
 mailbox cannot be read, the graph shows the sessions without lines, and says why.
 
 ### Mention another session

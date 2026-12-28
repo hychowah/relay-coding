@@ -346,6 +346,10 @@ hosts). The coding mailbox follows its own section.
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.
   No folder is ever shown to the agent.
+- The app reads the mailbox log and never writes it. Reading starts and sends
+  nothing. Only `src/mailbox-log.ts` reads it, by the tables' contract (Coding
+  mailbox, below), and bounds its text. What the user answered, dismissed or put
+  off in the graph is kept in this app's own data.
 - Every good account usage reading is logged for good in `usage-log.jsonl` in
   the data folder: only the figures the screen shows (fields in
   `docs/setup.md`), nothing of any conversation. Logging never starts a read.

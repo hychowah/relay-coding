@@ -11,7 +11,7 @@ import * as claudeTranscript from "./claude-transcript.ts";
 import type { MessageFile } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import type { DismissedQuestions } from "../store.ts";
-import { listingCache, messages, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -44,8 +44,9 @@ interface Conversation {
   id: string;
   title: string;
   folder: string;
+  startedAt: number; // ms, or zero
   lastWriteAt: number; // ms
-  replyRevision: number; // byte position of the latest readable agent output, or zero
+  reply: LatestReply;
   running: boolean; // in Claude Code's list of running sessions
   busy: boolean; // working now
   blocked: boolean; // a prompt waits for an answer in its own terminal
@@ -70,11 +71,11 @@ async function describe(file: TranscriptFile) {
   return about && { ...about, title: oneLine(about.title, 200) };
 }
 
-function conversation(file: TranscriptFile, about: { folder: string; title: string }, running: claudeCode.Roster, replyRevision: number): Conversation {
+function conversation(file: TranscriptFile, about: { folder: string; title: string; startedAt: number }, running: claudeCode.Roster, reply: LatestReply): Conversation {
   const live = running.get(file.id);
-  return { id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, lastWriteAt: file.mtime, replyRevision,
+  return { id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
     running: !!live, busy: !!live?.busy, blocked: !!live?.blocked, asking: !!live?.asking, terminal: !!live?.terminal,
-    ...(live?.asking && replyRevision ? { question: claudeAsk(replyRevision) } : {}) };
+    ...(live?.asking && reply.replyRevision ? { question: claudeAsk(reply.replyRevision) } : {}) };
 }
 
 // The position of Claude Code's latest reply names the reply that asks. Only its next reply changes it: Claude Code
@@ -200,8 +201,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   }
 
   const rowOf = (conversation: Conversation, now = activity(conversation)): Listed => {
-    const { id, title, folder, lastWriteAt, replyRevision } = conversation;
-    return { id, title, folder, lastWriteAt, replyRevision, activity: now };
+    const { id, title, folder, startedAt, lastWriteAt, reply } = conversation;
+    return { id, title, folder, startedAt, lastWriteAt, replyRevision: reply.replyRevision, lastReply: reply.lastReply, activity: now };
   };
 
   // A listed transcript's row for the sidebar, described through this listing's cache.
@@ -212,11 +213,10 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     const { about } = entry;
     const listed = accept(about.folder);
     if (!listed && !running.has(file.id)) return;
-    const readReply = () => replyRevision(entry, file, () => claudeTranscript.decoder());
+    const readReply = () => latestReply(entry, file, () => claudeTranscript.decoder());
     // Only an asking conversation needs its reply here, to tell whether the user set that reply aside.
-    if (!listed) return { row: rowOf(conversation(file, about, running, running.get(file.id)?.asking ? await readReply() ?? 0 : 0)), listed };
-    await readReply();
-    return { row: rowOf(conversation(file, about, running, entry.replyRevision ?? 0)), listed,
+    if (!listed) return { row: rowOf(conversation(file, about, running, running.get(file.id)?.asking ? await readReply() : NO_REPLY)), listed };
+    return { row: rowOf(conversation(file, about, running, await readReply())), listed,
       messages: messages(entry, file, () => claudeTranscript.decoder()) };
   }
 
@@ -261,10 +261,10 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       // The page keeps its entries' own type, which answering a question prompt needs.
       const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
       const running = await asked;
-      const listed = conversation(file, about, running, newest.replyRevision);
+      const listed = conversation(file, about, running, newest);
       const prompt = listed.blocked ? await claudeCode.pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(newest.entries)) : undefined;
       const now = activity(listed);
-      return { listed: rowOf(listed, now), startedAt: about.startedAt, before: newest.before,
+      return { listed: rowOf(listed, now), before: newest.before,
         page: await pageOf({ ...listed, prompt, listedName: claudeCode.listedName(running, id), entries: newest.entries }) };
     },
 

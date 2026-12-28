@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
@@ -184,6 +185,77 @@ export class DismissedQuestions extends ConversationValues {
 /** For a conversation another app of the user's started (`Target.startApps`), that app's name: what it may stop. */
 export class AppStarts extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "app-starts.json"); }
+}
+
+/** How far a change is, by the messages between it and its project's orchestrator (session-graph.ts). */
+export type Stage = "building" | "handed-back" | "in-review" | "fixing-findings" | "merged";
+/** What the mailbox's messages said of a session, kept because the mailbox drops them after 30 days: its project and
+    how far its change was, since when for a merged one, and whether it was an orchestrator (`led`). */
+export interface ChangeRecord { project?: string; stage?: Exclude<Stage, "in-review">; at?: number; led?: true }
+export class ChangeRecords {
+  private readonly file: string;
+  private records: Record<string, ChangeRecord>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "graph-changes.json");
+    this.records = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+  }
+
+  get(session: string): ChangeRecord | undefined { return Object.hasOwn(this.records, session) ? this.records[session] : undefined; }
+
+  /** Keeps what `records` say, by session, and writes only when that is new. */
+  keep(records: Map<string, ChangeRecord>) {
+    const fresh = [...records].filter(([session, record]) => !isDeepStrictEqual(this.get(session), record));
+    if (!fresh.length) return;
+    const next = { ...this.records, ...Object.fromEntries(fresh) };
+    save(this.file, next);
+    this.records = next;
+  }
+}
+
+/** What the user chose for a session in the graph: `later`, off their list until the next day, or `closed`, no longer
+    counted and gone from the graph 12 hours later. `replyRevision` is the
+    session's latest reply when they chose, so a newer one ends the choice (session-graph.ts). */
+export interface GraphChoice { choice: "later" | "closed"; at: number; replyRevision: number }
+export class GraphChoices {
+  private readonly file: string;
+  private choices: Record<string, GraphChoice>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "graph-choices.json");
+    this.choices = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+  }
+
+  get(agent: Agent, id: string): GraphChoice | undefined { return this.choices[`${agent}:${id}`]; }
+
+  set(agent: Agent, id: string, choice: GraphChoice) {
+    const choices = { ...this.choices, [`${agent}:${id}`]: choice };
+    save(this.file, choices);
+    this.choices = choices;
+  }
+}
+
+/** The mailbox's questions to the user that they answered or dismissed here, by the mailbox's own question id. The
+    mailbox itself is never written, so only this says a question its session has not closed is dealt with. */
+export class SettledQuestions {
+  private readonly file: string;
+  private ids: Set<string>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "settled-questions.json");
+    this.ids = new Set(existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : []);
+  }
+
+  has(id: string) { return this.ids.has(id); }
+
+  add(id: string) {
+    if (this.ids.has(id)) return;
+    save(this.file, [...this.ids, id]);
+    this.ids = new Set([...this.ids, id]);
+  }
 }
 
 /** The optional Codex follow-up questions the user dismissed, by conversation and Codex's own question id. */

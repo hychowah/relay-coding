@@ -140,6 +140,7 @@ export interface Settings {
   devices: Device[]; // the other machines, from the devices file; none without one
   sshPath: string;
   dataDir: string;
+  mailboxDir: string; // the coding mailbox's folder, only read (mailbox-log.ts)
   claudePath: string;
   codexPath: string;
   agyPath: string;
@@ -162,6 +163,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     devices,
     sshPath: env.CODING_SSH_PATH ?? "ssh",
     dataDir: env.CODING_DATA_DIR ?? "data",
+    mailboxDir: env.CODING_MAILBOX_DIR ?? join(homedir(), ".local", "state", "coding-mailbox"),
     codexPath: env.CODEX_PATH ?? "codex",
     claudePath: env.CLAUDE_PATH ?? "claude",
     agyPath: env.AGY_PATH ?? "agy",

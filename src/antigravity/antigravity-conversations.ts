@@ -10,7 +10,7 @@ import { RpcUnavailable } from "../json-rpc.ts";
 import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type SettingsChange } from "./antigravity-acp.ts";
 import { catalogOf, type AntigravityModels } from "./antigravity-models.ts";
 import * as agy from "./antigravity-transcript.ts";
-import { listingCache, messages, page, present, replyRevision, watchTranscript, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type TranscriptFile } from "../transcripts.ts";
 
 export interface AntigravityConversations extends AgentConversations {
   /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
@@ -58,9 +58,9 @@ function activityOf(summary: agy.Summary, file: TranscriptFile, live: Antigravit
 }
 
 // Its row: agy's title, else its first prompt, bounded as every agent's title is.
-function rowOf(summary: agy.Summary, file: TranscriptFile, prompt: string, replyRevision: number, activity: SessionActivity): Listed {
+function rowOf(summary: agy.Summary, file: TranscriptFile, { prompt, startedAt }: About, { replyRevision, lastReply }: LatestReply, activity: SessionActivity): Listed {
   return { id: summary.id, title: oneLine(summary.title || prompt || "Antigravity conversation", 200), folder: summary.folder,
-    lastWriteAt: file.mtime, replyRevision, activity: { ...activity, running: activity.status !== "idle" } };
+    startedAt, lastWriteAt: file.mtime, replyRevision, lastReply, activity: { ...activity, running: activity.status !== "idle" } };
 }
 
 /**
@@ -99,7 +99,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
           if (!listed && !mayRun) return;
           const entry = await described(file, () => agy.describe(file.path, file.size, acp.attachmentRoot));
           if (!entry) return;
-          return { row: rowOf(summary, file, entry.about.prompt, listed ? await replyRevision(entry, file, decode) ?? 0 : 0,
+          return { row: rowOf(summary, file, entry.about, listed ? await latestReply(entry, file, decode) : NO_REPLY,
             activityOf(summary, file, acp.live(file.id))), listed,
             messages: messages(entry, file, decode) };
         } };
@@ -115,7 +115,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const { summary, file } = found, live = acp.live(id);
       const [newest, about, workspace] = await Promise.all([page(file, decode), agy.describe(file.path, file.size, acp.attachmentRoot),
         workspaceMode(summary.folder)]);
-      const listed = rowOf(summary, file, about.prompt, newest.replyRevision, activityOf(summary, file, live));
+      const listed = rowOf(summary, file, about, newest, activityOf(summary, file, live));
       const next = acp.next(id, workspace), catalog = catalogOf(models.kept());
       const parts = next.model === undefined ? undefined : catalog.parts(next.model);
       const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks,
@@ -125,7 +125,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
         choices: { models: catalog.models.map(({ id, label }) => ({ id, label })),
           efforts: catalog.models.find((model) => model.id === parts?.model)?.efforts ?? [], permissionModes: MODE_CHOICES },
         own: { ...(live?.messageQueue ? { messageQueue: live.messageQueue } : {}), settingsNote: SETTINGS_NOTE + (next.model === undefined ? OWN_MODEL_NOTE : "") } };
-      return { listed, startedAt: about.startedAt, before: newest.before, page: shown };
+      return { listed, before: newest.before, page: shown };
     },
 
     async history(id, before) {

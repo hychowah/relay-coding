@@ -164,7 +164,7 @@ export interface AntigravityAcp {
    * held, agy too old or unreadable, start or resume refused, the mode, the model or the prompt refused). Throws
    * RpcUnconfirmed when the message was written and is not confirmed.
    */
-  send(id: string, message: { text: string; requestId: string; files?: MessageFile[]; onSent?: () => void }, guard: Guard): Promise<void | "queued">;
+  send(id: string, message: { text: string; requestId: string; files?: MessageFile[]; onSent?: () => void; onQueueSent?: () => void }, guard: Guard): Promise<void | "queued">;
   /** Remove a waiting or halted entry. A send already in progress needs Stop. */
   withdraw(id: string, requestId: string): boolean;
   /** Halt the queue and cancel preparation, or end a running turn with session/cancel, then the held requests answered as cancelled (the
@@ -261,7 +261,7 @@ interface Proc {
 interface Turn { record: SendRecord; interrupted?: boolean; startedAt?: number; ended: Promise<void>; end: () => void }
 interface Conversation {
   proc?: Proc; turn?: Turn; lastTurnEndedAt?: number;
-  messageQueue?: { queued: (SendRecord & { requestId: string; guard: Guard })[]; error?: string };
+  messageQueue?: { queued: (SendRecord & { requestId: string; guard: Guard; onQueueSent?: () => void })[]; error?: string };
 }
 /** A prompt's fate: open, answered by agy, refused by agy (it took nothing), or lost when the process ended after the write. */
 type Prompt = "open" | "answered" | "refused" | "lost";
@@ -553,7 +553,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     const confirmed = () => {
       const queue = known.messageQueue;
       if (queue?.queued[0] !== record) return;
-      queue.queued.shift();
+      queue.queued.shift()!.onQueueSent?.();
       if (queue.error) queue.error = HALTED; // a late confirmation clears only this entry
       if (!queue.queued.length) known.messageQueue = undefined;
       changed(id);
@@ -603,14 +603,14 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
 
   // New presses and safe retries make the same decision. Waiting records retain neither files
   // nor the request body. They stay outside the settled-record eviction list until dispatched.
-  async function admit(id: string, record: SendRecord, requestId: string, guard: Guard, files?: MessageFile[]) {
+  async function admit(id: string, record: SendRecord, requestId: string, guard: Guard, files?: MessageFile[], onQueueSent?: () => void) {
     const known = conversations.get(id);
     if (!known?.turn) return write(id, record, () => ready(id, guard), files);
     if (files?.length) throw new RpcUnavailable("Attach files once the turn ends");
     if (known.turn.interrupted || known.messageQueue?.error) throw new RpcUnavailable(known.messageQueue ? HALTED : BUSY);
     const queue = known.messageQueue ??= { queued: [] };
     if (queue.queued.length >= 10) throw new RpcUnavailable("The queue is full");
-    queue.queued.push(Object.assign(record, { requestId, guard }));
+    queue.queued.push(Object.assign(record, { requestId, guard, onQueueSent }));
     changed(id);
     return "queued" as const;
   }
@@ -685,10 +685,10 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       return { kind: "started", conversationId };
     },
 
-    async send(id, { text, requestId, files, onSent }, guard) {
+    async send(id, { text, requestId, files, onSent, onQueueSent }, guard) {
       // Only a fresh direct delivery reports work. Replaying an earlier receipt does not reopen the session.
       const submit = async (record: SendRecord) => {
-        const result = await admit(id, record, requestId, guard, files);
+        const result = await admit(id, record, requestId, guard, files, onQueueSent);
         if (result !== "queued") onSent?.();
         return result;
       };

@@ -4,6 +4,7 @@
 // files and decodes them with its own format module into blocks.ts entries; this file knows no agent.
 import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, stat } from "node:fs/promises";
+import { oneLine } from "./agent-shared.ts";
 import type { Entry } from "./blocks.ts";
 import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
 
@@ -20,42 +21,48 @@ export async function present(places: { id: string; path: string }[]): Promise<T
   return found.filter((file) => file !== undefined).sort((a, b) => b.mtime - a.mtime);
 }
 
+const REPLY_SHOWN = 300;
+const replyLine = ({ parts }: Entry) => oneLine(parts.flatMap((part) => part.type === "text" || part.type === "note" ? [part.text] : []).join(" "), REPLY_SHOWN);
+
 type Paged<E extends Entry> = E & { source: number; position: number };
 
 /**
  * The last ENTRIES_SHOWN entries before byte `before` (the end by default), decoded from a window at the end that
  * doubles until it holds more or reaches the start, a batch at a time, so memory follows the page, not the window. The
- * reply revision is the position of the page's latest unread entry. Without `bodies` (a listing, which needs only the
- * reply revision), the page keeps no parts. `before` in the answer is the byte offset of the page's first record, when
- * records come before it.
+ * reply revision is the position of the page's latest unread entry, and the last reply the start of its text on one line.
+ * Without `bodies` (a listing, which needs only those two), the page keeps no parts. `before` in the answer is the byte
+ * offset of the page's first record, when records come before it.
  */
 export async function page<E extends Entry>(file: TranscriptFile, decoder: () => (line: Line) => E | undefined,
   { before = file.size, bodies = true }: { before?: number; bodies?: boolean } = {}) {
   const handle = await open(file.path, "r");
   try {
-    let start = before, decoded = 0, kept: Paged<E>[] = [];
+    let start = before, decoded = 0, kept: Paged<E>[] = [], reply: E | undefined;
     for (let window = WINDOW; start > 0 && decoded <= ENTRIES_SHOWN; window *= 2) {
       start = Math.max(0, before - window);
       decoded = 0;
       kept = [];
+      reply = undefined;
       const decode = decoder();
       for await (const batch of lineBatches(handle, start, before)) for (const line of batch) {
         const entry = decode(line);
         if (!entry) continue;
         decoded++;
+        if (entry.unread) reply = entry;
         if (kept.push({ ...entry, ...(bodies ? {} : { parts: [] }), source: line.at, position: line.at + 1 }) >= 2 * ENTRIES_SHOWN)
           kept.splice(0, kept.length - ENTRIES_SHOWN);
       }
     }
     const entries = kept.slice(-ENTRIES_SHOWN), first = entries[0]?.source;
-    return { entries, replyRevision: entries.findLast((entry) => entry.unread)?.position ?? 0,
+    const replyRevision = entries.findLast((entry) => entry.unread)?.position ?? 0;
+    return { entries, replyRevision, lastReply: replyRevision && reply ? replyLine(reply) : "",
       before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
   } finally { await handle.close(); }
 }
 
 /** What a sidebar listing keeps of one transcript: its size and mtime when its agent described it, the key it was
-    described with, the description, and its reply revision once read. Its agent may keep more of the same reads on it. */
-interface Described<About> { size: number; mtime: number; key?: string; about: About; replyRevision?: number;
+    described with, the description, and its latest reply once read. Its agent may keep more of the same reads on it. */
+interface Described<About> { size: number; mtime: number; key?: string; about: About; reply?: LatestReply;
   checked?: { after: number; found: boolean } }
 const unreadable = Symbol("unreadable");
 
@@ -114,9 +121,14 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
   } };
 }
 
-/** A described transcript's reply revision, read once (a failed read is tried again at the next look). */
-export async function replyRevision<E extends Entry>(entry: { replyRevision?: number }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {
-  return entry.replyRevision ??= await page(file, decoder, { bodies: false }).then((found) => found.replyRevision, () => undefined);
+/** A conversation's latest readable reply: its position, or zero, and the start of its text on one line. */
+export interface LatestReply { replyRevision: number; lastReply: string }
+export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "" };
+
+/** A described transcript's latest reply, read once (a failed read counts as none and is tried again at the next look). */
+export async function latestReply<E extends Entry>(entry: { reply?: LatestReply }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {
+  entry.reply ??= await page(file, decoder, { bodies: false }).then(({ replyRevision, lastReply }) => ({ replyRevision, lastReply }), () => undefined);
+  return entry.reply ?? NO_REPLY;
 }
 
 /**

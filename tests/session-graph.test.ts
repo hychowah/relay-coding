@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import type { LoggedMessage, MailboxState, Report } from "../src/mailbox-log.ts";
+import { graphOf, placesOf, recordsOf, type GraphFacts, type GraphSession } from "../src/session-graph.ts";
+import type { FullRow } from "../src/session-list.ts";
+import type { ChangeRecord, GraphChoice } from "../src/store.ts";
+
+const now = new Date(2026, 11, 28, 12).getTime(), minute = 60_000, hour = 60 * minute, day = 24 * hour;
+const project = "/srv/relay", role = `orchestrator:${project}`;
+const places = placesOf([{ target: { id: "relay", name: "Relay", directory: project } as any,
+  trees: ["", "/.claude/worktrees/one", "/.claude/worktrees/gone"].map((end) => ({ folder: project + end }) as any) }], (folder) => !folder.endsWith("gone"));
+const linked = `${project}/.claude/worktrees/one`;
+
+/** A small world: sessions, what they told each other in order, and the graph those make. */
+function world() {
+  const rows: FullRow[] = [], messages: LoggedMessage[] = [], choices = new Map<string, GraphChoice>(), settled = new Set<string>(), kept = new Map<string, ChangeRecord>();
+  const log: MailboxState = { messages, reports: new Map(), questions: [], orchestrators: new Map(), formerOrchestrators: new Set() };
+  const session = (fields: Partial<FullRow> = {}) => {
+    const row: FullRow = { agent: "claude", id: randomUUID(), title: "A change", folder: linked, running: true, status: "idle", asking: undefined, asked: undefined,
+      lastWriteAt: now - hour, startedAt: 1, replyRevision: 10, lastReply: "Done so far.", pinned: false, uncertain: false, ...fields } as FullRow;
+    rows.push(row);
+    return `${row.agent}:${row.id}`;
+  };
+  return { rows, log, choices, settled, kept, session,
+    orchestrator(fields: Partial<FullRow> = {}) {
+      const side = session({ folder: project, ...fields });
+      log.orchestrators.set(project, side);
+      return side;
+    },
+    say(from: string, to: string, kind: LoggedMessage["kind"], fields: Partial<LoggedMessage> = {}) {
+      messages.push({ seq: messages.length + 1, id: randomUUID(), at: now - 2 * hour + messages.length, from, to, kind, replyDue: false, delivery: "accepted", ...fields });
+    },
+    report(side: string, fields: Partial<Report> = {}) { log.reports.set(side, { at: now - hour, done: [], next: [], decided: [], reviewing: [], ...fields }); },
+    ask(side: string, at = now - minute) {
+      const id = randomUUID();
+      log.questions.push({ id, session: side, at, text: "Which one?", choices: ["A", "B"] });
+      return id;
+    },
+    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), settled: (id) => settled.has(id), ...fields }),
+    find(side: string, fields: Partial<GraphFacts> = {}): GraphSession | undefined {
+      return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
+    } };
+}
+
+test("a change's stage follows the messages between it and its orchestrator", () => {
+  const w = world(), lead = w.orchestrator(), one = w.session(), peer = w.session();
+  const stage = () => w.find(one)?.stage;
+  assert.equal(stage(), "building");
+  w.say(role, one, "brief", { replyDue: true });
+  w.say(one, peer, "hand-back");
+  assert.equal(stage(), "building", "a hand-back to another session is no hand-back");
+  w.say(one, role, "hand-back", { delivery: "failed" });
+  assert.equal(stage(), "building", "one that never arrived changes nothing");
+  w.say(one, role, "hand-back");
+  assert.equal(stage(), "handed-back");
+  w.report(lead, { reviewing: [one] });
+  assert.equal(stage(), "in-review");
+  w.say(role, one, "findings", { delivery: "failed" });
+  assert.equal(stage(), "in-review");
+  w.say(role, one, "findings");
+  assert.equal(stage(), "fixing-findings");
+  w.say(one, role, "hand-back");
+  assert.equal(stage(), "in-review");
+  w.say(role, one, "merged", { delivery: "failed" });
+  assert.equal(stage(), "merged", "a merge counts however its message went");
+  w.say(role, one, "brief");
+  assert.equal(stage(), "merged");
+});
+
+test("a session with work left that nothing will wake is halted, however old, and one that waits is not", () => {
+  const w = world(), state = (side: string) => w.find(side)?.state;
+  w.orchestrator();
+  const plain = w.session(), old = w.session({ lastWriteAt: now - 90 * day, status: "stopped", running: false });
+  assert.deepEqual([state(plain), state(old)], ["halted", "halted"], "also one never given a status");
+  assert.equal(state(w.session({ lastWriteAt: now - 14 * minute })), "idle");
+  assert.equal(state(w.session({ uncertain: true })), "idle", "its agent could not say whether it runs");
+  assert.equal(state(w.session({ status: "running" })), "working");
+
+  const gone = w.session({ folder: `${project}/.claude/worktrees/gone`, lastWriteAt: now - 3 * day });
+  assert.equal(w.find(gone), undefined, "without its worktree or a status it is no unfinished change");
+  w.report(gone);
+  assert.equal(state(gone), "halted", "its status says it is one");
+
+  const waiting = w.session(), briefed = w.session(), handedBack = w.session(), told = w.session();
+  w.say(role, briefed, "brief", { replyDue: true });
+  assert.equal(state(briefed), "halted");
+  w.say(role, waiting, "brief", { replyDue: true });
+  w.say(waiting, briefed, "question", { replyDue: true });
+  assert.deepEqual([state(waiting), w.find(waiting)?.waitsFor], ["waiting", briefed]);
+  w.say(handedBack, role, "hand-back", { replyDue: true });
+  assert.deepEqual([state(handedBack), w.find(handedBack)?.waitsFor], ["waiting", role]);
+  w.say(role, told, "wait");
+  assert.equal(state(told), "waiting");
+  w.say(role, told, "note");
+  assert.equal(state(told), "halted");
+});
+
+test("one that owes a reply is halted; an orchestrator that owes nothing is only asleep", () => {
+  const w = world(), one = w.session();
+  w.orchestrator();
+  const state = () => w.find(role)?.state;
+  w.say(role, one, "brief", { replyDue: true });
+  assert.equal(state(), "asleep");
+  w.say(one, role, "hand-back", { replyDue: true });
+  assert.equal(state(), "halted");
+  assert.equal(w.find(one)?.state, "waiting", "the one that waits for it is not");
+  w.log.messages.at(-1)!.at = now - minute;
+  assert.equal(state(), "asleep", "it has had no time to reply yet");
+  const helper = w.session({ folder: project });
+  assert.equal(w.find(helper)?.state, "idle", "a session in the main worktree without a status is no change");
+  w.say(one, helper, "question", { replyDue: true });
+  assert.equal(w.find(helper)?.state, "halted");
+});
+
+test("a choice holds until the next day, or for closed for good, and a newer reply or question ends it", () => {
+  const w = world(), one = w.session(), id = one.slice("claude:".length);
+  w.orchestrator();
+  const choose = (choice: "later" | "closed", at: number) => w.choices.set(one, { choice, at, replyRevision: 10 });
+  const state = (at = now) => w.find(one, { now: at })?.state;
+  const late = new Date(2026, 11, 28, 23, 50).getTime();
+  choose("later", late);
+  assert.equal(state(late + minute), "later");
+  assert.equal(w.graph({ now: late + minute }).waiting.length, 0);
+  assert.equal(state(late + 11 * minute), "halted");
+  choose("closed", now - hour);
+  assert.equal(state(), "closed");
+  assert.equal(state(now + 12 * hour), undefined, "it leaves 12 hours after it was closed");
+  w.ask(one, now - 2 * hour);
+  assert.equal(state(), "asking");
+  w.log.questions.length = 0;
+  w.rows.find((row) => row.id === id)!.replyRevision = 11;
+  assert.equal(state(), "halted");
+});
+
+test("finished sessions leave by age, and a project with its last one", () => {
+  const w = world(), one = w.session({ lastWriteAt: now - 5 * day }), other = w.session({ folder: project, lastWriteAt: now - 25 * hour });
+  w.orchestrator();
+  assert.equal(w.find(other), undefined);
+  w.say(role, one, "merged", { at: now - 11 * hour });
+  assert.deepEqual([w.find(one)?.state, w.find(one)?.since], ["merged", now - 11 * hour]);
+  assert.equal(w.graph().projects.length, 1);
+  assert.deepEqual(w.graph({ now: now + 2 * hour }).projects, [], "its sleeping orchestrator does not keep it");
+  w.rows.at(-1)!.status = "running";
+  assert.equal(w.graph({ now: now + 2 * hour }).projects[0]!.orchestrator?.state, "working");
+});
+
+test("what waits for the user is listed once each, questions before halted sessions", () => {
+  const w = world(), halted = w.session(), both = w.session({ asking: true, asked: "q" } as any), prompt = w.session({ status: "waiting" }), only = w.session({ asking: true, asked: "r", lastWriteAt: now - 30 * minute } as any);
+  w.orchestrator();
+  const asked = w.ask(both, now - 2 * hour), beside = w.ask(prompt, now - minute), done = w.ask(halted);
+  w.settled.add(done);
+  w.say(both, role, "note", { at: now - hour });
+  const { waiting } = w.graph();
+  assert.deepEqual(waiting.map((item) => [item.kind, item.session, "id" in item ? item.id : undefined]),
+    [["question", both, asked], ["request", prompt, undefined], ["request", only, undefined], ["question", prompt, beside], ["halted", halted, undefined]]);
+  assert.equal((waiting[0] as any).laterMessages, 1);
+});
+
+test("a line keeps its light while any message of the pair waits, and ends at the role", () => {
+  const w = world(), one = w.session(), two = w.session();
+  w.say(role, one, "brief", { replyDue: true });
+  assert.equal(w.graph().lines[0]!.due, undefined, "building is work, no reply to wait for");
+  w.say(one, two, "question", { replyDue: true });
+  w.say(one, two, "note", { delivery: "unconfirmed", reason: "No answer" });
+  w.say(one, "claude:gone", "note");
+  const { lines, projects } = w.graph(), line = lines.find(({ a, b }) => a !== role && b !== role)!;
+  assert.equal(lines.length, 2);
+  assert.deepEqual([line.newest.kind, line.newest.delivery, line.newest.reason, line.due?.from], ["note", "unconfirmed", "No answer", one]);
+  assert.deepEqual([projects[0]!.key, projects[0]!.orchestrator], [role, undefined], "the project's end is there without a holder");
+  w.say(one, role, "hand-back", { delivery: "waiting", replyDue: true });
+  assert.equal(w.graph().projects[0]!.messagesWaiting, 1);
+});
+
+test("a former orchestrator is no unfinished change, and without a mailbox the sessions still show", () => {
+  const w = world(), before = w.session({ lastWriteAt: now - 2 * day }), one = w.session();
+  w.log.formerOrchestrators.add(before);
+  w.report(before);
+  assert.equal(w.find(before), undefined);
+  assert.equal(w.find(one, { mailbox: undefined })?.state, "halted");
+  assert.deepEqual(w.graph({ mailbox: undefined }).lines, []);
+});
+
+test("what the messages said of a change outlives them", () => {
+  const w = world(), merged = w.session({ lastWriteAt: now - 40 * day }), handedBack = w.session({ lastWriteAt: now - 40 * day }), lead = w.session({ lastWriteAt: now - 40 * day });
+  w.orchestrator();
+  w.log.formerOrchestrators.add(lead);
+  for (const side of [merged, handedBack, lead]) w.report(side);
+  w.say(role, merged, "merged", { at: now - 40 * day });
+  w.say(handedBack, role, "hand-back");
+  for (const [side, record] of recordsOf(w.log, () => undefined)) w.kept.set(side, record);
+  w.log.messages.length = 0;
+  w.log.formerOrchestrators.clear();
+  assert.deepEqual([w.find(merged), w.find(lead), w.find(handedBack)?.stage, w.graph().waiting], [undefined, undefined, "handed-back", []]);
+  w.say(role, merged, "brief");
+  assert.equal(w.find(merged), undefined, "a new brief does not undo a merge the mailbox forgot");
+});
+
+test("a change keeps its project once git no longer lists its worktree", () => {
+  const w = world(), one = w.session({ folder: "/srv/relay-fix-x" });
+  w.orchestrator();
+  w.report(one);
+  assert.equal(w.graph().projects.length, 1);
+  assert.equal(w.graph().projects[0]!.name, "relay-fix-x");
+  w.say(role, one, "merged", { delivery: "failed" });
+  assert.deepEqual([w.find(one)?.stage, w.graph().projects.map(({ name }) => name)], ["merged", ["Relay"]]);
+});
+
+test("a merge whose message failed leaves nobody owing for that change, and a wait that failed tells nobody to wait", () => {
+  const w = world(), one = w.session(), two = w.session();
+  w.orchestrator();
+  w.say(role, one, "brief", { replyDue: true });
+  w.say(one, role, "hand-back", { replyDue: true });
+  assert.equal(w.find(role)?.state, "halted");
+  w.say(role, one, "merged", { delivery: "failed" });
+  assert.deepEqual([w.find(role)?.state, w.find(one)?.state, w.graph().lines[0]!.due], ["asleep", "merged", undefined]);
+  w.say(one, role, "question", { replyDue: true });
+  assert.equal(w.find(role)?.state, "halted", "a question still wants its answer");
+  w.say(role, two, "wait", { delivery: "failed" });
+  assert.equal(w.find(two)?.state, "halted");
+  w.say(role, two, "wait");
+  w.say(role, two, "note", { delivery: "failed" });
+  assert.equal(w.find(two)?.state, "waiting");
+});
+
+test("a folder belongs to its worktree's repository, and projects keep the menu's order", () => {
+  const listed = [{ target: { id: "b", name: "Beta", directory: "/srv/b" } as any, trees: [] },
+    { target: { id: "a", name: "Alpha fix", directory: "/srv/a-fix" } as any, trees: [{ folder: "/srv/a" }, { folder: "/srv/a-fix" }] as any }];
+  const found = placesOf(listed, () => true), of = (folder: string) => { const { project, linked } = found.placeOf(folder); return [project, linked]; };
+  assert.deepEqual(found.projects, [{ path: "/srv/b", name: "Beta" }, { path: "/srv/a", name: "a" }]);
+  assert.deepEqual([of("/srv/a"), of("/srv/a-fix/src"), of("/srv/b"), of("/srv/b/inside"), of("/srv/c/.claude/worktrees/x"), of("/srv/a/.claude/worktrees/new/src")],
+    [["/srv/a", false], ["/srv/a", true], ["/srv/b", false], ["/srv/b/inside", false], ["/srv/c", true], ["/srv/a", true]]);
+});

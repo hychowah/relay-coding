@@ -5,7 +5,7 @@ import { compress } from "hono/compress";
 import { html, raw } from "hono/html";
 import { stream, streamSSE } from "hono/streaming";
 import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -26,15 +26,17 @@ import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgy
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
-import { createConversationFollow, type ConversationFollow } from "./conversation-follow.ts";
+import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, LastModels, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, LastModels, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
+import { isSide, mailboxLog } from "./mailbox-log.ts";
+import { createSessionGraph, placesOf } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { relistFor, type Change, type Worktree } from "./workspace.ts";
 import { localHost } from "./workspace-host.ts";
@@ -109,12 +111,13 @@ export interface CodingAppOptions {
   antigravityModels: AntigravityModels; // agy's model list, from `agy models`, and its account usage
   usageLog: UsageLog; // every good account usage reading, kept for good (usage-log.jsonl)
   dataDir: string;
+  mailboxDir: string; // the coding mailbox's folder, only read, for the graph
   terminal: TerminalLaunch; // how the Terminal dock's shell starts
   remote: RemoteWorkspaces; // workspaces on other devices (docs/remote-devices.md); none without a devices file
 }
 
 export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot,
-  antigravity, antigravityModels, usageLog, dataDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
+  antigravity, antigravityModels, usageLog, dataDir, mailboxDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
   const app = new Hono();
   // The machine a workspace's folders are on (workspace-host.ts): this computer, or the device its target names, which
   // the targets file was checked to list (config.ts). Every workspace read asks it; nothing falls back to here.
@@ -476,18 +479,19 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     const host = hostOf(target), rowsOnly = c.req.query("sessions") === "only";
     const device = () => host.device ? { device: remote.view(host.device) } : {};
+    const waiting = graphWaiting();
     try {
       // A sidebar status refresh never connects to a device.
       const trees = await treesOf(target, rowsOnly);
       const branches = new Map(foldersOf(target, trees).map((folder) =>
         [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
       const sessionRows = async () => {
-        const { rows, finished, days, activity, workspaceOrder, warning } = await sessions((folder) => branches.has(folder));
+        const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar((folder) => branches.has(folder));
         // `branch` only for a worktree on a branch: a mention's reference names no folder (mentions.js).
         const branchOf = (folder: string) => trees.find((tree) => tree.folder === folder)?.branch;
         const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: row.folder,
           ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) });
-        return { sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
+        return { ...await waiting, sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
           ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder,
           ...(warning ? { warning } : {}) };
       };
@@ -612,8 +616,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
   // repository's project. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
+    const waiting = graphWaiting();
     try {
-      const { rows, finished, days, activity, workspaceOrder, warning } = await sessions();
+      const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar();
       // Each row's visible workspace and branch, from the worktrees last listed, for a mention's reference (mentions.js).
       const spaces = (await listings(workspaces())).map(({ target, trees }) => ({ target, trees, folders: foldersOf(target, trees) }));
       const groups = new Map<string, { project: string; sessions: (ReturnType<typeof listed> & { targetId?: string; branch?: string })[] }>();
@@ -624,17 +629,44 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         groups.get(project)!.sessions.push({ ...listed(row),
           ...(space ? { targetId: space.target.id, ...(branch ? { branch } : {}) } : {}) });
       }
-      return c.json({ groups: [...groups.values()], ...(finished.length ? { finished: finished.map(listed) } : {}),
+      return c.json({ ...await waiting, groups: [...groups.values()], ...(finished.length ? { finished: finished.map(listed) } : {}),
         ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder, ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });
   // Both sidebar views use the same worktree listing for the activity badges and the menu order.
-  const sessions = createSessionList(agents, pins, names, cleanup, async (sessionFolders) => {
+  const sessionList = createSessionList(agents, pins, names, cleanup, async (sessionFolders) => {
     // A hidden target's new worktrees still need its permission mode on a later send. Only this computer's folders.
     await relistFor(allWorkspaces().filter((target) => !target.device), sessionFolders.filter((folder) => pathOf(folder).device === LOCAL_DEVICE));
     const listed = await listings(workspaces());
     return listed.map(({ target, trees }) => ({ id: target.id, folders: foldersOf(target, trees) }));
+  });
+  // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
+  // this app only reads: what the user answered, dismissed or put off is kept here.
+  const mailbox = mailboxLog(mailboxDir), graphChoices = new GraphChoices(dataDir), settledQuestions = new SettledQuestions(dataDir);
+  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, settled: settledQuestions,
+    places: async () => placesOf(await listings(workspaces()), existsSync) });
+  // How much waits for the user in all projects, for the switch beside the sidebar. A listing never fails for it, and
+  // asks at its own start, so both share one call for what runs.
+  const graphWaiting = () => graph.read().then(({ waiting }) => ({ graphWaiting: waiting.length }), () => ({}));
+  app.get("/api/graph", async (c) => {
+    try { return c.json(await graph.read()); }
+    catch (error) { return c.json(failed("The graph could not be read", error), 502); }
+  });
+  app.get("/api/graph/messages", (c) => {
+    const { a, b } = c.req.query();
+    if (!isSide(a) || !isSide(b)) return c.json({ error: "Not two sessions." }, 400);
+    const found = mailbox.between(a, b);
+    return "unavailable" in found ? c.json({ error: found.unavailable }, 502) : c.json(found);
+  });
+  const questionClosed = (how: "settled" | "gone") => ({ error: how === "settled" ? "You already answered or dismissed this question." : "This question is no longer open." });
+  app.post("/api/graph/questions/:id/dismiss", (c) => {
+    const id = c.req.param("id");
+    if (!CONVERSATION_ID.test(id)) return c.json({ error: "Not a question." }, 400);
+    const how = graph.question(id);
+    if (how !== "open") return c.json(questionClosed(how), 409);
+    try { settledQuestions.add(id); return c.json({ ok: true }); }
+    catch { return c.json({ error: "The choice could not be saved." }, 500); }
   });
 
   // The workspace and worktree a session's folder belongs to, from the worktrees git last listed for each
@@ -697,9 +729,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!isConversation(c.req.param("agent"), c.req.param("id"))) return c.json({ error: "Not a conversation." }, 404);
     await next();
   });
-  // Every action on a conversation is for the agents this app drives, except pin, finish, rename and Not waiting, which only
-  // this app keeps; inside the action routes the agent is a DrivenAgent. A new action route is refused here by default.
-  const ownActions = ["pin", "finish", "rename", "not-waiting"];
+  // Every action on a conversation is for the agents this app drives, except pin, finish, rename, Not waiting and the graph's
+  // choices, which only this app keeps; inside the action routes the agent is a DrivenAgent. A new action route is refused here by default.
+  const ownActions = ["pin", "finish", "rename", "not-waiting", "graph"];
   app.post(`${CONVERSATION}/:action/*`, async (c, next) => {
     const agent = c.req.param("agent") as Agent;
     if (!isDriven(agent) && !ownActions.includes(c.req.param("action")))
@@ -723,7 +755,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
       agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
-      startedAt: opened.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
+      startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
       ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
       ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
@@ -776,37 +808,51 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
   // It opens with {type: "ready", streamId}, then carries `conversation-changed` for the conversation the screen
-  // follows. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
-  const updateStreams = new Map<string, ConversationFollow["follow"]>();
-  const watch = ({ agent, id }: { agent: Agent; id: string }, onChange: () => void) => agents[agent].watch(id, onChange);
+  // follows, and `graph-changed` after the mailbox changed, for a screen that shows the graph. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
+  type Followed = { agent: Agent; id: string };
+  const updateStreams = new Map<string, (conversation: Followed | undefined, graph: boolean) => Promise<unknown>>();
+  const watch = ({ agent, id }: Followed, onChange: () => void) => agents[agent].watch(id, onChange);
   app.get("/api/events", (c) => streamSSE(c, async (stream) => {
     const streamId = randomUUID();
     const send = (event: object) => stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {});
     // The followed conversation refreshes when its watch starts, when its transcript changes, when its Claude Code
     // job's saved model or effort changes, and when what this app holds for it live changes: a tool permission request
     // held for the screen, Codex's status and approvals, or a generated Codex title saved here.
-    const following = createConversationFollow(watch, () => { void send({ type: "conversation-changed" }); });
+    const following = createFollow(watch, () => { void send({ type: "conversation-changed" }); });
+    // Several messages at once are one change.
+    let pending: NodeJS.Timeout | undefined;
+    const watching = createFollow<true>((_, onChange) => mailbox.watch(onChange), () => {
+      pending ??= setTimeout(() => { pending = undefined; void send({ type: "graph-changed" }); }, 250);
+    });
+    let showsGraph = false;
     // The stream stays open until the screen closes it. A comment line every 25 seconds makes a screen that left
     // without closing it fail a write, which closes it, and keeps a proxy's idle timeout from cutting a quiet stream.
     const closed = new Promise<void>((done) => stream.onAbort(done));
     const alive = setInterval(() => { void stream.write(": keep-alive\n\n").catch(() => {}); }, 25_000);
-    updateStreams.set(streamId, following.follow);
+    updateStreams.set(streamId, (conversation, graph) => {
+      const changed = graph !== showsGraph;
+      showsGraph = graph;
+      return Promise.all([following.follow(conversation), changed ? watching.follow(graph || undefined) : undefined]);
+    });
     try {
       await send({ type: "ready", streamId });
       await closed;
     } finally {
       clearInterval(alive);
       updateStreams.delete(streamId);
-      await following.close();
+      await Promise.all([following.close(), watching.close()]);
+      clearTimeout(pending);
     }
   }));
-  // The conversation, {agent, id}, whose changes the screen's update stream carries from now on; {} for none.
+  // The conversation, {agent, id}, whose changes the screen's update stream carries from now on; without one, none.
+  // `graph: true` adds the graph's.
   app.post("/api/events/:streamId/follow", async (c) => {
     const follow = updateStreams.get(c.req.param("streamId"));
     if (!follow) return c.json({ error: "This update stream has closed." }, 404);
-    const { agent, id } = await body(c);
+    const { agent, id, graph } = await body(c);
+    if (graph !== undefined && typeof graph !== "boolean") return c.json({ error: "Expected whether the graph shows." }, 400);
     if ((agent !== undefined || id !== undefined) && !isConversation(agent, id)) return c.json({ error: "Not a conversation." }, 400);
-    await follow(agent === undefined ? undefined : { agent: agent as Agent, id: id as string });
+    await follow(agent === undefined ? undefined : { agent: agent as Agent, id: id as string }, graph === true);
     return c.json({ ok: true });
   });
 
@@ -846,14 +892,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return { text: text ?? "", files };
   }
 
-  app.post(`${CONVERSATION}/messages`, async (c) => {
-    const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
-    if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
-    const parsed = message(c, input);
-    if (parsed instanceof Response) return parsed;
-    const { text, files } = parsed;
-    if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
-    const agent = c.req.param("agent") as DrivenAgent;
+  // Sends a checked message to its conversation. `delivered` is called once the agent has it, which for one
+  // that waits in this app's Antigravity queue is after the answer to this request.
+  const sendMessage = async (c: Context, agent: DrivenAgent, id: string, { text, files, requestId }: { text: string; files: MessageFile[]; requestId: string },
+    input: Record<string, unknown>, delivered: () => void) => {
     // Codex and agy say whether they took a message, which is never sent twice: an unclear one asks the user to check
     // first, and every failure keeps the draft.
     const confirmed = (method: "codex" | "antigravity", deliver: () => Promise<void | "queued">) => withSendLog(id, async (receipt) => {
@@ -866,6 +908,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json({ status: "queued" });
         }
         receipt.outcome = "sent";
+        delivered();
         if (method === "codex") reopen(agent, id);
         return c.json({});
       } catch (error) {
@@ -881,7 +924,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (input.answerTo !== undefined || input.resume !== undefined || input.clearStaleClaim !== undefined)
           return c.json({ error: "Antigravity messages cannot answer a question or request a resume." }, 400);
         if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
-        return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id) }));
+        return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id), onQueueSent: delivered }));
       case "claude": {
         const answerTo = input.answerTo;
         if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
@@ -897,12 +940,52 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (/^[/!]/.test(text.trimStart())) return c.json({ error: "Type commands in its terminal." }, 400);
         try {
           const result = await claudeConversations.send(id, requestId, { text, files, answerTo, resume: resume === true, clearStaleClaim: clearStaleClaim === true });
-          if (result.kind === "accepted") return c.json(result.delivery);
+          if (result.kind === "accepted") { delivered(); return c.json(result.delivery); }
           return c.json({ error: result.reason }, result.kind === "question-closed" ? 409 : 502);
         } catch (error) { return staleClaim(c, "The message was not sent", error) ?? c.json(failed("The message was not sent", error), 502); }
       }
       default: return noCase(agent);
     }
+  };
+  // The mailbox questions an answer is on its way to, so two presses never answer one twice; and the request of each
+  // answer that Antigravity's queue here still held when it was last looked at.
+  const answering = new Set<string>(), queuedAnswers = new Map<string, string>();
+  app.post(`${CONVERSATION}/messages`, async (c) => {
+    const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
+    if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
+    const parsed = message(c, input);
+    if (parsed instanceof Response) return parsed;
+    const { text, files } = parsed;
+    if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
+    const agent = c.req.param("agent") as DrivenAgent;
+    // The user's answer to a question in the mailbox: a message as any other, whose delivery also settles the question.
+    const send = (delivered: () => void) => sendMessage(c, agent, id, { text, files, requestId }, input, delivered);
+    const question = input.mailboxQuestion;
+    if (question === undefined) return send(() => {});
+    if (typeof question !== "string" || !CONVERSATION_ID.test(question) || input.answerTo !== undefined) return c.json({ error: "Invalid question." }, 400);
+    const how = graph.question(question, { agent, id });
+    if (how !== "open") return c.json(questionClosed(how), 409);
+    const waits = queuedAnswers.get(question);
+    if (answering.has(question) || (waits !== undefined && waits !== requestId && antigravity.live(id)?.messageQueue?.queued.some((entry) => entry.requestId === waits))) return c.json({ error: "An answer to this question is being sent." }, 409);
+    answering.add(question);
+    // The session has the answer, so a failed save must not turn it into a failed send.
+    const settle = () => {
+      queuedAnswers.delete(question);
+      try { settledQuestions.add(question); } catch { console.warn("A question was answered but that could not be saved."); }
+    };
+    if (agent === "antigravity") queuedAnswers.set(question, requestId);
+    try { return await send(settle); }
+    finally { answering.delete(question); }
+  });
+  // The user's choice for a halted session in the graph: `later`, off their list until the next day, or `closed`, off
+  // the graph. It changes nothing in the session. `replyRevision` is the reply they saw, so a newer one ends it.
+  app.post(`${CONVERSATION}/graph`, async (c) => {
+    const { choice, replyRevision } = await body(c);
+    if ((choice !== "later" && choice !== "closed") || !Number.isSafeInteger(replyRevision) || (replyRevision as number) < 0)
+      return c.json({ error: "Expected later or closed, and the session’s last reply." }, 400);
+    try { graphChoices.set(c.req.param("agent") as Agent, c.req.param("id")!, { choice, at: Date.now(), replyRevision: replyRevision as number }); }
+    catch { return c.json({ error: "The choice could not be saved." }, 500); }
+    return c.json({ ok: true });
   });
   // Not waiting: the user says what a conversation asked, as its sidebar row or header showed it (`asked`), no longer
   // needs them. `asks` (agent-shared.ts) compares it with what the conversation asks at each read, so a stale one sets

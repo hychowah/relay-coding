@@ -15,7 +15,7 @@ export interface AgentConversations {
   /** Every conversation the sidebar may show, in any order, each with when it was last written. Reads no transcript.
       `warning`: agent state that could not be read; the candidates that could be read still come. Throws nothing. */
   candidates(): Promise<{ candidates: Candidate[]; warning?: string }>;
-  /** The conversation's snapshot parts: its row, its start, the agent's page and the position before that page.
+  /** The conversation's snapshot parts: its row, the agent's page and the position before that page.
       Undefined when it could not be found here. May throw `Unreadable` (agent-shared.ts) when agent state it needs
       exists but cannot be read now, so that is not taken for absent (today only Antigravity's unreadable list does).
       Starts and attaches nothing. */
@@ -39,15 +39,16 @@ export interface Candidate {
 }
 
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with
-    `oneLine` (agent-shared.ts). `replyRevision`: the position of its latest readable agent output, or zero.
+    `oneLine` (agent-shared.ts). `startedAt`: when it started (ms), or zero. `replyRevision`: the position of its latest
+    readable agent output, or zero, and `lastReply` the start of that output on one line; a row not listed may have neither.
     `activity`: what it is doing, one answer for its row, the workspace counts and its snapshot; `running`: its row
     shows as active. */
-export interface Listed { id: string; title: string; folder: string; lastWriteAt: number; replyRevision: number;
+export interface Listed { id: string; title: string; folder: string; startedAt: number; lastWriteAt: number; replyRevision: number; lastReply: string;
   activity: SessionActivity & { running: boolean } }
 
 /** A conversation as its snapshot shows it. `before`: the position of the page's first record, when records come
     before it. */
-export interface Opened { listed: Listed; startedAt: number; before: number | null; page: ConversationPage }
+export interface Opened { listed: Listed; before: number | null; page: ConversationPage }
 
 /** The agent's part of a snapshot (docs/api.md). The route adds what this app knows: the conversation's name and
     its workspace place. */

@@ -206,7 +206,7 @@ test("+ in an added folder starts in that folder or a worktree git reports for i
   assert.deepEqual([folder.folder, folder.worktrees, shown(folder)], [plain, [], [ids[1]]]);
 
   assert.deepEqual(await workspace(repoId + "?sessions=only"), {
-    sessions: repo.sessions, activity: repo.activity, workspaceOrder: [plainId, repoId, "notes", "planner"] });
+    sessions: repo.sessions, activity: repo.activity, graphWaiting: 1, workspaceOrder: [plainId, repoId, "notes", "planner"] });
 
   claudeAgents.ran();
   const create = (targetId: string, worktree: string) => post("/api/sessions", { targetId, agent: "claude", worktree, text: "Fix x." });
@@ -433,11 +433,11 @@ test("a transcript whose read failed is read again at the next listing, though i
   const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const id = randomUUID();
   const path = transcript(dir, "codex", id, codexIn(id, join(dir, "repo")), Date.now() - 5 * 24 * 60 * 60_000);
-  // Its first open fails, as a file busy or briefly unreadable would.
-  let failed = false;
+  // It cannot be opened during the first listing, as a file busy or briefly unreadable would.
+  let failed = false, busy = true;
   const open = fs.promises.open;
   const failing = t.mock.method(fs.promises, "open", ((file: unknown, ...rest: unknown[]) => {
-    if (file === path && !failed) { failed = true; return Promise.reject(Object.assign(new Error("EBUSY"), { code: "EBUSY" })); }
+    if (file === path && busy) { failed = true; return Promise.reject(Object.assign(new Error("EBUSY"), { code: "EBUSY" })); }
     return (open as Function)(file, ...rest);
   }) as typeof open);
   // The app imports open by name, so the built-in module's exports are synced both ways.
@@ -446,6 +446,7 @@ test("a transcript whose read failed is read again at the next listing, though i
   const ids = async () => (await (await request("/api/workspaces/repo?sessions=only")).json()).sessions.map((row: any) => row.conversation.id);
   assert.deepEqual(await ids(), []);
   assert.ok(failed);
+  busy = false;
   assert.deepEqual(await ids(), [id]);
 });
 

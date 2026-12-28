@@ -11,7 +11,7 @@ import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, t
 import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import type { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { listingCache, messages, page, present, replyRevision, watchTranscript, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -30,8 +30,9 @@ interface Conversation {
   id: string;
   title: string;
   folder: string;
+  startedAt: number; // ms, or zero
   lastWriteAt: number; // ms
-  replyRevision: number; // byte position of the latest readable agent output, or zero
+  reply: LatestReply;
   running: boolean; // see codexRuns
   busy: boolean; // working now
   asking: boolean; // an unanswered synchronous question
@@ -59,10 +60,10 @@ async function describe(file: TranscriptFile, name: string | undefined) {
 const codexRuns = (file: TranscriptFile, turn?: codexTranscript.Turn) =>
   Date.now() - file.mtime < (turn === "working" ? CODEX_TURN : CODEX_RECENT);
 
-function conversation(file: TranscriptFile, about: { folder: string; title: string }, replyRevision: number, turn?: codexTranscript.Turn,
+function conversation(file: TranscriptFile, about: { folder: string; title: string; startedAt: number }, reply: LatestReply, turn?: codexTranscript.Turn,
   followUps?: string[]): Conversation {
   const runs = codexRuns(file, turn);
-  return { id: file.id, title: about.title, folder: about.folder, lastWriteAt: file.mtime, replyRevision,
+  return { id: file.id, title: about.title, folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
     running: runs, busy: runs && turn === "working", asking: typeof turn === "object",
     ...(typeof turn === "object" ? { question: turn.question } : {}), ...(followUps?.length ? { followUps } : {}) };
 }
@@ -139,8 +140,8 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
   // A conversation this app's connection follows shows as active however long its rollout has been quiet.
   const rowOf = (conversation: Conversation, { followed, ...now } = activityOf(conversation)): Listed => {
-    const { id, title, folder, lastWriteAt, replyRevision } = conversation;
-    return { id, title, folder, lastWriteAt, replyRevision, activity: { ...now, running: conversation.running || followed } };
+    const { id, title, folder, startedAt, lastWriteAt, reply } = conversation;
+    return { id, title, folder, startedAt, lastWriteAt, replyRevision: reply.replyRevision, lastReply: reply.lastReply, activity: { ...now, running: conversation.running || followed } };
   };
 
   // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection
@@ -158,9 +159,9 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     const followUps = entry.followUps ?? [];
     if (!listed) {
       return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || followUps.length
-        ? { row: rowOf(conversation(file, about, 0, entry.turn, followUps)), listed } : undefined;
+        ? { row: rowOf(conversation(file, about, NO_REPLY, entry.turn, followUps)), listed } : undefined;
     }
-    return { row: rowOf(conversation(file, about, await replyRevision(entry, file, codexTranscript.decoder) ?? 0, entry.turn, followUps)), listed,
+    return { row: rowOf(conversation(file, about, await latestReply(entry, file, codexTranscript.decoder), entry.turn, followUps)), listed,
       messages: messages(entry, file, codexTranscript.decoder) };
   }
 
@@ -199,11 +200,11 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       if (!file || !about) return;
       const newest = await page(file, codexTranscript.decoder);
       const latest = await codexTranscript.latest(file.path, file.size);
-      const listed = conversation(file, { ...about, folder: placed(id, about) }, newest.replyRevision, await codexTranscript.turn(file.path, file.size),
+      const listed = conversation(file, { ...about, folder: placed(id, about) }, newest, await codexTranscript.turn(file.path, file.size),
         latest.followUps.map((question) => question.id));
       const now = activityOf(listed);
       // The page shows paths in the conversation's folder relative to it, as Codex wrote them on its device.
-      return { listed: rowOf(listed, now), startedAt: about.startedAt, before: newest.before,
+      return { listed: rowOf(listed, now), before: newest.before,
         page: await pageOf({ ...listed, folder: about.folder, entries: newest.entries, latest }, now) };
     },
 

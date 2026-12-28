@@ -95,7 +95,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
       pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"),
       codex: codexes,
-      antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
+      mailboxDir: join(dir, "mailbox"), antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
       terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   };
   let app = build();

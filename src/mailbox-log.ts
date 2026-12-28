@@ -1,0 +1,148 @@
+// The coding mailbox's record of its sessions, read only: who told whom what, what each session says of itself, what
+// the user was asked, and who coordinates a project. The tables and what they mean are the mailbox's own contract
+// (SCHEMA in packages/coding-mailbox/src/message-log.ts), and this file is the app's one reader of it: no other knows a
+// column. It never writes, creates or starts anything. All text in it is untrusted; every answer here bounds it.
+import { lstatSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { oneLine } from "./agent-shared.ts";
+import { watchTranscript } from "./transcripts.ts";
+
+/**
+ * One end of a message: a session as `<agent>:<conversation id>`, or `orchestrator:<project path>` when it was that
+ * project's orchestrator, whoever holds the role now, so a handover moves no line. A session that holds a role now is
+ * that role in every message it ever sent or got.
+ */
+export type Side = string;
+const SESSION = /^(claude|codex|antigravity):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ROLE = "orchestrator:";
+export const roleSide = (project: string): Side => ROLE + project;
+/** Whether text from the screen has the form of a side. */
+export const isSide = (value: unknown): value is Side => typeof value === "string" && value.length <= 4096
+  && (SESSION.test(value) || value.startsWith(`${ROLE}/`));
+
+export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
+
+export interface LoggedMessage {
+  seq: number; // the order of the messages
+  id: string;
+  at: number; // ms
+  from: Side;
+  to?: Side; // none while the session it starts is not known
+  kind: typeof MESSAGE_KINDS[number];
+  /** The recipient still has to deal with it: the mailbox's own answer, never worked out again here. */
+  replyDue: boolean;
+  /** `unconfirmed`: it may have arrived. `waiting`: for the project's next orchestrator. */
+  delivery: "sending" | "accepted" | "failed" | "unconfirmed" | "waiting";
+  reason?: string; // why it is `failed` or `unconfirmed`
+}
+/** What a session last said of itself, and when. */
+export interface Report { at: number; purpose?: string; now?: string; done: string[]; next: string[]; decided: string[]; reviewing: Side[] }
+/** A question to the user that its session has not closed. */
+export interface AskedQuestion { id: string; session: Side; at: number; text: string; choices: string[] }
+
+export interface MailboxState {
+  messages: LoggedMessage[]; // in order
+  reports: Map<Side, Report>; // by session, also for one that holds a role
+  questions: AskedQuestion[]; // oldest first
+  /** Each project that had an orchestrator, by path, with the session that holds the role now, if one does. */
+  orchestrators: Map<string, Side | undefined>;
+  /** The sessions that were a project's orchestrator and hold no role now. */
+  formerOrchestrators: Set<Side>;
+}
+
+const BUSY_MS = 200; // a write under way makes a read wait this long, then the read says the mailbox is unavailable
+const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts as unconfirmed
+const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, QUESTIONS_SHOWN = 500;
+
+const text = (value: unknown, max: number) => typeof value === "string" ? oneLine(value.slice(0, 4 * max), max) : "";
+const texts = (value: unknown, count: number, max: number) =>
+  (Array.isArray(value) ? value : []).slice(0, count).map((item) => text(item, max)).filter(Boolean);
+const parsed = (value: unknown): any => { try { return JSON.parse(String(value)); } catch { return undefined; } };
+
+/** The mailbox in `directory`, its default or the one its processes were given. */
+export function mailboxLog(directory: string) {
+  const file = join(directory, "mailbox.sqlite");
+
+  /** Runs `query` over the mailbox, opened for this one read, after the checks its own processes make of it. */
+  function reading<T>(query: (db: DatabaseSync) => T): T | { unavailable: string } {
+    let db: DatabaseSync | undefined;
+    try {
+      if (!isAbsolute(directory)) return { unavailable: "CODING_MAILBOX_DIR is not an absolute path." };
+      const folder = lstatSync(directory, { throwIfNoEntry: false }), found = folder && lstatSync(file, { throwIfNoEntry: false });
+      if (!found) return { unavailable: "There is no coding mailbox on this computer yet." };
+      const own = process.getuid?.();
+      if (!folder.isDirectory() || !found.isFile() || found.nlink !== 1 || folder.uid !== own || found.uid !== own || (folder.mode | found.mode) & 0o077)
+        return { unavailable: "The coding mailbox is not a private file of this user." };
+      db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_MS });
+      db.exec("BEGIN"); // every query sees the same moment
+      return query(db);
+    } catch { return { unavailable: "The coding mailbox could not be read." }; }
+    finally { db?.close(); }
+  }
+
+  function messagesIn(db: DatabaseSync, holders: Map<Side, string>): LoggedMessage[] {
+    const side = (session: unknown, role: unknown): Side | undefined => {
+      if (typeof role === "string" && isAbsolute(role)) return roleSide(role);
+      if (typeof session !== "string" || !SESSION.test(session)) return undefined;
+      const project = holders.get(session);
+      return project === undefined ? session : roleSide(project);
+    };
+    const settled = Date.now() - UNCONFIRMED;
+    return db.prepare(`SELECT seq, id, sent_at, sender, sender_role, recipient, recipient_role, kind, result, reason, reply_due FROM session_messages ORDER BY seq`).all().flatMap((row): LoggedMessage[] => {
+      const from = side(row.sender, row.sender_role), to = side(row.recipient, row.recipient_role), at = Number(row.sent_at);
+      const kind = MESSAGE_KINDS.find((known) => known === row.kind);
+      if (!from || !kind) return [];
+      const delivery = row.result === "unknown" || (row.result === "sending" && at <= settled) ? "unconfirmed"
+        : (["sending", "accepted", "failed", "waiting"] as const).find((known) => known === row.result);
+      if (!delivery) return [];
+      return [{ seq: Number(row.seq), id: String(row.id), at, from, ...(to ? { to } : {}), kind,
+        replyDue: row.reply_due === 1, delivery, ...(row.reason ? { reason: text(row.reason, REASON) } : {}) }];
+    });
+  }
+
+  function orchestratorsIn(db: DatabaseSync): MailboxState["orchestrators"] {
+    return new Map(db.prepare("SELECT project, session FROM orchestrators").all().flatMap((row) => {
+      if (typeof row.project !== "string" || !isAbsolute(row.project)) return [];
+      return [[row.project, typeof row.session === "string" && SESSION.test(row.session) ? row.session : undefined] as const];
+    }));
+  }
+  const holdersOf = (orchestrators: MailboxState["orchestrators"]) =>
+    new Map([...orchestrators].flatMap(([project, session]) => session ? [[session, project] as const] : []));
+
+  return {
+    /** Everything the mailbox says now, or why it cannot be read, a sentence for the screen. Never throws. */
+    read: (): MailboxState | { unavailable: string } => reading((db) => {
+      const orchestrators = orchestratorsIn(db);
+      const reports = new Map(db.prepare("SELECT session, updated_at, status FROM session_statuses").all().flatMap((row) => {
+        const status = parsed(row.status);
+        if (typeof row.session !== "string" || !SESSION.test(row.session) || !status || typeof status !== "object") return [];
+        const purpose = text(status.purpose, 300), now = text(status.now, 120);
+        return [[row.session, { at: Number(row.updated_at), ...(purpose ? { purpose } : {}), ...(now ? { now } : {}),
+          done: texts(status.done, 8, 120), next: texts(status.next, 8, 120), decided: texts(status.decided, 8, 200),
+          reviewing: texts(status.reviewing, 10, 100).filter((session) => SESSION.test(session)) }] as const];
+      }));
+      const questions = db.prepare(`SELECT id, session, asked_at, substr(question, 1, 2000) AS question, choices FROM user_questions
+        WHERE closed_at IS NULL ORDER BY asked_at LIMIT ${QUESTIONS_SHOWN}`).all().flatMap((row): AskedQuestion[] =>
+        typeof row.session !== "string" || !SESSION.test(row.session) ? [] : [{ id: String(row.id), session: row.session, at: Number(row.asked_at),
+          text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, 200) }]);
+      const holders = holdersOf(orchestrators);
+      const formerOrchestrators = new Set(db.prepare(`SELECT DISTINCT sender AS session FROM session_messages WHERE sender_role IS NOT NULL
+        UNION SELECT DISTINCT recipient FROM session_messages WHERE recipient_role IS NOT NULL AND recipient IS NOT NULL`).all()
+        .map((row) => String(row.session)).filter((session) => !holders.has(session)));
+      return { orchestrators, formerOrchestrators, reports, questions, messages: messagesIn(db, holders) };
+    }),
+
+    /** The newest messages between two sides, oldest first, each with its text (up to 32,000 characters). */
+    between: (a: Side, b: Side): { messages: (LoggedMessage & { text: string })[] } | { unavailable: string } => reading((db) => {
+      const pair = messagesIn(db, holdersOf(orchestratorsIn(db)))
+        .filter(({ from, to }) => (from === a && to === b) || (from === b && to === a)).slice(-PAIR_SHOWN);
+      const body = db.prepare(`SELECT substr(body, 1, ${BODY}) AS body FROM session_messages WHERE seq = ?`);
+      return { messages: pair.map((message) => ({ ...message, text: String(body.get(message.seq)?.body ?? "") })) };
+    }),
+
+    /** Calls `onChange` once it watches and after each write to the mailbox, also one created later, until the stop. */
+    watch: (onChange: () => void): Promise<() => void> => watchTranscript(async () => file, onChange),
+  };
+}
+export type MailboxLog = ReturnType<typeof mailboxLog>;

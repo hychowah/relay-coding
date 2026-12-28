@@ -209,6 +209,12 @@ Record which steps passed, the Codex version, and the device's platform here.
 
 ## What is verified
 
+The session graph's server half is verified only against stand-ins: a synthetic mailbox made with the mailbox package's
+own code, synthetic transcripts, and the stand-in `claude`, Codex app-server and `agy acp` for answers. The mailbox's
+messages, statuses and questions of a real day of work, and how many old sessions show as stopped there, were not
+looked at. A Codex or Antigravity session outside this app's own connection that runs a command without writing for
+over 15 minutes looks idle, so it may show as stopped.
+
 The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for
 Claude Code, through the app's own `deliver` with the stand-in `claude` command and daemon (a running worker, live-only
 delivery refused for a parked job, a parked job resumed then sent to once, an idle worker on an earlier build

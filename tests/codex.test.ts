@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { createCodex, fromRecord, PERMISSION_MODES, sharedRuntime, type Codex, type PermissionMode } from "../src/codex/codex.ts";
 import { createCodexConversations } from "../src/codex/codex-conversations.ts";
 import type { RecordedPolicy } from "../src/codex/codex-transcript.ts";
-import { createConversationFollow } from "../src/conversation-follow.ts";
+import { createFollow } from "../src/conversation-follow.ts";
 import { fromPatch } from "../src/diff.ts";
 import { RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
 import { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../src/store.ts";
@@ -342,7 +342,7 @@ test("a followed Codex conversation's watches start in order, report its changes
   const conversations = createCodexConversations(connection, new DismissedFollowUps(join(dir, "data")), new DismissedQuestions(join(dir, "data")),
     async () => undefined, (_id, folder) => folder, new CodexTitles(join(dir, "data")));
   let changed = 0;
-  const following = createConversationFollow(({ id }, onChange) => conversations.watch(id, onChange), () => { changed++; });
+  const following = createFollow(({ id }: { agent: string; id: string }, onChange) => conversations.watch(id, onChange), () => { changed++; });
   await following.follow({ agent: "codex", id: a });
   // Codex's status and approvals on this connection are watched before the rollout, whose watch reports once as it starts.
   assert.deepEqual(started, ["live codex a", "codex a"]);

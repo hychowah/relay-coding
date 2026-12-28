@@ -19,16 +19,17 @@ const activityKey = (row: Row) => `${row.agent}:${row.id}`;
 
 /** Visible workspaces in menu order, with their worktrees refreshed for the sessions' folders. */
 type Placement = (folders: string[]) => Promise<{ id: string; folders: string[] }[]>;
+/** Whether a conversation waits for the user: a prompt, an approval or a question. */
+export const needsUser = (row: SessionActivity) => !!row.asking || row.status === "waiting" || row.status === "blocked";
+const live = (row: SessionActivity) => needsUser(row) || row.status === "running";
 async function activityByWorkspace(rows: Row[], latest: Map<string, number>, place: Placement) {
-  const needsUser = (row: Row) => row.asking || row.status === "waiting" || row.status === "blocked";
-  const live = rows.filter((row) => needsUser(row) || row.status === "running");
   const spaces = await place([...latest.keys()]);
   // A repository and an added worktree can list the same session. Both move up, but count each live session once.
   const workspaceOrder = spaces.map(({ id, folders }) => ({
     id, at: folders.reduce((last, folder) => Math.max(last, latest.get(folder) ?? 0), 0),
   })).sort((a, b) => b.at - a.at).map(({ id }) => id);
   const workspaces = new Map<string, { id: string; working: string[]; waiting: string[] }>();
-  for (const row of live) {
+  for (const row of rows.filter(live)) {
     const id = spaces.find((space) => space.folders.includes(row.folder))?.id;
     if (!id) continue;
     const entry = workspaces.get(id) ?? { id, working: [], waiting: [] };
@@ -42,26 +43,52 @@ async function activityByWorkspace(rows: Row[], latest: Map<string, number>, pla
 export const canFinish = (activity: SessionActivity) =>
   !activity.asking && (activity.status === "idle" || activity.status === "stopped");
 
+/** A conversation in the listing without a cut. `uncertain`: its agent could not say which conversations run, so a row
+    that looks idle may be working. */
+export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply"> & { uncertain: boolean };
+
 /**
- * Manual finishes free a Recent slot. Automatic cleanup filters the same Recent selection at any age
+ * The two listings over the same candidates.
+ *
+ * `sidebar`: manual finishes free a Recent slot. Automatic cleanup filters the same Recent selection at any age
  * setting, so it never pulls in older questions. A manual choice brings a session to the front of its list,
  * without changing the transcript's age or the workspace order. Pins beyond the recent cut still show.
  * Activity counts include conversations outside either list. An agent with an uncertain roster stays visible.
+ *
+ * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts and cleanup, and every one that
+ * works or needs the user. No order.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement) {
   const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked } }: Listed): Row =>
     ({ agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision, status, asking, asked, pinned: pins.has(agent, id) });
-  return async function sessions(accept: (folder: string) => boolean = () => true) {
-    const answers = await Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
-      .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
+  const gather = () => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
+    .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
+  const warningOf = (answers: { warning?: string }[]) => answers.flatMap(({ warning }) => warning ? [warning] : []).join(" ") || undefined;
+  async function all(wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) {
+    const answers = await gather(), rows: FullRow[] = [];
+    // One conversation can have files in two folders; the newest is the one it goes on in.
+    const newest = new Map<string, number>();
+    for (const { agent, candidates } of answers) for (const { id, lastWriteAt } of candidates) newest.set(`${agent}:${id}`, Math.max(lastWriteAt, newest.get(`${agent}:${id}`) ?? 0));
+    for (const { agent, candidates, warning } of answers) for (const { id, lastWriteAt, look } of candidates) {
+      if (newest.get(`${agent}:${id}`) !== lastWriteAt) continue;
+      newest.delete(`${agent}:${id}`);
+      let looked = await look((folder) => wanted({ agent, id, folder, lastWriteAt }));
+      // A row it did not list has no reply, so one that shows all the same is looked at again.
+      if (looked && !looked.listed && live(rowOf(agent, looked.row))) looked = await look(() => true);
+      if (looked?.listed) rows.push({ ...rowOf(agent, looked.row), startedAt: looked.row.startedAt, lastReply: looked.row.lastReply, uncertain: !!warning });
+    }
+    return { rows, warning: warningOf(answers) };
+  }
+  async function sidebar(accept: (folder: string) => boolean = () => true) {
+    const answers = await gather();
     const days = cleanup.days, cutoff = days === null ? -Infinity : Date.now() - days * 86_400_000;
     const candidates = answers.flatMap(({ agent, candidates, warning }) => candidates.map((candidate) => {
       const choice = cleanup.choice(agent, candidate.id);
       const at = Math.max(candidate.lastWriteAt, choice?.at ?? 0);
       return { agent, candidate, choice, at, warning };
     })).sort((a, b) => b.at - a.at);
-    const rows: Row[] = [], finished: Row[] = [], live: Row[] = [];
+    const rows: Row[] = [], finished: Row[] = [], unlisted: Row[] = [];
     // Track the two cuts before cleanup. Neither a lookup nor its activity depends on the age setting.
     let recentCount = 0, manualCount = 0;
     const latest = new Map<string, number>();
@@ -77,7 +104,7 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       if (!looked) continue;
       const row = rowOf(agent, looked.row);
       if (!looked.listed) {
-        live.push(row);
+        unlisted.push(row);
         continue;
       }
       const marked = canFinish(row) && revision !== undefined && looked.messages
@@ -85,14 +112,14 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       if (marked) manualCount++;
       else if (inRecent) recentCount++;
       else {
-        live.push(row);
+        unlisted.push(row);
         continue;
       }
       if (marked || (!warning && !pinned && at <= cutoff && canFinish(row))) {
         if (finished.length < LISTED_SESSIONS) finished.push(row);
       } else rows.push(row);
     }
-    const warnings = answers.flatMap(({ warning }) => warning ? [warning] : []);
-    return { rows, finished, days, ...await activityByWorkspace([...rows, ...live], latest, place), warning: warnings.length ? warnings.join(" ") : undefined };
+    return { rows, finished, days, ...await activityByWorkspace([...rows, ...unlisted], latest, place), warning: warningOf(answers) };
   }
+  return { sidebar, all };
 }

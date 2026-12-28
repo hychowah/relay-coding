@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { watchAll } from "../src/agent-shared.ts";
-import { createConversationFollow } from "../src/conversation-follow.ts";
+import { createFollow } from "../src/conversation-follow.ts";
 
 // Stand-in watches that note each start and what is watching now. `hold()` keeps starts waiting until it is released.
 // A stand-in Claude Code conversation watches its saved settings, what this app holds of it live, then its transcript;
@@ -35,7 +35,7 @@ const turns = async () => { for (let count = 0; count < 10; count++) await new P
 
 test("follows run one at a time, so the last one chosen during a slow start is the one watched", async () => {
   const stand = standIns(), release = stand.hold();
-  const following = createConversationFollow(stand.watch, () => {});
+  const following = createFollow(stand.watch, () => {});
   void following.follow({ agent: "claude", id: "a" });
   const last = following.follow({ agent: "codex", id: "b" });
   await turns();
@@ -48,7 +48,7 @@ test("follows run one at a time, so the last one chosen during a slow start is t
 
 test("closing during a slow start leaves no watch, and a follow after closing starts none", async () => {
   const stand = standIns(), release = stand.hold();
-  const following = createConversationFollow(stand.watch, () => {});
+  const following = createFollow(stand.watch, () => {});
   void following.follow({ agent: "claude", id: "a" });
   await turns();
   const closed = following.close();
@@ -64,7 +64,7 @@ test("closing during a slow start leaves no watch, and a follow after closing st
 test("a transcript watch that fails to start leaves the other watches for the next follow to stop", async () => {
   const stand = standIns();
   stand.fail("claude a");
-  const following = createConversationFollow(stand.watch, () => {});
+  const following = createFollow(stand.watch, () => {});
   await following.follow({ agent: "claude", id: "a" });
   assert.deepEqual([...stand.watching], ["saved a", "live claude a"]);
   await following.close();

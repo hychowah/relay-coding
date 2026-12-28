@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { openLog, postStatus, record, type Address } from "../packages/coding-mailbox/src/message-log.ts";
+import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
+import { agyLines, antigravityStore, claudeAgents, claudeLines, codexLines, gitTarget, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
+import { HOLD } from "./agy-stand-in.ts";
+
+const hour = 3_600_000;
+
+/** The app over a repository with one linked worktree, and a synthetic mailbox. */
+async function graphed(t: TestContext) {
+  const app = await setup(t, (dir) => [gitTarget(dir)]), { dir, request } = app;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 }); // past an earlier test's read of Claude Code's list
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const db = openLog(join(dir, "mailbox"));
+  t.after(() => db.close());
+  return { ...app, db, repo: join(dir, "repo"), linked: join(dir, "repo-fix-x"),
+    claude: (folder: string, age: number, id: string = randomUUID()) => {
+      transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: folder })), Date.now() - age);
+      return { id, side: `claude:${id}` as Address, path: `/api/conversations/claude/${id}` };
+    },
+    running: (id: string) => writeFileSync(claudeAgents.list, JSON.stringify([{ id: id.slice(0, 8), kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "done" }])),
+    say: (from: Address, to: Address, kind: any, body = kind) => record(db, { id: randomUUID(), from, to, kind, body }),
+    graph: async () => { const answer = await request("/api/graph"); assert.equal(answer.status, 200); return answer.json(); } };
+}
+
+test("the graph lists sessions the sidebar's cut leaves out, with their last reply, and counts what waits", async (t) => {
+  const { claude, say, db, graph, repo, linked, request, dir } = await graphed(t);
+  const old = claude(linked, 40 * 24 * hour), lead = claude(repo, 30 * 24 * hour);
+  for (let count = 0; count < 31; count++) claude("/srv/example/notes", hour);
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
+  say(lead.side, old.side, "brief");
+  postStatus(db, old.side, { purpose: "Fix x", next: ["Test it"] });
+  askUser(db, old.side, { question: "Which?", choices: ["A"] });
+  const { projects, lines, waiting, notice } = await graph(), project = projects.find(({ name }: any) => name === "Repo");
+  assert.equal(notice, undefined);
+  const [session] = project.sessions;
+  assert.deepEqual([project.key, project.orchestrator.conversation.id, project.orchestrator.state, project.sessions.length], [`orchestrator:${repo}`, lead.id, "asleep", 1]);
+  assert.deepEqual([session.key, session.stage, session.state, session.status, session.lastReply, session.report.purpose], [old.side, "building", "asking", "stopped", "I will **fix** it.", "Fix x"]);
+  assert.ok(session.replyRevision > 0);
+  assert.deepEqual(lines.map(({ a, b }: any) => [a, b].sort()), [[`claude:${old.id}`, `orchestrator:${repo}`]]);
+  assert.deepEqual(waiting.map(({ kind, text }: any) => [kind, text]), [["question", "Which?"]]);
+  for (const path of ["/api/sessions", "/api/workspaces/repo?sessions=only", "/api/workspaces/repo"]) assert.equal((await (await request(path)).json()).graphWaiting, 1);
+
+  const pair = await request("/api/graph/messages?" + new URLSearchParams({ a: old.side, b: `orchestrator:${repo}` }));
+  assert.deepEqual((await pair.json()).messages.map(({ kind, text }: any) => [kind, text]), [["brief", "brief"]]);
+  assert.equal((await request("/api/graph/messages?a=x&b=y")).status, 400);
+  for (const path of ["/api/graph", "/api/graph/messages"]) assert.equal((await request(path, { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+
+  // Two files of one conversation are one session.
+  const copy = join(dir, "claude", "projects", "-elsewhere");
+  mkdirSync(copy, { recursive: true });
+  writeFileSync(join(copy, `${old.id}.jsonl`), claudeLines.map((line) => JSON.stringify({ ...line, cwd: linked }) + "\n").join(""));
+  assert.equal((await graph()).waiting.length, 1);
+
+  // Without a mailbox the sessions stay, and nothing makes one.
+  rmSync(join(dir, "mailbox"), { recursive: true });
+  const without = await graph();
+  assert.match(without.notice, /no coding mailbox/);
+  assert.deepEqual([without.lines, without.projects.length > 0, existsSync(join(dir, "mailbox"))], [[], true, false]);
+});
+
+test("later and closed are saved over a restart, and only this app keeps them", async (t) => {
+  const { claude, linked, graph, post, restart } = await graphed(t);
+  const { path } = claude(linked, hour), state = async () => (await graph()).projects[0]?.sessions[0];
+  const { replyRevision, state: before } = await state();
+  assert.equal(before, "halted");
+  for (const body of [{}, { choice: "gone", replyRevision }, { choice: "later" }, { choice: "later", replyRevision: -1 }]) assert.equal((await post(`${path}/graph`, body)).status, 400);
+  assert.equal((await post(`${path}/graph`, { choice: "later", replyRevision }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await post(`${path}/graph`, { choice: "later", replyRevision })).status, 200);
+  restart();
+  assert.equal((await state()).state, "later");
+  assert.equal((await post(`${path}/graph`, { choice: "closed", replyRevision: replyRevision - 1 })).status, 200);
+  assert.equal((await state()).state, "halted", "it replied after what the user saw");
+  await post(`${path}/graph`, { choice: "closed", replyRevision });
+  assert.equal((await state()).state, "closed");
+});
+
+test("an answer settles its question only once the session has it", async (t) => {
+  const { claude, linked, graph, post, db, dir, running, restart } = await graphed(t);
+  const daemon = await standInDaemon(t, join(dir, "claude")), one = claude(linked, hour), other = claude(linked, hour);
+  mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
+  writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  running(one.id);
+  const question = askUser(db, one.side, { question: "Which?", choices: [] });
+  const answer = (fields: object = {}, path = one.path) => post(`${path}/messages`, { text: "About “Which?”: A", requestId: randomUUID(), mailboxQuestion: question, ...fields });
+  const open = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question").length;
+  for (const mailboxQuestion of ["x", 5, null]) assert.equal((await answer({ mailboxQuestion })).status, 400);
+  assert.equal((await answer({ mailboxQuestion: randomUUID() })).status, 409);
+  assert.equal((await answer({}, other.path)).status, 409, "another session's question");
+  assert.equal(daemon.requests.length, 0);
+  daemon.answer({ ok: false, error: "no" });
+  assert.equal((await answer()).status, 502);
+  assert.equal(await open(), 1);
+  assert.equal(daemon.requests.length, 1, "a refused send is not repeated");
+  daemon.answer({ ok: true, op: "reply" });
+  const [first, second] = await Promise.all([answer(), answer()]);
+  assert.deepEqual([first.status, second.status].sort(), [200, 409]);
+  assert.equal(daemon.requests.length, 2);
+  assert.match(daemon.requests[1]!.text, /About “Which\?”: A/);
+  assert.equal(await open(), 0);
+  restart();
+  assert.equal(await open(), 0);
+  const again = await answer();
+  assert.deepEqual([again.status, (await again.json()).error], [409, "You already answered or dismissed this question."]);
+});
+
+test("Codex and Antigravity take an answer too, and a dismissed question goes without a message", async (t) => {
+  const { dir, linked, db, post, graph, codex, agy } = await graphed(t);
+  const codexId = randomUUID(), agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
+  transcript(dir, "codex", codexId, codexLines(codexId).map((line: any) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: linked } } : line), Date.now());
+  store.conversation(agyId, { title: "Third", workspace: linked });
+  store.steps(agyId, agyLines(), Date.now());
+  for (const [agent, id] of [["codex", codexId], ["antigravity", agyId]] as const) {
+    const mailboxQuestion = askUser(db, `${agent}:${id}`, { question: "Which?", choices: [] });
+    const response = await post(`/api/conversations/${agent}/${id}/messages`, { text: "A", requestId: randomUUID(), mailboxQuestion });
+    assert.equal(response.status, 200, await response.text());
+  }
+  assert.deepEqual((await graph()).waiting.filter(({ kind }: any) => kind === "question"), []);
+  const turns = codex.calls.length, prompts = agy.spawns.length;
+  const id = askUser(db, `codex:${codexId}`, { question: "And this?", choices: [] });
+  assert.equal((await post("/api/graph/questions/x/dismiss", {})).status, 400);
+  assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {}, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {})).status, 200);
+  assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {})).status, 409);
+  assert.deepEqual([codex.calls.length, agy.spawns.length], [turns, prompts]);
+});
+
+test("an answer that waits in Antigravity's queue keeps its question until agy has it, and no second one goes", async (t) => {
+  const { dir, linked, db, post, graph, agy } = await graphed(t);
+  const id = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
+  store.conversation(id, { title: "Third", workspace: linked });
+  store.steps(id, agyLines(), Date.now());
+  const send = (body: object) => post(`/api/conversations/antigravity/${id}/messages`, { requestId: randomUUID(), ...body });
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  assert.equal((await send({ text: "Begin." })).status, 200);
+  const mailboxQuestion = askUser(db, `antigravity:${id}`, { question: "Which?", choices: [] }), requestId = randomUUID();
+  const open = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question").length;
+  assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
+  assert.equal(await open(), 1);
+  assert.equal((await send({ text: "B", mailboxQuestion })).status, 409);
+  assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
+  // Taken out of the queue, the question may be answered again.
+  assert.equal((await post(`/api/conversations/antigravity/${id}/withdraw`, { requestId })).status, 200);
+  assert.deepEqual(await (await send({ text: "C", mailboxQuestion })).json(), { status: "queued" });
+  agy.finish();
+  for (const deadline = performance.now() + 5_000; await open();) {
+    assert.ok(performance.now() < deadline, "the delivered answer did not settle its question");
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert.equal((await send({ text: "D", mailboxQuestion })).status, 409);
+});
+
+test("a stream that shows the graph hears of a mailbox write, once for a burst, and one that left does not", { timeout: 10_000 }, async (t) => {
+  const { app, claude, dir, linked, say } = await graphed(t);
+  const { id, side } = claude(linked, hour), updates = await updateStream(app, t);
+  assert.equal((await updates.follow({ graph: "yes" })).status, 400);
+  assert.equal((await updates.follow({ graph: true })).status, 200);
+  assert.deepEqual(await updates.next(), { type: "graph-changed" }); // its watch started
+  for (let count = 0; count < 5; count++) say(side, `claude:${randomUUID()}`, "note");
+  assert.deepEqual(await updates.next(), { type: "graph-changed" });
+  assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
+  assert.deepEqual(await updates.next(), { type: "conversation-changed" });
+  say(side, `claude:${randomUUID()}`, "note");
+  await new Promise((done) => setTimeout(done, 400));
+  transcript(dir, "claude", id, claudeLines);
+  assert.deepEqual(await updates.next(), { type: "conversation-changed" });
+});

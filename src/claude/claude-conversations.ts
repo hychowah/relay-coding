@@ -5,6 +5,7 @@ import * as claudeCode from "./claude.ts";
 import { conversationContext, deliver } from "./claude-delivery.ts";
 import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
+import { sessionPlan, type SessionPlan } from "./claude-plan.ts";
 import { keepRunningState, savedSelections, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import * as claudeTranscript from "./claude-transcript.ts";
 import type { MessageFile } from "../config.ts";
@@ -35,6 +36,7 @@ interface ClaudeSessionFields {
   keepRunningUnavailable?: string;
   prompt?: claudeCode.PendingPrompt;
   permissionRequest?: HeldPermission;
+  plan?: SessionPlan;
 }
 
 /** A Claude Code conversation as its activity rule and page read it. Titles are untrusted text. */
@@ -232,7 +234,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       claudeSettings: claudeSettings({ saved, lastUsedModel }),
       settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
       ...await keepRunningState(claudePath, id),
-      prompt: transcript.prompt, permissionRequest: permissions.held(id),
+      prompt: transcript.prompt, permissionRequest: permissions.held(id), plan: await sessionPlan(id),
     };
     return { blocks, contextUsed, ...(now.asking && transcript.question ? { asked: transcript.question } : {}),
       // An interactive Claude Code session takes input only in its own terminal.

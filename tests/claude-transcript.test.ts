@@ -46,6 +46,15 @@ test("a result whose call is on an earlier page shows as an unnamed tool's finis
   assert.equal(step.kind === "step" && step.state, "error");
 });
 
+test("a plan proposal's step holds the plan, and the result only when it was refused", () => {
+  const propose = (id: string, second: number) => reply(id, second, [{ type: "tool_use", id, name: "ExitPlanMode", input: { plan: "# Plan\n\n1. Add a test" } }]);
+  const refusal = [{ type: "tool_result", tool_use_id: "p2", content: "Start with the bug.", is_error: true }];
+  const { blocks } = pageBlocks(decode([propose("p1", 1), result("r1", 2, "p1", "The user approved the plan."), propose("p2", 3), user("r2", 4, refusal)]), "");
+  const step = { kind: "step", title: "Plan proposal", detail: "", durationMs: 1000, proposal: "# Plan\n\n1. Add a test" };
+  assert.deepEqual(blocks, [{ ...step, id: "p1", at: Date.parse(at(1)), state: "completed" },
+    { ...step, id: "p2", at: Date.parse(at(3)), state: "error", output: "Start with the bug." }]);
+});
+
 test("text Claude Code injects is left out, and so is its answer that no response was requested", () => {
   const entries = decode([
     user("i1", 1, "<task-notification><summary>Build finished</summary></task-notification>", "x"),

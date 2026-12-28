@@ -42,7 +42,10 @@ hosts). The coding mailbox follows its own section.
   Code background job it also reads the model and effort saved in that job's
   state, checked as for the pin and only on a Claude Code version whose format
   was read (or, for a build whose code cannot be read, observed by hand); nothing
-  else of that file leaves `src/claude/claude-retention.ts`. Only the
+  else of that file leaves `src/claude/claude-retention.ts`. For any Claude Code
+  conversation it also reads the plan Claude Code keeps for it, one file by fixed
+  name under the checked id, only in `src/claude/claude-plan.ts`, which never lists
+  that folder or reads the agent's other drafts there. Only the
   user's send, resume, stop, answer or setting on the screen acts on one. A model
   or effort change on an idle Claude Code background conversation goes through
   Claude Code's own picker (above).

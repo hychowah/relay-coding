@@ -380,6 +380,12 @@ That the real one keeps a copy's name, and that SendMessage matches names exactl
 exercises selecting several files, screenshot paste and image previews in headless Chromium; previews on phone
 browsers are checked only by hand. Attachment consumption by a live Claude Code worker, including several files in one
 message and files given with a **+** start (and by a real Codex on a new thread), and so whether 7 days of staged files is enough, remains unverified; pruning is tested only on a temporary data folder.
+The plan Claude Code keeps for a conversation (`tests/claude-plan.test.ts`, and the bar in `tests/browser/session-plan.test.ts`
+in headless Chromium at a desktop's and a phone's size) is tested only with plan files the tests write. Its path comes from
+the note Claude Code 2.1.353 to 2.1.358 adds to a prompt, read in transcripts on 2026-12-28; the id in it was always the
+conversation's own. Earlier versions named a scratchpad file, which is not read. If a later version moves the file, the bar
+no longer appears, with no error. A plan changed with no write to the transcript after it shows at the next read. Claude
+Code's own plan proposals (`ExitPlanMode`) are tested with made-up lines only: no transcript at hand had one.
 Tool permission requests from Claude Code background sessions (`tests/claude-permissions.test.ts`, and the card in
 `tests/browser/claude-answers.test.ts`) are tested with the real hook command against the stand-in `claude` list.
 By hand, on 2026-12-09 with Claude Code 2.1.340, background sessions started with the hook passed by `--settings`

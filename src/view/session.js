@@ -1,8 +1,9 @@
 // The conversation pane: one session (conversation and composer), the new-session composer, or a draft.
-import { api, html, useEffect, useState } from './ui.js';
+import { api, html, pathOf, useEffect, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
 import { TrustFolder, useSessionChoices } from './session-choices.js';
 import { Conversation } from './conversation.js';
+import { SessionPlan } from './session-plan.js';
 import { Composer } from './composer.js';
 import { withFiles, useAttachments } from './attachments.js';
 import { useHoldReload, useReloadState } from './refresh.js';
@@ -20,6 +21,7 @@ export function SessionView({ app, snapshot, error, notice, text, files, barOpen
   return html`<div class="session-view">
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error ? html`<p class="error line" role="status">${error} ${retry}</p>` : ''}
+    ${session.plan && html`<${SessionPlan} path=${pathOf(session)} plan=${session.plan} />`}
     <${Conversation} snapshot=${snapshot} app=${app} />
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFiles=${files} />
   </div>`;

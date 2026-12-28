@@ -35,7 +35,7 @@ test("a rollout reads as typed text, replies and one step per tool call; the mod
     { kind: "step", id: "c1", title: "Run", detail: "ls", state: "completed", durationMs: 3000, output: "a.ts\nb.ts" },
     { kind: "step", id: "c2", title: "exec", detail: "", state: "running" },
     { kind: "agent", id: "800", text: "Two files." },
-    { kind: "step", id: "codex-proposed-plan:900", title: "Plan proposal", detail: "", state: "completed", durationMs: 0 },
+    { kind: "step", id: "codex-proposed-plan:900", title: "Plan proposal", detail: "", state: "completed", durationMs: 0, proposal: "1. Add c.ts" },
     { kind: "step", id: "web-search:1000", title: "Search the web", detail: "codex", state: "error", durationMs: 0 },
   ]);
   assert.deepEqual(entries.filter((entry) => entry.unread).length, 1);

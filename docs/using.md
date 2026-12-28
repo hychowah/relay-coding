@@ -376,6 +376,12 @@ A message whose answer did not come back is not sent again: check the conversati
   none; it reads what it shows again when it returns. A browser opens at most six connections to this app for all
   its tabs, and each shown screen and each open terminal holds one, so keep at most five of them open at once, or
   the screens' requests wait.
+- **Plans.** When Claude Code says its plan is in the sidebar or ready for review, a
+  **Plan** bar appears above the conversation, with the time the plan last changed.
+  Click it to read the plan; click again to close it. An open plan follows the agent's
+  edits and stays in place while messages arrive. To comment on it, or to tell the
+  agent to start, send a message as usual. A plan that Claude Code (in plan mode) or
+  Codex proposes in the conversation itself shows its text under **Plan proposal**.
 - **Finish a session.** Under **Sessions → Recent**, click the check mark below
   the pin on an idle or stopped session. It moves to **Finished**. You can
   still open it and read its history. The arrow beside it restores it to

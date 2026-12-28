@@ -7,12 +7,13 @@ export type StepState = "pending" | "running" | "completed" | "error";
 /** A question the agent's host holds as a request of its own, answered on the screen with one of its options. */
 export interface FollowUp { id: string; text: string; options: { label: string; description?: string }[] }
 
-/** All text is untrusted: the page renders agent replies and report notes as Markdown without HTML, everything else as text. */
+/** All text is untrusted: the page renders agent replies, report notes and a step's `proposal` (the plan it proposes) as
+    Markdown without HTML, everything else as text. */
 export type Block =
   | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
-      diffs?: Diff[]; output?: string; approval?: Approval; steps?: Block[] }
+      diffs?: Diff[]; proposal?: string; output?: string; approval?: Approval; steps?: Block[] }
   | { kind: "note"; id: string; at: number; type: "event" | "error" | "report" | "thinking"; text: string };
 
 const OUTPUT_SHOWN = 4000;
@@ -160,7 +161,7 @@ export function pageBlocks(entries: Entry[], folder: string, requests = new Map<
 
 /**
  * What a step shows of one tool call. `result` is the call's output as text (see `outputText`); it shows only when
- * the step has no diff and no child steps, or when the call failed. `named` titles a step whose call is not known.
+ * the step has no diff, proposal or child steps, or when the call failed. `named` titles a step whose call is not known.
  */
 export interface StepFacts {
   id: string; at: number; name: string; input: unknown; state: StepState; durationMs?: number; result: string;
@@ -170,8 +171,8 @@ export interface StepFacts {
 /** A tool call as a step: titles and details for the common Claude Code and Codex tools, diffs, bounded output. */
 export function stepBlock(call: StepFacts, folder: string): Block {
   const input: any = call.input ?? {};
-  const relative = relativeTo(folder), described = describe(call.name, input, relative), { diffs, patch } = described, { title, detail } = call.named ?? described;
-  const output = patch !== undefined ? bounded(patch) : (!diffs && !call.steps?.length) || call.state === "error" ? call.result : "";
+  const relative = relativeTo(folder), described = describe(call.name, input, relative), { diffs, patch, proposal } = described, { title, detail } = call.named ?? described;
+  const output = patch !== undefined ? bounded(patch) : (!diffs && !proposal && !call.steps?.length) || call.state === "error" ? call.result : "";
   const approval = call.approval;
   // A pending approval shows the card its host decided; one with changes shows them on its step, as what it asks.
   const card = approval?.state === "pending" && !approval.followUp
@@ -180,6 +181,7 @@ export function stepBlock(call: StepFacts, folder: string): Block {
   return { kind: "step", id: call.id, at: call.at, title, detail: oneLine(detail), state: call.state,
     ...(call.durationMs !== undefined && call.state !== "running" ? { durationMs: call.durationMs } : {}),
     ...(stepDiffs?.length ? { diffs: stepDiffs } : {}),
+    ...(proposal ? { proposal } : {}),
     ...(output ? { output } : {}),
     ...(approval ? { approval: { requestId: approval.requestId, state: approval.state,
       ...(approval.followUp ? { followUp: approval.followUp } : {}),
@@ -220,7 +222,7 @@ export function describeCall(name: string, input: unknown, folder: string) {
 const relativeTo = (folder: string) => (path: string) => folder && path.startsWith(folder + "/") ? path.slice(folder.length + 1) : path;
 
 /** Titles for the common Claude Code and Codex tools; any other shows its name and a short input summary. */
-function describe(name: string, input: any, relative: (path: string) => string): { title: string; detail: string; diffs?: Diff[]; patch?: string } {
+function describe(name: string, input: any, relative: (path: string) => string): { title: string; detail: string; diffs?: Diff[]; patch?: string; proposal?: string } {
   const path = relative(text(input, "file_path", "filePath", "path", "notebook_path", "file"));
   switch (name) {
     case "Bash": case "bash": case "CodexBash": case "shell_command": case "run_shell_command": {
@@ -259,7 +261,7 @@ function describe(name: string, input: any, relative: (path: string) => string):
       const items = Array.isArray(input.todos) ? input.todos : Array.isArray(input.plan) ? input.plan : [];
       return { title: "Plan", detail: `${items.length} task${items.length === 1 ? "" : "s"}` };
     }
-    case "ExitPlanMode": case "exit_plan_mode": return { title: "Plan proposal", detail: "" };
+    case "ExitPlanMode": case "exit_plan_mode": return { title: "Plan proposal", detail: "", proposal: text(input, "plan") };
     case "AskUserQuestion": case "ask_user_question": case "request_user_input":
       return { title: "Question", detail: text(Array.isArray(input.questions) ? input.questions[0] : undefined, "question", "header") };
     case "CodexReasoning": return { title: "Reasoning", detail: text(input, "title") };

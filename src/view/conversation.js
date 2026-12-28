@@ -20,7 +20,6 @@ function visibleAnchor(scroller, history) {
   }
 }
 
-const followsTail = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
 const entryById = (history, id) => Array.from(history.children).find((item) => item.dataset.id === id);
 
 function restoreAnchor(scroller, history, anchor) {
@@ -41,6 +40,10 @@ export function Conversation({ snapshot, app }) {
   const scroller = useRef(null), history = useRef(null), stick = useRef(position?.stick ?? true);
   const first = useRef(position?.first), restore = useRef(position), focusHistory = useRef(null);
   const lastPosition = useRef(position), previousBlocks = useRef(blocks), releaseReload = useRef(null);
+  // Whether the reader is at the tail. A pane that shrank since its observer below last ran has not been scrolled back
+  // to its tail yet, so its earlier height counts: a plan or composer opening above or below it is not the reader's scroll.
+  const height = useRef(0);
+  const followsTail = (el) => el.scrollHeight - el.scrollTop - Math.max(el.clientHeight, height.current) < 80;
   const readPosition = () => ({ top: scroller.current.scrollTop,
     anchor: !stick.current && visibleAnchor(scroller.current, history.current) });
   // Read the outgoing DOM before Preact patches it. A scroll event can still be queued.
@@ -91,10 +94,13 @@ export function Conversation({ snapshot, app }) {
     if (el.scrollTop <= 1 && el.scrollHeight > el.clientHeight && !el.closest('[inert]')) showEarlier();
   };
   useSwipeScrollRescue(scroller);
-  // When the pane changes height, as when a phone's composer opens or folds, a reader at the tail stays there.
+  // When the pane changes height, as when the plan or a phone's composer opens or folds, a reader at the tail stays there.
   useEffect(() => {
     const el = scroller.current;
-    const observer = new ResizeObserver(() => { if (stick.current && el.clientHeight) el.scrollTop = el.scrollHeight; });
+    const observer = new ResizeObserver(() => {
+      height.current = el.clientHeight;
+      if (stick.current && el.clientHeight) el.scrollTop = el.scrollHeight;
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -237,10 +243,10 @@ function Activity({ session, blocks }) {
     <span class="step-end">${since ? duration(Math.max(0, Math.floor((Date.now() - since) / 1000) * 1000)) : ''}</span></p>`;
 }
 
-// Finished neighbouring steps of the same kind fold into one line. Steps with diffs, approvals or child steps stay apart.
+// Finished neighbouring steps of the same kind fold into one line. Steps with diffs, a proposed plan, approvals or child steps stay apart.
 function group(blocks) {
   const out = [];
-  const plain = (block) => block.kind === 'step' && block.state === 'completed' && !block.diffs && !block.approval && !block.steps;
+  const plain = (block) => block.kind === 'step' && block.state === 'completed' && !block.diffs && !block.proposal && !block.approval && !block.steps;
   for (const block of blocks) {
     const last = out.at(-1);
     if (plain(block) && last && (last.kind === 'group' || plain(last)) && last.title === block.title) {
@@ -279,10 +285,10 @@ const ICON = { completed: '✓', running: '•', pending: '◦', error: '✕' };
 
 function Step({ step, session, app }) {
   const lines = (step.diffs ?? []).reduce((sum, diff) => sum + diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0);
-  const [chosen, setOpen] = useState(lines > 0 && lines <= 30);
+  const [chosen, setOpen] = useState(!!step.proposal || (lines > 0 && lines <= 30));
   // A pending approval of a file change shows its changes, which are what it asks, however it was left.
   const open = chosen || (lines > 0 && step.approval?.state === 'pending');
-  const body = step.diffs || step.output || step.steps;
+  const body = step.diffs || step.proposal || step.output || step.steps;
   const added = (step.diffs ?? []).reduce((sum, diff) => sum + diff.added, 0), removed = (step.diffs ?? []).reduce((sum, diff) => sum + diff.removed, 0);
   return html`<div class="step ${step.state} ${step.diffs ? 'card' : ''} ${open ? 'open' : ''}">
     <button type="button" class="step-line" onClick=${() => body && setOpen(!chosen)} aria-expanded=${body ? open : undefined}>
@@ -293,6 +299,7 @@ function Step({ step, session, app }) {
     </button>
     ${body ? html`<${Fold} open=${open}>${open && html`<div class="step-body">
       ${(step.diffs ?? []).map((diff) => html`${step.diffs.length > 1 ? html`<p class="file">${diff.file}</p>` : ''}<${DiffView} diff=${diff} />`)}
+      ${step.proposal ? html`<div class="proposal"><${Markdown} text=${step.proposal} document /></div>` : ''}
       ${step.output ? html`<pre class="output">${step.output}</pre>` : ''}
       ${step.steps ? html`<div class="children">${step.steps.map((child, index, all) => html`<${Block} key=${child.id} block=${child} previous=${all[index - 1]} session=${session} app=${app} />`)}</div>` : ''}
     </div>`}</${Fold}>` : ''}

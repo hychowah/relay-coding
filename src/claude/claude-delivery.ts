@@ -1,3 +1,5 @@
+// What the coding mailbox may ask of Claude Code: one message into a conversation, and a new session.
+//
 // One message into a Claude Code conversation, the one way both the screen's send and the coding mailbox deliver:
 // the conversation's folder from its transcript, a resume only as the caller allows, delivery through the daemon's
 // socket only to the worker Claude Code's list shows (after a resume, only to the worker that resume confirmed), and
@@ -8,7 +10,7 @@
 // it keeps its own de-duplication of requests and its record of sends. Claude Code's commands run in this process's
 // environment, so a caller that runs inside a Claude Code session removes that session's markers first (the mailbox
 // does, at start).
-import type { MessageFile } from "../config.ts";
+import type { MessageFile, StartOutcome } from "../config.ts";
 import type { SendReceipt } from "../send-log.ts";
 import { page } from "../transcripts.ts";
 import * as claudeCode from "./claude.ts";
@@ -76,4 +78,14 @@ export async function deliver(claudePath: string, id: string, request: DeliveryR
     if (!(error instanceof claudeCode.SkewedWorker) || !error.restartable) throw error;
     return send(await claudeCode.restartOnCurrentBuild(claudePath, id, context.folder));
   }
+}
+
+/**
+ * Starts a background session in `folder`, a worktree the caller checked, with `text` as its first message, for the
+ * coding mailbox's orchestrators. Always in mode `auto`, and a folder Claude Code does not trust yet is refused: a
+ * looser mode and trust are the user's own choices on the screen. `started` only once Claude Code's list shows the
+ * session. After `unknown` one may be running, so it is not started again.
+ */
+export function startSession(claudePath: string, { folder, name, text }: { folder: string; name: string; text: string }): Promise<StartOutcome> {
+  return claudeCode.start(claudePath, folder, text, { permissionMode: "auto", name });
 }

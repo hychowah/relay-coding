@@ -4,10 +4,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { Provider } from "./session-message.ts";
+import { Undelivered, type Provider } from "./message-log.ts";
 import { openMailbox } from "./private-store.ts";
-
-export const defaultDirectory = () => process.env.CODING_MAILBOX_DIR ?? join(homedir(), ".local/state/coding-mailbox");
 
 export function openWorkers(directory: string) {
   const db = openMailbox(directory);
@@ -68,9 +66,10 @@ async function reopen(id: string, directory: string) {
   }
 }
 
-export type ReturnAddress = { provider: Provider; sessionId: string };
+/** Where a worker returns its answer: the session that sent the message or, when it held one, its role's address. */
+export type ReturnAddress = { provider: Provider; sessionId: string; role?: string };
 
-export async function deliverToAntigravity(id: string, messageId: string, text: string, resume: boolean, replyTo: ReturnAddress | undefined, directory = defaultDirectory()) {
+export async function deliverToAntigravity(id: string, messageId: string, text: string, resume: boolean, replyTo: ReturnAddress | undefined, directory: string) {
   let db: DatabaseSync | undefined;
   let queued = false;
   try {
@@ -79,7 +78,10 @@ export async function deliverToAntigravity(id: string, messageId: string, text: 
     const owner = liveOwner(db, id);
     if (!owner) throw new Error("No listening Antigravity worker for this session ID.");
     const expires = Date.now() + 32_000;
-    db.prepare("INSERT INTO agy_input (id, owner, body, expires) VALUES (?, ?, ?, ?)").run(messageId, owner, JSON.stringify({ text, replyTo }), expires);
+    // The role goes beside `replyTo`: a worker from before roles reads only that, and takes no other field in it.
+    const { role: replyRole, ...session } = replyTo ?? {};
+    db.prepare("INSERT INTO agy_input (id, owner, body, expires) VALUES (?, ?, ?, ?)")
+      .run(messageId, owner, JSON.stringify({ text, replyTo: replyTo && session, replyRole }), expires);
     queued = true;
     const status = db.prepare("SELECT state FROM agy_input WHERE id = ?");
     while (Date.now() < expires && liveOwner(db, id) === owner) {
@@ -99,7 +101,7 @@ export async function deliverToAntigravity(id: string, messageId: string, text: 
         unknown = row?.state !== "pending";
       } catch { unknown = true; }
     }
-    throw new Error(`${unknown ? "delivery_unknown" : "delivery_failed"} for ${id} (message ${messageId}): ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw new Undelivered(unknown ? "unknown" : "failed", error instanceof Error ? error.message : String(error), { cause: error });
   } finally {
     try { if (queued) db?.prepare("DELETE FROM agy_input WHERE id = ?").run(messageId); }
     finally { db?.close(); }

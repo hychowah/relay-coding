@@ -217,8 +217,17 @@ get); for Codex, with the stand-in app-server (a loaded conversation sent to wit
 recorded policy, refusals for a policy that cannot be passed on, for none recorded and for no rollout, a lost answer,
 and a socket open to others or in a folder others can write). That Claude Code's commands behave the same without the
 sender's session variables (the list is `SESSION_MARKERS` in the mailbox's `session-message.ts`) as the app's service
-runs them is assumed from the service, which never has them; no real Claude Code was asked. The mailbox's live Codex test
+runs them is assumed from the service, which never has them; a real Claude Code was asked only for the one start below. The mailbox's live Codex test
 (`CODEX_MAILBOX_LIVE=1`) has not run since the mailbox checks the socket and loads in the recorded policy.
+
+The mailbox's record is verified the same way, for all three senders. The orchestrator role, session starts, statuses
+and questions are verified as Claude Code sessions use them, each with a mailbox process of its own. Once, on
+2026-12-28 with Claude Code 2.1.358, the app's `start` ran against the real Claude Code with the environment a mailbox
+process has: the new session was listed in under a second, in a systemd scope of its own, answered, and its process had
+none of the starting session's variables. Not verified: `start_session` itself against a real Claude Code; that the
+mailbox process of a Codex or Antigravity session runs in that session's folder, which `claim_orchestrator` takes as its
+repository (its answer names the project); that Codex passes `XDG_RUNTIME_DIR` on, without which a Claude Code daemon that
+`start_session` starts gets no scope of its own; and that agy accepts the new tools' schemas.
 
 Starts and stops by another app (`caller`, listed in `startApps`) are verified only against the stand-ins, through the
 HTTP routes: starts in Claude Code and Codex, a stop in Claude Code, and the refusals for all three agents

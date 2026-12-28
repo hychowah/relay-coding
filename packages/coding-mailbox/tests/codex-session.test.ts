@@ -34,8 +34,8 @@ test("a Codex mailbox message goes only to a private socket, joins a loaded conv
     writeFileSync(join(folder, `rollout-2026-01-01T00-00-00-${id}.jsonl`), lines.map((line) => JSON.stringify(line) + "\n").join(""));
     return id;
   };
-  const sender = randomUUID();
-  const send = (id: string, resume?: boolean) => sendToSession(sender, { provider: "codex", sessionId: id, body: "Review the change.", resume }, "claude");
+  const sender = randomUUID(), mail = join(root, "mail");
+  const send = (id: string, resume?: boolean) => sendToSession(`claude:${sender}`, { provider: "codex", sessionId: id, body: "Review the change.", resume }, mail);
   const methods = () => codex.calls.splice(0).map(({ method }) => method);
 
   // A loaded conversation takes the message as it is: no load, so it keeps its own settings.

@@ -1,6 +1,6 @@
 # Coding mailbox
 
-A local MCP server that sends messages directly into Codex, Claude Code and Antigravity conversations by provider and session ID. Each provider can be a worker or an orchestrator. Each client launches a stdio process. For asynchronous notes, the clients share a private SQLite mailbox. Once the user registers the server, a session can post or check its inbox from any working directory.
+A local MCP server that sends messages directly into Codex, Claude Code and Antigravity conversations by provider and session ID. Each provider can be a worker or an orchestrator. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
 
 ## Install for your user account
 
@@ -36,8 +36,13 @@ The worker sees “Sent by …” with the provider and session UUID followed by
 | --- | --- |
 | `status: "accepted"`, message ID and recipient | The provider accepted the text. A Codex receipt includes a turn ID. Claude reports `sent` or `queued`. |
 | A reply from the expected worker referencing the original message ID | The worker acknowledged the message. The reply body carries its response. |
-| `delivery_failed` and the target UUID | Delivery failed before the provider accepted the text. The reason identifies the problem. |
+| `status: "waiting"` and `orchestrator:<project>` | The project has no orchestrator now. The next one finds the message. |
+| `delivery_failed` and the recipient | Delivery failed before the provider accepted the text. The reason identifies the problem. |
 | `delivery_unknown` and the message ID | The provider may have received the text. Check the conversation before retrying. Each send creates a new message ID. |
+
+**Kinds.** Set `kind` to say what a message is: `request`, `brief`, `hand-back`, `findings`, `question`, `answer`, `wait`, `merged` or `note`. The recipient sees it beside the message ID. Without one, a reply counts as `answer` and anything else as `note`.
+
+**The log.** Every message between sessions, including the brief of a started session and a handover, is kept for 30 days in the private mailbox, with its text, sender, recipient, kind and how the delivery ended. If the log cannot be written, the message still goes out once, and its receipt says so in `notLogged`.
 
 **Stopped workers.** A send tries the running recipient first. If the worker is stopped, the mailbox reopens the same saved conversation and sends the message there. A Codex conversation reopens only in the permission policy its saved session last recorded; when that policy cannot be passed on as recorded, or none is recorded, nothing is sent. Set `"resume": false` in the MCP call or pass `--no-resume` to the shell helper for live-only delivery. The bridge addresses the exact saved UUID and checks the provider’s confirmation before reporting acceptance. An approval or question pending in a worker stays under that provider’s control.
 
@@ -67,9 +72,47 @@ Set `CODING_MAILBOX_DIR` on the worker and shell helper when the MCP registratio
 node /path/to/relay-coding-sessions/packages/coding-mailbox/src/session-message.ts "claude:$worker_id" < review.txt
 node /path/to/relay-coding-sessions/packages/coding-mailbox/src/session-message.ts "codex:$orchestrator_id" "$message_id" < reply.txt
 node /path/to/relay-coding-sessions/packages/coding-mailbox/src/session-message.ts --no-resume "claude:$worker_id" < follow-up.txt
+node /path/to/relay-coding-sessions/packages/coding-mailbox/src/session-message.ts --kind hand-back "orchestrator:$project" < hand-back.txt
 ```
 
 The helper takes the sender ID from the provider environment. When a nested shell has multiple provider IDs, select the current provider with `--from codex`  , `--from claude` or `--from antigravity`. A bare recipient UUID keeps the existing Codex CLI behavior.
+
+## Coordinate the sessions of a repository
+
+One session can be the orchestrator of a repository. The others do one change each and hand it back. The tools work in any session of the three agents, except that `start_session` always starts Claude Code.
+
+| Tool | What it does |
+| --- | --- |
+| `claim_orchestrator` | Makes the calling session the orchestrator of its repository. While another session holds the role, the claim is refused unless it passes `replace`. |
+| `release_orchestrator` | Gives up the role with a handover text, which the next orchestrator reads first. |
+| `read_open_messages` | Lists the messages to the session, or to the role it holds, that still need a reply. |
+| `start_session` | Starts a Claude Code background session with a brief, in a worktree of the orchestrator’s repository. |
+| `post_status` | Replaces what the session says about itself: its purpose, steps and decisions. |
+| `ask_user` | Records a question to the user, with up to four choices. It stays open until the session closes it. |
+| `close_question` | Closes one of the session’s own questions. |
+
+**The orchestrator’s address.** Send to `orchestrator:<project>` instead of a session UUID, and the message reaches whoever holds the role. `<project>` is the repository’s folder name, or its full path when two projects share a name, or for another repository that never had an orchestrator. A linked worktree counts as its main repository. A message from an orchestrator gives this address for the reply, so a reply after a handover reaches the next one. While nobody holds the role, the receipt says `waiting` and the next orchestrator finds the message, if it claims the role within the 30 days. A role belongs to the repository that the session was started in.
+
+**Starting a session.** Only an orchestrator can start one. The session runs in permission mode `auto`, and a folder Claude Code does not trust yet is refused; run `claude` there once to accept it.
+
+| `status` from `start_session` | Meaning |
+| --- | --- |
+| `started`, with the session’s address | Claude Code lists the session, or the session has reported itself. |
+| `unknown` | A session may be running. Check Claude Code’s list before you start another one. |
+| An error | Nothing was started. The reason says why. |
+
+Pass the ID of the message that asked for the work as `request`. Asking again for the same request returns the first session. The brief carries a start ID, which the new session passes to `post_status` with its first status. Any other session that uses the ID, such as a subagent given the brief, is told to stop.
+
+### Optional skills
+
+Two short skills say which tool to call and when: [`mailbox-worker`](skills/mailbox-worker/SKILL.md) for a session that does one change, and [`mailbox-orchestrator`](skills/mailbox-orchestrator/SKILL.md) for the one that coordinates. The tool descriptions already hold the basic rules, so the mailbox works without them. If you have skills of your own for this work, use those or this pair in a session, not both.
+
+To install them for Claude Code, copy both folders, then ask for a skill by name in a new session:
+
+```sh
+mkdir -p ~/.claude/skills
+cp -R /path/to/relay-coding-sessions/packages/coding-mailbox/skills/mailbox-* ~/.claude/skills/
+```
 
 ## Exchange a Claude Code–Codex mailbox note
 
@@ -82,4 +125,4 @@ All sessions configured with the same role can read that role’s incoming messa
 
 ## Checks
 
-From `packages/coding-mailbox`, `npm test` launches separate MCP clients against a temporary mailbox and verifies delivery, retries, isolation, pagination and input checks. It checks Claude delivery through the Relay app's own code against the repository's stand-in `claude` command and daemon, Codex delivery against its stand-in app-server, and exercises two Antigravity workers with a stand-in CLI, including a lost acknowledgement. `npm run check` runs TypeScript over the package and the app code it imports. The repository's root `npm test` and `npm run check` run both. With Codex installed, `CODEX_MAILBOX_LIVE=1 npm test` also starts an isolated app server on a private Unix socket, opens two independent conversations, calls the MCP tool from each client and verifies receipt, correlated reply, unreachable IDs, live-only delivery and automatic resume. This test needs no model credentials.
+From `packages/coding-mailbox`, `npm test` launches separate MCP clients against a temporary mailbox and verifies delivery, retries, isolation, pagination and input checks. It checks Claude delivery through the Relay app's own code against the repository's stand-in `claude` command and daemon, Codex delivery against its stand-in app-server, and exercises two Antigravity workers with a stand-in CLI, including a lost acknowledgement. It also checks the log, the orchestrator role, session starts, statuses and questions, with Claude Code sessions on the same stand-ins. `npm run check` runs TypeScript over the package and the app code it imports. The repository's root `npm test` and `npm run check` run both. With Codex installed, `CODEX_MAILBOX_LIVE=1 npm test` also starts an isolated app server on a private Unix socket, opens two independent conversations, calls the MCP tool from each client and verifies receipt, correlated reply, unreachable IDs, live-only delivery and automatic resume. This test needs no model credentials.

@@ -92,7 +92,7 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   // The stand-in daemon answers in this process, so the helper runs without blocking it.
   const cliReply = JSON.parse(await new Promise<string>((done, failed) => {
     const child = execFile(process.execPath, [join(legacy, "src", "session-message.ts"), "--from", "claude", `claude:${running}`, original],
-      { cwd: root, encoding: "utf8", env: { ...process.env, ...environment, CLAUDE_PATH: claude } }, (error, stdout, stderr) => error ? failed(new Error(stderr)) : done(stdout));
+      { cwd: root, encoding: "utf8", env: { ...process.env, ...environment, CLAUDE_PATH: claude, CODING_MAILBOX_DIR: join(root, "db") } }, (error, stdout, stderr) => error ? failed(new Error(stderr)) : done(stdout));
     child.stdin!.end(fullBody);
   }));
   assert.equal(commands()[beforeHelper].split(" | ")[2], claude);

@@ -355,14 +355,30 @@ hosts). The coding mailbox follows its own section.
 ## Coding mailbox
 
 `packages/coding-mailbox/` is a stdio MCP server that coding agents launch
-themselves, apart from the app. It keeps notes between agents in a private
-SQLite mailbox, and its `send_to_session` (or its helper
+themselves, apart from the app. Its private SQLite mailbox keeps notes between
+agents, and the record of their sessions (below). Its `send_to_session` (or its helper
 `session-message.ts`, run from an agent's shell) delivers a message into
 another agent's conversation by id, as a user message prefixed "Sent by
 <agent> session <id>". Only an agent's call does this, never a Relay operation.
 It may resume a stopped conversation to deliver, unless the call asks for
 live-only delivery.
 
+- Its `start_session` may start a Claude Code background session, only on the call
+  of the session that holds the orchestrator role of a repository, in one of that
+  repository's worktrees as a fresh `git worktree list` gives them. It goes only
+  through `startSession` in `src/claude/claude-delivery.ts`: always mode `auto`,
+  and a folder Claude Code does not trust is refused, never trusted here. A request
+  starts at most one session, and an unconfirmed start is never repeated. A start ID
+  ties the brief to the one session that was started for it.
+- `packages/coding-mailbox/src/message-log.ts` holds the tables of the record and
+  their contract: every message between sessions with its text and how its delivery
+  ended (30 days), each session's status, its questions to the user (an open one is
+  never deleted) and each repository's orchestrator. Other programs may read them;
+  only the mailbox writes them. Change them only by addition, because mailboxes of
+  different ages share the file. A session is always the one its provider names,
+  never one from a tool's input. A log that cannot be written never stops, repeats
+  or changes a delivery between sessions; a start, or a message to an orchestrator,
+  needs it and is refused without it. All text in it is untrusted and private.
 - Claude Code: delivery goes only through `deliver` in
   `src/claude/claude-delivery.ts`, the operation the screen's send uses, with
   the same rules: a resume without the message, delivery only to the worker the
@@ -390,7 +406,8 @@ live-only delivery.
 - Its code reaches `src/` only through those two delivery modules, and nothing
   in `src/` imports it (the structure check enforces both).
 - Its tests use the repository's stand-ins only (`tests/claude-stand-in.ts`,
-  `tests/codex-stand-in.ts`, a stand-in `agy`). Never run its live test
+  `tests/codex-stand-in.ts`, a stand-in `agy`) and a mailbox folder of their own.
+  Never run its live test
   (`CODEX_MAILBOX_LIVE=1`) or point it at a real session without the user.
 
 ## Working rules

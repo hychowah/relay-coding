@@ -3,24 +3,28 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import { addressOf } from "./message-log.ts";
+import { defaultDirectory } from "./private-store.ts";
 import { prepareMailboxEnvironment, sendToSession, SESSION_BODY_LIMIT } from "./session-message.ts";
 import type { ReturnAddress } from "./antigravity-delivery.ts";
-import { defaultDirectory, liveOwner, openWorkers, savedFolder } from "./antigravity-delivery.ts";
+import { liveOwner, openWorkers, savedFolder } from "./antigravity-delivery.ts";
 
 async function returnReply(sender: string, address: ReturnAddress, inReplyTo: string, body: string) {
+  const { role, provider, sessionId } = address;
+  const send = (part: string) => sendToSession(addressOf("antigravity", sender), { ...(role ? { sessionId: role } : { provider, sessionId }), inReplyTo, body: part }, defaultDirectory());
   // Keep each Unicode code point intact when splitting a long reply.
   let part = "";
   let characters = 0;
   for (const character of body) {
     if (characters === SESSION_BODY_LIMIT) {
-      if (part.trim()) await sendToSession(sender, { ...address, inReplyTo, body: part }, "antigravity", defaultDirectory());
+      if (part.trim()) await send(part);
       part = "";
       characters = 0;
     }
     part += character;
     characters++;
   }
-  if (part.trim()) await sendToSession(sender, { ...address, inReplyTo, body: part }, "antigravity", defaultDirectory());
+  if (part.trim()) await send(part);
 }
 
 async function run() {
@@ -77,7 +81,7 @@ async function run() {
             busy = true;
             message = String(row.id);
             const payload = JSON.parse(String(row.body));
-            reply = payload.replyTo ? { address: payload.replyTo, inReplyTo: message } : undefined;
+            reply = payload.replyTo ? { address: { ...payload.replyTo, role: payload.replyRole }, inReplyTo: message } : undefined;
             write(payload.text);
           } else if (automatic && Date.now() - idleSince >= 60_000) stop();
         } catch (error) { fail(error as Error); }

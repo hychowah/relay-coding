@@ -1,6 +1,10 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+/** The mailbox of a process that was not given one: the shell helper and the Antigravity worker. */
+export const defaultDirectory = () => process.env.CODING_MAILBOX_DIR ?? join(homedir(), ".local/state/coding-mailbox");
 
 export function openMailbox(directory: string) {
   if (!isAbsolute(directory)) throw new Error("Choose an absolute mailbox directory.");

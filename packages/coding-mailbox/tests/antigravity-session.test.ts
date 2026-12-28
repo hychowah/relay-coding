@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -66,7 +66,7 @@ for await (const line of createInterface({input: process.stdin})) {
   }
   const a = await start(executable);
   const b = await start();
-  const send = (id: string, body: string, resume?: boolean) => sendToSession(a.id, { provider: "antigravity", sessionId: id, body, resume }, "antigravity", directory);
+  const send = (id: string, body: string, resume?: boolean) => sendToSession(`antigravity:${a.id}`, { provider: "antigravity", sessionId: id, body, resume }, directory);
   const client = new Client({ name: "native-agy", version: "test" });
   t.after(() => client.close());
   await client.connect(new StdioClientTransport({
@@ -82,6 +82,9 @@ for await (const line of createInterface({input: process.stdin})) {
   assert.match(sendTool?.description ?? "", /antigravity.*resume/i);
   const schema = sendTool?.inputSchema;
   assert.ok(schema && !JSON.stringify(schema).includes("\\uD800"));
+  // agy's validator cannot compile every JS pattern: no tool may show one with a Unicode escape or property.
+  for (const tool of tools.tools) assert.doesNotMatch(JSON.stringify(tool.inputSchema), /\\\\[upP]/, tool.name);
+  assert.ok(!("pattern" in (schema.properties!.sessionId as object)));
   const result = await client.callTool({ name: "send_to_session", arguments: args, _meta: {
     "antigravity.google/conversation_id": a.id, "antigravity.google/root_conversation_id": randomUUID(),
   } });
@@ -93,6 +96,27 @@ for await (const line of createInterface({input: process.stdin})) {
   await a.saw(`Sent by Antigravity session ${b.id}`);
   await a.saw(`Reply to ${receipt.messageId}`);
   await a.saw(args.body);
+  // The worker's own send, the recipient's reply, is logged like any other.
+  const log = new DatabaseSync(join(directory, "mailbox.sqlite"), { readOnly: true });
+  t.after(() => log.close());
+  const reply = () => log.prepare("SELECT sender, recipient, kind, result FROM session_messages WHERE reply_to = ?").get(receipt.messageId);
+  for (let i = 0; i < 250 && reply()?.result !== "accepted"; i++) await delay(20);
+  assert.deepEqual({ ...reply() }, { sender: `antigravity:${b.id}`, recipient: `antigravity:${a.id}`, kind: "answer", result: "accepted" });
+  // The answer to an orchestrator goes to its role: here the sender releases it right after its message, and the answer
+  // waits for the next one. The queued session address stays as an older worker reads it.
+  const project = realpathSync(mkdtempSync(join(root, "project-")));
+  execFileSync("git", ["-C", project, "init", "--quiet"]);
+  const mail = new DatabaseSync(join(directory, "mailbox.sqlite"));
+  t.after(() => mail.close());
+  mail.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 0)").run(project, `antigravity:${a.id}`);
+  mail.exec("CREATE TABLE queued (body TEXT); CREATE TRIGGER release AFTER INSERT ON agy_input BEGIN INSERT INTO queued VALUES (new.body); UPDATE orchestrators SET session = NULL; END");
+  const led = await send(b.id, "From the orchestrator");
+  const queued = JSON.parse(String(mail.prepare("SELECT body FROM queued").get()!.body));
+  assert.deepEqual([queued.replyTo, queued.replyRole], [{ provider: "antigravity", sessionId: a.id }, `orchestrator:${project}`]);
+  const returned = () => mail.prepare("SELECT sender, recipient, recipient_role, result FROM session_messages WHERE reply_to = ?").get(led.messageId);
+  for (let i = 0; i < 250 && !returned(); i++) await delay(20);
+  assert.deepEqual({ ...returned() }, { sender: `antigravity:${b.id}`, recipient: null, recipient_role: project, result: "waiting" });
+  mail.exec("DROP TRIGGER release; DROP TABLE queued");
   const long = await send(b.id, "split this reply");
   await a.saw(`${"x".repeat(31_999)}🧪\n\nReply to ${long.messageId}`);
   await a.saw(`Sent by Antigravity session ${b.id}\n\ntail\n\nReply to ${long.messageId}`);

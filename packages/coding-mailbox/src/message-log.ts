@@ -1,0 +1,310 @@
+// The mailbox's record of its sessions: who told whom what, what each session says about itself, what the user was
+// asked, and who coordinates a repository. All its tables and what they mean are here. This file alone writes the
+// messages and statuses, roles.ts the orchestrators and user-questions.ts the questions. Every delivery between
+// sessions goes through `logged` (or, for a start, `record` and `delivered`), so what a log failure may do is decided
+// here once.
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { openMailbox } from "./private-store.ts";
+
+export const providerName = z.enum(["codex", "claude", "antigravity"]);
+export type Provider = z.infer<typeof providerName>;
+/** A session, as `provider:uuid`: the form the shell helper takes and every session column here holds. */
+export type Address = `${Provider}:${string}`;
+export const addressOf = (provider: Provider, sessionId: string): Address => `${provider}:${sessionId.toLowerCase()}`;
+
+/**
+ * The tables other programs read. The Relay app opens them read only from its own code, so this text is the contract
+ * between the two. Mailbox processes of different ages share the file: change these tables only by addition, and leave
+ * the journal mode as it is.
+ *
+ * Times are milliseconds since 1970. A session is `provider:uuid`. A project is the absolute path of a repository's
+ * main worktree, so a linked worktree counts as its repository.
+ */
+const SCHEMA = `
+  -- One row per message, written before its delivery and completed after it. Kept 30 days.
+  CREATE TABLE IF NOT EXISTS session_messages (
+    seq INTEGER PRIMARY KEY,        -- the order of the messages
+    id TEXT NOT NULL UNIQUE,        -- the message ID both sessions see; for a start, also its start ID
+    sent_at INTEGER NOT NULL,
+    sender TEXT NOT NULL,
+    sender_role TEXT,               -- the project the sender was the orchestrator of when it sent this
+    recipient TEXT,                 -- null while no session has it: it waits for an orchestrator, or its session is starting
+    recipient_role TEXT,            -- the project the recipient was the orchestrator of, or whose next one it waits for
+    kind TEXT NOT NULL,             -- one of MESSAGE_KINDS
+    reply_to TEXT,                  -- the message ID it answers
+    body TEXT NOT NULL,             -- the sender's own text, without the mailbox's header and footer. Untrusted
+    -- 'sending', then 'accepted', 'failed' (the recipient has nothing) or 'unknown' (it may have it); or 'waiting' for
+    -- the project's next orchestrator. A row still 'sending' after 60 seconds counts as unconfirmed, for the reader to
+    -- decide: a slow delivery may still complete it.
+    result TEXT NOT NULL,
+    reason TEXT,                    -- why it is 'failed' or 'unknown'
+    reply_due INTEGER NOT NULL,     -- 1 until the recipient has dealt with it, as REPLY_DUE and settle decide
+    is_start INTEGER NOT NULL DEFAULT 0 -- 1 for the brief of a session that start_session started
+  );
+  CREATE INDEX IF NOT EXISTS session_messages_age ON session_messages(sent_at);
+  CREATE INDEX IF NOT EXISTS session_messages_due ON session_messages(recipient, seq) WHERE reply_due = 1 OR result = 'waiting';
+  -- A request starts at most one session. A start that failed created nothing, so the request may be tried again.
+  CREATE UNIQUE INDEX IF NOT EXISTS session_messages_start ON session_messages(reply_to) WHERE is_start = 1 AND result <> 'failed';
+
+  -- What each session last said about itself: the fields of post_status as JSON. 'reviewing' counts only from a
+  -- session that holds a role.
+  CREATE TABLE IF NOT EXISTS session_statuses (
+    session TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, status TEXT NOT NULL
+  );
+
+  -- What sessions asked the user. Open until its session closes it. An answer or dismissal in the app is in the app's
+  -- own data only, so the app leaves those out itself. A closed one goes 30 days after it closed, an open one never.
+  CREATE TABLE IF NOT EXISTS user_questions (
+    id TEXT PRIMARY KEY, session TEXT NOT NULL, asked_at INTEGER NOT NULL, question TEXT NOT NULL,
+    choices TEXT NOT NULL,          -- a JSON array of up to four texts
+    closed_at INTEGER               -- null while open
+  );
+
+  -- Who coordinates each project: at most one session per project, and one project per session.
+  CREATE TABLE IF NOT EXISTS orchestrators (
+    project TEXT PRIMARY KEY,
+    session TEXT UNIQUE,            -- null after a release, until the next claim
+    changed_at INTEGER NOT NULL,
+    handover TEXT                   -- the message ID of the last release's text, which the next holder gets first
+  );
+`;
+
+const KEPT = 30 * 24 * 60 * 60 * 1000; // ms
+
+/** Opens the private mailbox in `directory` with the tables above, without what is past its 30 days. */
+export function openLog(directory: string): DatabaseSync {
+  const db = openMailbox(directory);
+  try {
+    db.exec(SCHEMA);
+    try {
+      db.prepare("DELETE FROM session_messages WHERE sent_at < ?").run(Date.now() - KEPT);
+      db.prepare("DELETE FROM user_questions WHERE closed_at < ?").run(Date.now() - KEPT);
+    } catch { /* Another process holds the mailbox. The next open deletes them. */ }
+    return db;
+  } catch (error) { db.close(); throw error; }
+}
+
+/** Runs `work` as one transaction, or as part of the one already open. */
+export function atomically<T>(db: DatabaseSync, work: () => T): T {
+  if (db.isTransaction) return work();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const answer = work();
+    db.exec("COMMIT");
+    return answer;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
+export type MessageKind = typeof MESSAGE_KINDS[number];
+/** The kinds whose recipient owes something back. */
+const REPLY_DUE: readonly MessageKind[] = ["request", "brief", "hand-back", "findings", "question"];
+
+export interface Message {
+  id: string;
+  from: Address;
+  to?: Address; // none while no session has it
+  role?: string; // the project whose orchestrator it is addressed to, when it is addressed to the role
+  kind: MessageKind;
+  replyTo?: string;
+  body: string;
+  start?: boolean;
+}
+
+/** A delivery the recipient did not confirm. `failed`: it has nothing. `unknown`: it may have the text, so never send it again unasked. */
+export class Undelivered extends Error {
+  readonly outcome: "failed" | "unknown";
+  /** Why the log does not show this message as it went, if it does not. */
+  notLogged?: string;
+  constructor(outcome: "failed" | "unknown", reason: string, options?: ErrorOptions) { super(reason, options); this.outcome = outcome; }
+}
+
+const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/**
+ * Stores a message as `sending`, or as `waiting` for the project's next orchestrator. Throws when it cannot, for a
+ * caller that must not go on without the row; an ordinary send uses `logged`.
+ */
+export function record(db: DatabaseSync, message: Message, result: "sending" | "waiting" = "sending") {
+  atomically(db, () => {
+    db.prepare(`
+      INSERT INTO session_messages (id, sent_at, sender, sender_role, recipient, recipient_role, kind, reply_to, body, result, reply_due, is_start)
+      VALUES (:id, :now, :from, (SELECT project FROM orchestrators WHERE session = :from), :to,
+        coalesce(:role, (SELECT project FROM orchestrators WHERE session = :to)), :kind, :replyTo, :body, :result, :due, :start)
+    `).run({ id: message.id, now: Date.now(), from: message.from, to: message.to ?? null, role: message.role ?? null, kind: message.kind,
+      replyTo: message.replyTo ?? null, body: message.body, result, due: REPLY_DUE.includes(message.kind) ? 1 : 0, start: message.start ? 1 : 0 });
+    if (result === "waiting") settle(db, message.id);
+  });
+}
+
+/**
+ * Clears `reply_due` on what a message that reached its recipient (or waits for one) deals with:
+ * - an answer, hand-back, findings or merged: the message it names as its reply, if that was addressed to its sender;
+ * - a hand-back or findings: also the other side's earlier brief, hand-backs and findings;
+ * - merged, which ends the change: those of both sides.
+ * A side is the session or, when it was an orchestrator, its role, so a new orchestrator settles what the one before it
+ * got or sent.
+ */
+function settle(db: DatabaseSync, id: string) {
+  db.prepare(`
+    UPDATE session_messages AS due SET reply_due = 0 FROM session_messages AS now
+    WHERE now.id = ? AND due.reply_due = 1 AND due.seq < now.seq AND now.kind IN ('answer', 'hand-back', 'findings', 'merged') AND (
+      ((due.recipient = now.sender OR due.recipient_role = now.sender_role) AND (due.id = now.reply_to OR (
+        now.kind <> 'answer' AND due.kind IN ('brief', 'hand-back', 'findings')
+        AND (due.sender = now.recipient OR due.sender_role = now.recipient_role))))
+      OR (now.kind = 'merged' AND due.kind IN ('brief', 'hand-back', 'findings')
+        AND (due.sender = now.sender OR due.sender_role = now.sender_role)
+        AND (due.recipient = now.recipient OR due.recipient_role = now.recipient_role)))
+  `).run(id);
+}
+
+/**
+ * Writes how a recorded message's delivery ended. Acceptance always counts, with the session that has it. A failure or
+ * doubt counts only while nothing better is known: a started session may have reported itself in the meantime.
+ */
+function complete(db: DatabaseSync, id: string, end: { recipient?: Address } | Undelivered) {
+  atomically(db, () => {
+    if (end instanceof Undelivered) {
+      db.prepare("UPDATE session_messages SET result = :result, reason = :reason, reply_due = CASE :result WHEN 'failed' THEN 0 ELSE reply_due END WHERE id = :id AND result = 'sending'")
+        .run({ id, result: end.outcome, reason: end.message });
+    } else {
+      db.prepare("UPDATE session_messages SET result = 'accepted', reason = NULL, recipient = coalesce(?, recipient) WHERE id = ?").run(end.recipient ?? null, id);
+      settle(db, id);
+    }
+  });
+}
+
+/**
+ * Runs `deliver` once for a message already recorded and writes how it ended. Answers what `deliver` did, with
+ * `notLogged` when the end could not be written. Throws only Undelivered; a failure `deliver` did not classify counts
+ * as `unknown`, because the text may be out.
+ */
+export async function delivered<T extends { recipient?: Address }>(db: DatabaseSync, id: string, deliver: () => Promise<T>): Promise<T & { notLogged?: string }> {
+  const write = (end: { recipient?: Address } | Undelivered) => {
+    try { complete(db, id, end); } catch (error) { return { notLogged: reasonOf(error) }; }
+  };
+  let details: T;
+  try { details = await deliver(); }
+  catch (error) {
+    const undelivered = classified(error);
+    undelivered.notLogged = write(undelivered)?.notLogged;
+    throw undelivered;
+  }
+  return { ...details, ...write(details) };
+}
+
+/** The start already made for a request, or the one with this ID, unless it failed. `session` once it is known. */
+export function findStart(db: DatabaseSync, by: { request: string } | { id: string }): { id: string; session?: Address } | undefined {
+  const row = db.prepare(`SELECT id, recipient FROM session_messages WHERE ${"id" in by ? "id" : "reply_to"} = ? AND is_start = 1 AND result <> 'failed'`)
+    .get("id" in by ? by.id : by.request);
+  return row && { id: String(row.id), session: row.recipient as Address | null ?? undefined };
+}
+
+/**
+ * Whether `session` is the one that start `id` belongs to. One that reports before its start is confirmed becomes it,
+ * which completes the start; `complete` then keeps that unless Claude Code's list names another. Never the session
+ * that asked for the start.
+ */
+export function claimStart(db: DatabaseSync, id: string, session: Address): boolean {
+  return !!db.prepare(`
+    UPDATE session_messages SET recipient = :session, result = 'accepted', reason = NULL
+    WHERE id = :id AND is_start = 1 AND result <> 'failed' AND sender <> :session AND coalesce(recipient, :session) = :session
+  `).run({ id, session }).changes;
+}
+
+const classified = (error: unknown) => error instanceof Undelivered ? error : new Undelivered("unknown", reasonOf(error), { cause: error });
+
+/**
+ * Records `message` and runs `deliver` for it, exactly once whatever happens to the log: a mailbox that cannot be
+ * written (`db` is then why it could not be opened) never stops, repeats or changes the delivery. The answer, or the
+ * Undelivered it throws, then carries `notLogged` with the reason.
+ */
+export async function logged<T extends { recipient?: Address }>(db: DatabaseSync | Error, message: Message, deliver: () => Promise<T>): Promise<T & { notLogged?: string }> {
+  let notLogged: string;
+  try {
+    if (db instanceof Error) throw db;
+    record(db, message);
+    return await delivered(db, message.id, deliver);
+  } catch (error) {
+    if (error instanceof Undelivered) throw error;
+    notLogged = reasonOf(error);
+  }
+  try { return { ...await deliver(), notLogged }; }
+  catch (error) { throw Object.assign(classified(error), { notLogged }); }
+}
+
+/** The project whose orchestrator `session` is, if it holds the role. */
+export function roleOf(db: DatabaseSync, session: Address): string | undefined {
+  return db.prepare("SELECT project FROM orchestrators WHERE session = ?").get(session)?.project as string | undefined;
+}
+
+const READ_LIMIT = 40_000; // characters of message text in one answer
+
+/**
+ * What `session` still has to deal with, oldest first: the messages to it that need a reply and, when it is an
+ * orchestrator, those to its role, whoever held it. An orchestrator's first page starts with the handover it took over
+ * with, each time. Reading a message that waited for the role is its delivery. `after` is the last answer's `nextAfter`,
+ * and 0 for the first page.
+ */
+export function openMessages(db: DatabaseSync, session: Address, after = 0) {
+  return atomically(db, () => {
+    const role = roleOf(db, session) ?? null;
+    const columns = "m.seq, m.id, m.sender AS \"from\", m.kind, m.sent_at AS sentAt, m.reply_to AS replyTo, m.body, m.result";
+    const handover = role && !after
+      ? db.prepare(`SELECT ${columns} FROM orchestrators o JOIN session_messages m ON m.id = o.handover WHERE o.project = ?`).get(role) : undefined;
+    const due = db.prepare(`
+      SELECT ${columns} FROM session_messages m
+      WHERE (m.reply_due = 1 OR m.result = 'waiting') AND m.seq > :after
+        AND CASE WHEN m.recipient_role IS NULL THEN m.recipient = :session ELSE m.recipient_role = :role END
+        AND m.id NOT IN (SELECT handover FROM orchestrators WHERE handover IS NOT NULL)
+      ORDER BY m.seq
+    `);
+    const messages: Record<string, unknown>[] = [];
+    let characters = 0, nextAfter = after, hasMore = false;
+    const take = (row: Record<string, unknown>) => {
+      const { seq, result, replyTo, sentAt, ...message } = row;
+      characters += String(row.body).length;
+      messages.push({ ...message, sentAt: new Date(Number(sentAt)).toISOString(), ...(replyTo ? { replyTo } : {}) });
+      if (result === "waiting") db.prepare("UPDATE session_messages SET result = 'accepted', recipient = ? WHERE id = ?").run(session, String(row.id));
+    };
+    if (handover) take({ ...handover, handover: true });
+    for (const row of due.all({ after: nextAfter, session, role })) {
+      // At least one of these on each page, so that the next page starts further on.
+      if (nextAfter > after && characters + String(row.body).length > READ_LIMIT) { hasMore = true; break; }
+      take(row);
+      nextAfter = Number(row.seq);
+    }
+    return { messages, nextAfter, hasMore };
+  });
+}
+
+const sessionAddress = z.string().regex(/^(codex|claude|antigravity):[0-9a-fA-F-]{36}$/).transform(value => value.toLowerCase())
+  .describe("A session as provider:uuid, such as claude:<uuid>.");
+/** A session's own account of its work, with the limits every reader can rely on. */
+export const statusInput = z.strictObject({
+  purpose: z.string().max(300).optional().describe("What this session is for."),
+  done: z.array(z.string().max(120)).max(8).optional().describe("Finished steps."),
+  next: z.array(z.string().max(120)).max(8).optional().describe("Steps to come."),
+  now: z.string().max(120).optional().describe("The current step."),
+  decided: z.array(z.string().max(200)).max(8).optional().describe("What the user decided in this session."),
+  feature: z.strictObject({
+    name: z.string().min(1).max(120),
+    sessions: z.array(sessionAddress).max(3).describe("The other sessions that build this feature."),
+    mergesFirst: sessionAddress.optional().describe("The session whose change merges first."),
+  }).optional().describe("A feature shared with sessions in other projects."),
+  needsProject: z.strictObject({
+    project: z.string().min(1).max(300).describe("The project's folder name or full path."),
+    why: z.string().min(1).max(300),
+  }).optional().describe("Another project that must also change."),
+  reviewing: z.array(sessionAddress).max(10).optional().describe("Orchestrator only: the sessions whose work it is reviewing now."),
+});
+
+/** Replaces what `session` says about itself. */
+export function postStatus(db: DatabaseSync, session: Address, status: z.infer<typeof statusInput>) {
+  db.prepare("INSERT INTO session_statuses VALUES (?, ?, ?) ON CONFLICT (session) DO UPDATE SET updated_at = excluded.updated_at, status = excluded.status")
+    .run(session, Date.now(), JSON.stringify(status));
+}

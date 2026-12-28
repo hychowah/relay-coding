@@ -196,6 +196,32 @@ test("an answer agy confirms only after the wait settles its question, and one i
   assert.deepEqual(await open(), [[never, undefined]]);
 });
 
+test("an answer in a queue that stopped leaves its question open, and one confirmed after that still settles it", async (t) => {
+  const { dir, linked, db, post, request, graph, agy } = await graphed(t);
+  const id = randomUUID(), store = antigravityStore(join(dir, "antigravity")), path = `/api/conversations/antigravity/${id}`;
+  store.conversation(id, { title: "Third", workspace: linked });
+  store.steps(id, agyLines(), Date.now());
+  const send = async (text: string, mailboxQuestion?: string) => (await post(`${path}/messages`, { requestId: randomUUID(), text, mailboxQuestion })).json();
+  const count = async () => (await (await request("/api/graph/waiting")).json()).count;
+  const until = async (done: () => Promise<boolean>) => { for (const deadline = performance.now() + 5_000; !await done();) { assert.ok(performance.now() < deadline); await new Promise((next) => setTimeout(next, 20)); } };
+  const session = async () => (await graph()).projects.flatMap(({ sessions }: any) => sessions).find(({ conversation }: any) => conversation.id === id);
+  agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
+  await send("Begin.");
+  const question = askUser(db, `antigravity:${id}`, { question: "Which?", choices: [] });
+  assert.deepEqual(await send("A", question), { status: "queued" });
+  assert.equal(await count(), 0);
+  // The next turn begins with the answer, and nothing confirms it in time: the queue stops and keeps it.
+  agy.answers["session/prompt"] = () => HOLD;
+  agy.finish();
+  await until(async () => await count() === 1);
+  assert.match((await (await request(path)).json()).session.messageQueue.error, /uncertain/);
+  assert.equal((await session()).state, "asking");
+  assert.equal("answering" in (await graph()).waiting[0], false);
+  agy.finish(); // agy took it after all
+  await until(async () => await count() === 0);
+  assert.deepEqual((await graph()).waiting, []);
+});
+
 test("a record of the changes that cannot be read stops nothing", async (t) => {
   const { claude, linked, repo, say, db, dir, graph, restart, request } = await graphed(t), one = claude(linked, hour), lead = claude(repo, hour);
   db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);

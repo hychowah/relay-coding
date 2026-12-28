@@ -236,8 +236,10 @@ test("while the mailbox cannot be read no session counts as halted, and an answe
   w.ask(one);
   assert.equal("answering" in w.graph().waiting[0]!, false);
   assert.equal(w.find(one)?.state, "asking");
+  assert.deepEqual([w.graph().counts, w.graph({ mailbox: undefined, incomplete: true }).counts], [{ asking: 1, halted: 0 }, undefined]);
   const under = { stands: () => "answering" as const };
   assert.equal((w.graph(under).waiting[0] as any).answering, true);
+  assert.deepEqual(w.graph(under).counts, { asking: 0, halted: 0 });
   assert.equal(w.graph(under).waiting.length, 1, "it does not count as stopped either");
   assert.equal(["asking", "halted"].includes(w.find(one, under)!.state), false);
 });

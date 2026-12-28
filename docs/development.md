@@ -58,8 +58,8 @@ ends (failed after 20 seconds, logged, holding back no other account, the next o
 `tests/usage.test.ts`, and its parsing against the stand-in `agy` in `tests/antigravity-models.test.ts`),
 the graph of all projects (`tests/browser/graph.test.ts`, over the synthetic projects of `graph-scene.ts`): a session's
 Summary and Chat, an unsent message kept over closing, switching and a deployment refresh, unsent answers kept over closing, answering, dismissing, **Not waiting**,
-**Continue** (a failed one repeats its request), **Remind me tomorrow** and **Close**, a permission request approved on its card (Codex and Antigravity approvals and follow-up questions on a card are not tested), a failed Stop, a start that answers while a panel is open, a line's messages by keyboard, the terminal kept under the graph, a phone's sheet, a failed graph request or
-script, a slow count, no motion under reduced motion or on a hidden page, and a conversation Relay opens (where things stand is tested in `tests/graph-layout.test.ts`),
+**Continue** (a failed one repeats its request), **Remind me tomorrow** and **Close**, a permission request approved on its card (Codex and Antigravity approvals on a card are not tested, a follow-up question only over a made-up snapshot), a failed Stop, a start that answers while a panel is open, a line's messages by keyboard, the terminal kept under the graph, a phone's sheet, a failed graph request or
+script, a slow count, no motion under reduced motion or on a hidden page, and a conversation Relay opens (where things stand is tested in `tests/graph-layout.test.ts`); its answers (`graph-answers.test.ts`): long texts shown whole, one draft for a card, Chat and Workspace, words from before a question and mentions, grouped answers left and found again in Workspace, a follow-up under an approval, the second without clicks after a card leaves, and a card's answer finished on a phone at two heights; its views (`graph-views.test.ts`): what Relay presents from the graph with a terminal open, the keyboard's place after the switch, a reload over a request that can no longer be read, and the width where the phone's layout starts,
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
 reads or when it is shown again (`tests/browser/update-stream.test.ts`),
@@ -218,7 +218,7 @@ own code, synthetic transcripts, and the stand-in `claude`, Codex app-server and
 messages, statuses and questions of a real day of work, and how many old sessions show as stopped there, were not
 looked at. A Codex or Antigravity session outside this app's own connection that runs a command without writing for
 over 15 minutes looks idle, so it may show as stopped. What the moving lines cost on a real phone was
-not measured.
+not measured, and a card over a phone's keyboard was tried only as a shorter window.
 
 The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for
 Claude Code, through the app's own `deliver` with the stand-in `claude` command and daemon (a running worker, live-only

@@ -71,9 +71,11 @@ export type GraphWaiting =
 export interface Graph {
   projects: GraphProject[]; // in the workspace menu's saved order, then the others by name
   lines: GraphLine[];
-  waiting: GraphWaiting[]; // questions and requests, oldest first, then halted sessions. Its length is the count
+  waiting: GraphWaiting[]; // questions and requests, oldest first, then halted sessions, and what is only listed (`answering`)
+  /** How much of `waiting` the user still has to deal with. Absent while `incomplete`, when nobody can say. */
+  counts?: { asking: number; halted: number };
   notice?: string; // why there are no lines
-  /** The mailbox could not be read now, so `waiting` lacks its questions and the halted sessions: no count to show. */
+  /** The mailbox could not be read now, so `waiting` lacks its questions and the halted sessions. */
   incomplete?: true;
   warning?: string; // an agent that could not say which of its sessions run
 }
@@ -248,7 +250,9 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
   const byTime = (a: GraphWaiting, b: GraphWaiting) => a.at - b.at;
   const waiting = [...forUser.sort(byTime),
     ...shown.filter(({ drawn }) => drawn.state === "halted").map(({ drawn }): GraphWaiting => ({ kind: "halted", session: drawn.key, at: drawn.since })).sort(byTime)];
-  return { projects, lines: [...lines.values()], waiting };
+  const halted = waiting.filter(({ kind }) => kind === "halted").length;
+  const asking = waiting.filter((item) => item.kind === "request" || (item.kind === "question" && !item.answering)).length;
+  return { projects, lines: [...lines.values()], waiting, ...(incomplete ? {} : { counts: { asking, halted } }) };
 }
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */

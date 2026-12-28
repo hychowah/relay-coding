@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import type { BrowserContextOptions } from 'playwright';
+import type { BrowserContextOptions, Page } from 'playwright';
 import { Undelivered, delivered, openLog, postStatus, record, type Address } from '../../packages/coding-mailbox/src/message-log.ts';
 import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
@@ -10,6 +10,11 @@ import { servedPage } from './served-page.ts';
 
 const minute = 60_000;
 export const ORIGIN = 'https://coding.example.test';
+export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+export const overlay = (page: Page) => page.getByRole('dialog');
+export const tab = (page: Page, name: string) => page.getByRole('group', { name: 'Session view' }).getByRole('button', { name });
+export const closed = (page: Page) => overlay(page).waitFor({ state: 'detached' });
+export const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 
 /**
  * The screen over three synthetic projects: Repo, a configured workspace, with an orchestrator, a session that asks
@@ -78,7 +83,7 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
     await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
   });
-  return { ...app, page, failures, db, daemon, question, session, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
+  return { ...app, page, local, failures, db, daemon, question, session, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
     open: () => page.goto(`${direct ? local : ORIGIN}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`),
     /** Opens the screen in Workspace, on a phone in its first workspace, then the graph. */
     async openGraph() {

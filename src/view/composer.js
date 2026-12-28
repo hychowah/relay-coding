@@ -1,8 +1,9 @@
 // Replies and follow-ups for an existing session, with its draft kept in this browser (drafts.js).
 import { AgentMark, api, html, pathOf, permissionLabel, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
-import { keepForReload, takeKeptValue, useHoldReload, useKeptState, useReloadState } from './refresh.js';
-import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
+import { useHoldReload, useReloadState } from './refresh.js';
+import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend } from './drafts.js';
+import { useAnswer } from './answers.js';
 import { withFiles, useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
 
@@ -47,65 +48,53 @@ export function QuestionChoices({ question, selected, choose }) {
   </div>`;
 }
 
-// Keep the original request ID when the user retries an unconfirmed Claude send after a refresh, or after leaving it.
-function useClaudeAttempt(key) {
-  const attempt = useRef(null);
-  useLayoutEffect(() => {
-    attempt.current = takeKeptValue(key, () => null);
-    keepForReload(key, () => attempt.current);
-  }, [key]);
-  return attempt;
-}
-
-// Claude's daemon resolves the whole prompt with one string under its first question.
+// Claude's daemon resolves the whole prompt with one string under its first question. Its button sends by a click handler:
+// Relay's sandbox blocks native form submission before it dispatches a submit event.
 export function GroupReply({ group, session, app }) {
-  const key = `${pathOf(session)}:group:${group.id}`;
-  const [answers, setAnswers] = useKeptState(key, () => group.questions.map(() => ''));
-  const [sent, setSent] = useKeptState(`${key}:sent`, () => false);
-  const [sending, setSending] = useState(false), [error, setError] = useKeptState(`${key}:error`, () => '');
-  const attempt = useClaudeAttempt(`${key}:attempt`);
+  const combined = (answers) => group.questions.map((q, i) => `${i + 1}. ${q.text}\n${answers[i]}`).join('\n\n');
+  // The draft's one text holds an answer per question.
+  const answersIn = (text) => {
+    try { const kept = JSON.parse(text); if (kept.length === group.questions.length) return kept; } catch { /* nothing typed yet */ }
+    return group.questions.map(() => '');
+  };
+  const post = async (payload) => {
+    recordActivity('question.reply', { phase: 'started', target: 'group' });
+    const outcome = await api(`${pathOf(session)}/messages`, { ...payload, answerTo: group.id });
+    recordActivity('question.reply', outcome.ok ? { phase: 'succeeded', target: 'group' }
+      : { phase: 'failed', target: 'group', code: outcome.unanswered ? 'network-error' : 'reply-failed' });
+    return outcome;
+  };
+  const answer = useAnswer(`${pathOf(session)}:group:${group.id}`, { post, message: (text) => combined(answersIn(text)),
+    done: () => { app.refresh(); app.reloadBar(); } });
+  const answers = answersIn(answer.text), { sending, sent, error } = answer;
   const fields = useRef(null);
-  const answered = answers.filter((answer) => answer.trim()).length;
+  const answered = answers.filter((own) => own.trim()).length;
   const complete = answered === answers.length;
-  const nextUnanswered = answers.findIndex((answer) => !answer.trim());
+  const nextUnanswered = answers.findIndex((own) => !own.trim());
   const showUnanswered = () => {
     const question = fields.current.children[nextUnanswered];
     question.querySelector('input, textarea').focus({ preventScroll: true });
     question.scrollIntoView({ block: 'start', inline: 'nearest' });
-  };
-  const text = group.questions.map((q, i) => `${i + 1}. ${q.text}\n${answers[i]}`).join('\n\n');
-  // Relay's sandbox blocks native form submission before it dispatches a submit event.
-  const sendAnswers = async () => {
-    if (!complete || sending || sent) return;
-    if (attempt.current?.text !== text) attempt.current = { text, requestId: uuid() };
-    setSending(true);
-    recordActivity('question.reply', { phase: 'started', target: 'group' });
-    const { ok, body, unanswered } = await api(`${pathOf(session)}/messages`, { ...attempt.current, answerTo: group.id });
-    setSending(false);
-    if (ok) {
-      recordActivity('question.reply', { phase: 'succeeded', target: 'group' });
-      setSent(true);
-    } else recordActivity('question.reply', { phase: 'failed', target: 'group', code: unanswered ? 'network-error' : 'reply-failed' });
-    setError(ok ? '' : body.error || 'Delivery was not confirmed. Check the conversation before trying again.');
-    app.refresh();
-    app.reloadBar();
   };
   if (sent) return html`<p class="quiet" role="status">Answers sent.</p>`;
   return html`<div class="composer group-reply">
     <strong>Claude has ${group.questions.length} questions</strong>
     <fieldset disabled=${sending}><div class="group-fields" ref=${fields}>
       ${group.questions.map((q, index) => {
-        const edit = (value) => setAnswers((current) => current.map((answer, i) => i === index ? value : answer));
+        const edit = (value) => {
+          const next = answers.map((own, i) => i === index ? value : own);
+          answer.edit(next.some(Boolean) ? JSON.stringify(next) : '');
+        };
         return html`<div key=${q.id}>
           <${QuestionChoices} question=${q} selected=${answers[index]} choose=${edit} />
           <textarea rows="1" aria-label=${'Your answer to ' + q.text} placeholder="Choose an option or type your answer…"
             value=${answers[index]} onInput=${(e) => edit(e.target.value)} />
         </div>`;
       })}
-      ${complete && html`<details><summary>Review combined reply</summary><pre>${text}</pre></details>`}
+      ${complete && html`<details><summary>Review combined reply</summary><pre>${combined(answers)}</pre></details>`}
     </div></fieldset>
     <div class="composer-row"><span class="quiet" role="status">${answered} of ${answers.length} answered</span><span class="spacer"></span>
-      ${complete ? html`<button type="button" class="primary" disabled=${sending} onClick=${sendAnswers}>${sending ? 'Sending…' : 'Send answers'}</button>`
+      ${complete ? html`<button type="button" class="primary" disabled=${sending} onClick=${() => answer.send()}>${sending ? 'Sending…' : 'Send answers'}</button>`
         : html`<button type="button" onClick=${showUnanswered}>Go to question ${nextUnanswered + 1}</button>`}</div>
     ${error && html`<p class="error" role="status">${error}</p>`}
   </div>`;
@@ -114,34 +103,32 @@ export function GroupReply({ group, session, app }) {
 // The snapshot keeps an answered question, and so this card and its notice, until the rollout shows the reply. A
 // dismissed question leaves the next snapshot, so the conversation (`dismissed`) shows that notice.
 export function FollowUp({ approval, session, app, dismissed }) {
-  const key = `${pathOf(session)}:answer:${approval.requestId}`;
-  const [text, edit] = useKeptState(key, () => '');
-  const [busy, setBusy] = useState(false), [error, setError] = useKeptState(`${key}:error`, () => '');
-  const [notice, setNotice] = useKeptState(`${key}:notice`, () => '');
-  const submit = async (dismiss) => {
-    if (busy || notice || (!dismiss && !text.trim())) return;
-    setBusy(true);
-    const activity = dismiss ? 'question.dismiss' : 'question.reply';
-    const target = agentTarget(session.conversation?.agent);
+  const target = agentTarget(session.conversation?.agent);
+  const post = async (activity, payload) => {
     recordActivity(activity, { phase: 'started', target });
-    const { ok, body, unanswered } = await api(`${pathOf(session)}/questions/${encodeURIComponent(approval.requestId)}`, dismiss ? { dismiss: true } : { text });
-    if (ok) recordActivity(activity, { phase: 'succeeded', target });
-    else recordActivity(activity, { phase: 'failed', target, code: unanswered ? 'network-error' : 'request-failed' });
-    if (ok && dismiss) dismissed('Question dismissed.');
-    else if (ok) setNotice('Reply submitted.');
-    else setError(body.error || 'The question could not be updated.');
-    await app.refresh();
-    app.reloadBar();
-    setBusy(false);
+    const outcome = await api(`${pathOf(session)}/questions/${encodeURIComponent(approval.requestId)}`, payload);
+    recordActivity(activity, outcome.ok ? { phase: 'succeeded', target } : { phase: 'failed', target, code: outcome.unanswered ? 'network-error' : 'request-failed' });
+    return outcome;
   };
-  if (notice) return html`<p class="quiet" role="status">${notice}</p>`;
+  const refresh = async () => { await app.refresh(); app.reloadBar(); };
+  const answer = useAnswer(`${pathOf(session)}:answer:${approval.requestId}`, { post: ({ text }) => post('question.reply', { text }), done: refresh });
+  const [dismissing, setDismissing] = useState(false), { text, edit, error } = answer, busy = answer.sending || dismissing;
+  const dismiss = async () => {
+    setDismissing(true);
+    const { ok, body } = await post('question.dismiss', { dismiss: true });
+    if (ok) dismissed('Question dismissed.');
+    answer.fail(ok ? '' : body.error || 'The question could not be updated.');
+    await refresh();
+    setDismissing(false);
+  };
+  if (answer.sent) return html`<p class="quiet" role="status">Reply submitted.</p>`;
   return html`<div class="composer">
     <${QuestionChoices} question=${approval.followUp} selected=${text} choose=${edit} />
     <textarea rows="2" aria-label="Your answer" placeholder="Choose an option or type your answer…" value=${text}
       disabled=${busy} onInput=${(e) => edit(e.target.value)} />
     <div class="composer-row"><span class="spacer"></span>
-      <button type="button" disabled=${busy} onClick=${() => submit(true)}>Dismiss</button>
-      <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${() => submit(false)}>Send reply</button></div>
+      <button type="button" disabled=${busy} onClick=${dismiss}>Dismiss</button>
+      <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${() => answer.send()}>Send reply</button></div>
     ${error && html`<p class="error" role="status">${error}</p>`}
   </div>`;
 }

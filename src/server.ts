@@ -647,8 +647,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
   const mailbox = mailboxLog(mailboxDir), graphChoices = new GraphChoices(dataDir);
-  const questions = createMailboxQuestions({ mailbox, settled: new SettledQuestions(dataDir), queued: ({ agent, id }, requestId) =>
-    agent === "antigravity" && !!antigravity.live(id)?.messageQueue?.queued.some((entry) => entry.requestId === requestId) });
+  const questions = createMailboxQuestions({ mailbox, settled: new SettledQuestions(dataDir), queued: ({ agent, id }, requestId) => {
+    // A halted queue keeps its entries and never sends them, so an answer in one is not on its way.
+    const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
+    return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
+  } });
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions,
     places: async () => placesOf(await listings(workspaces()), existsSync) });
   app.get("/api/graph", async (c) => {
@@ -658,8 +661,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Only how much waits, for the switch beside the sidebar, which asks apart so that no listing waits for it.
   app.get("/api/graph/waiting", async (c) => {
     try {
-      const { waiting, incomplete } = await graph.read();
-      return c.json(incomplete ? {} : { count: waiting.filter((item) => !("answering" in item)).length });
+      const { counts } = await graph.read();
+      return c.json(counts ? { count: counts.asking + counts.halted } : {});
     } catch (error) { return c.json(failed("The graph could not be read", error), 502); }
   });
   app.get("/api/graph/messages", (c) => {

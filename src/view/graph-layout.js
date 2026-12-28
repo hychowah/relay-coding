@@ -3,7 +3,6 @@
 
 /** The user's own place. Every other place is a side of the server's graph (`Side`, src/mailbox-log.ts). */
 export const YOU = 'you';
-const PHONE = 760; // below this width the graph stands upright
 const ROW = 58, SPACIOUS = 94, BETWEEN = 1.6; // px between two sessions, at least and at most, and rows between two projects
 const MARGIN = 85; // px kept free above and below the rows
 
@@ -13,8 +12,8 @@ const MARGIN = 85; // px kept free above and below the rows
  * left and right side in turn, in the order given, with you in the middle. The canvas grows past the space there is
  * rather than squeezing a row. On a phone everything stands in lanes on the left, with you under the canvas.
  */
-export function layoutOf(projects, width, height) {
-  return width < PHONE ? lanes(projects, width, height) : columns(projects, Math.max(880, width), Math.max(600, height));
+export function layoutOf(projects, { width, height, phone }) {
+  return phone ? lanes(projects, width, height) : columns(projects, Math.max(880, width), Math.max(600, height));
 }
 
 function columns(projects, width, space) {

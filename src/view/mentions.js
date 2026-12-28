@@ -53,6 +53,9 @@ function namesIn(list, text) {
 /** The kept mentions that `text` names, in the order they first appear there. */
 const inText = (list, text) => [...new Set(namesIn(list, text).map(({ mention }) => mention))];
 
+/** Whether the draft `text` of the conversation at `path` names sessions, whose references only its composer adds. */
+export const namesSessions = (path, text) => inText(readKept(path), text).length > 0;
+
 /** One mention's line in the message: what the agent needs to reach that session, and nothing of its folder. */
 const referenceLine = ({ token, agent, id, workspace, branch }) =>
   [`${token} = ${agent}:${id}`, workspace, branch].filter(Boolean).join(' · ');

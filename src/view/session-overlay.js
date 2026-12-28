@@ -10,22 +10,22 @@ export const deliveryNote = ({ delivery, reason }) => delivery === 'accepted' ? 
 const STAGES = [['building', 'Building'], ['handed-back', 'Handed back'], ['in-review', 'In review'], ['merged', 'Merged']];
 
 /**
- * `panel` is what the user picked (main.js), `names` each place's name by key, `sessions` each session with its name by
+ * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
  * key, and `found` the picked one. `style` places it beside what was picked. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ panel, graph, names, sessions, found, stamp, snapshot, chat, app, style }) {
+export function Overlay({ panel, open, graph, names, sessions, found, stamp, snapshot, chat, app, style }) {
   const box = useRef(null);
   useEffect(() => {
     const close = (event) => { if (event.key === 'Escape' && !event.defaultPrevented) app.pick(null); };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
   }, [app]);
-  const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? panel.conversation.id : panel.kind;
+  const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? open.id : panel.kind;
   useLayoutEffect(() => { box.current.focus({ preventScroll: true }); }, [id]);
   const chatting = panel.kind === 'session' && panel.tab === 'chat';
   const own = found ? graph.waiting.filter((item) => item.session === found.session.key) : [];
-  const see = (key) => { const target = sessions.get(key); app.pick({ kind: 'session', conversation: target.session.conversation, title: target.name, tab: 'summary' }); };
+  const see = (key) => app.pick({ kind: 'session', tab: 'summary' }, sessions.get(key).session.conversation);
   let title, sub, body;
   if (panel.kind === 'you') {
     title = 'Waiting for you';
@@ -36,7 +36,7 @@ export function Overlay({ panel, graph, names, sessions, found, stamp, snapshot,
     sub = 'Messages between them, newest last';
     body = html`<${Messages} key=${id} a=${panel.a} b=${panel.b} names=${names} stamp=${stamp} />`;
   } else {
-    title = found?.session.title || panel.title || snapshot?.session.title || 'Untitled session';
+    title = found?.session.title || snapshot?.session.title || 'Untitled session';
     sub = [found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName].filter(Boolean).join(' · ');
     const cards = own.length > 0 && html`<${WaitingList} items=${own} sessions=${sessions} app=${app} stamp=${stamp} />`;
     body = chatting ? html`<div class="overlay-chat chat-panel">${chat(own.some((item) => item.kind !== 'request') && html`<div class="chat-cards">

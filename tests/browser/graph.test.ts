@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Page } from 'playwright';
 import { chooseWorkspace, parent, permissionRequest, runPermissionHook, shells } from '../fixture.ts';
-import { ORIGIN, graphScene } from './graph-scene.ts';
-
-const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
-const overlay = (page: Page) => page.getByRole('dialog');
-const tab = (page: Page, name: string) => page.getByRole('group', { name: 'Session view' }).getByRole('button', { name });
-const closed = (page: Page) => overlay(page).waitFor({ state: 'detached' });
-const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
+import { ORIGIN, PHONE, closed, graphScene, message, overlay, tab } from './graph-scene.ts';
 
 test('a session opens from the graph as Summary, then Chat; Escape closes it and gives the keyboard back; an unsent message survives', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s;
@@ -355,7 +348,7 @@ test('a slow count holds up no sidebar, an answer on its way takes no second one
   await page.getByRole('button', { name: /^Graph\s*2$/ }).waitFor();
 
   const answer = await (await s.request('/api/graph')).json(), question = answer.waiting.find(({ kind }: any) => kind === 'question');
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, waiting: [{ ...question, answering: true }] } }), { times: 1 });
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, waiting: [{ ...question, answering: true }], counts: { asking: 0, halted: 0 } } }), { times: 1 });
   await graph.click();
   await page.getByRole('button', { name: 'You, nothing waiting, nothing stopped' }).click();
   await overlay(page).getByText('Answer on its way').waitFor();
@@ -364,7 +357,7 @@ test('a slow count holds up no sidebar, an answer on its way takes no second one
   await page.keyboard.press('Escape');
   await closed(page);
   await s.show('Workspace');
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, lines: [], waiting: [], incomplete: true, notice: 'The coding mailbox could not be read just now.' } }), { times: 1 });
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, counts: undefined, lines: [], waiting: [], incomplete: true, notice: 'The coding mailbox could not be read just now.' } }), { times: 1 });
   await graph.click();
   await page.getByRole('button', { name: 'You, not known just now' }).waitFor();
   await page.getByText('The coding mailbox could not be read just now. Sessions show without lines.').waitFor();

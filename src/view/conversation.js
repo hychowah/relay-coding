@@ -175,7 +175,7 @@ export function Conversation({ snapshot, app }) {
 // card lives as long as the conversation shows a request, so an answer refused because a newer request replaced the
 // one answered stays on screen above that newer one. Each request's buttons wait a moment before they answer, so a
 // click meant for the request before it, such as a double click's second, does not approve one nobody has read.
-const PERMISSION_READ_TIME = 1_000; // ms
+export const PERMISSION_READ_TIME = 1_000; // ms
 export function PermissionRequest({ request, session, app }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [ready, setReady] = useState('');
   useEffect(() => {

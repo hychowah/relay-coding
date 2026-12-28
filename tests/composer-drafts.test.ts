@@ -158,3 +158,15 @@ test('a send left out by a page that closed stops shielding its draft after ten 
   assert.equal(stored('/left'), null);
   assert.equal(stored('/recently').text, 'Still out elsewhere.');
 });
+
+test('drafts this browser refuses to store go over a reload in the checkpoint', () => {
+  const setItem = storage.setItem;
+  storage.setItem = () => { throw new Error('refused'); };
+  drafts.editDraft('/private', { text: 'Kept here only.', files: [] });
+  storage.setItem = setItem;
+  const kept = structuredClone(drafts.unstoredDrafts());
+  assert.deepEqual(kept.map(([path]: any) => path), ['/private']);
+  drafts.editDraft('/private', { text: '', files: [] });
+  drafts.restoreDrafts(kept);
+  assert.equal(drafts.openDraft('/private', 'idle', () => {}).text, 'Kept here only.');
+});

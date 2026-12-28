@@ -8,7 +8,7 @@ const cases = [[], [0], [1], [3, 2], [5, 0, 4], [12, 1, 1, 8], [2, 2, 2, 2, 2, 2
 
 test("every place has room of its own and stays on the canvas, at each width", () => {
   for (const [width, height] of [[1440, 840], [1000, 700], [390, 700]] as const) for (const sizes of cases) {
-    const own = projects(...sizes), layout = layoutOf(own, width, height), what = `${width}: ${sizes}`;
+    const own = projects(...sizes), layout = layoutOf(own, { width, height, phone: width === 390 }), what = `${width}: ${sizes}`;
     assert.equal(layout.phone, width === 390);
     assert.ok(layout.width === width && layout.height >= height, what);
     const rows: any[] = own.flatMap(({ sessions }) => sessions.map(({ key }) => layout.at.get(key)));
@@ -26,7 +26,7 @@ test("every place has room of its own and stays on the canvas, at each width", (
 
 test("a line runs from its sender to its receiver along a path that can be drawn", () => {
   for (const width of [1440, 390]) {
-    const own = projects(3, 2, 1), layout = layoutOf(own, width, 800), keys = own.flatMap(({ key, sessions }) => [key, ...sessions.map((session) => session.key)]);
+    const own = projects(3, 2, 1), layout = layoutOf(own, { width, height: 800, phone: width === 390 }), keys = own.flatMap(({ key, sessions }) => [key, ...sessions.map((session) => session.key)]);
     for (const from of keys) for (const to of [...keys, YOU]) {
       if (from === to) continue;
       const { d, x1, y1, x2, y2 } = curveOf(layout, from, to, 1);

@@ -1,12 +1,13 @@
-// Unsent composer drafts, one per conversation, the unsent answers of the graph's cards, each under a key of the card's
-// own (waiting.js), and the sends made from them. The one owner of a draft's record: the
+// Unsent composer drafts, one per conversation, the unsent answers of forms of their own, each under its question's key
+// (answers.js), and the sends made from them. The one owner of a draft's record: the
 // text and question it answers, the retry attempt, the error of a failed send, whether a send is out, and the
 // conversation's status. The record is kept in this browser so it survives opening another session, closing the tab and
 // reloads; attached files stay in this tab's memory only and never hold a reload (the shown composer holds its own).
 //
 // A draft goes when it is sent or emptied, after a day untouched, or when a listing shows its Claude Code conversation
-// going from running to stopped, unless a composer shows it, a send from it is out or it holds a failed send's error. The composer calls the actions
-// below and draws what they return.
+// going from running to stopped, unless a composer or an answer form (answers.js) shows it, a send
+// from it is out or it holds a failed send's error. Both call the actions below and draw what they return; "composer"
+// there means either.
 const prefix = 'coding.draft:', DAY = 24 * 60 * 60 * 1000;
 // A stored send older than this is no longer out anywhere: the tab that made it closed or reloaded before it settled.
 const SEND_OUT = 10 * 60 * 1000;
@@ -47,6 +48,10 @@ function drop(path) {
   memory.delete(path);
   files.delete(path);
 }
+
+/** The records this browser refused to store, for the reload checkpoint (main.js), and taking them back from it. */
+export const unstoredDrafts = () => [...memory];
+export const restoreDrafts = (entries) => { for (const [path, record] of entries) memory.set(path, record); };
 
 // Drafts left a day ago go, even for conversations this browser never shows again.
 try {

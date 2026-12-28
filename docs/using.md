@@ -106,7 +106,7 @@ Choose **You** for everything that waits, in all projects:
 
 - **Question**: a session asked through the mailbox. Choose or write an answer; the card shows the whole message before
   you send it. **Dismiss** takes the question off your list and sends nothing. A question whose answer waits in
-  Antigravity's queue says so, and no longer counts as waiting for you. If a send fails or is not confirmed, the question stays open: check Chat, then
+  Antigravity's queue says so, and no longer counts as waiting for you unless that queue stops. If a send fails or is not confirmed, the question stays open: check Chat, then
   dismiss the question or send again.
 - **Needs your answer**: a prompt, an approval or a reply that asks, with the same controls as in the conversation.
 - **Stopped before it finished**: a session with work left that has been quiet for 15 minutes, asks nothing and waits for
@@ -114,7 +114,9 @@ Choose **You** for everything that waits, in all projects:
   the next midnight. **Close** stops counting it and takes it off the graph 12 hours later; the session itself does
   not change.
 
-An unsent answer is kept like an unsent message. A merged change leaves the graph 12 hours after the merge. When the
+An unsent answer is kept like an unsent message. An answer to a session's own words is that conversation's unsent message,
+so it is the same in Chat and in Workspace; when that message has files or mentions, the card opens Chat to finish it. When
+a card leaves the list or comes in above others, the cards take no click for a second. A merged change leaves the graph 12 hours after the merge. When the
 mailbox cannot be read, the graph shows the sessions without lines, and says why.
 
 ### Mention another session
@@ -643,7 +645,9 @@ A message whose answer did not come back is not sent again: check the conversati
   to leave the question open. For a group of single-choice questions, choose or type an answer
   for each. **Go to question** takes you to the first missing answer. Once all are answered,
   review the combined reply and use **Send answers**. Claude Code’s daemon accepts
-  one text reply for the group and records it under the first question. Group answers clear when the prompt changes or closes.
+  one text reply for the group and records it under the first question. A new prompt starts with
+  empty answers. Unsent answers to a group, or to a follow-up question of Codex or Antigravity, are kept like an unsent
+  message, here and in the graph: leaving the conversation or reloading keeps them, with a failed send's error.
   **Stop run** dismisses the prompt and keeps the text in the message box. To use that draft as a follow-up, edit it or click the send button.
   Text starting with `/` or `!` is refused: commands go in
   its terminal. **Stop** runs `claude stop`.

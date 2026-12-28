@@ -1,13 +1,13 @@
 // What waits for the user, as cards that answer it: a session's question, a prompt or approval, and a session that
-// stopped before it finished. Shared by You, Summary and Chat in the graph. An unsent answer is a draft of the card's
-// own in drafts.js, so it survives closing the panel, and a retry of a failed send repeats its request.
+// stopped before it finished. Shared by You, Summary and Chat in the graph. An unsent answer is a draft
+// (answers.js): the conversation's own where it is the session's next message, else the card's.
 import { Markdown, api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { FollowUp, GroupReply, QuestionChoices, postMessage } from './composer.js';
-import { PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
-import { closeDraft, editDraft, openDraft, settleSend, startSend } from './drafts.js';
+import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
+import { useAnswer } from './answers.js';
+import { namesSessions } from './mentions.js';
 
-const NO_FILES = [];
 /** The one message Continue sends. */
 const CONTINUE = 'Please continue from where you stopped. Finish the work that is left, or reply to the session that waits for you.';
 
@@ -17,38 +17,23 @@ function answerTo({ id, text }, answer) {
   return `Answer to your question “${line.length > 120 ? `${line.slice(0, 119)}…` : line}” (question ID ${id}):\n\n${answer.trim()}`;
 }
 
-/** An answer written on a card, kept under `key`. `message` makes what is sent from it; `extra` goes with the request. */
-function useAnswer(key, session, app, { message = (text) => text.trim(), extra } = {}) {
-  const settle = useRef(null), settled = useRef((...outcome) => settle.current(...outcome)).current;
-  const [opened] = useState(() => openDraft(key, undefined, settled));
-  const [text, setText] = useState(opened.text), [error, setError] = useState(opened.error);
-  const [sending, setSending] = useState(opened.sending), [sent, setSent] = useState(false);
-  const latest = useRef(text);
-  latest.current = text;
-  settle.current = ({ ok, body }, failure) => {
-    setSending(false);
-    if (ok) { setText(''); setSent(body.status === 'queued' ? 'queued' : 'sent'); }
-    setError(ok ? '' : body.staleClaim ? `${body.error} Open the session in Workspace to resume it.` : failure);
-  };
-  useLayoutEffect(() => () => closeDraft(key, settled, { text: latest.current, files: NO_FILES }), []);
-  const edit = (value) => {
-    if (sending) return;
-    setText(value);
-    setError('');
-    editDraft(key, { text: value, files: NO_FILES });
-  };
-  const send = async (own = text) => {
-    if (sending || sent || !own.trim()) return;
-    setSending(true);
-    setError('');
-    setText(own); // so closing the card keeps this send's draft, and with it the error and the request a retry repeats
-    latest.current = own;
-    const whole = message(own), requestId = startSend(key, { text: whole, draft: own, answerTo: extra?.answerTo });
-    const outcome = await postMessage(session, { text: whole, requestId, ...extra });
-    settleSend(key, outcome, { text: own, message: whole, files: NO_FILES });
-    app.reloadBar();
-  };
-  return { text, edit, send, sending, sent, reopen: () => setSent(false), error, whole: text.trim() ? message(text) : '' };
+// How long the cards take no click after one before them left or came: the next card moves under a pointer that was
+// meant for the one that was there. As long as a new permission request waits.
+const SETTLE = PERMISSION_READ_TIME;
+/** The ref of the element that holds the things named by `keys`, in order. One added after others moves nothing. */
+function useSettling(keys) {
+  const box = useRef(null), before = useRef(keys), timer = useRef(null);
+  useLayoutEffect(() => {
+    const moved = before.current.length ? before.current.some((key, index) => key !== keys[index]) : keys.length > 0;
+    before.current = keys;
+    if (!moved || !box.current) return;
+    // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
+    box.current.style.pointerEvents = 'none';
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => { if (box.current) box.current.style.pointerEvents = ''; }, SETTLE);
+  }, [keys.join('\n')]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return box;
 }
 
 const SENT = { sent: 'Sent.', queued: 'Queued for the session’s next turn.' };
@@ -62,8 +47,11 @@ const Card = ({ kind, where, see, when, children }) => html`<article class="wait
 </article>`;
 
 function QuestionCard({ item, session, app, ...frame }) {
-  const answer = useAnswer(`question:${item.id}`, session, app, { message: (text) => answerTo(item, text), extra: { mailboxQuestion: item.id } });
+  const [read, setRead] = useState(0); // the graph's readings after a send from here
+  const answer = useAnswer(`question:${item.id}`, { message: (text) => answerTo(item, text), done: async () => { await app.reloadBar(); setRead((count) => count + 1); },
+    post: (payload) => postMessage(session, { ...payload, mailboxQuestion: item.id }) });
   const [dismissing, setDismissing] = useState(false), [failure, setFailure] = useState('');
+  const edit = (text) => { setFailure(''); answer.edit(text); }, send = () => { setFailure(''); answer.send(); };
   const dismiss = async () => {
     setDismissing(true);
     recordActivity('question.dismiss', { phase: 'started', target: 'graph' });
@@ -73,33 +61,33 @@ function QuestionCard({ item, session, app, ...frame }) {
     await app.reloadBar();
     setDismissing(false);
   };
-  // An answer taken back out of the queue leaves the question open again.
+  // Still listed with no answer on its way, as after one was taken out of the queue or the queue stopped: open again.
   const waited = useRef(false);
-  useEffect(() => { if (waited.current && !item.answering) answer.reopen(); waited.current = !!item.answering; }, [item.answering]);
+  useEffect(() => { if ((waited.current || read) && !item.answering) answer.reopen(); waited.current = !!item.answering; }, [item.answering, read]);
   const later = item.laterMessages, busy = answer.sending || dismissing;
   return html`<${Card} kind=${item.answering ? 'Answer on its way' : 'Question'} ...${frame} when=${`Asked ${time(item.at)}${later ? `, before ${later} newer message${later === 1 ? '' : 's'}` : ''}`}>
     <p class="asked">${item.text}</p>
     ${item.answering ? html`<p class="quiet" role="status">Your answer waits in this session’s queue, or is being sent. To change it, remove it from the queue in Chat.</p>`
       : answer.sent ? '' : html`${item.choices.length > 0 && html`<div class="choices">${item.choices.map((choice) => html`<button type="button" aria-pressed=${answer.text === choice}
-        disabled=${busy} onClick=${() => answer.edit(choice)}>${choice}</button>`)}</div>`}
+        disabled=${busy} onClick=${() => edit(choice)}>${choice}</button>`)}</div>`}
       <textarea rows="2" aria-label="Your answer" placeholder=${item.choices.length ? 'Choose an answer or write your own…' : 'Write your answer…'} value=${answer.text}
-        disabled=${busy} onInput=${(event) => answer.edit(event.target.value)} />
+        disabled=${busy} onInput=${(event) => edit(event.target.value)} />
       ${answer.whole && html`<div class="receives"><span>The session receives:</span><pre>${answer.whole}</pre></div>`}
       <div class="actions"><button type="button" disabled=${busy} title="Take this question off your list. The session gets no message." onClick=${dismiss}>Dismiss</button>
-        <button type="button" class="primary" disabled=${busy || !answer.text.trim()} onClick=${() => answer.send()}>${answer.sending ? 'Sending…' : 'Send answer'}</button></div>`}
-    <${Outcome} error=${answer.error || failure} sent=${item.answering ? false : answer.sent} />
-    ${answer.error && !item.answering && html`<p class="quiet">The question stays open. If Chat shows your answer, dismiss the question; otherwise send again.</p>`}
+        <button type="button" class="primary" disabled=${busy || !answer.text.trim()} onClick=${send}>${answer.sending ? 'Sending…' : 'Send answer'}</button></div>`}
+    <${Outcome} error=${failure || answer.error} sent=${item.answering ? false : answer.sent} />
+    ${answer.error && !failure && !item.answering && html`<p class="quiet">The question stays open. If Chat shows your answer, dismiss the question; otherwise send again.</p>`}
   </${Card}>`;
 }
 
 function HaltedCard({ item, session, app, ...frame }) {
   // Kept per stop: a retry repeats its request, and the next stop's Continue is a new message.
-  const go = useAnswer(`continue:${session.key}:${session.replyRevision}`, session, app), [saving, setSaving] = useState(false), [failure, setFailure] = useState('');
+  const go = useAnswer(`continue:${session.key}:${session.replyRevision}`, { post: (payload) => postMessage(session, payload), done: app.reloadBar }), [saving, setSaving] = useState(false);
   const next = session.report?.next ?? [], busy = go.sending || saving;
   const choose = async (choice) => {
     setSaving(true);
     const { ok, body } = await api(`${pathOf(session)}/graph`, { choice, replyRevision: session.replyRevision });
-    setFailure(ok ? '' : body.error || 'The choice could not be saved.');
+    go.fail(ok ? '' : body.error || 'The choice could not be saved.');
     await app.reloadBar();
     setSaving(false);
   };
@@ -109,22 +97,33 @@ function HaltedCard({ item, session, app, ...frame }) {
       <div class="actions"><button type="button" class="primary" disabled=${busy} onClick=${() => go.send(CONTINUE)}>${go.sending ? 'Sending…' : 'Continue'}</button>
         <button type="button" disabled=${busy} title="Hide it from this list until tomorrow" onClick=${() => choose('later')}>Remind me tomorrow</button>
         <button type="button" disabled=${busy} title="Take it off the graph. The session and its worktree stay as they are." onClick=${() => choose('closed')}>Close</button></div>`}
-    <${Outcome} error=${go.error || failure} sent=${go.sent} />
+    <${Outcome} error=${go.error} sent=${go.sent} />
   </${Card}>`;
 }
 
-// A reply to the session's own words: one question of Claude Code's, whose options are choices here, or a reply that asks.
-function Reply({ keyed, session, app, question, asked }) {
-  const answer = useAnswer(keyed, session, app, question ? { extra: { answerTo: question.id } } : undefined);
-  const [saving, setSaving] = useState(false), [failure, setFailure] = useState('');
-  const notWaiting = async () => { setSaving(true); setFailure(await app.notWaiting(session)); setSaving(false); };
+// A reply to the session's own words: one question of Claude Code's, whose options are choices here, or a reply that
+// asks. It is the conversation's next message, so it is the conversation's own draft, as in Chat and in Workspace.
+function Reply({ session, app, question, asked }) {
+  const path = pathOf(session);
+  const answer = useAnswer(path, { question: question?.id, status: session.status, done: app.refresh,
+    post: (payload) => postMessage(session, question ? { ...payload, answerTo: question.id } : payload) });
+  const [saving, setSaving] = useState(false);
+  const notWaiting = async () => { setSaving(true); answer.fail(await app.notWaiting(session)); setSaving(false); };
   if (answer.sent) return html`<${Outcome} sent=${answer.sent} />`;
-  return html`${question && html`<${QuestionChoices} question=${question} selected=${answer.text} choose=${answer.edit} />`}
+  const skip = asked && html`<button type="button" disabled=${saving || answer.sending} title="Stop counting this question as waiting for you" onClick=${notWaiting}>Not waiting</button>`;
+  // Only the message box shows files and the references of named sessions, and sends exactly what it shows.
+  if (answer.files.length || namesSessions(path, answer.text)) return html`<p>Your unsent message to this session has ${answer.files.length ? 'files' : 'mentions of other sessions'}. Finish it in Chat.</p>
+    <div class="actions">${skip}<button type="button" class="primary" onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session.conversation)}>Open Chat</button></div>
+    <${Outcome} error=${answer.error} />`;
+  // Words left in the message box before this was asked answer it only once the user says so.
+  const earlier = !!question && !!answer.text && answer.draftQuestion !== question.id;
+  return html`${question && html`<${QuestionChoices} question=${question} selected=${earlier ? undefined : answer.text} choose=${answer.edit} />`}
     <textarea rows="2" aria-label="Your answer" placeholder=${question ? 'Choose an option or type your answer…' : 'Write your answer…'} value=${answer.text}
       disabled=${answer.sending} onInput=${(event) => answer.edit(event.target.value)} />
-    <div class="actions">${asked && html`<button type="button" disabled=${saving || answer.sending} title="Stop counting this question as waiting for you" onClick=${notWaiting}>Not waiting</button>`}
-      <button type="button" class="primary" disabled=${answer.sending || !answer.text.trim()} onClick=${() => answer.send()}>${answer.sending ? 'Sending…' : 'Send answer'}</button></div>
-    <${Outcome} error=${answer.error || failure} />`;
+    ${earlier && html`<p class="quiet">This is your unsent message from before the question. Choose an option or edit it to answer.</p>`}
+    <div class="actions">${skip}
+      <button type="button" class="primary" disabled=${answer.sending || earlier || !answer.text.trim()} onClick=${() => answer.send()}>${answer.sending ? 'Sending…' : 'Send answer'}</button></div>
+    <${Outcome} error=${answer.error} />`;
 }
 
 // A prompt, an approval or a reply that asks, from the conversation's own snapshot, with the controls the conversation
@@ -140,26 +139,30 @@ function RequestCard({ item, session, app, stamp, ...frame }) {
   };
   useEffect(() => { shown.current = true; load(); return () => { shown.current = false; }; }, [stamp]);
   const own = { ...app, refresh: () => Promise.all([load(), app.reloadBar()]) }, asks = snapshot?.session, blocks = snapshot?.blocks ?? [];
+  const approvals = pendingApprovals(blocks), permission = asks?.permissionRequest, followUps = pendingFollowUps(blocks), prompt = asks?.prompt;
+  // A new approval waits a moment before its buttons answer, and so does whatever moves up when something above it leaves.
+  const allowed = [...permission ? [permission.requestId] : [], ...approvals.map((step) => step.approval.requestId)];
+  const settling = useSettling([...(allowed.length ? allowed : ['no approval']), ...followUps.map((step) => step.approval.requestId),
+    ...[prompt?.group?.id, prompt?.question?.id].filter(Boolean)]);
   let body;
   if (!asks) body = html`<p class=${error ? 'error' : 'quiet'} role="status">${error || 'Reading what it asks…'}</p>`;
   else {
-    const approvals = pendingApprovals(blocks), followUps = pendingFollowUps(blocks), { prompt } = asks;
     const last = blocks.findLast((block) => block.kind === 'agent')?.text;
     const answers = [
-      asks.permissionRequest && html`<${PermissionRequest} key="permission" request=${asks.permissionRequest} session=${asks} app=${own} />`,
+      permission && html`<${PermissionRequest} key="permission" request=${permission} session=${asks} app=${own} />`,
       ...approvals.map((step) => html`<${Step} key=${step.approval.requestId} step=${step} session=${asks} app=${own} />`),
       ...followUps.map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${asks} app=${own} dismissed=${() => {}} />`),
       !asks.cannotSend && prompt?.group && html`<${GroupReply} key=${prompt.group.id} group=${prompt.group} session=${asks} app=${own} />`,
-      !asks.cannotSend && prompt?.question && html`<${Reply} key=${prompt.question.id} keyed=${`answer:${prompt.question.id}`} session=${asks} app=${own} question=${prompt.question} />`,
+      !asks.cannotSend && prompt?.question && html`<${Reply} key=${prompt.question.id} session=${asks} app=${own} question=${prompt.question} />`,
     ].filter(Boolean);
     if (!answers.length && asks.asked) answers.push(html`${last && html`<div class="asks"><${Markdown} text=${last} /></div>`}
-      ${asks.cannotSend ? html`<p class="quiet">${asks.cannotSend}</p>` : html`<${Reply} key=${asks.asked} keyed=${`reply:${session.key}:${asks.asked}`} session=${asks} app=${own} asked />`}`);
+      ${asks.cannotSend ? html`<p class="quiet">${asks.cannotSend}</p>` : html`<${Reply} key=${asks.asked} session=${asks} app=${own} asked />`}`);
     if (answers.length) offered.current = true;
     body = answers.length ? html`${answers}${error && html`<p class="error" role="status">${error}</p>`}`
       : offered.current ? html`<p class="quiet" role="status">Nothing more to answer here just now.</p>`
       : html`<p>${prompt?.reason || asks.cannotSend || 'It waits at a prompt. Open the session to answer it.'}</p>`;
   }
-  return html`<${Card} kind="Needs your answer" ...${frame} when=${`Since ${time(item.at)}`}>${body}</${Card}>`;
+  return html`<${Card} kind="Needs your answer" ...${frame} when=${`Since ${time(item.at)}`}><div class="answers" ref=${settling}>${body}</div></${Card}>`;
 }
 
 const CARDS = { question: QuestionCard, request: RequestCard, halted: HaltedCard };
@@ -168,9 +171,17 @@ const CARDS = { question: QuestionCard, request: RequestCard, halted: HaltedCard
  * opens a session from its card, for a list of several sessions. `stamp` changes with each reading of the graph.
  */
 export function WaitingList({ items, sessions, app, stamp, see }) {
-  return items.map((item) => {
+  const cards = items.flatMap((item) => {
     const found = sessions.get(item.session);
-    return found && html`<${CARDS[item.kind]} key=${`${item.kind}:${item.id ?? item.session}:${item.kind === 'halted' ? found.session.replyRevision : ''}`} item=${item} session=${found.session} app=${app} stamp=${stamp}
-      where=${see && found.name} see=${() => see(item.session)} />`;
+    return found ? [{ item, found, key: `${item.kind}:${item.id ?? item.session}:${item.kind === 'halted' ? found.session.replyRevision : ''}` }] : [];
   });
+  const box = useSettling(cards.map(({ key }) => key));
+  // A keyboard that opens leaves the cards less room: the field it writes in stays in sight.
+  useEffect(() => {
+    const keep = () => { if (box.current?.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' }); };
+    addEventListener('resize', keep);
+    return () => removeEventListener('resize', keep);
+  }, []);
+  return html`<div class="waiting-list" ref=${box}>${cards.map(({ item, found, key }) => html`<${CARDS[item.kind]} key=${key} item=${item} session=${found.session} app=${app} stamp=${stamp}
+    where=${see && found.name} see=${() => see(item.session)} />`)}</div>`;
 }

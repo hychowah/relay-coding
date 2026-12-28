@@ -262,15 +262,23 @@ function Cleanup({ days, refresh, close }) {
 }
 
 // Lies over the badge of a row that asks, exactly its size (a button cannot hold another), and turns it into the action
-// while a mouse rests on it or the keyboard is on it. A finger has no hover: its first tap turns it, the next one acts.
+// while a mouse rests on it or the keyboard is on it. For a finger or a pen the first tap turns it, the next one acts,
+// and a press elsewhere turns it back: a phone reports the pointer, and an emulated mouse, leaving as each tap ends, so
+// only a real mouse turns it back by leaving.
 // Keyed by the question, so a tap that turned it for one question never acts on the next.
 function NotWaitingLabel({ session, title, saving, act }) {
-  const [armed, setArmed] = useState(false);
-  return html`<button type="button" class="not-waiting ${armed ? 'armed' : ''}" aria-label=${`Mark as not waiting ${title}`}
+  const [armed, setArmed] = useState(false), button = useRef(null);
+  useEffect(() => {
+    if (!armed) return;
+    const outside = (event) => { if (!button.current?.contains(event.target)) setArmed(false); };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [armed]);
+  const hover = (over) => (event) => { if (event.pointerType === 'mouse') setArmed(over); };
+  return html`<button type="button" ref=${button} class="not-waiting ${armed ? 'armed' : ''}" aria-label=${`Mark as not waiting ${title}`}
     title="Stop counting this question as waiting for you" aria-disabled=${saving}
-    onPointerEnter=${(event) => { if (event.pointerType !== 'touch') setArmed(true); }}
+    onPointerEnter=${hover(true)} onPointerLeave=${hover(false)} onBlur=${() => setArmed(false)}
     onFocus=${(event) => { if (event.currentTarget.matches(':focus-visible')) setArmed(true); }}
-    onMouseLeave=${() => setArmed(false)} onBlur=${() => setArmed(false)}
     onClick=${(event) => armed ? act(event) : setArmed(true)}><${StatusBadge} session=${session} /><span class="badge">Mark as not waiting</span></button>`;
 }
 

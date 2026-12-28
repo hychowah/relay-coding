@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { Route } from 'playwright';
+import type { BrowserContextOptions, Route } from 'playwright';
 import { at, chooseWorkspace, claudeAgents, claudeLines, codexLines, gitTarget, openWorkspaceMenu, parent, setup, transcript } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
@@ -21,7 +21,7 @@ function working(dir: string, folder: string) {
 const asking = (dir: string, folder: string) => working(dir, folder).ask();
 
 // The screen in Relay's frame, with Repo and the added folders `names`.
-async function openScreen(t: Parameters<typeof setup>[0], names: string[], options: { hasTouch?: boolean } = {}) {
+async function openScreen(t: Parameters<typeof setup>[0], names: string[], options: BrowserContextOptions = {}) {
   const { app, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
   const added: Record<string, { id: string; name: string; folder: string }> = {};
   for (const name of names) {
@@ -45,7 +45,7 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[], optio
     rewrite = undefined;
     await route.fulfill({ response, json: change(await response.json()) });
   });
-  await page.route(`${parent}/activity-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
+  await page.route(`${parent}/activity-test`, (route) => route.fulfill({ contentType: 'text/html', body: `<meta name="viewport" content="width=device-width">
     <iframe style="width:100%;height:750px" sandbox="allow-scripts allow-same-origin allow-forms"
       src="${screenOrigin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
   await page.goto(`${parent}/activity-test`);
@@ -265,17 +265,20 @@ test('The waiting label of a sidebar row turns into Mark as not waiting, and qui
   assert.deepEqual(failures, []);
 });
 
-test('A tap turns the waiting label into Mark as not waiting, and only the next tap acts', { timeout: 30_000 }, async (t) => {
-  const { page, frame, dir, failures, choose } = await openScreen(t, [], { hasTouch: true });
+// `isMobile` matters: only then does Chromium send the mouseleave that follows each tap on a phone.
+test('On a phone a tap turns the waiting label into Mark as not waiting, and only the next tap acts', { timeout: 30_000 }, async (t) => {
+  const { page, frame, dir, failures, choose } = await openScreen(t, [], { viewport: { width: 412, height: 800 }, hasTouch: true, isMobile: true });
   asking(dir, join(dir, 'repo'));
   const posts: string[] = [];
   page.on('request', (request) => { if (request.url().endsWith('/not-waiting')) posts.push(request.url()); });
-  await choose('Repo');
-  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
-  await page.mouse.move(0, 0);
+  await frame.locator('.show-bar').tap();
+  await choose('Repo'); // which folds the sidebar on a phone
+  await frame.locator('.show-bar').tap();
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).tap();
   const notWaiting = frame.getByRole('button', { name: /^Mark as not waiting/ }), action = notWaiting.getByText('Mark as not waiting');
   await notWaiting.tap();
-  await action.waitFor();
+  await page.waitForTimeout(300); // past the events that follow the finger lifting
+  assert.equal(await action.isVisible(), true);
   assert.deepEqual(posts, []);
   // A tap elsewhere puts the label back.
   await frame.locator('.sidebar-tabs').tap();

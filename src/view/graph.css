@@ -148,6 +148,10 @@
   .overlay-head .view-switch { order: 1; width: 100%; }
   .overlay-close { width: 44px; height: 44px; margin-top: -8px; }
   .overlay-body { padding-inline: 18px; }
+  /* A line of its own, so the name of the session shows. */
+  .waiting-card > header { flex-wrap: wrap; row-gap: 2px; }
+  .waiting-card > header strong { flex: 1; }
+  .waiting-card .from { order: 1; flex: 1 0 100%; }
   .waiting-card .actions button, .waiting-card .choices button { padding-block: 11px; }
   .chat-cards { padding-inline: 12px; }
   /* Clear of the folded composer's button, which stands over the end of the conversation. */

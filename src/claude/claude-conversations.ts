@@ -1,5 +1,5 @@
 import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
-import { oneLine, stillAsks, watchAll } from "../agent-shared.ts";
+import { asks, oneLine, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
 import { conversationContext, deliver } from "./claude-delivery.ts";
@@ -194,9 +194,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   // works, or it is idle while listed and stopped when not. A reply that asks, unless the user set it aside, adds `asking`.
   function activity(conversation: Conversation) {
     const { blocked, busy, running } = conversation;
-    const asking = stillAsks(conversation, dismissed.get("claude", conversation.id));
     const now: SessionActivity = blocked ? { status: "blocked" } : busy ? { status: "running" }
-      : { status: running ? "idle" : "stopped", ...(asking ? { asking: true } : {}) };
+      : { status: running ? "idle" : "stopped", ...asks(conversation, dismissed.get("claude", conversation.id)) };
     return { ...now, running };
   }
 
@@ -221,9 +220,9 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       messages: messages(entry, file, () => claudeTranscript.decoder()) };
   }
 
-  // Claude Code's part of a conversation's snapshot, with `activity`'s answer for it. Its model and effort come from its
-  // job's saved choice and its latest reply, in `claudeSettings`, and change through Claude Code's own picker.
-  async function pageOf(transcript: Transcript, { running, ...now }: ReturnType<typeof activity>): Promise<ConversationPage> {
+  // Claude Code's part of a conversation's snapshot. Its model and effort come from its job's saved choice and its latest
+  // reply, in `claudeSettings`, and change through Claude Code's own picker.
+  async function pageOf(transcript: Transcript): Promise<ConversationPage> {
     const { id } = transcript;
     const saved = transcript.terminal ? undefined : await savedSelections(claudePath, id);
     const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder);
@@ -236,7 +235,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       ...await keepRunningState(claudePath, id),
       prompt: transcript.prompt, permissionRequest: permissions.held(id), plan: await sessionPlan(id),
     };
-    return { blocks, contextUsed, ...(now.asking && transcript.question ? { asked: transcript.question } : {}),
+    return { blocks, contextUsed,
       // An interactive Claude Code session takes input only in its own terminal.
       ...(transcript.terminal ? { cannotSend: "To type here, run /bg in its terminal." } : {}),
       model: null, effort: null, permissionMode: null, // the header shows `claudeSettings`
@@ -266,7 +265,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const prompt = listed.blocked ? await claudeCode.pendingPrompt(id, running.get(id), claudeTranscript.questionTurn(newest.entries)) : undefined;
       const now = activity(listed);
       return { listed: rowOf(listed, now), startedAt: about.startedAt, before: newest.before,
-        page: await pageOf({ ...listed, prompt, listedName: claudeCode.listedName(running, id), entries: newest.entries }, now) };
+        page: await pageOf({ ...listed, prompt, listedName: claudeCode.listedName(running, id), entries: newest.entries }) };
     },
 
     async history(id, before) {

@@ -704,8 +704,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       startedAt: opened.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
-      // What Not waiting would set aside: the question or reply this snapshot shows as waiting for the user.
-      ...(page.asked ? { asked: page.asked } : {}),
+      ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
       ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
     }, blocks: page.blocks, before: transcriptCursor(opened.before) });
@@ -885,9 +884,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       default: return noCase(agent);
     }
   });
-  // Not waiting: the user says what a conversation asked, as the page showed it (`asked` from its
-  // snapshot), no longer needs them. stillAsks (agent-shared.ts) compares it with what the conversation asks at each
-  // read, so a stale one sets nothing aside and a new question waits again.
+  // Not waiting: the user says what a conversation asked, as its sidebar row or header showed it (`asked`), no longer
+  // needs them. `asks` (agent-shared.ts) compares it with what the conversation asks at each read, so a stale one sets
+  // nothing aside and a new question waits again.
   app.post(`${CONVERSATION}/not-waiting`, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id")!, { asked } = await body(c);
     if (typeof asked !== "string" || !asked || asked.length > QUESTION_LENGTH) return c.json({ error: "Invalid question." }, 400);

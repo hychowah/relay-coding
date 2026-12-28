@@ -4,7 +4,7 @@
 // routes; this module trusts it.
 import { randomUUID } from "node:crypto";
 import type { AgentConversations, Listed, SessionActivity } from "../agent-conversations.ts";
-import { oneLine, stillAsks, watchAll } from "../agent-shared.ts";
+import { asks, oneLine, watchAll } from "../agent-shared.ts";
 import { pageBlocks, type Entry, type Request } from "../blocks.ts";
 import type { MessageFile } from "../config.ts";
 import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode, type Policy } from "./codex.ts";
@@ -129,9 +129,9 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
    * `followed`: this app's connection follows it, so the answer is Codex's own.
    */
   function activityOf(conversation: Conversation): SessionActivity & { followed: boolean } {
-    const live = codex.live(conversation.id);
+    const live = codex.live(conversation.id), asking = asks(conversation, dismissed.get("codex", conversation.id));
     const own: SessionActivity = live ? { status: live.status, ...(live.asking ? { asking: true } : {}) }
-      : stillAsks(conversation, dismissed.get("codex", conversation.id)) ? { status: "waiting", asking: true }
+      : asking.asking ? { status: "waiting", ...asking }
       : { status: conversation.busy ? "running" : "idle" };
     const open = (conversation.followUps ?? []).some((question) => !dismissedFollowUps.has(conversation.id, question));
     return { ...(open && own.status !== "running" ? { status: "waiting" as const, asking: true } : own), followed: !!live };
@@ -166,16 +166,15 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
   // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
   // shows Codex's own names of the model and effort, and this app's name of the policy when it has one.
-  async function pageOf(transcript: Transcript, { followed, ...now }: ReturnType<typeof activityOf>) {
+  async function pageOf(transcript: Transcript, { status }: SessionActivity) {
     const { id, latest } = transcript, live = codex.live(id);
     const questions = latest.followUps.filter((question) => !dismissedFollowUps.has(id, question.id));
     const requests = new Map<string, Request>([...live?.requests ?? [], ...questions.map((question): [string, Request] => [question.id, { requestId: question.id,
       state: "pending", at: question.at, followUp: { id: question.id, text: question.text, options: question.options.map((label) => ({ label })) } }])]);
-    const turnStartedAt = live?.turnStartedAt ?? (now.status === "running" ? latest.turnStartedAt : undefined);
+    const turnStartedAt = live?.turnStartedAt ?? (status === "running" ? latest.turnStartedAt : undefined);
     const model = latest.model ?? null, models = await codex.models().catch(() => []);
     const { blocks, contextUsed } = pageBlocks(transcript.entries, transcript.folder, requests);
     return { blocks, contextUsed, ...(turnStartedAt ? { turnStartedAt } : {}),
-      ...(!followed && !questions.length && now.asking && transcript.question ? { asked: transcript.question } : {}),
       model, effort: latest.effort ?? null, permissionMode: latest.policy ? fromRecord(latest.policy).named : null,
       choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],
         permissionModes: MODE_CHOICES } };

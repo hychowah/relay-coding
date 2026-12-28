@@ -272,11 +272,12 @@ function Row({ session, current, app, finished }) {
   const canFinish = !session.asking && ['idle', 'stopped'].includes(session.status);
   async function change(event, action) {
     if (saving) return;
-    const button = event.currentTarget;
+    const button = event.currentTarget, row = button.parentElement;
     setSaving(true);
     await action();
     setSaving(false);
-    if (button.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true });
+    // Keep the keyboard's place: on the button, or on its row once the button is gone.
+    if (document.activeElement === document.body) (button.isConnected ? button : row.querySelector('.session')).focus({ preventScroll: true });
   }
   return html`<div class="session-row ${canFinish ? 'can-finish' : ''} ${pathOf(session) === current ? 'current' : ''}">
     <button type="button" class="session" aria-current=${pathOf(session) === current ? 'page' : undefined} onClick=${open}>
@@ -285,6 +286,9 @@ function Row({ session, current, app, finished }) {
       <span class="session-meta"><${StatusBadge} session=${session} unread=${app.unread(session)} /><span class="sub" title=${source}>${source}</span>
         <span class="when">${session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span></span>
     </button>
+    ${session.asked && html`<button key="not-waiting" type="button" class="not-waiting" aria-label=${`Not waiting ${title}`}
+      title="Not waiting: stop counting this question as waiting for you" aria-disabled=${saving}
+      onClick=${(event) => change(event, () => app.notWaitingFromRow(session))}><${BarIcon} name="dismiss" /></button>`}
     ${canFinish && html`<button type="button" class="finish-session" aria-label=${finishLabel} title=${finished ? 'Restore to Recent' : 'Mark as finished'}
       aria-disabled=${saving} onClick=${(event) => change(event, () => app.finishSession(session, !finished))}>
       <${BarIcon} name=${finished ? 'restore' : 'finish'} /></button>`}

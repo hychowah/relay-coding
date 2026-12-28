@@ -4,6 +4,9 @@ import type { Block } from "./blocks.ts";
 export interface SessionActivity {
   status: "running" | "idle" | "waiting" | "blocked" | "stopped";
   asking?: boolean; // an explicit request for the user's reply
+  /** What it asks, as the id Not waiting sets aside. Only with `asking`, and absent when Not waiting cannot clear it:
+      a follow-up question or a held request is answered or dismissed on its own card. */
+  asked?: string;
 }
 
 /** What each agent answers about its conversations. server.ts holds one entry per agent in its agents table, the only
@@ -52,8 +55,6 @@ export interface ConversationPage {
   /** The transcript's page as blocks, with the agent's open requests on their steps. */
   blocks: Block[];
   contextUsed?: number;
-  /** What Not waiting would set aside: the question or reply the page shows as waiting for the user. */
-  asked?: string;
   turnStartedAt?: number;
   /** Why the screen cannot send to this conversation now, a phrase the screen shows as text; absent when it can. */
   cannotSend?: string;

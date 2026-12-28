@@ -180,15 +180,8 @@ function NotWaiting({ session, app }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const set = async () => {
     setSaving(true);
-    recordActivity('session.not-waiting', { phase: 'started' });
-    const { ok, body, unanswered } = await api(`${pathOf(session)}/not-waiting`, { asked: session.asked });
-    if (ok) recordActivity('session.not-waiting', { phase: 'succeeded' });
-    else recordActivity('session.not-waiting', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
+    setError(await app.notWaiting(session));
     setSaving(false);
-    setError(ok ? '' : body.error || 'The choice could not be saved.');
-    // Show the conversation as it is now: it may have asked something new since this snapshot.
-    app.refresh();
-    app.reloadBar();
   };
   return html`<button type="button" class="ghost" disabled=${saving} onClick=${set}
     title="Stop counting this question as waiting for you">Not waiting</button>

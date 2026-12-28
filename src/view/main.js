@@ -109,6 +109,7 @@ async function readSnapshot() {
     listed.title = body.session.title;
     listed.status = body.session.status;
     listed.asking = body.session.asking;
+    listed.asked = body.session.asked;
     listed.replyRevision = Math.max(listed.replyRevision || 0, body.session.replyRevision || 0);
   }
   if (state.alignedPath !== path) {
@@ -263,6 +264,27 @@ const app = {
     const { ok, body } = await api(`${pathOf(session)}/finish`, { finished, lastUsedAt: session.lastUsedAt });
     if (ok) await readBar();
     else if (space === state.space) update({ barError: body.error || 'The session list could not be updated.' });
+  },
+  // Set aside what the session asks, as its row or header showed it (`asked`). Its latest reply then counts as read in
+  // this browser, so the row goes quiet instead of turning to Unread reply. Gives why it could not be saved, else ''.
+  async notWaiting(session) {
+    recordActivity('session.not-waiting', { phase: 'started' });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/not-waiting`, { asked: session.asked });
+    if (!ok) {
+      recordActivity('session.not-waiting', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
+      return body.error || 'The choice could not be saved.';
+    }
+    recordActivity('session.not-waiting', { phase: 'succeeded' });
+    markRead(session);
+    // Show the session as it is now: it may have asked something new since.
+    if (pathOf(session) === opened()) loadSnapshot();
+    await readBar();
+    return '';
+  },
+  // The same from a sidebar row, which shows a failure in the sidebar's note as the other row actions do.
+  async notWaitingFromRow(session) {
+    const space = state.space, barError = await app.notWaiting(session);
+    if (barError && space === state.space) update({ barError });
   },
   refreshRows: readBar,
   async pinSession(session) {

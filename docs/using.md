@@ -663,10 +663,13 @@ A message whose answer did not come back is not sent again: check the conversati
   it ends), and as working while it runs and that turn has not ended. An unanswered synchronous Codex question stays
   **Waiting for your reply** until its call receives an output or the turn ends.
   To stop such a Codex question, or a Claude Code reply that asks
-  you something, from counting as waiting, click **Not waiting** beside its status
-  in the session header. It then shows as idle in the header, the sidebar and the
-  workspace menu, and the choice is kept in the data folder. It counts again when
-  Codex asks a new question, or when Claude Code's next reply asks again.
+  you something, from counting as waiting, click the **×** beside its status in
+  the sidebar, or **Not waiting** in the session header. Nothing is sent to the
+  agent. The session then shows as idle in the header, the sidebar and the
+  workspace menu, its latest reply counts as read in this browser, and the choice
+  is kept in the data folder. It counts again when Codex asks a new question, or
+  when Claude Code's next reply asks again. To also move it out of **Recent**,
+  click the check mark that then appears; automatic cleanup may move an old one.
   Without that choice, a Claude Code conversation stops waiting once its
   background job exits.
 - **Antigravity conversations** (`agy`, started here or in a terminal on this

@@ -9,9 +9,9 @@ const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice
 type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
   & { agent: Agent; running: boolean; title: string; pinned: boolean };
 // `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach (mentions.js).
-export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, pinned, replyRevision }: Row) => ({
+export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, pinned, replyRevision }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
-    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(pinned ? { pinned } : {}),
+    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(asked ? { asked } : {}), ...(pinned ? { pinned } : {}),
     ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}) });
 
 // A row's own identity, the same in every listing: its conversation's agent and id.
@@ -50,8 +50,8 @@ export const canFinish = (activity: SessionActivity) =>
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement) {
-  const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking } }: Listed): Row =>
-    ({ agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision, status, asking, pinned: pins.has(agent, id) });
+  const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked } }: Listed): Row =>
+    ({ agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision, status, asking, asked, pinned: pins.has(agent, id) });
   return async function sessions(accept: (folder: string) => boolean = () => true) {
     const answers = await Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
       .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));

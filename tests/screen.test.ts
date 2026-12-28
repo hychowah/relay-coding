@@ -197,7 +197,7 @@ test("the home screen lists recent sessions by project and last use, with only t
   assert.deepEqual(groups.slice(0, 2), [
     { project: "notes", sessions: [
       { conversation: { agent: "codex", id: asking }, title: "<script>alert(1)</script> Only a prompt", folder: "notes", agentName: "Codex", active: false,
-        lastUsedAt: 5_000_000, status: "waiting", asking: true },
+        lastUsedAt: 5_000_000, status: "waiting", asking: true, asked: "ask-1" },
       { conversation: { agent: "claude", id: inTree }, title: "In a worktree", folder: "fix-x", agentName: "Claude Code", active: false, lastUsedAt: 4_500_000, status: "stopped" },
     ] },
     { project: "planner", sessions: [

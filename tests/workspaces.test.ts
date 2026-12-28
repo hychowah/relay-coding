@@ -494,9 +494,9 @@ test("Not waiting sets aside an abandoned Codex question until the conversation 
     const listing = await (await request("/api/workspaces/repo?sessions=only")).json();
     const row = listing.sessions.find((row: any) => row.conversation?.id === id);
     const { session } = await (await request(`/api/conversations/codex/${id}`)).json();
-    return { row: [row.status, !!row.asking], view: [session.status, !!session.asking, session.asked], counts: counts(listing) };
+    return { row: [row.status, !!row.asking, row.asked], view: [session.status, !!session.asking, session.asked], counts: counts(listing) };
   };
-  const waiting = (asked: string) => ({ row: ["waiting", true], view: ["waiting", true, asked], counts: { repo: { id: "repo", working: 0, waiting: 1 } } });
+  const waiting = (asked: string) => ({ row: ["waiting", true, asked], view: ["waiting", true, asked], counts: { repo: { id: "repo", working: 0, waiting: 1 } } });
   assert.deepEqual(await state(), waiting("ask-1"));
 
   const path = `/api/conversations/codex/${id}/not-waiting`;
@@ -504,7 +504,7 @@ test("Not waiting sets aside an abandoned Codex question until the conversation 
   assert.equal((await post("/api/conversations/codex/not-an-id/not-waiting", { asked: "ask-1" })).status, 404);
   assert.equal((await post(path, { asked: "ask-1" })).status, 200);
   // Set aside, it no longer offers Not waiting.
-  assert.deepEqual(await state(), { row: ["idle", false], view: ["idle", false, undefined], counts: {} });
+  assert.deepEqual(await state(), { row: ["idle", false, undefined], view: ["idle", false, undefined], counts: {} });
 
   // Answered in Codex, then asked again: the new question waits for the user, and a page still showing the old one
   // does not set the new one aside.
@@ -532,6 +532,7 @@ test("Not waiting sets aside a Claude Code reply that asks until its next reply"
     // Seen from another workspace, the conversation is counted but not listed.
     const elsewhere = counts(await (await request(`/api/workspaces/${other.id}?sessions=only`)).json());
     assert.deepEqual(elsewhere, counts(listing));
+    assert.equal(row.asked, session.asked); // the sidebar row offers Not waiting for the same reply
     return { row: [row.status, !!row.asking], view: [session.status, !!session.asking], counts: counts(listing), asked: session.asked };
   };
   const first = await state();

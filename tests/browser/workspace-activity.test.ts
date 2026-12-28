@@ -218,6 +218,44 @@ test('Not waiting clears a Claude Code reply that asks from the header', { timeo
   assert.deepEqual(failures, []);
 });
 
+test('Not waiting on a sidebar row quiets a session never opened, and stays clear of Finish', { timeout: 30_000 }, async (t) => {
+  const { page, frame, dir, failures, picker, choose } = await openScreen(t, []);
+  const id = randomUUID();
+  transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: join(dir, 'repo') })));
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: 'background', id: id.slice(0, 8), sessionId: id, pid: process.pid, status: 'idle', state: 'blocked' }]));
+  t.after(() => writeFileSync(claudeAgents.list, '[]'));
+  await new Promise((done) => setTimeout(done, 5_100)); // past the roster cache window
+  await choose('Repo');
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  const row = frame.locator('.session-row'), badge = row.locator('.badge');
+  const notWaiting = row.getByRole('button', { name: 'Not waiting Login fix' }), finish = row.getByRole('button', { name: 'Mark as finished Login fix' });
+  assert.equal(await badge.innerText(), 'Waiting for your reply');
+  assert.equal(await finish.count(), 0);
+  const before = (await notWaiting.boundingBox())!;
+
+  // A choice that could not be saved says so and keeps the badge.
+  await page.route('**/not-waiting', (route) => route.fulfill({ status: 500, json: { error: 'The choice could not be saved.' } }));
+  await notWaiting.click();
+  await frame.locator('.bar-note', { hasText: 'The choice could not be saved.' }).waitFor();
+  assert.equal(await badge.innerText(), 'Waiting for your reply');
+  await page.unroute('**/not-waiting');
+
+  // By keyboard: the row goes idle, not to Unread reply, without opening the session, and keeps the focus.
+  await notWaiting.press('Enter');
+  await notWaiting.waitFor({ state: 'detached' });
+  assert.equal(await badge.innerText(), 'Idle');
+  assert.equal(await frame.locator('.session-heading').count(), 0);
+  await frame.locator('.session-row .session:focus').waitFor();
+  await picker.click();
+  await frame.getByRole('button', { name: 'Repo', exact: true }).waitFor();
+  assert.equal(await frame.locator('#activity-repo').count(), 0);
+
+  // Finish shows only now, and not where Not waiting was, so a late second press cannot reach it.
+  const after = (await finish.boundingBox())!;
+  assert.ok(after.x > before.x + before.width, 'Finish is clear of Not waiting');
+  assert.deepEqual(failures, []);
+});
+
 test('a press outside the open workspace menu closes it, and the press still acts', { timeout: 30_000 }, async (t) => {
   const { frame, failures, picker } = await openScreen(t, []);
   const menu = frame.locator('.menu');

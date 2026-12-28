@@ -28,7 +28,7 @@ export const sessionInput = z.strictObject({
   resume: z.boolean().default(true).describe("Reopen the same saved session if stopped. Set false for live-only delivery."),
   body: messageBody.max(SESSION_BODY_LIMIT),
   inReplyTo: z.uuid().transform(id => id.toLowerCase()).optional().describe("The message ID this answers."),
-  kind: z.enum(MESSAGE_KINDS).optional().describe("What this message is. Send finished work as hand-back, review results as findings, and merged once the work is in. Without it, a reply counts as answer and anything else as note."),
+  kind: z.enum(MESSAGE_KINDS).optional().describe("What this message is. Send finished work as hand-back, review results as findings, and merged once the work is in. wait says you have the message and will deal with it later, and leaves it open. Without it, a reply counts as answer and anything else as note."),
 });
 const script = fileURLToPath(import.meta.url);
 
@@ -64,7 +64,9 @@ const parts = (session: Address) => {
 
 /**
  * The text a recipient sees: who sent it, the message, and its ID with how to reply. `role`: the address of the role the
- * sender holds, which takes the reply, so a reply after a handover reaches the next orchestrator. `kind` only when the sender set one. `start`: it is the first message of a session started for it, so its message ID is that session's start ID.
+ * sender holds, which takes the reply, so a reply after a handover reaches the next orchestrator. `kind` only when the
+ * sender set one. `start`: it is the first message of a session started for it, so its message ID is that session's
+ * start ID.
  * `plainReply`: the recipient's own answer is returned to the sender without a tool.
  */
 export function envelope(from: Address, body: string, { messageId, role, inReplyTo, kind, start, plainReply }:

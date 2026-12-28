@@ -40,7 +40,7 @@ The worker sees “Sent by …” with the provider and session UUID followed by
 | `delivery_failed` and the recipient | Delivery failed before the provider accepted the text. The reason identifies the problem. |
 | `delivery_unknown` and the message ID | The provider may have received the text. Check the conversation before retrying. Each send creates a new message ID. |
 
-**Kinds.** Set `kind` to say what a message is: `request`, `brief`, `hand-back`, `findings`, `question`, `answer`, `wait`, `merged` or `note`. The recipient sees it beside the message ID. Without one, a reply counts as `answer` and anything else as `note`.
+**Kinds.** Set `kind` to say what a message is: `request`, `brief`, `hand-back`, `findings`, `question`, `answer`, `wait`, `merged` or `note`. The recipient sees it beside the message ID. Without one, a reply counts as `answer` and anything else as `note`. An `answer` closes the `request` or `question` it replies to. A `brief`, `hand-back` or `findings` stays open until the next step: a `hand-back`, `findings` or `merged`. To say that you have a message and will deal with it later, send `wait`, which leaves it open.
 
 **The log.** Every message between sessions, including the brief of a started session and a handover, is kept for 30 days in the private mailbox, with its text, sender, recipient, kind and how the delivery ended. If the log cannot be written, the message still goes out once, and its receipt says so in `notLogged`.
 
@@ -60,7 +60,7 @@ To receive reviews **in** Antigravity, start a worker in its project directory a
 node /path/to/relay-coding-sessions/packages/coding-mailbox/src/antigravity-worker.ts "Wait for a review."
 ```
 
-The worker owns one local `agy` process and writes incoming reviews to its native streaming input. Send with `{"provider":"antigravity","sessionId":"<printed UUID>","body":"Review the change."}`. Acceptance requires a completed user-input event from that UUID. The worker sends its final text back to the original sender with the request ID. Incoming replies end the exchange. This adapter uses the installed `agy` executable directly.
+The worker owns one local `agy` process and writes incoming reviews to its native streaming input. Send with `{"provider":"antigravity","sessionId":"<printed UUID>","body":"Review the change."}`. Acceptance requires a completed user-input event from that UUID. The worker sends its final text back to the original sender with the request ID. In reply to an open `brief` or `findings` it counts as a `hand-back`, in reply to an open `hand-back` as `findings`, and otherwise as an `answer`. Incoming replies end the exchange. This adapter uses the installed `agy` executable directly.
 
 For an existing local conversation, finish any active work, close the original client, and send to its UUID. This starts a worker for the saved UUID in its original workspace. It closes after 60 seconds idle. Receiving live input requires a mailbox worker. The saved-session lookup uses agy’s local CLI store. [Antigravity conversation IDs](https://antigravity.google/docs/cli/commands/resume/)
 
@@ -83,9 +83,9 @@ One session can be the orchestrator of a repository. The others do one change ea
 
 | Tool | What it does |
 | --- | --- |
-| `claim_orchestrator` | Makes the calling session the orchestrator of its repository. While another session holds the role, the claim is refused unless it passes `replace`. |
+| `claim_orchestrator` | Makes the calling session the orchestrator of its repository. The session passes `repository`, the path it works in, and the claim is refused when the mailbox finds it in another one. While another session holds the role, the claim is refused unless it passes `replace`. |
 | `release_orchestrator` | Gives up the role with a handover text, which the next orchestrator reads first. |
-| `read_open_messages` | Lists the messages to the session, or to the role it holds, that still need a reply. |
+| `read_open_messages` | Lists the messages to the session, or to the role it holds, that still need a reply. `unconfirmed` marks one whose delivery was never confirmed. |
 | `start_session` | Starts a Claude Code background session with a brief, in a worktree of the orchestrator’s repository. |
 | `post_status` | Replaces what the session says about itself: its purpose, steps and decisions. |
 | `ask_user` | Records a question to the user, with up to four choices. It stays open until the session closes it. |

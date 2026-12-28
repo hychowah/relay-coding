@@ -110,12 +110,14 @@ for await (const line of createInterface({input: process.stdin})) {
   t.after(() => mail.close());
   mail.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 0)").run(project, `antigravity:${a.id}`);
   mail.exec("CREATE TABLE queued (body TEXT); CREATE TRIGGER release AFTER INSERT ON agy_input BEGIN INSERT INTO queued VALUES (new.body); UPDATE orchestrators SET session = NULL; END");
-  const led = await send(b.id, "From the orchestrator");
+  const led = await sendToSession(`antigravity:${a.id}`, { provider: "antigravity", sessionId: b.id, kind: "brief", body: "From the orchestrator" }, directory);
   const queued = JSON.parse(String(mail.prepare("SELECT body FROM queued").get()!.body));
   assert.deepEqual([queued.replyTo, queued.replyRole], [{ provider: "antigravity", sessionId: a.id }, `orchestrator:${project}`]);
-  const returned = () => mail.prepare("SELECT sender, recipient, recipient_role, result FROM session_messages WHERE reply_to = ?").get(led.messageId);
+  const returned = () => mail.prepare("SELECT sender, recipient, recipient_role, kind, result FROM session_messages WHERE reply_to = ?").get(led.messageId);
   for (let i = 0; i < 250 && !returned(); i++) await delay(20);
-  assert.deepEqual({ ...returned() }, { sender: `antigravity:${b.id}`, recipient: null, recipient_role: project, result: "waiting" });
+  assert.deepEqual({ ...returned() }, { sender: `antigravity:${b.id}`, recipient: null, recipient_role: project, kind: "hand-back", result: "waiting" });
+  // It is the finished work on that brief, which closes it. Other answers above stay plain ones.
+  assert.equal(mail.prepare("SELECT reply_due FROM session_messages WHERE id = ?").get(led.messageId)!.reply_due, 0);
   mail.exec("DROP TRIGGER release; DROP TABLE queued");
   const long = await send(b.id, "split this reply");
   await a.saw(`${"x".repeat(31_999)}🧪\n\nReply to ${long.messageId}`);

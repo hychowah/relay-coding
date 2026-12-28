@@ -3,15 +3,24 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { addressOf } from "./message-log.ts";
+import { addressOf, finishedKind, openLog, type MessageKind } from "./message-log.ts";
 import { defaultDirectory } from "./private-store.ts";
 import { prepareMailboxEnvironment, sendToSession, SESSION_BODY_LIMIT } from "./session-message.ts";
 import type { ReturnAddress } from "./antigravity-delivery.ts";
 import { liveOwner, openWorkers, savedFolder } from "./antigravity-delivery.ts";
 
+/** agy's final text ends its turn on a message, so it counts as finished work. Without the log it is a plain answer. */
+function replyKind(inReplyTo: string): MessageKind | undefined {
+  try {
+    const db = openLog(defaultDirectory());
+    try { return finishedKind(db, inReplyTo); } finally { db.close(); }
+  } catch { /* The reply still goes out. */ }
+}
+
 async function returnReply(sender: string, address: ReturnAddress, inReplyTo: string, body: string) {
   const { role, provider, sessionId } = address;
-  const send = (part: string) => sendToSession(addressOf("antigravity", sender), { ...(role ? { sessionId: role } : { provider, sessionId }), inReplyTo, body: part }, defaultDirectory());
+  const kind = replyKind(inReplyTo);
+  const send = (part: string) => sendToSession(addressOf("antigravity", sender), { ...(role ? { sessionId: role } : { provider, sessionId }), inReplyTo, kind, body: part }, defaultDirectory());
   // Keep each Unicode code point intact when splitting a long reply.
   let part = "";
   let characters = 0;

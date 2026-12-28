@@ -50,7 +50,8 @@ export async function startSession(db: DatabaseSync, caller: Address, { name, fo
     if (error.outcome === "failed") throw new Error(`Nothing was started: ${error.message}.${notLogged
       ? ` The mailbox could not record that (${notLogged}), so it still counts this request as started. To try again, leave out request.` : ""}`, { cause: error });
     // The session may have reported itself while Claude Code's list did not show it yet.
-    const session = findStart(db, { id })?.session;
+    let session: Address | undefined;
+    try { session = findStart(db, { id })?.session; } catch { /* Then it is not known. A session may still be running. */ }
     return session ? { status: "started", startId: id, session } : { status: "unknown", startId: id, reason: `${error.message}. ${CHECK_FIRST}`, ...(notLogged ? { notLogged } : {}) };
   }
 }

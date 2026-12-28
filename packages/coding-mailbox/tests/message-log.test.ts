@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { openLog } from "../src/message-log.ts";
@@ -98,6 +100,7 @@ test("a status replaces the session's last one within its limits, and questions 
   await b.refused("close_question", { questionId }, /asked no question/);
   await a.client.close();
 
+  const last = rows("SELECT max(seq) AS seq FROM session_messages")[0].seq;
   // Past 30 days, messages and closed questions go. An open question stays, also after its session stopped.
   const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
   db.prepare("UPDATE session_messages SET sent_at = ?").run(old);
@@ -106,10 +109,20 @@ test("a status replaces the session's last one within its limits, and questions 
   assert.deepEqual(rows("SELECT id FROM session_messages"), []);
   assert.deepEqual(question(), { session: a.address, question: "Merge now?", choices: '["Yes","Later"]', closed: 0 });
   const back = await session(root, { id: a.id });
+  // The order goes on after a deletion, so a reader's place in it stays right.
+  const next = await back.call("send_to_session", { provider: "claude", sessionId: b.id, body: "Later" });
+  assert.ok(rows("SELECT seq FROM session_messages WHERE id = ?", next.messageId)[0].seq > last);
   await back.call("close_question", { questionId });
   await back.call("close_question", { questionId });
   assert.equal(question().closed, 1);
   db.prepare("UPDATE user_questions SET closed_at = ?").run(old);
   openLog(mail).close();
   assert.equal(question(), undefined);
+});
+
+test("opening the mailbox leaves the permissions of files that later commands create alone", t => {
+  const root = mkdtempSync(join(tmpdir(), "mailbox-umask-")), before = process.umask(0o022);
+  t.after(() => { process.umask(before); rmSync(root, { recursive: true, force: true }); });
+  openLog(join(root, "mail")).close();
+  assert.equal(process.umask(), 0o022);
 });

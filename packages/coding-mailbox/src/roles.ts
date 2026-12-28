@@ -6,7 +6,7 @@ import { basename, isAbsolute } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { conversationContext } from "../../../src/claude/claude-delivery.ts";
-import { atomically, record, roleOf, type Address } from "./message-log.ts";
+import { adoptOpenMessages, atomically, record, roleOf, type Address } from "./message-log.ts";
 
 const run = promisify(execFile);
 
@@ -40,9 +40,12 @@ async function callerProject(caller: Address) {
 /**
  * Makes `caller` the orchestrator of its repository and answers that project. Refused while another session holds the
  * role, unless `replace`, and while `caller` holds another project's. Claiming a role it holds changes nothing.
+ * The messages to and from `caller` that still need a reply become the role's, so they pass on with it. That cannot be
+ * undone, so a claim is refused when `repository`, where the caller says it works, is not the project found for it.
  */
-export async function claimRole(db: DatabaseSync, caller: Address, replace: boolean) {
-  const project = await callerProject(caller);
+export async function claimRole(db: DatabaseSync, caller: Address, { repository, replace }: { repository: string; replace: boolean }) {
+  const project = await callerProject(caller), meant = (await projectOf(repository)).project;
+  if (meant !== project) throw new Error(`Nothing was claimed: the mailbox finds this session in ${project}, not in ${meant}. Tell the user.`);
   return atomically(db, () => {
     const other = roleOf(db, caller);
     if (other === project) return { project };
@@ -54,6 +57,7 @@ export async function claimRole(db: DatabaseSync, caller: Address, replace: bool
       INSERT INTO orchestrators (project, session, changed_at) VALUES (:project, :caller, :now)
       ON CONFLICT (project) DO UPDATE SET handover = CASE WHEN session IS NULL THEN handover END, session = :caller, changed_at = :now
     `).run({ project, caller, now: Date.now() });
+    adoptOpenMessages(db, caller, project);
     return { project, ...(holder ? { replaced: holder } : {}) };
   });
 }

@@ -8,7 +8,6 @@ export const defaultDirectory = () => process.env.CODING_MAILBOX_DIR ?? join(hom
 
 export function openMailbox(directory: string) {
   if (!isAbsolute(directory)) throw new Error("Choose an absolute mailbox directory.");
-  process.umask(0o077);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const folder = lstatSync(directory);
   if (!folder.isDirectory() || folder.uid !== process.getuid?.() || (folder.mode & 0o077)) {

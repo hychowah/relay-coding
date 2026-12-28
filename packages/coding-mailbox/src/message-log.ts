@@ -24,13 +24,15 @@ export const addressOf = (provider: Provider, sessionId: string): Address => `${
 const SCHEMA = `
   -- One row per message, written before its delivery and completed after it. Kept 30 days.
   CREATE TABLE IF NOT EXISTS session_messages (
-    seq INTEGER PRIMARY KEY,        -- the order of the messages
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, -- the order of the messages; never used again, also after a deletion
     id TEXT NOT NULL UNIQUE,        -- the message ID both sessions see; for a start, also its start ID
     sent_at INTEGER NOT NULL,
     sender TEXT NOT NULL,
-    sender_role TEXT,               -- the project the sender was the orchestrator of when it sent this
+    -- The project the sender was the orchestrator of: when it sent this, or when it claimed the role while this still
+    -- needed a reply. The recipient's likewise, or the project whose next orchestrator this waits for.
+    sender_role TEXT,
     recipient TEXT,                 -- null while no session has it: it waits for an orchestrator, or its session is starting
-    recipient_role TEXT,            -- the project the recipient was the orchestrator of, or whose next one it waits for
+    recipient_role TEXT,
     kind TEXT NOT NULL,             -- one of MESSAGE_KINDS
     reply_to TEXT,                  -- the message ID it answers
     body TEXT NOT NULL,             -- the sender's own text, without the mailbox's header and footer. Untrusted
@@ -143,9 +145,11 @@ export function record(db: DatabaseSync, message: Message, result: "sending" | "
 
 /**
  * Clears `reply_due` on what a message that reached its recipient (or waits for one) deals with:
- * - an answer, hand-back, findings or merged: the message it names as its reply, if that was addressed to its sender;
- * - a hand-back or findings: also the other side's earlier brief, hand-backs and findings;
- * - merged, which ends the change: those of both sides.
+ * - an answer: the request or question it names as its reply. Work stays due until the next step of the change, so
+ *   "Got it" to a hand-back leaves that open;
+ * - a hand-back or findings: the message it names, and the other side's earlier brief, hand-backs and findings;
+ * - merged, which ends the change: the same, and its own side's.
+ * A message is only ever closed from the side it was addressed to, except by merged.
  * A side is the session or, when it was an orchestrator, its role, so a new orchestrator settles what the one before it
  * got or sent.
  */
@@ -153,13 +157,22 @@ function settle(db: DatabaseSync, id: string) {
   db.prepare(`
     UPDATE session_messages AS due SET reply_due = 0 FROM session_messages AS now
     WHERE now.id = ? AND due.reply_due = 1 AND due.seq < now.seq AND now.kind IN ('answer', 'hand-back', 'findings', 'merged') AND (
-      ((due.recipient = now.sender OR due.recipient_role = now.sender_role) AND (due.id = now.reply_to OR (
+      ((due.recipient = now.sender OR due.recipient_role = now.sender_role) AND ((due.id = now.reply_to AND (now.kind <> 'answer' OR due.kind IN ('request', 'question'))) OR (
         now.kind <> 'answer' AND due.kind IN ('brief', 'hand-back', 'findings')
         AND (due.sender = now.recipient OR due.sender_role = now.recipient_role))))
       OR (now.kind = 'merged' AND due.kind IN ('brief', 'hand-back', 'findings')
         AND (due.sender = now.sender OR due.sender_role = now.sender_role)
         AND (due.recipient = now.recipient OR due.recipient_role = now.recipient_role)))
   `).run(id);
+}
+
+/**
+ * The kind of a recipient's finished work on message `id`, for a reply its sender could not give a kind: the next step
+ * of a change, or an answer to anything else and to what was already dealt with.
+ */
+export function finishedKind(db: DatabaseSync, id: string): MessageKind {
+  const kind = db.prepare("SELECT kind FROM session_messages WHERE id = ? AND reply_due = 1").get(id)?.kind;
+  return kind === "brief" || kind === "findings" ? "hand-back" : kind === "hand-back" ? "findings" : "answer";
 }
 
 /**
@@ -242,13 +255,21 @@ export function roleOf(db: DatabaseSync, session: Address): string | undefined {
   return db.prepare("SELECT project FROM orchestrators WHERE session = ?").get(session)?.project as string | undefined;
 }
 
+/** Makes the messages to and from `session` that still need a reply those of the role it now holds. */
+export function adoptOpenMessages(db: DatabaseSync, session: Address, project: string) {
+  db.prepare("UPDATE session_messages SET recipient_role = ? WHERE reply_due = 1 AND recipient = ? AND recipient_role IS NULL").run(project, session);
+  db.prepare("UPDATE session_messages SET sender_role = ? WHERE reply_due = 1 AND sender = ? AND sender_role IS NULL").run(project, session);
+}
+
 const READ_LIMIT = 40_000; // characters of message text in one answer
+const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts as unconfirmed
 
 /**
  * What `session` still has to deal with, oldest first: the messages to it that need a reply and, when it is an
  * orchestrator, those to its role, whoever held it. An orchestrator's first page starts with the handover it took over
- * with, each time. Reading a message that waited for the role is its delivery. `after` is the last answer's `nextAfter`,
- * and 0 for the first page.
+ * with, each time. A message whose delivery is still under way is left out: it may yet fail and be sent again. One whose
+ * delivery was never confirmed is marked `unconfirmed`. Reading a message that waited for the role is its delivery.
+ * `after` is the last answer's `nextAfter`, and 0 for the first page.
  */
 export function openMessages(db: DatabaseSync, session: Address, after = 0) {
   return atomically(db, () => {
@@ -258,7 +279,7 @@ export function openMessages(db: DatabaseSync, session: Address, after = 0) {
       ? db.prepare(`SELECT ${columns} FROM orchestrators o JOIN session_messages m ON m.id = o.handover WHERE o.project = ?`).get(role) : undefined;
     const due = db.prepare(`
       SELECT ${columns} FROM session_messages m
-      WHERE (m.reply_due = 1 OR m.result = 'waiting') AND m.seq > :after
+      WHERE (m.reply_due = 1 OR m.result = 'waiting') AND m.seq > :after AND (m.result <> 'sending' OR m.sent_at <= :settled)
         AND CASE WHEN m.recipient_role IS NULL THEN m.recipient = :session ELSE m.recipient_role = :role END
         AND m.id NOT IN (SELECT handover FROM orchestrators WHERE handover IS NOT NULL)
       ORDER BY m.seq
@@ -268,11 +289,12 @@ export function openMessages(db: DatabaseSync, session: Address, after = 0) {
     const take = (row: Record<string, unknown>) => {
       const { seq, result, replyTo, sentAt, ...message } = row;
       characters += String(row.body).length;
-      messages.push({ ...message, sentAt: new Date(Number(sentAt)).toISOString(), ...(replyTo ? { replyTo } : {}) });
+      messages.push({ ...message, sentAt: new Date(Number(sentAt)).toISOString(), ...(replyTo ? { replyTo } : {}),
+        ...(result === "sending" || result === "unknown" ? { unconfirmed: true } : {}) });
       if (result === "waiting") db.prepare("UPDATE session_messages SET result = 'accepted', recipient = ? WHERE id = ?").run(session, String(row.id));
     };
     if (handover) take({ ...handover, handover: true });
-    for (const row of due.all({ after: nextAfter, session, role })) {
+    for (const row of due.all({ after: nextAfter, session, role, settled: Date.now() - UNCONFIRMED })) {
       // At least one of these on each page, so that the next page starts further on.
       if (nextAfter > after && characters + String(row.body).length > READ_LIMIT) { hasMore = true; break; }
       take(row);

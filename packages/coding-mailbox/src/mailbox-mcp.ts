@@ -89,7 +89,7 @@ if (provider) {
   }, async (input, extra) => result(await sendToSession(callerOf(extra), input, directory)));
 
   server.registerTool("read_open_messages", {
-    description: "Call this when you start or wake, before you choose what to do. Returns the messages to this session, and to the orchestrator role it holds, that still need a reply. A handover comes first. Pass nextAfter as after when hasMore is true.",
+    description: "Call this when you start or wake, before you choose what to do. Returns the messages to this session, and to the orchestrator role it holds, that still need a reply. A handover comes first. One marked unconfirmed may not have reached you before. Pass nextAfter as after when hasMore is true.",
     inputSchema: z.strictObject({ after: z.number().int().nonnegative().default(0) }),
     annotations: changes,
   }, ({ after }, extra) => result(openMessages(db, callerOf(extra), after)));
@@ -124,10 +124,13 @@ if (provider) {
   });
 
   server.registerTool("claim_orchestrator", {
-    description: "Call this only when the user or the app makes you the orchestrator. It makes this session the orchestrator of its repository, reached as orchestrator:<project>. Then call read_open_messages.",
-    inputSchema: z.strictObject({ replace: z.boolean().default(false).describe("Take the role from the session that holds it. Only when the user asked for it.") }),
+    description: "Call this only when the user or the app makes you the orchestrator. It makes this session the orchestrator of its repository, reached as orchestrator:<project>. Check that the project it returns is the repository you work in. If the claim is refused, tell the user. Then call read_open_messages.",
+    inputSchema: z.strictObject({
+      repository: z.string().min(1).max(4096).refine(isAbsolute, "Use a full path").describe("The full path of the repository you work in, or of a worktree of it. The claim is refused when the mailbox finds this session in another one."),
+      replace: z.boolean().default(false).describe("Take the role from the session that holds it. Only when the user asked for it."),
+    }),
     annotations: changes,
-  }, async ({ replace }, extra) => result(await claimRole(db, callerOf(extra), replace)));
+  }, async (input, extra) => result(await claimRole(db, callerOf(extra), input)));
 
   server.registerTool("release_orchestrator", {
     description: "Call this when asked to hand over, with everything the next session needs to know. The next session to claim the role reads it first.",

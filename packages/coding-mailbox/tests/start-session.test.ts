@@ -12,7 +12,7 @@ test("an orchestrator starts one listed session per request, in auto mode, in it
   const lead = await session(app.folder);
   const start = { name: "Export button", folder: app.worktree, brief: "Add the button.", request: randomUUID() as string };
   await lead.refused("start_session", start, /Only a project's orchestrator/);
-  await lead.call("claim_orchestrator");
+  await lead.call("claim_orchestrator", { repository: app.folder });
   for (const folder of [other.worktree, root, join(root, "none")]) await lead.refused("start_session", { ...start, folder }, /not the folder of a worktree/);
   for (const change of [{ name: "--model" }, { mode: "bypassPermissions" }]) await lead.refused("start_session", { ...start, ...change }, /start_session/);
   assert.deepEqual(claudeAgents.ran(), []);
@@ -70,11 +70,19 @@ test("a start Claude Code never lists is unknown and is not repeated, unless the
   const { row, repository, session, hidden } = await mailboxSessions(t);
   const app = repository("app");
   const lead = await session(app.folder);
-  await lead.call("claim_orchestrator");
+  await lead.call("claim_orchestrator", { repository: app.folder });
   writeFileSync(hidden, "");
   const start = (name: string) => ({ name, folder: app.worktree, brief: name, request: randomUUID() });
   const [silent, reporting] = [start("Silent"), start("Reporting")];
   const answers = Promise.all([lead.call("start_session", silent), lead.call("start_session", reporting)]);
+  // Another mailbox, which cannot be read when its start ends: still unknown, never "nothing was started".
+  const lost = await mailboxSessions(t), place = lost.repository("app");
+  writeFileSync(lost.hidden, "");
+  const unread = await lost.session(place.folder);
+  await unread.call("claim_orchestrator", { repository: place.folder });
+  const unreadable = unread.call("start_session", { ...start("Unread"), folder: place.worktree });
+  await lost.row("SELECT id FROM session_messages WHERE body = 'Unread'");
+  lost.db.exec("ALTER TABLE session_messages RENAME TO away");
 
   // This one reports with its start ID before the start has ended.
   const { id: startId } = await row("SELECT id FROM session_messages WHERE body = 'Reporting'");
@@ -83,6 +91,9 @@ test("a start Claude Code never lists is unknown and is not repeated, unless the
   await early.call("post_status", { startId, now: "Reading" });
 
   const [unknown, reported] = await answers;
+  const unseen = await unreadable;
+  assert.equal(unseen.status, "unknown");
+  assert.match(unseen.notLogged, /no such table/);
   assert.equal(unknown.status, "unknown");
   assert.match(unknown.reason, /list does not show it.*before you start another one/);
   assert.deepEqual(reported, { status: "started", startId, session: early.address });

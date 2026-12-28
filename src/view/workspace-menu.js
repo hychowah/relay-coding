@@ -1,6 +1,6 @@
 // The workspace menu at the top of the left bar: the picker that shows the open workspace, and under it every workspace
 // with what its agents are doing. Typing while it is open searches it: the picker becomes the search field in place.
-import { BarIcon, Fold, WorkingMark, html, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { BarIcon, Fold, WorkingMark, html, useArmed, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { workspaceActivity } from './workspace-activity.js';
 import { searchWorkspaces } from './workspace-search.js';
 
@@ -148,9 +148,9 @@ function Activity({ id, tally, label, compact = false }) {
 }
 
 // Forgets an added folder: the first click turns the button into a red Confirm in place, the second removes it.
-// It grows to the left, so the pointer stays on it. Leaving it cancels.
+// It grows to the left, so the pointer stays on it. Leaving it, or pressing elsewhere, cancels.
 function Remove({ onRemove }) {
-  const [armed, setArmed] = useState(false);
-  return html`<button type="button" class="remove ${armed ? 'armed' : ''}" title="Remove from this menu"
-    onMouseLeave=${() => setArmed(false)} onClick=${() => armed ? onRemove() : setArmed(true)}>${armed ? 'Confirm' : '✕'}</button>`;
+  const { armed, setArmed, disarms } = useArmed();
+  return html`<button type="button" ...${disarms} class="remove ${armed ? 'armed' : ''}" title="Remove from this menu"
+    onClick=${() => armed ? onRemove() : setArmed(true)}>${armed ? 'Confirm' : '✕'}</button>`;
 }

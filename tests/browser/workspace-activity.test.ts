@@ -266,8 +266,28 @@ test('The waiting label of a sidebar row turns into Mark as not waiting, and qui
 });
 
 // `isMobile` matters: only then does Chromium send the mouseleave that follows each tap on a phone.
+const phone = { viewport: { width: 412, height: 800 }, hasTouch: true, isMobile: true };
+
+test('On a phone ✕ then Confirm removes a workspace from the menu, and a tap elsewhere cancels', { timeout: 30_000 }, async (t) => {
+  const { page, frame, failures } = await openScreen(t, ['extra', 'other'], phone);
+  await frame.locator('.show-bar').tap();
+  await openWorkspaceMenu(frame);
+  const remove = (name: string) => frame.locator('.menu li').filter({ hasText: name }).locator('.remove');
+  await remove('extra').tap();
+  await page.waitForTimeout(300); // past the events that follow the finger lifting
+  assert.equal(await remove('extra').innerText(), 'Confirm');
+  // A tap on another ✕ asks about that one only.
+  await remove('other').tap();
+  await page.waitForTimeout(300);
+  assert.deepEqual([await remove('extra').innerText(), await remove('other').innerText()], ['✕', 'Confirm']);
+  await remove('other').tap();
+  await remove('other').waitFor({ state: 'detached' });
+  assert.equal(await remove('extra').count(), 1);
+  assert.deepEqual(failures, []);
+});
+
 test('On a phone a tap turns the waiting label into Mark as not waiting, and only the next tap acts', { timeout: 30_000 }, async (t) => {
-  const { page, frame, dir, failures, choose } = await openScreen(t, [], { viewport: { width: 412, height: 800 }, hasTouch: true, isMobile: true });
+  const { page, frame, dir, failures, choose } = await openScreen(t, [], phone);
   asking(dir, join(dir, 'repo'));
   const posts: string[] = [];
   page.on('request', (request) => { if (request.url().endsWith('/not-waiting')) posts.push(request.url()); });

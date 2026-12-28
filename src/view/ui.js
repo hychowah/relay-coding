@@ -168,6 +168,22 @@ export const permissionLabel = (session) => session.choices?.permissionModes?.fi
   ?? session.permissionMode;
 export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(MARKS, agent) ? agent : 'claude'}" aria-hidden="true">${MARKS[agent] ?? MARKS.claude}</span>`;
 
+/**
+ * A button that shows its action once armed and acts on the next press. The caller arms it; it disarms itself when a
+ * mouse leaves it or a press lands elsewhere. Spread `disarms` on the button. A phone reports the pointer, and an
+ * emulated mouse, leaving as each tap ends, so leaving counts only for a real mouse, or a second tap could never act.
+ */
+export function useArmed() {
+  const [armed, setArmed] = useState(false), button = useRef(null);
+  useEffect(() => {
+    if (!armed) return;
+    const outside = (event) => { if (!button.current?.contains(event.target)) setArmed(false); };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [armed]);
+  return { armed, setArmed, disarms: { ref: button, onPointerLeave: (event) => { if (event.pointerType === 'mouse') setArmed(false); } } };
+}
+
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',
   blocked: 'Paused at a prompt', idle: 'Idle', unread: 'Unread reply', stopped: 'Stopped' };
 

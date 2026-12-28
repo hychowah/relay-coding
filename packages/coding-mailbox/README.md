@@ -28,6 +28,8 @@ In any of the three agents, ask “Send the review to Claude session `<uuid>`”
 {"provider":"claude","sessionId":"<worker UUID>","body":"Please review the empty state."}
 ```
 
+Both `send_to_session` and the shell helper accept up to 32,000 characters (Unicode code points) per message or reply. The mailbox adds the sender and reply instructions after checking this limit.
+
 The worker sees “Sent by …” with the provider and session UUID followed by the message in its existing conversation. The footer gives the return address and original message ID. To reply, call the same tool with the return address, reply text and `inReplyTo` set to that message ID.
 
 | What the sender sees | Meaning |
@@ -73,7 +75,7 @@ The helper takes the sender ID from the provider environment. When a nested shel
 
 In Claude Code, ask “Post a coding-mailbox note in thread `review-42` with key `request-1` asking Codex to review commit abc123.” In Codex, ask “Check the coding-mailbox inbox for `review-42` and post your findings in the same thread.” Claude can check for the reply on its next turn.
 
-- `post_message(thread, key, body)` delivers to the peer named in the launch configuration. Reuse the same key for a retry. A different body needs a new key. Messages hold up to 4,000 UTF-16 code units.
+- `post_message(thread, key, body)` delivers to the peer named in the launch configuration. Reuse the same key for a retry. A different body needs a new key. Messages hold up to 4,000 characters (Unicode code points).
 - `read_inbox(thread, after?)` reads up to five incoming messages. Pass the returned `nextAfter` to continue. Each reader keeps its own cursor.
 
 All sessions configured with the same role can read that role’s incoming messages. Agree on a distinct thread per task. Delivery to the mailbox is immediate. An agent reads the note when it calls the inbox tool.

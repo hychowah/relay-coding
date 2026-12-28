@@ -9,7 +9,8 @@ import { deliverToClaude } from "./claude-delivery.ts";
 import { deliverToCodex as codexDelivery, RpcUnconfirmed } from "../../../src/codex/codex-delivery.ts";
 
 const sessionId = z.uuid().transform(id => id.toLowerCase());
-export const messageBody = z.string().min(1).max(4000)
+export const SESSION_BODY_LIMIT = 32_000;
+export const messageBody = z.string().min(1)
   // agy's schema validator cannot compile JS Unicode escapes. Validate the string at the MCP boundary.
   .refine(text => /^[^\u0000\uD800-\uDFFF]*$/u.test(text), "Message contains NUL or an unpaired surrogate")
   .refine(text => !!text.trim(), "Empty message");
@@ -22,7 +23,7 @@ export const sessionInput = z.strictObject({
   sessionId,
   provider: providerName.default("codex").describe("Recipient provider. Defaults to codex."),
   resume: z.boolean().default(true).describe("Reopen the same saved session if stopped. Set false for live-only delivery."),
-  body: messageBody,
+  body: messageBody.max(SESSION_BODY_LIMIT),
   inReplyTo: z.uuid().optional(),
 });
 const script = fileURLToPath(import.meta.url);
@@ -96,9 +97,11 @@ if (import.meta.main) {
     const sender = identities[from];
     prepareMailboxEnvironment();
     let body = "";
+    let characters = 0;
     for await (const chunk of process.stdin.setEncoding("utf8")) {
+      characters += Array.from(chunk).length;
+      if (characters > SESSION_BODY_LIMIT) throw new Error(`Message exceeds ${SESSION_BODY_LIMIT.toLocaleString("en-US")} characters.`);
       body += chunk;
-      if (body.length > 4000) throw new Error("Message exceeds 4,000 UTF-16 code units.");
     }
     console.log(JSON.stringify(await sendToSession(sender, { provider, sessionId: recipient, body, inReplyTo, resume: values.resume }, from)));
   } catch (error) {

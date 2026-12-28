@@ -80,7 +80,7 @@ test("invalid or conflicting posts preserve the original message and a shared di
   const [a, b] = await Promise.all([connect("a", "b"), connect("b", "a")]);
   const args = { thread: "task", key: "1", body: "Original" };
   await call(a, "post_message", args);
-  for (const change of [{ body: "Different" }, { body: "x".repeat(4001) }, { key: "2", body: " " }, { sender: "b" }]) {
+  for (const change of [{ body: "Different" }, { key: "2", body: "x".repeat(4001) }, { key: "2", body: " " }, { sender: "b" }]) {
     assert.equal((await a.callTool({ name: "post_message", arguments: { ...args, ...change } })).isError, true);
   }
   assert.deepEqual((await call(b, "read_inbox", { thread: "task" })).messages, [{ id: 1, sender: "a", body: "Original" }]);

@@ -53,21 +53,26 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
     args: [fileURLToPath(new URL("../src/mailbox-mcp.ts", import.meta.url)), join(root, "db"), "claude", "codex"],
     cwd: root, env: environment, stderr: "pipe",
   }));
-  async function send(id: string, resume?: boolean) {
+  async function send(id: string, resume?: boolean, body = "Ready") {
     const result = await client.callTool({ name: "send_to_session", arguments: {
-      sessionId: id, provider: "claude", inReplyTo: original, body: "Ready", resume,
+      sessionId: id, provider: "claude", inReplyTo: original, body, resume,
     } });
     assert.ok(Array.isArray(result.content) && result.content[0].type === "text");
     return { error: !!result.isError, text: result.content[0].text };
   }
-  const header = `Sent by Claude session ${sender}\n\nReady\n\nReply to ${original} · Message ID `;
+  const fullBody = "x".repeat(31_999) + "🧪";
+  const header = `Sent by Claude session ${sender}\n\n${fullBody}\n\nReply to ${original} · Message ID `;
   claudeAgents.ran();
 
   // A running worker in a turn: the message waits behind it, through the daemon's socket only.
   const running = conversation();
   listed(worker(running, { status: "busy", state: "working" }));
   daemon.answer(ok);
-  const accepted = await send(running);
+  const oversized = await send(running, true, fullBody + "x");
+  assert.equal(oversized.error, true);
+  assert.match(oversized.text, /32000/);
+  assert.equal(daemon.requests.length, 0);
+  const accepted = await send(running, true, fullBody);
   assert.equal(accepted.error, false, accepted.text);
   const receipt = JSON.parse(accepted.text);
   assert.deepEqual(receipt, { status: "accepted", senderProvider: "claude", sender,
@@ -88,13 +93,13 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   const cliReply = JSON.parse(await new Promise<string>((done, failed) => {
     const child = execFile(process.execPath, [join(legacy, "src", "session-message.ts"), "--from", "claude", `claude:${running}`, original],
       { cwd: root, encoding: "utf8", env: { ...process.env, ...environment, CLAUDE_PATH: claude } }, (error, stdout, stderr) => error ? failed(new Error(stderr)) : done(stdout));
-    child.stdin!.end("Ready");
+    child.stdin!.end(fullBody);
   }));
   assert.equal(commands()[beforeHelper].split(" | ")[2], claude);
   assert.equal(cliReply.status, "accepted");
   assert.equal(cliReply.recipient, running);
   assert.equal(cliReply.delivery, "sent");
-  assert.equal(daemon.requests.splice(0).length, 1);
+  assert.deepEqual(daemon.requests.splice(0).map(request => request.text), [header + cliReply.messageId]);
 
   // A parked job: live-only delivery starts nothing; the default resumes it without the message, then delivers once.
   const stopped = conversation();

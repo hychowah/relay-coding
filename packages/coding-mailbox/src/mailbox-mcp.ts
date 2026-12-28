@@ -53,7 +53,7 @@ server.registerTool("post_message", {
   inputSchema: z.strictObject({
     thread,
     key: label.describe("A distinct key for this message in the thread, such as findings-1."),
-    body: messageBody,
+    body: messageBody.max(4000),
   }),
   annotations: { idempotentHint: true, destructiveHint: false, openWorldHint: false },
 }, ({ thread, key, body }) => {
@@ -84,4 +84,5 @@ if (supportsSessions) {
 }
 
 server.server.onclose = () => db.close();
-await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 256 * 1024 }));
+// A 32,000-character body can take 384,000 bytes as escaped surrogate pairs, plus the JSON-RPC envelope.
+await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 512 * 1024 }));

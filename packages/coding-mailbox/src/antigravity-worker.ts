@@ -3,19 +3,22 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { prepareMailboxEnvironment, sendToSession } from "./session-message.ts";
+import { prepareMailboxEnvironment, sendToSession, SESSION_BODY_LIMIT } from "./session-message.ts";
 import type { ReturnAddress } from "./antigravity-delivery.ts";
 import { defaultDirectory, liveOwner, openWorkers, savedFolder } from "./antigravity-delivery.ts";
 
 async function returnReply(sender: string, address: ReturnAddress, inReplyTo: string, body: string) {
-  // Keep complete Unicode characters across the mailbox's 4,000 UTF-16 unit boundary.
+  // Keep each Unicode code point intact when splitting a long reply.
   let part = "";
+  let characters = 0;
   for (const character of body) {
-    if (part.length + character.length > 4000) {
+    if (characters === SESSION_BODY_LIMIT) {
       if (part.trim()) await sendToSession(sender, { ...address, inReplyTo, body: part }, "antigravity", defaultDirectory());
       part = "";
+      characters = 0;
     }
     part += character;
+    characters++;
   }
   if (part.trim()) await sendToSession(sender, { ...address, inReplyTo, body: part }, "antigravity", defaultDirectory());
 }

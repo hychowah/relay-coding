@@ -32,7 +32,9 @@ for await (const line of createInterface({input: process.stdin})) {
   if (text.includes("lose connection")) process.exit(1);
   if (argument !== -1) setTimeout(() => process.exit(0), 1000);
   emit({event: "step_update", step_update: {conversation_id:id, step_type:"user_input", state:"DONE"}});
-  emit({event:"result", result:{conversation_id:id, status:"SUCCESS", response:text.startsWith("Sent by") ? "Observed " + text : "ready"}});
+  const response = text.includes("split this reply") ? "x".repeat(31_999) + "🧪tail"
+    : text.startsWith("Sent by") ? "Observed " + text : "ready";
+  emit({event:"result", result:{conversation_id:id, status:"SUCCESS", response}});
 }
 `, { mode: 0o700 });
   symlinkSync(executable, join(root, "agy"));
@@ -52,7 +54,7 @@ for await (const line of createInterface({input: process.stdin})) {
     let output = "";
     let errors = "";
     child.stderr.on("data", data => { errors += data; });
-    child.stdout.on("data", data => { output += data; });
+    child.stdout.setEncoding("utf8").on("data", data => { output += data; });
     async function saw(text: string) {
       for (let i = 0; !output.includes(text); i++) {
         assert.ok(i < 250 && child.exitCode === null, `Worker never produced ${text}: ${errors}`);
@@ -72,7 +74,7 @@ for await (const line of createInterface({input: process.stdin})) {
     args: [fileURLToPath(new URL("../src/mailbox-mcp.ts", import.meta.url)), directory, "antigravity", "codex"],
     env: { HOME: root, AGY_PATH: executable }, stderr: "pipe",
   }));
-  const args = { provider: "antigravity", sessionId: b.id, body: "Review from A" };
+  const args = { provider: "antigravity", sessionId: b.id, body: "Review from A" + "x".repeat(5000) };
   const unidentified = await client.callTool({ name: "send_to_session", arguments: args });
   assert.equal(unidentified.isError, true);
   const tools = await client.listTools();
@@ -90,7 +92,10 @@ for await (const line of createInterface({input: process.stdin})) {
   assert.equal(receipt.recipient, b.id);
   await a.saw(`Sent by Antigravity session ${b.id}`);
   await a.saw(`Reply to ${receipt.messageId}`);
-  await a.saw("Review from A");
+  await a.saw(args.body);
+  const long = await send(b.id, "split this reply");
+  await a.saw(`${"x".repeat(31_999)}🧪\n\nReply to ${long.messageId}`);
+  await a.saw(`Sent by Antigravity session ${b.id}\n\ntail\n\nReply to ${long.messageId}`);
   await assert.rejects(send(b.id, "lose connection"), new RegExp(`delivery_unknown for ${b.id}`));
   await assert.rejects(send(b.id, "no recipient", false), new RegExp(`delivery_failed for ${b.id}`));
   const store = join(root, ".gemini", "antigravity-cli");

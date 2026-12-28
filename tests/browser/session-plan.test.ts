@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, said, setup, transcript } from '../fixture.ts';
@@ -42,8 +42,10 @@ for (const [name, viewport] of Object.entries({ desktop: { width: 1200, height: 
 
     const folder = join(dir, 'claude', 'plans', `${id}-drafts`), file = join(folder, 'plan-for-review.md');
     mkdirSync(folder, { recursive: true });
-    const write = (text: string, reply: string) => {
-      writeFileSync(file, text);
+    const settled = () => page.waitForFunction(() => document.querySelector('.session-plan .fold')!.getAnimations().length === 0);
+    const write = (text: string | null, reply: string) => {
+      if (text === null) rmSync(file);
+      else writeFileSync(file, text);
       lines.push({ ...said(reply, 9, 'assistant', [{ type: 'text', text: reply }]), cwd: join(dir, 'repo') });
       transcript(dir, 'claude', id, lines);
     };
@@ -58,13 +60,37 @@ for (const [name, viewport] of Object.entries({ desktop: { width: 1200, height: 
 
     // The plan scrolls by itself. A new version and a new reply move neither the reader's place in it nor the
     // conversation off its newest message.
-    await page.waitForFunction(() => document.querySelector('.session-plan .fold')!.getAnimations().length === 0);
+    await settled();
     await plan.evaluate((el) => { el.scrollTop = 100; });
     write(PLAN + '\n41. Step 41', 'Changed.');
     await plan.getByText('Step 41').waitFor();
     assert.equal(await plan.evaluate((el) => el.scrollTop), 100);
     await chat.getByText('Changed.').waitFor();
     assert.ok(await chat.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
+
+    // An agent that rewrites the file can leave it gone or empty for a moment. The plan comes back open.
+    for (const [gap, name] of [[null, 'Gone'], ['', 'Empty']] as const) {
+      write(gap, `${name}.`);
+      await bar.waitFor({ state: 'detached' });
+      write(PLAN + '\n41. Step 41', `${name} no more.`);
+      await plan.getByText('Step 41').waitFor();
+    }
+
+    // A reader who scrolled up keeps their place while the plan closes and opens and messages arrive.
+    await settled();
+    const place = await chat.evaluate((el) => { el.scrollTop -= 600; return el.scrollTop; });
+    const keepsPlace = async (when: string) => assert.equal(await chat.evaluate((el) => Math.round(el.scrollTop)), Math.round(place), when);
+    await bar.click();
+    await plan.waitFor({ state: 'detached' });
+    write(PLAN + '\n41. Step 41', 'While closed.');
+    await chat.getByText('While closed.').waitFor({ state: 'attached' });
+    await keepsPlace('after closing');
+    await bar.click();
+    await plan.waitFor();
+    await settled();
+    write(PLAN + '\n41. Step 41', 'While open.');
+    await chat.getByText('While open.').waitFor({ state: 'attached' });
+    await keepsPlace('after opening');
 
     if (phone) await page.getByRole('button', { name: 'Message' }).click();
     await page.getByRole('textbox', { name: 'Message' }).fill('start');

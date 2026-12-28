@@ -64,6 +64,8 @@ const INJECTED = ["<task-notification>", "<command-name>", "<local-command-cavea
 const COMMAND_OUTPUT = /<(?:local-command-[a-z-]+|command-(?:name|message|args))>/i;
 // hapi's own title tool, in sessions hapi started: shown as the title it set.
 const TITLE_TOOLS = new Set(["mcp__hapi__change_title", "hapi__change_title"]);
+// The plan the user approved, in the result of an ExitPlanMode call: the one they left when they edited it in the prompt.
+const APPROVED_PLAN = /^#* *Approved Plan(?: \(edited by user\))?:[ \t]*\n([\s\S]*\S)/m;
 // Claude Code's answer to injected text that needs none.
 const NO_RESPONSE = /^No response requested\.?$/;
 
@@ -77,7 +79,7 @@ const count = (value: unknown) => typeof value === "number" && Number.isFinite(v
  * `attachmentRoot`, when given, recovers the files this app attached to a message.
  */
 export function decoder(attachmentRoot?: string) {
-  const seen = new Set<string>(), injected = new Set<string>(), titleCalls = new Set<string>();
+  const seen = new Set<string>(), injected = new Set<string>(), titleCalls = new Set<string>(), planCalls = new Set<string>();
   return ({ text }: Line): ClaudeEntry | undefined => {
     let raw = parse(text);
     const queued = raw?.attachment;
@@ -118,6 +120,7 @@ export function decoder(attachmentRoot?: string) {
       } else if (part?.type === "thinking" && typeof part.thinking === "string") parts.push({ type: "thinking", id: id(), text: part.thinking });
       else if (part?.type === "tool_use" && typeof part.id === "string") {
         const name = typeof part.name === "string" ? part.name : "Tool", place = id();
+        if (name === "ExitPlanMode") planCalls.add(part.id);
         if (!TITLE_TOOLS.has(name)) parts.push({ type: "call", id: part.id, name, input: part.input });
         else {
           titleCalls.add(part.id);
@@ -143,8 +146,7 @@ export function decoder(attachmentRoot?: string) {
 
   function user(raw: any, content: unknown, entry: (line: ClaudeEntry["line"], parts: Part[], extra?: Partial<ClaudeEntry>) => ClaudeEntry) {
     const uuid: string = raw.uuid;
-    const texts = Array.isArray(content) ? content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text as string) : [];
-    const typed = typeof content === "string" ? content : texts.length ? texts.join("\n") : undefined;
+    const texts = textsOf(content), typed = texts.length ? texts.join("\n") : undefined;
     // Text Claude Code injected for the model is not shown; results on its line still are.
     const injectedText = typed !== undefined && INJECTED.some((prefix) => typed.trimStart().startsWith(prefix));
     if (injectedText) injected.add(uuid);
@@ -156,12 +158,24 @@ export function decoder(attachmentRoot?: string) {
     }
     if (Array.isArray(content)) for (const part of content) {
       if (part?.type !== "tool_result" || typeof part.tool_use_id !== "string" || titleCalls.has(part.tool_use_id)) continue;
+      if (planCalls.has(part.tool_use_id)) {
+        // The step proposes the plan as approved, so the result that repeats it is left out. Any other result shows as
+        // the text the model read, which says what the user decided.
+        const text = textsOf(part.content).join("\n"), approved = part.is_error ? undefined : APPROVED_PLAN.exec(text)?.[1];
+        if (approved) parts.push({ type: "call", id: part.tool_use_id, name: "ExitPlanMode", input: { plan: approved } });
+        parts.push({ type: "result", id: part.tool_use_id, output: approved ? "" : outputText(text), error: !!part.is_error });
+        continue;
+      }
       // Claude Code keeps a tool's own result beside the text the model read; the step shows the tool's own.
       parts.push({ type: "result", id: part.tool_use_id, output: outputText(raw.toolUseResult ?? part.content), error: !!part.is_error });
     }
     return entry(typed !== undefined && !injectedText ? "user" : "other", parts);
   }
 }
+
+/** The texts of a message's or a result's content, which is one string or a list of parts. */
+const textsOf = (content: unknown): string[] => typeof content === "string" ? [content]
+  : Array.isArray(content) ? content.flatMap((part) => part?.type === "text" && typeof part.text === "string" ? [part.text] : []) : [];
 
 /** Claude Code's collapsed paste of long text, with matching ids on both tags, is shown as the text pasted. */
 const unwrapPasted = (text: string) =>

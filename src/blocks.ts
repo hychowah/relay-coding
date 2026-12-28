@@ -161,7 +161,7 @@ export function pageBlocks(entries: Entry[], folder: string, requests = new Map<
 
 /**
  * What a step shows of one tool call. `result` is the call's output as text (see `outputText`); it shows only when
- * the step has no diff, proposal or child steps, or when the call failed. `named` titles a step whose call is not known.
+ * the step has no diff and no child steps, or when the call failed. `named` titles a step whose call is not known.
  */
 export interface StepFacts {
   id: string; at: number; name: string; input: unknown; state: StepState; durationMs?: number; result: string;
@@ -172,7 +172,7 @@ export interface StepFacts {
 export function stepBlock(call: StepFacts, folder: string): Block {
   const input: any = call.input ?? {};
   const relative = relativeTo(folder), described = describe(call.name, input, relative), { diffs, patch, proposal } = described, { title, detail } = call.named ?? described;
-  const output = patch !== undefined ? bounded(patch) : (!diffs && !proposal && !call.steps?.length) || call.state === "error" ? call.result : "";
+  const output = patch !== undefined ? bounded(patch) : (!diffs && !call.steps?.length) || call.state === "error" ? call.result : "";
   const approval = call.approval;
   // A pending approval shows the card its host decided; one with changes shows them on its step, as what it asks.
   const card = approval?.state === "pending" && !approval.followUp

@@ -385,7 +385,9 @@ in headless Chromium at a desktop's and a phone's size) is tested only with plan
 the note Claude Code 2.1.353 to 2.1.358 adds to a prompt, read in transcripts on 2026-12-28; the id in it was always the
 conversation's own. Earlier versions named a scratchpad file, which is not read. If a later version moves the file, the bar
 no longer appears, with no error. A plan changed with no write to the transcript after it shows at the next read. Claude
-Code's own plan proposals (`ExitPlanMode`) are tested with made-up lines only: no transcript at hand had one.
+Code's own plan proposals (`ExitPlanMode`) are tested with made-up lines only: no transcript at hand had one. The label of
+a plan the user edited before approving, `Approved Plan (edited by user)`, is in the 2.1.358 program; the heading around it
+is assumed. A result worded another way shows below the plan.
 Tool permission requests from Claude Code background sessions (`tests/claude-permissions.test.ts`, and the card in
 `tests/browser/claude-answers.test.ts`) are tested with the real hook command against the stand-in `claude` list.
 By hand, on 2026-12-09 with Claude Code 2.1.340, background sessions started with the hook passed by `--settings`

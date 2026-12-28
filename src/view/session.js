@@ -21,7 +21,7 @@ export function SessionView({ app, snapshot, error, notice, text, files, barOpen
   return html`<div class="session-view">
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error ? html`<p class="error line" role="status">${error} ${retry}</p>` : ''}
-    ${session.plan && html`<${SessionPlan} path=${pathOf(session)} plan=${session.plan} />`}
+    <${SessionPlan} path=${pathOf(session)} plan=${session.plan} />
     <${Conversation} snapshot=${snapshot} app=${app} />
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFiles=${files} />
   </div>`;

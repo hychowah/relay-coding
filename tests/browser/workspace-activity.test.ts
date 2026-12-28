@@ -21,7 +21,7 @@ function working(dir: string, folder: string) {
 const asking = (dir: string, folder: string) => working(dir, folder).ask();
 
 // The screen in Relay's frame, with Repo and the added folders `names`.
-async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
+async function openScreen(t: Parameters<typeof setup>[0], names: string[], options: { hasTouch?: boolean } = {}) {
   const { app, dir, post } = await setup(t, (dir) => [gitTarget(dir)]);
   const added: Record<string, { id: string; name: string; folder: string }> = {};
   for (const name of names) {
@@ -29,7 +29,7 @@ async function openScreen(t: Parameters<typeof setup>[0], names: string[]) {
     mkdirSync(folder);
     added[name] = { ...(await (await post('/api/workspaces', { folder })).json()).workspace, folder };
   }
-  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
+  const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 }, ...options });
   page.setDefaultTimeout(5_000);
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));
@@ -218,7 +218,7 @@ test('Not waiting clears a Claude Code reply that asks from the header', { timeo
   assert.deepEqual(failures, []);
 });
 
-test('Not waiting on a sidebar row quiets a session never opened, and stays clear of Finish', { timeout: 30_000 }, async (t) => {
+test('The waiting label of a sidebar row turns into Mark as not waiting, and quiets a session never opened', { timeout: 30_000 }, async (t) => {
   const { page, frame, dir, failures, picker, choose } = await openScreen(t, []);
   const id = randomUUID();
   transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: join(dir, 'repo') })));
@@ -227,11 +227,18 @@ test('Not waiting on a sidebar row quiets a session never opened, and stays clea
   await new Promise((done) => setTimeout(done, 5_100)); // past the roster cache window
   await choose('Repo');
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
-  const row = frame.locator('.session-row'), badge = row.locator('.badge');
-  const notWaiting = row.getByRole('button', { name: 'Not waiting Login fix' }), finish = row.getByRole('button', { name: 'Mark as finished Login fix' });
+  const row = frame.locator('.session-row'), badge = row.locator('.session .badge');
+  const notWaiting = row.getByRole('button', { name: 'Mark as not waiting Login fix' }), finish = row.getByRole('button', { name: 'Mark as finished Login fix' });
+  const action = notWaiting.getByText('Mark as not waiting');
   assert.equal(await badge.innerText(), 'Waiting for your reply');
   assert.equal(await finish.count(), 0);
-  const before = (await notWaiting.boundingBox())!;
+  // Resting on the label shows the action in its exact place, so nothing moves under the pointer; leaving shows the label again.
+  assert.equal(await action.isVisible(), false);
+  await notWaiting.hover();
+  await action.waitFor();
+  assert.deepEqual(await action.boundingBox(), await badge.boundingBox());
+  await row.locator('.title').hover();
+  await action.waitFor({ state: 'hidden' });
 
   // A choice that could not be saved says so and keeps the badge.
   await page.route('**/not-waiting', (route) => route.fulfill({ status: 500, json: { error: 'The choice could not be saved.' } }));
@@ -240,8 +247,12 @@ test('Not waiting on a sidebar row quiets a session never opened, and stays clea
   assert.equal(await badge.innerText(), 'Waiting for your reply');
   await page.unroute('**/not-waiting');
 
-  // By keyboard: the row goes idle, not to Unread reply, without opening the session, and keeps the focus.
-  await notWaiting.press('Enter');
+  // By keyboard: the focus shows the action too, and the row goes idle, not to Unread reply, without opening the session, and keeps the focus.
+  await row.locator('.title').hover();
+  await row.locator('.session').focus();
+  await page.keyboard.press('Tab');
+  await action.waitFor();
+  await page.keyboard.press('Enter');
   await notWaiting.waitFor({ state: 'detached' });
   assert.equal(await badge.innerText(), 'Idle');
   assert.equal(await frame.locator('.session-heading').count(), 0);
@@ -250,9 +261,32 @@ test('Not waiting on a sidebar row quiets a session never opened, and stays clea
   await frame.getByRole('button', { name: 'Repo', exact: true }).waitFor();
   assert.equal(await frame.locator('#activity-repo').count(), 0);
 
-  // Finish shows only now, and not where Not waiting was, so a late second press cannot reach it.
-  const after = (await finish.boundingBox())!;
-  assert.ok(after.x > before.x + before.width, 'Finish is clear of Not waiting');
+  await finish.waitFor(); // offered only now that nothing is asked
+  assert.deepEqual(failures, []);
+});
+
+test('A tap turns the waiting label into Mark as not waiting, and only the next tap acts', { timeout: 30_000 }, async (t) => {
+  const { page, frame, dir, failures, choose } = await openScreen(t, [], { hasTouch: true });
+  asking(dir, join(dir, 'repo'));
+  const posts: string[] = [];
+  page.on('request', (request) => { if (request.url().endsWith('/not-waiting')) posts.push(request.url()); });
+  await choose('Repo');
+  await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+  await page.mouse.move(0, 0);
+  const notWaiting = frame.getByRole('button', { name: /^Mark as not waiting/ }), action = notWaiting.getByText('Mark as not waiting');
+  await notWaiting.tap();
+  await action.waitFor();
+  assert.deepEqual(posts, []);
+  // A tap elsewhere puts the label back.
+  await frame.locator('.sidebar-tabs').tap();
+  await action.waitFor({ state: 'hidden' });
+  await notWaiting.tap();
+  await action.waitFor();
+  await notWaiting.tap();
+  await notWaiting.waitFor({ state: 'detached' });
+  assert.equal(posts.length, 1);
+  assert.equal(await frame.locator('.session-row .badge').innerText(), 'Idle');
+  assert.equal(await frame.locator('.session-heading').count(), 0);
   assert.deepEqual(failures, []);
 });
 

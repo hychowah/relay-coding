@@ -58,7 +58,6 @@ const icons = {
   branch: 'M5 4v12M5 12c5 0 8-2 8-7M11 6l2-2 2 2',
   settings: 'M3 6h3m4 0h7M3 14h7m4 0h3M6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m4 8a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
   finish: 'M4 10l4 4 8-9',
-  dismiss: 'M6 6l8 8M14 6l-8 8',
   restore: 'M7 3L3 7l4 4M3 7h9a5 5 0 0 1 0 10H7',
   usage: 'M2 15h15M4 12V8m5 4V3m5 9V6',
   search: 'M3.5 9a5.5 5.5 0 1 0 11 0 5.5 5.5 0 1 0-11 0M13 13l4 4',

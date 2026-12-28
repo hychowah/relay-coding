@@ -261,6 +261,19 @@ function Cleanup({ days, refresh, close }) {
   </div>`;
 }
 
+// Lies over the badge of a row that asks, exactly its size (a button cannot hold another), and turns it into the action
+// while a mouse rests on it or the keyboard is on it. A finger has no hover: its first tap turns it, the next one acts.
+// Keyed by the question, so a tap that turned it for one question never acts on the next.
+function NotWaitingLabel({ session, title, saving, act }) {
+  const [armed, setArmed] = useState(false);
+  return html`<button type="button" class="not-waiting ${armed ? 'armed' : ''}" aria-label=${`Mark as not waiting ${title}`}
+    title="Stop counting this question as waiting for you" aria-disabled=${saving}
+    onPointerEnter=${(event) => { if (event.pointerType !== 'touch') setArmed(true); }}
+    onFocus=${(event) => { if (event.currentTarget.matches(':focus-visible')) setArmed(true); }}
+    onMouseLeave=${() => setArmed(false)} onBlur=${() => setArmed(false)}
+    onClick=${(event) => armed ? act(event) : setArmed(true)}><${StatusBadge} session=${session} /><span class="badge">Mark as not waiting</span></button>`;
+}
+
 function Row({ session, current, app, finished }) {
   const where = session.worktree ?? session.folder;
   const source = [session.agentName, where].filter(Boolean).join(' · ');
@@ -286,9 +299,8 @@ function Row({ session, current, app, finished }) {
       <span class="session-meta"><${StatusBadge} session=${session} unread=${app.unread(session)} /><span class="sub" title=${source}>${source}</span>
         <span class="when">${session.lastUsedAt ? ago(session.lastUsedAt) : ''}</span></span>
     </button>
-    ${session.asked && html`<button key="not-waiting" type="button" class="not-waiting" aria-label=${`Not waiting ${title}`}
-      title="Not waiting: stop counting this question as waiting for you" aria-disabled=${saving}
-      onClick=${(event) => change(event, () => app.notWaitingFromRow(session))}><${BarIcon} name="dismiss" /></button>`}
+    ${session.asked && html`<${NotWaitingLabel} key=${`asked:${session.asked}`} session=${session} title=${title} saving=${saving}
+      act=${(event) => change(event, () => app.notWaitingFromRow(session))} />`}
     ${canFinish && html`<button type="button" class="finish-session" aria-label=${finishLabel} title=${finished ? 'Restore to Recent' : 'Mark as finished'}
       aria-disabled=${saving} onClick=${(event) => change(event, () => app.finishSession(session, !finished))}>
       <${BarIcon} name=${finished ? 'restore' : 'finish'} /></button>`}

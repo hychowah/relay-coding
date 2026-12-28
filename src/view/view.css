@@ -174,11 +174,14 @@ div.workspace-picker .workspace-name { padding-right: 20px; }
 .pin-session { top: 2px; }
 .finish-session { bottom: 2px; }
 .can-finish .session-meta { margin-right: 24px; }
-.finish-session, .pin-session { right: 2px; }
-.finish-session, .pin-session, .not-waiting { position: absolute; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; color: var(--muted); }
-/* Beside the badge it clears, and never where Finish shows once the badge is gone: a click meant for one must not land on the other. */
-.not-waiting { bottom: 5px; left: 4px; width: 26px; height: 26px; }
-.pin-session[data-pinned="true"], .pin-session:hover, .finish-session:hover, .not-waiting:hover { color: var(--accent); background: var(--tint); }
+.finish-session, .pin-session { position: absolute; right: 2px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; color: var(--muted); }
+/* Over the row's badge, whose hidden copy gives it the same size. It reaches further only downward, for a finger: above
+   the badge is the middle of the row, where a press opens the session. */
+.not-waiting { position: absolute; left: 33px; bottom: 8px; display: grid; padding: 0; border: none; border-radius: 6px; }
+.not-waiting::after { content: ""; position: absolute; inset: 0 0 -8px; }
+.not-waiting .badge { grid-area: 1 / 1; font-weight: 600; text-align: center; visibility: hidden; }
+.not-waiting.armed .badge:last-child { visibility: visible; color: var(--accent); background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent); }
+.pin-session[data-pinned="true"], .pin-session:hover, .finish-session:hover { color: var(--accent); background: var(--tint); }
 .finish-session:focus-visible, .pin-session:focus-visible, .not-waiting:focus-visible, .session:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .session .title { margin-right: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .session-meta { grid-column: 2; display: flex; align-items: center; gap: 5px; }
@@ -494,7 +497,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .settings-menu { transform-origin: bottom left; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
 .settings-menu[hidden] { display: grid; visibility: hidden; opacity: 0; transform: translateY(4px) scale(.98); }
 @media (hover: hover) {
-  button:enabled:not(.primary, .session, .tab):hover { background-color: var(--raised); }
+  button:enabled:not(.primary, .session, .tab, .not-waiting):hover { background-color: var(--raised); }
   .menu li:not(.chosen, .pick, .none):hover { background-color: color-mix(in srgb, var(--text) 7%, transparent); }
   .menu li > button:enabled:hover { color: var(--text); background-color: transparent; }
   .menu li.chosen > button:not(.remove):hover { color: var(--accent); }

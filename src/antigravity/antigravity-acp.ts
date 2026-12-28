@@ -1,8 +1,8 @@
 // Antigravity conversations driven through `agy acp`, agy's Agent Client Protocol server: one child process per
 // conversation this app acts on, over the shared JSON-RPC peer (json-rpc.ts). Only a user's start, send, stop, answer
-// or reply on the screen calls this module; reading a conversation reads agy's files (antigravity-transcript.ts) and
-// calls none of it. server.ts checks the screen's input; this module trusts the conversation id, folder, mode and model
-// it is given, and checks what agy sends.
+// or reply on the screen, or a start or stop by an app they allowed (`startApps`), calls this module; reading a
+// conversation reads agy's files (antigravity-transcript.ts) and calls none of it. server.ts checks the screen's input;
+// this module trusts the conversation id, folder, mode and model it is given, and checks what agy sends.
 //
 // The process is started with `spawn` and an argument list, `shell: false`: the named exception to execFile, which
 // buffers a command's output and so cannot carry a long-lived stream. Its environment is the service's own with
@@ -103,11 +103,11 @@ import { attachedText, summaries, transcriptPath, transcriptSize, typedSince } f
 /** The permission modes this app offers for Antigravity. Each is agy's session mode, sent before every prompt;
     Always proceed is agy's own `--dangerously-skip-permissions`, given when the process starts. */
 export const MODES = {
-  default: { label: "Default", modeId: "default" },
-  "accept-edits": { label: "Accept edits", modeId: "accept-edits" },
-  plan: { label: "Plan", modeId: "plan" },
+  default: { label: "Default", modeId: "default", skipsPermissions: false },
+  "accept-edits": { label: "Accept edits", modeId: "accept-edits", skipsPermissions: false },
+  plan: { label: "Plan", modeId: "plan", skipsPermissions: false },
   "always-proceed": { label: "Always proceed", modeId: "default", skipsPermissions: true },
-} as const satisfies Record<string, { label: string; modeId: string; skipsPermissions?: true }>;
+} as const satisfies Record<string, { label: string; modeId: string; skipsPermissions: boolean }>;
 export type Mode = keyof typeof MODES;
 export const isMode = (mode: unknown): mode is Mode => typeof mode === "string" && Object.hasOwn(MODES, mode);
 export const DEFAULT_MODE: Mode = "default";
@@ -133,9 +133,9 @@ type Place = () => Promise<{ folder: string; workspaceMode?: string }>;
 
 /**
  * Antigravity conversations driven through `agy acp`: one child process per conversation this app acts on. A process
- * is spawned only by a user's start or send, with an argument list, in the conversation's folder. It closes once it
- * has had no turn, no held request and nothing from agy for 10 minutes, and agy's list shows the conversation idle
- * with nothing left running in the background. A process that fails to start or resume never serves a later send.
+ * is spawned only by a user's start or send, or a start by an app they allowed, with an argument list, in the
+ * conversation's folder. It closes once it has had no turn, no held request and nothing from agy for 10 minutes, and
+ * agy's list shows the conversation idle with nothing left running in the background. A process that fails to start or resume never serves a later send.
  * Reading a conversation calls none of this.
  */
 /** A user's change: a mode, or a model entry (null: stop choosing), with `over` when it was worked out from the
@@ -313,7 +313,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
   /** Starts `agy acp` in `folder` and initializes it; one agy too old or unreadable is ended and refused. */
   async function launch(folder: string, mode: Mode): Promise<Proc> {
     if (closing) throw new RpcUnavailable(CLOSING);
-    const skips = "skipsPermissions" in MODES[mode];
+    const skips = MODES[mode].skipsPermissions;
     const child = spawn(command, ["acp", ...(skips ? [SKIP_PERMISSIONS] : [])],
       { cwd: folder, env: userEnvironment(agentEnvironment()), shell: false, stdio: ["pipe", "pipe", "ignore"] });
     const link = childLink(child);
@@ -798,7 +798,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       // The guards test the record, not a process: a send that is starting one has none bound yet, and the record is
       // what that send will launch with. The retire tests `Proc.skips`, the flag the running process actually has; with
       // the guards above and every launch taking its flag from the record, the two agree whenever no turn is open.
-      const known = conversations.get(id), skips = "skipsPermissions" in MODES[change.mode];
+      const known = conversations.get(id), skips = MODES[change.mode].skipsPermissions;
       const flips = (runs.get(id)?.mode === "always-proceed") !== skips;
       if (flips && known?.turn) return { refused: FLIP_WORKING };
       if (flips && known?.proc?.held.size) return { refused: FLIP_ASKING };

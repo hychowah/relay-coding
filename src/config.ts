@@ -37,6 +37,7 @@ export interface Target {
   name: string;
   description: string;
   reportApps?: string[];
+  startApps?: string[]; // other apps of the user's that may start sessions here and stop those (AGENTS.md)
   directory: string; // a path on its device
   agents: DrivenAgent[];
   permissionMode: string;
@@ -53,7 +54,7 @@ export function parseTargets(value: unknown, devices: readonly Pick<Device, "id"
   return value.map((item, index) => {
     const where = `Target ${index + 1}`;
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`${where} must be an object.`);
-    const { id, name, description, directory, agents, reportApps, permissionMode = "default", device = LOCAL_DEVICE, ...rest } = item;
+    const { id, name, description, directory, agents, reportApps, startApps, permissionMode = "default", device = LOCAL_DEVICE, ...rest } = item;
     if (Object.keys(rest).length) throw new Error(`${where} has unknown fields: ${Object.keys(rest).join(", ")}.`);
     if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || ids.has(id))
       throw new Error(`${where} needs a unique lower-case id.`);
@@ -69,9 +70,11 @@ export function parseTargets(value: unknown, devices: readonly Pick<Device, "id"
     if (remote && !agents.every((agent) => (remote.agents as readonly string[]).includes(agent)))
       throw new Error(`${where} names agents its device does not allow.`);
     if (typeof permissionMode !== "string" || !permissionMode.trim()) throw new Error(`${where} has an empty permissionMode.`);
-    if (reportApps !== undefined && (!Array.isArray(reportApps) || reportApps.some((app) => typeof app !== "string" || !app.trim()) || remote))
-      throw new Error(`${where} needs reportApps to list app IDs for a local workspace.`);
-    return { id, name, description, directory, agents, permissionMode, ...(reportApps ? { reportApps } : {}), ...(remote ? { device } : {}) };
+    const listsApps = (apps: unknown) => apps === undefined
+      || Array.isArray(apps) && apps.every((app) => typeof app === "string" && app.trim()) && !remote;
+    if (!listsApps(reportApps)) throw new Error(`${where} needs reportApps to list app IDs for a local workspace.`);
+    if (!listsApps(startApps)) throw new Error(`${where} needs startApps to list app names for a local workspace.`);
+    return { id, name, description, directory, agents, permissionMode, ...(reportApps ? { reportApps } : {}), ...(startApps ? { startApps } : {}), ...(remote ? { device } : {}) };
   });
 }
 

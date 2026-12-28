@@ -76,7 +76,7 @@ async function checkedSocket(path: string) {
 
 /**
  * Opens a connection to Codex's daemon and initializes it. With `start`, a daemon that is not running is started
- * first; only a user's action on the screen asks for that.
+ * first; only a user's action on the screen, or a start by an app they allowed, asks for that.
  */
 export async function connectCodex(codexPath: string, handlers: Handlers, { start = false } = {}): Promise<CodexChannel> {
   let socket = await daemonSocket(codexPath);

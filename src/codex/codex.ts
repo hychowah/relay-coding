@@ -1,7 +1,8 @@
 // Codex conversations, through an app-server (codex-rpc.ts) as the Codex app and CLI use it: Codex's shared one on this
 // computer (`sharedRuntime`), or a device's own (codex-remote.ts). One connection, opened by the first user action that
-// needs one and kept while it lasts. Only a user's action on the screen calls
-// start, send, stop, setSettings or answer; reading a conversation reads its rollout (codex-transcript.ts) and calls none.
+// needs one and kept while it lasts. Only a user's action on the screen, or a start or stop by an app they allowed
+// (`startApps`), calls start, send, stop, setSettings or answer; reading a conversation reads its rollout
+// (codex-transcript.ts) and calls none.
 //
 // A conversation this connection loaded or joined sends it its status, its turns and the approvals Codex asks of it.
 // This module holds those approvals until the user answers one here, Codex says another client answered it, or the
@@ -25,13 +26,13 @@ export interface Policy {
   approvalsReviewer: "user" | "auto_review" | "guardian_subagent";
 }
 
-/** The permission modes this app offers for Codex, each one of Codex's policies. */
+/** The permission modes this app offers for Codex, each one of Codex's policies, and whether it skips approvals. */
 export const PERMISSION_MODES = {
-  default: { label: "Default", policy: { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" } },
-  "read-only": { label: "Read Only", policy: { approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" } },
-  autoReview: { label: "Auto", policy: { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "auto_review" } },
-  yolo: { label: "Yolo (full access)", policy: { approvalPolicy: "never", sandbox: "danger-full-access", approvalsReviewer: "user" } },
-} as const satisfies Record<string, { label: string; policy: Policy }>;
+  default: { label: "Default", skipsPermissions: false, policy: { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" } },
+  "read-only": { label: "Read Only", skipsPermissions: false, policy: { approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" } },
+  autoReview: { label: "Auto", skipsPermissions: false, policy: { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "auto_review" } },
+  yolo: { label: "Yolo (full access)", skipsPermissions: true, policy: { approvalPolicy: "never", sandbox: "danger-full-access", approvalsReviewer: "user" } },
+} as const satisfies Record<string, { label: string; skipsPermissions: boolean; policy: Policy }>;
 export type PermissionMode = keyof typeof PERMISSION_MODES;
 export const isPermissionMode = (mode: unknown): mode is PermissionMode => typeof mode === "string" && Object.hasOwn(PERMISSION_MODES, mode);
 export const DEFAULT_MODE: PermissionMode = "default";
@@ -162,7 +163,7 @@ export interface CodexRuntime {
   stage(files: MessageFile[]): Promise<Staged>;
 }
 
-/** Codex's shared app-server, started on a user's action; files are staged under `attachmentRoot`. */
+/** Codex's shared app-server, started on a user's action or a start by an app they allowed; files are staged under `attachmentRoot`. */
 export function sharedRuntime(codexPath: string, attachmentRoot: string): CodexRuntime {
   return {
     connect: (handlers, start) => connectCodex(codexPath, handlers, { start }),

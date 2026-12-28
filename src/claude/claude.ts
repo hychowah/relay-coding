@@ -1,7 +1,7 @@
 // Claude Code's own command: its list of running sessions, and the background sessions this app starts, resumes
-// without a prompt and stops, only on the user's action. Every call is execFile with an argument list, never a
-// shell, and the user's text is one argument. A running background session gets the message through its daemon's
-// control socket instead.
+// without a prompt and stops, only on the user's action or, for a start and stop, that of an app the user allowed
+// (`startApps`). Every call is execFile with an argument list, never a shell, and the user's text is one argument. A
+// running background session gets the message through its daemon's control socket instead.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
@@ -39,15 +39,16 @@ export function weeklyUsage(command: string) {
   });
 }
 
-/** Claude Code's permission modes, as `claude --help` lists them, with the names the screen shows. A session this app starts always gets one. */
+/** Claude Code's permission modes, as `claude --help` lists them, with the names the screen shows and whether
+    each skips approvals. A session this app starts always gets one. */
 export const PERMISSION_MODES = {
-  acceptEdits: { label: "Accept Edits" },
-  auto: { label: "Auto" },
-  bypassPermissions: { label: "Yolo" },
-  manual: { label: "manual" },
-  dontAsk: { label: "dontAsk" },
-  plan: { label: "Plan Mode" },
-};
+  acceptEdits: { label: "Accept Edits", skipsPermissions: false },
+  auto: { label: "Auto", skipsPermissions: false },
+  bypassPermissions: { label: "Yolo", skipsPermissions: true },
+  manual: { label: "manual", skipsPermissions: false },
+  dontAsk: { label: "dontAsk", skipsPermissions: false },
+  plan: { label: "Plan Mode", skipsPermissions: false },
+} satisfies Record<string, { label: string; skipsPermissions: boolean }>;
 export type PermissionMode = keyof typeof PERMISSION_MODES;
 export const isPermissionMode = (mode: unknown): mode is PermissionMode => typeof mode === "string" && Object.hasOwn(PERMISSION_MODES, mode);
 export const DEFAULT_MODE: PermissionMode = "auto";

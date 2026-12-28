@@ -181,6 +181,11 @@ export class DismissedQuestions extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "dismissed-questions.json"); }
 }
 
+/** For a conversation another app of the user's started (`Target.startApps`), that app's name: what it may stop. */
+export class AppStarts extends ConversationValues {
+  constructor(dataDir: string) { super(dataDir, "app-starts.json"); }
+}
+
 /** The optional Codex follow-up questions the user dismissed, by conversation and Codex's own question id. */
 export class DismissedFollowUps {
   private readonly file: string;

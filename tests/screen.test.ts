@@ -64,8 +64,11 @@ test("a targets file is refused with a reason that names the target and what it 
     [[{ ...target, directory: "notes" }], "Target 1 needs an absolute directory."],
     [[{ ...target, agents: [] }], agents], [[{ ...target, agents: ["claude", "claude"] }], agents], [[{ ...target, agents: ["gemini"] }], agents],
     [[{ ...target, permissionMode: " " }], "Target 1 has an empty permissionMode."],
+    ...[" ", 7].map((app) => [[{ ...target, reportApps: [app] }], "Target 1 needs reportApps to list app IDs for a local workspace."] as const),
+    ...["cards", [" "], [7]].map((startApps) => [[{ ...target, startApps }], "Target 1 needs startApps to list app names for a local workspace."] as const),
   ] as const) assert.throws(() => parseTargets(value), { message: error }, JSON.stringify(value));
   assert.deepEqual(parseTargets([target]), [{ ...target, permissionMode: "default" }]);
+  assert.deepEqual(parseTargets([{ ...target, startApps: ["cards"] }]), [{ ...target, permissionMode: "default", startApps: ["cards"] }]);
 });
 
 test("a screenshot larger than the title window still leaves the request as the Codex title", async (t) => {

@@ -641,7 +641,8 @@ A message whose answer did not come back is not sent again: check the conversati
   attaches nothing. A Codex reply shows once Codex has completed it; a rollout
   from before Codex recorded completed items shows only its tool steps. A Codex
   conversation goes through Codex's shared app-server, the one the Codex app and
-  CLI use, only when the user starts, sends, stops, answers or changes a setting;
+  CLI use, only when the user starts, sends, stops, answers or changes a setting, or an app
+  they allowed ([`startApps`](setup.md#targets)) starts or stops a session;
   the app starts that server for the action when it is not running, and leaves
   it running. After that the app follows the conversation: Codex's own status
   shows in the header, the sidebar and the workspace menu, and an approval Codex

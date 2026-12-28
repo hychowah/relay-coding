@@ -13,7 +13,12 @@ hosts). The coding mailbox follows its own section.
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, resumes or stops a run, saves a design version or
   changes a setting. No Relay
-  operation and no presentation intent may do any of these.
+  operation and no presentation intent may do any of these. One exception:
+  another app of the user's, listed by name for one workspace in the targets
+  file, may start a session in that workspace for something the user marked in
+  that app, even hours later, and may stop a session it started. It never starts
+  one in a mode that skips approvals, and it never sends a message, answers an
+  approval or changes a setting.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
   a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts

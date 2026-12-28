@@ -55,6 +55,7 @@ test("a target on another device must name a configured device and only the agen
   assert.throws(() => parseTargets([{ ...base, agents: [] }], devices));
   assert.throws(() => parseTargets([{ ...base, agents: ["claude"], device: "robot" }], devices), /agents its device does not allow/);
   assert.throws(() => parseTargets([{ ...base, agents: [], device: "elsewhere" }], devices), /does not list/);
+  assert.throws(() => parseTargets([{ ...base, agents: ["codex"], device: "robot", startApps: ["cards"] }], devices), /startApps .* local workspace/);
   assert.throws(() => parseDevices([{ id: "local", name: "Here", ssh: "here" }]));
   for (const ssh of ["-oProxyCommand=sh", "user@-oProxyCommand=sh", "user@", "user@.host"]) assert.throws(() => parseDevices([{ id: "x", name: "X", ssh }]));
   assert.equal(parseDevices([{ id: "x", name: "X", ssh: "robot_user@arm-01.lan" }])[0].ssh, "robot_user@arm-01.lan");

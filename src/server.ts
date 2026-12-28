@@ -19,10 +19,10 @@ import { StaleClaim } from "./claude/claude-claims.ts";
 import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
 import { ATTACHMENT_LIMITS, isMedia, attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
-import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
+import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, PERMISSION_MODES as CODEX_MODES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations } from "./codex/codex-conversations.ts";
 import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
-import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
+import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
@@ -30,7 +30,7 @@ import { createConversationFollow, type ConversationFollow } from "./conversatio
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, LastModels, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, DraftStore, FolderStore, LastModels, SessionCleanup, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -169,9 +169,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
 
   let largeUpload = false;
-  // The screen's own API, used only by its same-origin fetches. Other sites already get no cross-origin
-  // access; this is a second check for browsers that send Sec-Fetch-Site. Writes take JSON only, which a
-  // cross-site form or simple request cannot send.
+  // The screen's own API, used by its same-origin fetches and by the user's own programs on this computer, such as
+  // the apps `startApps` lists. Other sites already get no cross-origin access; this is a second check for browsers
+  // that send Sec-Fetch-Site. Writes take JSON only, which a cross-site form or simple request cannot send.
   app.use("/api/*", async (c, next) => {
     const site = c.req.header("Sec-Fetch-Site");
     if (site !== undefined && site !== "same-origin") return c.json({ error: "Only this app's own screen can use this." }, 403);
@@ -200,13 +200,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   };
 
-  // Each agent's permission modes: which names are its own, its default, and the choices the screen offers.
+  // Each agent's permission modes: which names are its own, its default, the choices the screen offers, and which of
+  // its own modes skip approvals.
   const labelled = (table: Record<string, { label: string }>) => Object.entries(table).map(([id, { label }]) => ({ id, label }));
+  const skipping = (table: Record<string, { skipsPermissions: boolean }>) => (mode: string) => table[mode].skipsPermissions;
   const MODES = {
-    claude: { is: claudeCode.isPermissionMode, default: claudeCode.DEFAULT_MODE, choices: labelled(claudeCode.PERMISSION_MODES) },
-    codex: { is: isCodexMode, default: CODEX_DEFAULT_MODE, choices: CODEX_MODE_CHOICES },
-    antigravity: { is: isAgyMode, default: AGY_DEFAULT_MODE, choices: AGY_MODE_CHOICES },
-  } satisfies Record<DrivenAgent, { is: (mode: unknown) => boolean; default: string; choices: { id: string; label: string }[] }>;
+    claude: { is: claudeCode.isPermissionMode, default: claudeCode.DEFAULT_MODE, choices: labelled(claudeCode.PERMISSION_MODES), skipsApprovals: skipping(claudeCode.PERMISSION_MODES) },
+    codex: { is: isCodexMode, default: CODEX_DEFAULT_MODE, choices: CODEX_MODE_CHOICES, skipsApprovals: skipping(CODEX_MODES) },
+    antigravity: { is: isAgyMode, default: AGY_DEFAULT_MODE, choices: AGY_MODE_CHOICES, skipsApprovals: skipping(AGY_MODES) },
+  } satisfies Record<DrivenAgent, { is: (mode: unknown) => boolean; default: string; choices: { id: string; label: string }[]; skipsApprovals: (mode: string) => boolean }>;
   // A session's mode from its target. Each agent always gets one of its own modes, else its default.
   const modeOf = (target: Target, agent: DrivenAgent): string => MODES[agent].is(target.permissionMode) ? target.permissionMode : MODES[agent].default;
   // What the screen shows the user.
@@ -306,7 +308,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
 
   // A new session from "+" uses the chosen worktree and settings. A confirmed start is what the form opens with next.
-  const lastModels = new LastModels(dataDir);
+  // With `caller`, another app of the user's starts it: only in a workspace whose `startApps` lists that app, and never
+  // in a mode that skips approvals. Its start leaves the form's choice alone and is recorded, for its stop.
+  const lastModels = new LastModels(dataDir), appStarts = new AppStarts(dataDir);
   app.post("/api/sessions", async (c) => {
     const input = await body(c);
     if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
@@ -336,6 +340,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const shown = choice; // as the form names them, before agy's own entry replaces them
     if (choice.permissionMode !== undefined && !MODES[agent].is(choice.permissionMode))
       return c.json({ error: `Not one of ${agentNames[agent]}'s permission modes.` }, 400);
+    const caller = input.caller;
+    if (caller !== undefined) {
+      if (typeof caller !== "string" || !target.startApps?.includes(caller))
+        return c.json({ error: `${target.name} does not list this app in startApps.` }, 400);
+      if (choice.permissionMode === undefined) return c.json({ error: "An app must choose a permission mode." }, 400);
+      if (MODES[agent].skipsApprovals(choice.permissionMode))
+        return c.json({ error: "An app cannot start a session in a mode that skips approvals." }, 400);
+      // Trust is the user's own approval on the screen; the title request belongs to the + form that shows it.
+      if (input.trustDirectory !== undefined || input.titlePrompt !== undefined)
+        return c.json({ error: "Only this app's own screen can trust a folder or ask for a title." }, 400);
+    }
     switch (agent) {
       case "claude": case "codex": break; // each takes the model and effort its own start checks, and a default mode
       case "antigravity": {
@@ -366,7 +381,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const result = await start(target, agent, input.worktree, text,
       { ...(agent === "claude" ? { permissionMode: claudeCode.DEFAULT_MODE } : {}), ...choice, name, acceptedDirectory: accepted, suggestTitle: input.titlePrompt !== undefined }, files);
     if (result.kind === "started") {
-      lastModels.set(agent, shown);
+      if (caller === undefined) lastModels.set(agent, shown);
+      else {
+        // The session runs, so a failed save must not answer an error: the app would start the same thing again.
+        try { appStarts.set(agent, result.conversationId, caller); }
+        catch { console.warn("An app's session started but could not be recorded, so that app cannot stop it."); }
+      }
       return c.json({ agent, id: result.conversationId });
     }
     return c.json({ error: result.reason, ...(result.kind === "unknown" ? { uncertain: true } : {}), trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
@@ -996,10 +1016,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       ? c.json({ ok: true }) : c.json({ error: "This message is no longer waiting." }, 409);
   });
   // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
-  // runs) and the conversation stays.
+  // runs) and the conversation stays. With `caller`, another app of the user's stops one it started, while a target
+  // still lists that app.
   app.post(`${CONVERSATION}/stop`, async (c) => {
+    const { caller } = await body(c), agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
+    if (caller !== undefined) {
+      if (typeof caller !== "string" || !targets.some((target) => target.startApps?.includes(caller)))
+        return c.json({ error: "No workspace lists this app in startApps." }, 400);
+      if (appStarts.get(agent, id) !== caller) return c.json({ error: "This app did not start this session." }, 400);
+    }
     try {
-      const agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
       switch (agent) {
         case "claude": await claudeConversations.stop(id); break;
         case "codex": await codex.stop(id); break;
@@ -1131,7 +1157,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
   // Antigravity keeps its conversations here and names no variable to move it.
   const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
-  // A process starts only on a user's start or send on the screen.
+  // A process starts only on a user's start or send on the screen, or a start by an app `startApps` lists.
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot,
     attachmentRoot: agentAttachmentRoot(settings.dataDir, "antigravity"), runs: new AntigravityRuns(settings.dataDir) });
   // Runs `agy models` at start and for the + form, a settings change and a page's choices, at most once every ten

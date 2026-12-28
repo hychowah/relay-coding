@@ -220,6 +220,11 @@ sender's session variables (the list is `SESSION_MARKERS` in the mailbox's `sess
 runs them is assumed from the service, which never has them; no real Claude Code was asked. The mailbox's live Codex test
 (`CODEX_MAILBOX_LIVE=1`) has not run since the mailbox checks the socket and loads in the recorded policy.
 
+Starts and stops by another app (`caller`, listed in `startApps`) are verified only against the stand-ins, through the
+HTTP routes: starts in Claude Code and Codex, a stop in Claude Code, and the refusals for all three agents
+(`tests/drafts.test.ts`, `tests/conversation-actions.test.ts`). An app's Antigravity start and its Codex and Antigravity
+stops use the same code as the user's and have no test of their own.
+
 Weekly usage reads and reset times have been verified only with the stand-in CLIs, and the past 24 hours' figure (`dayPercent`), the usage log (`usage-log.jsonl`) and the figure kept over a restart only with stand-in readings under fake timers; that the past 24 hours' segment stays after a restart of the deployed server is not yet seen. Antigravity's reading is parsed
 from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand
 outside this app; agy's `/usage` under the service has not run.

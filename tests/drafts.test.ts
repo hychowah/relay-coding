@@ -314,6 +314,67 @@ test("each agent's choices give the model and effort of its last start from +, i
   assert.deepEqual(await last("claude"), { model: "sonnet" });
 });
 
+test("another app starts sessions only in a workspace that lists it, in a mode it names that keeps approvals", async (t) => {
+  const { codex, agy, post, call, request, dir, restart } = await setup(t, (dir) => {
+    const repo = { ...gitTarget(dir), agents: ["claude" as const, "codex" as const, "antigravity" as const] };
+    return [{ ...repo, startApps: ["cards"] }, { ...repo, id: "other", name: "Other", startApps: ["elsewhere"] }, { ...repo, id: "own", name: "Own" }];
+  });
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  claudeAgents.ran();
+  const user = (fields: object) => post("/api/sessions", { targetId: "repo", worktree: join(dir, "repo-fix-x"), text: "Fix x.", ...fields });
+  const app = (fields: object) => user({ caller: "cards", agent: "codex", permissionMode: "autoReview", ...fields });
+  const choices = async (agent: string) => (await request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+  const { titlePrompt } = await choices("codex");
+  codex.calls.length = 0;
+
+  const mode = "An app must choose a permission mode.", skips = "An app cannot start a session in a mode that skips approvals.";
+  const screenOnly = "Only this app's own screen can trust a folder or ask for a title.";
+  for (const [fields, error] of [
+    ...["Cards", "", "elsewhere", "__proto__", 7, null, ["cards"]].map((caller) => [{ caller }, "Repo does not list this app in startApps."] as const),
+    [{ targetId: "other" }, "Other does not list this app in startApps."], [{ targetId: "own" }, "Own does not list this app in startApps."],
+    [{ permissionMode: undefined }, mode], [{ agent: "claude", permissionMode: undefined }, mode], [{ agent: "antigravity", permissionMode: undefined }, mode],
+    [{ permissionMode: "yolo" }, skips], [{ agent: "claude", permissionMode: "bypassPermissions" }, skips], [{ agent: "antigravity", permissionMode: "always-proceed" }, skips],
+    [{ agent: "claude", permissionMode: "auto", trustDirectory: join(dir, "repo") }, screenOnly], [{ titlePrompt }, screenOnly],
+    // The route's own checks hold for an app too.
+    [{ worktree: "/srv/example/elsewhere" }, "Not a worktree of this workspace."], [{ permissionMode: "auto" }, "Not one of Codex's permission modes."],
+  ] as const) {
+    const refused = await app(fields);
+    assert.deepEqual([refused.status, await refused.json()], [400, { error }], JSON.stringify(fields));
+  }
+  assert.deepEqual([codex.calls, claudeAgents.ran(), agy.spawns.length], [[], [], 0]);
+  const record = join(dir, "data", "app-starts.json");
+  assert.equal(existsSync(record), false);
+
+  // The + form still opens with what the user chose last.
+  assert.equal((await user({ agent: "codex", model: "gpt-5-mini", effort: "low" })).status, 200);
+  assert.equal(existsSync(record), false);
+  const started = await app({ model: "gpt-5-codex", effort: "high" });
+  assert.deepEqual([started.status, await started.json()], [200, { agent: "codex", id: "019f0000-0000-7000-8000-00000000c0de" }]);
+  assert.equal((await app({ agent: "claude", permissionMode: "auto", model: "opus" })).status, 200);
+  assert.deepEqual(claudeAgents.ran().map((run) => run.args), [["--bg", "--permission-mode", "auto", "--model", "opus", "Fix x."]]);
+  assert.deepEqual([(await choices("codex")).last, (await choices("claude")).last], [{ model: "gpt-5-mini", effort: "low" }, {}]);
+
+  // An unclear answer stays unclear, for the app to leave alone.
+  codex.answers["turn/start"] = () => { throw "close"; };
+  const unclear = await app({});
+  assert.deepEqual([unclear.status, (await unclear.json()).uncertain], [502, true]);
+
+  // Relay and the screen's menu do not learn which apps may start sessions.
+  assert.deepEqual((await call("sessions.targets", {})).result.data.targets.find((target: { id: string }) => target.id === "repo"),
+    { id: "repo", name: "Repo", description: "Synthetic repository.", agents: ["claude", "codex", "antigravity"] });
+  for (const path of ["/api/workspaces", "/api/report-workspaces", "/api/workspaces/repo"]) assert.doesNotMatch(await (await request(path)).text(), /startApps/);
+
+  // A session that runs is answered as started when its record cannot be saved; the log names no session.
+  rmSync(record);
+  mkdirSync(join(record + ".tmp"));
+  restart();
+  const warned = t.mock.method(console, "warn", () => {});
+  const unsaved = await app({ agent: "claude", permissionMode: "auto" });
+  const { id } = await unsaved.json();
+  assert.deepEqual([unsaved.status, typeof id], [200, "string"]);
+  assert.deepEqual(warned.mock.calls.map((entry) => entry.arguments), [["An app's session started but could not be recorded, so that app cannot stop it."]]);
+});
+
 test("Claude Code starts its own background session in the folder, always with an explicit permission mode", async (t) => {
   const { post, dir, draft, action, screen } = await setup(t, (dir) => [{ ...gitTarget(dir), directory: join(dir, "repo") + "/" },
     { id: "plain", name: "Plain", description: "A target in a mode Claude Code does not have.", directory: dir, agents: ["claude"], permissionMode: "default" }]);

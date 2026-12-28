@@ -30,7 +30,8 @@ conversations go through `agy acp`, one process per conversation.
   while its sign-in and conversations stay on this server.
 
 The agent never acts on its own: only your clicks on this app's screen start,
-send, resume or stop anything.
+send, resume or stop anything. You can also let another app of yours start
+sessions in one workspace, and stop the ones it started.
 
 ## Quick start
 

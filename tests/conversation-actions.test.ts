@@ -5,6 +5,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ATTACHMENT_LIMITS as attachmentLimits } from "../src/attachments.ts";
+import type { Target } from "../src/config.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
 import { at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, recentConversation, said, setup, transcript } from "./fixture.ts";
 import { StandInError } from "./codex-stand-in.ts";
@@ -32,6 +33,42 @@ test("a stopped Claude Code run keeps its transcript and a send leaves it stoppe
   assert.equal((await (await request(path)).json()).session.status, "stopped");
   assert.match((await (await post(`${path}/messages`, { text, requestId: randomUUID() })).json()).error, /No running worker/);
   assert.deepEqual(claudeAgents.ran().map((call) => call.args), [["stop", id.slice(0, 8)]]);
+});
+
+test("another app stops only the sessions it started, also after a restart, while a workspace lists it", async (t) => {
+  let repo!: Target;
+  const { codex, post, dir, restart } = await setup(t, (dir) => {
+    repo = { ...gitTarget(dir), agents: ["claude", "codex"], startApps: ["cards", "other-app"] };
+    return [repo];
+  });
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const start = async (fields: object) => {
+    const response = await post("/api/sessions", { targetId: "repo", agent: "claude", worktree: join(dir, "repo"), text: "Draw it.", permissionMode: "auto", ...fields });
+    assert.equal(response.status, 200);
+    return (await response.json()).id as string;
+  };
+  const stop = async (id: string, body: object, agent = "claude") => {
+    const response = await post(`/api/conversations/${agent}/${id}/stop`, body);
+    return [response.status, await response.json()];
+  };
+  const own = await start({ caller: "cards" }), second = await start({ caller: "cards" }), theirs = await start({ caller: "other-app" }), users = await start({});
+  claudeAgents.ran();
+  const notStarted = [400, { error: "This app did not start this session." }], notListed = [400, { error: "No workspace lists this app in startApps." }];
+  assert.deepEqual(await stop(users, { caller: "cards" }), notStarted);
+  assert.deepEqual(await stop(theirs, { caller: "cards" }), notStarted);
+  assert.deepEqual(await stop(own, { caller: "cards" }, "codex"), notStarted);
+  for (const caller of ["Cards", "", 7, null]) assert.deepEqual(await stop(own, { caller }), notListed, String(caller));
+  assert.deepEqual([claudeAgents.ran(), codex.calls], [[], []]);
+
+  restart();
+  assert.deepEqual(await stop(own, { caller: "cards" }), [200, { ok: true }]);
+  assert.deepEqual(claudeAgents.ran().map((run) => run.args), [["stop", own.slice(0, 8)]]);
+  // Once no workspace lists the app, it stops nothing, and the user still can.
+  delete repo.startApps;
+  assert.deepEqual(await stop(second, { caller: "cards" }), notListed);
+  assert.deepEqual(claudeAgents.ran(), []);
+  for (const id of [second, theirs, users]) assert.deepEqual(await stop(id, {}), [200, { ok: true }]);
+  assert.deepEqual(claudeAgents.ran().map((run) => run.args[1]), [second, theirs, users].map((id) => id.slice(0, 8)));
 });
 
 test("unread positions follow readable replies for Claude Code and Codex", async (t) => {

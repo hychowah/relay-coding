@@ -175,7 +175,10 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const report = mailbox?.reports.get(session), asked = questions.get(session) ?? [], own = about.get(key) ?? [];
     const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building", merged = held === undefined && said === "merged";
     const stage: Stage = said === "handed-back" && lead && mailbox?.reports.get(lead)?.reviewing.includes(session) ? "in-review" : said;
-    const working = row.status === "running", asks = needsUser(row) || asked.length > 0;
+    // Sessions write a question in their reply too, so a reply that only asks is that question. A prompt is its own.
+    const request = needsUser(row) && !(asked.length && row.status !== "waiting" && row.status !== "blocked");
+    // A question the user has answered, with the answer on its way, waits for the user no more.
+    const working = row.status === "running", asks = request || asked.some(({ id }) => stands(id) === "open");
 
     const saved = choiceOf(row.agent, row.id);
     // A newer reply or question ends the user's choice, and so does the next day a "later".
@@ -191,7 +194,7 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const toldToWait = held === undefined && fromOrchestrator?.kind === "wait";
     const workLeft = unfinished && (stage === "building" || stage === "fixing-findings");
     const lastSign = Math.max(row.lastWriteAt, report?.at ?? 0, ...owes.map(({ at }) => at));
-    const quiet = !working && !asks && !row.uncertain && now - lastSign >= QUIET;
+    const quiet = !working && !asks && !asked.length && !row.uncertain && now - lastSign >= QUIET;
     // A brief is due from its session's start until its hand-back, so a session that owes counts only when it waits for
     // nothing itself. An orchestrator that owes counts also while other work of its is out.
     const halted = quiet && !incomplete && (held !== undefined ? owes.length > 0
@@ -207,7 +210,7 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
       status: row.status, state, since, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
       ...(row.asked ? { asked: row.asked } : {}), ...(row.lastReply ? { lastReply: row.lastReply } : {}), replyRevision: row.replyRevision,
       ...(report ? { report: summary as Omit<Report, "reviewing"> } : {}), ...(place.onDevice ? { onDevice: true as const } : {}) };
-    return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, own };
+    return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, request, own };
   }
 
   const all = rows.map(sessionOf);
@@ -236,10 +239,8 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     lines.set(pair, { a, b, newest: { from, to, kind, at, delivery, ...(reason ? { reason } : {}) }, ...(open ? { due: open } : {}) });
   }
 
-  const forUser = shown.flatMap(({ drawn, row, asked, own }): GraphWaiting[] => {
+  const forUser = shown.flatMap(({ drawn, row, asked, request, own }): GraphWaiting[] => {
     const session = drawn.key;
-    // Sessions write a question in their reply too, so a reply that only asks is that question. A prompt is its own.
-    const request = needsUser(row) && !(asked.length && row.status !== "waiting" && row.status !== "blocked");
     return [...asked.map(({ id, at, text, choices }) => ({ kind: "question" as const, session, at, id, text, choices, laterMessages: own.filter((message) => message.at > at).length,
         ...(stands(id) === "answering" ? { answering: true as const } : {}) })),
       ...(request ? [{ kind: "request" as const, session, at: row.lastWriteAt }] : [])];

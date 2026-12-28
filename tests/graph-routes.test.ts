@@ -145,7 +145,7 @@ test("Codex and Antigravity take an answer too, and a dismissed question goes wi
 });
 
 test("an answer that waits in Antigravity's queue keeps its question until agy has it, and no second one goes", async (t) => {
-  const { dir, linked, db, post, graph, agy } = await graphed(t);
+  const { dir, linked, db, post, request, graph, agy } = await graphed(t);
   const id = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   store.conversation(id, { title: "Third", workspace: linked });
   store.steps(id, agyLines(), Date.now());
@@ -157,6 +157,7 @@ test("an answer that waits in Antigravity's queue keeps its question until agy h
   assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
   assert.equal(await open(), 1);
   assert.equal((await graph()).waiting.find(({ kind }: any) => kind === "question").answering, true);
+  assert.deepEqual(await (await request("/api/graph/waiting")).json(), { count: 0 });
   assert.equal((await send({ text: "B", mailboxQuestion })).status, 409);
   assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
   // Taken out of the queue, the question may be answered again.

@@ -659,7 +659,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/graph/waiting", async (c) => {
     try {
       const { waiting, incomplete } = await graph.read();
-      return c.json(incomplete ? {} : { count: waiting.length });
+      return c.json(incomplete ? {} : { count: waiting.filter((item) => !("answering" in item)).length });
     } catch (error) { return c.json(failed("The graph could not be read", error), 502); }
   });
   app.get("/api/graph/messages", (c) => {

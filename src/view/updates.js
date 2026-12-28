@@ -3,13 +3,13 @@ import { api } from './ui.js';
 /**
  * What tells this screen that something it shows changed: one event stream, open only while the page is visible, so a
  * hidden screen leaves the browser's six connections to this server free. `conversation` gets a change of the followed
- * conversation, and `missed` says changes may have come unseen, as while the page was hidden or its stream
- * reconnected. `follow({agent, id})`, or `follow(null)`, chooses the
- * conversation; the choice carries over reconnects. Called as the page starts its first reads of what it shows;
+ * conversation, `graph` one of the graph while the screen shows it, and `missed` says changes may have come unseen, as while the page was hidden or its stream
+ * reconnected. `follow({agent, id}, graph)`, or `follow(null, graph)`, chooses the
+ * conversation and whether the graph shows; the choice carries over reconnects. Called as the page starts its first reads of what it shows;
  * `firstReadsAnswered()` says they have been answered.
  */
-export function connectUpdates({ conversation, missed }) {
-  let events = null, streamId = null, following = null, posting = false, again = false;
+export function connectUpdates({ conversation, graph, missed }) {
+  let events = null, streamId = null, following = null, withGraph = false, posting = false, again = false;
   // A stream's `ready` reads again what the page shows, unless it is the first stream's and comes while the page's
   // first reads are still being answered: they then cover the time before it. A stream the browser held back until
   // those reads were answered, and any later one, after the page was hidden or its stream dropped, reads again.
@@ -22,7 +22,7 @@ export function connectUpdates({ conversation, missed }) {
     try {
       do {
         again = false;
-        if (streamId) await api(`/api/events/${encodeURIComponent(streamId)}/follow`, following ?? {});
+        if (streamId) await api(`/api/events/${encodeURIComponent(streamId)}/follow`, { ...following, ...(withGraph ? { graph: true } : {}) });
       } while (again);
     } finally { posting = false; }
   }
@@ -34,10 +34,11 @@ export function connectUpdates({ conversation, missed }) {
       const event = JSON.parse(message.data);
       if (event.type === 'ready') {
         streamId = event.streamId;
-        if (following) post();
+        if (following || withGraph) post();
         if (!firstReads) missed();
         firstReads = false;
       } else if (event.type === 'conversation-changed') conversation();
+      else if (event.type === 'graph-changed') graph();
     };
   }
   document.addEventListener('visibilitychange', () => {
@@ -48,8 +49,9 @@ export function connectUpdates({ conversation, missed }) {
   });
   open();
   return {
-    follow(next) {
-      if (next?.agent === following?.agent && next?.id === following?.id) return;
+    follow(next, showsGraph) {
+      if (next?.agent === following?.agent && next?.id === following?.id && showsGraph === withGraph) return;
+      withGraph = showsGraph;
       following = next ? { agent: next.agent, id: next.id } : null;
       post();
     },

@@ -60,6 +60,8 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 
 /* Layout: the bar folds away; below 760 px it is an overlay. */
 .app { --bar-width: 300px; display: flex; height: 100%; overflow: hidden; }
+.workspace-view { flex: 1; min-width: 0; display: flex; }
+.workspace-view[hidden] { display: none; }
 .bar {
   width: var(--bar-width); flex: none; display: flex; flex-direction: column;
   margin-left: calc(-1 * var(--bar-width)); background: var(--surface);

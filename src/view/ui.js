@@ -104,6 +104,9 @@ export function ago(at) {
   return `${Math.floor(minutes / 60 / 24)}d`;
 }
 
+/** The same as a phrase: "just now" or "5m ago". */
+export const since = (at) => ago(at) === 'just now' ? 'just now' : `${ago(at)} ago`;
+
 /** A message's date and time, with the year only when it is not this year's. */
 export function time(at, now = Date.now()) {
   const when = new Date(at);

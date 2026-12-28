@@ -4,6 +4,7 @@ import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 import { AGENT_NAMES, AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useArmed, useEffect, useRef, useState } from './ui.js';
 import { WorkspaceMenu } from './workspace-menu.js';
+import { ViewSwitch } from './view-switch.js';
 
 // Bind to the main pane. Leave text editing, terminal input, dividers, drawing and panning surfaces (touch-action: none)
 // and a box a right swipe would scroll back alone. Buttons and links stay in: a swipe never taps them, and a
@@ -62,6 +63,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
   }
   const activeTrees = new Set([...(bar?.sessions ?? []), ...(bar?.finished ?? [])].filter((session) => session.active).map((session) => session.worktree));
   return html`<aside class="bar" id="session-sidebar" aria-label="Session sidebar" inert=${!state.barOpen}>
+    <${ViewSwitch} view="workspace" choose=${app.chooseView} waiting=${state.graphWaiting} />
     <${WorkspaceMenu} app=${app} state=${state} />
     <div class="bar-body">
     ${trees.length ? html`<details class="worktrees" open>

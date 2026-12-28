@@ -10,7 +10,8 @@ import { useHoldReload, useReloadState } from './refresh.js';
 
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
 
-export function SessionView({ app, snapshot, error, notice, text, files, barOpen, busy, stop }) {
+/** One conversation with its composer. `stopError` shows here where no session heading does, in the graph. `children` stand above the message box: the graph's cards for what it asks. */
+export function SessionView({ app, snapshot, error, notice, text, files, barOpen, busy, stop, stopError, children }) {
   useHoldReload(!!files?.length && !snapshot);
   const retry = error && html`<button type="button" onClick=${app.retrySnapshot}>Retry loading session</button>`;
   if (!snapshot) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
@@ -21,8 +22,10 @@ export function SessionView({ app, snapshot, error, notice, text, files, barOpen
   return html`<div class="session-view">
     ${notice && html`<p class="quiet line" role="status">${notice}</p>`}
     ${error ? html`<p class="error line" role="status">${error} ${retry}</p>` : ''}
+    ${stopError && html`<p class="error line" role="status">${stopError}</p>`}
     <${SessionPlan} path=${pathOf(session)} plan=${session.plan} />
     <${Conversation} snapshot=${snapshot} app=${app} />
+    ${children}
     <${Composer} session=${session} blocks=${blocks} app=${app} busy=${busy} stop=${stop} initial=${text} initialFiles=${files} />
   </div>`;
 }

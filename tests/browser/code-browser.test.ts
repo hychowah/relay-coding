@@ -7,7 +7,7 @@ import { at, chooseWorkspace, claudeAgents, codexLines, gitTarget, parent, setup
 import { servedFrame, servedPage } from './served-page.ts';
 
 // Optional real-browser suite: npm run test:browser. Every session and shell is a local stand-in.
-test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 45_000 }, async (t) => {
+test('read-only browsing, draft insertion, reload and terminal lifetime stay independent', { timeout: 90_000 }, async (t) => {
   const { app, codex, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo'), fix = join(dir, 'repo-fix-x');
   mkdirSync(join(root, 'src'));

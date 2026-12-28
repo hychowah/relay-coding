@@ -196,7 +196,7 @@
   .workbench-controls > button { margin-left: auto; font-size: 11px; }
   .view-modes { width: 100%; }
   .view-modes button { flex: 1; justify-content: center; padding: 4px; gap: 5px; }
-  .app > .pane-resizer { display: none; }
+  .workspace-view > .pane-resizer { display: none; }
   .app .bar { width: min(300px, 85vw); }
   .code-tools { padding: 4px 8px; }
   .code-tools > .quiet { display: none; }

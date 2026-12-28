@@ -77,6 +77,46 @@ shows **Sending…** until it settles. One confirmed after you left clears what 
 sent; one that failed, or that a reload or another tab cut off before it settled,
 keeps the draft and shows why until you edit it or send again.
 
+## Workspace and Graph
+
+The switch above the sidebar changes between **Workspace**, the screen described above, and **Graph**, which shows
+the running and unfinished sessions of all projects at once. The number on **Graph** is how much waits for you there;
+it is left out while it is not known. The browser remembers your choice. Switching keeps the open session,
+its unsent message, the open files and the terminal. What Relay opens always shows in Workspace.
+
+In the graph each project has a ring for its orchestrator, with its sessions beside it and you in the middle (below the
+graph on a phone). The lines come from the coding mailbox:
+
+| Line | Meaning |
+|---|---|
+| Green, moving | A message still waits for a reply; the light runs towards the session that owes it |
+| Blue, moving while it waits for a reply | Between two projects |
+| Amber, moving | A session asks you |
+| Red | The newest message was not delivered |
+| Grey | Nothing is due. It dims over about an hour |
+
+Nothing moves while the page is hidden or your system asks for reduced motion.
+
+Choose a session to open its panel beside it. **Summary** shows what the session is for, how far its change is, its
+own list of steps, what you decided and its latest messages. **Chat** is the conversation itself, with the same unsent
+message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
+sessions. **Escape**, **✕** or a click beside the panel closes it.
+
+Choose **You** for everything that waits, in all projects:
+
+- **Question**: a session asked through the mailbox. Choose or write an answer; the card shows the whole message before
+  you send it. **Dismiss** takes the question off your list and sends nothing. A question whose answer waits in
+  Antigravity's queue says so, and no longer counts as waiting for you. If a send fails or is not confirmed, the question stays open: check Chat, then
+  dismiss the question or send again.
+- **Needs your answer**: a prompt, an approval or a reply that asks, with the same controls as in the conversation.
+- **Stopped before it finished**: a session with work left that has been quiet for 15 minutes, asks nothing and waits for
+  nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
+  the next midnight. **Close** stops counting it and takes it off the graph 12 hours later; the session itself does
+  not change.
+
+An unsent answer is kept like an unsent message. A merged change leaves the graph 12 hours after the merge. When the
+mailbox cannot be read, the graph shows the sessions without lines, and says why.
+
 ### Mention another session
 
 To have one session message another, type **@** at the start of a word in the

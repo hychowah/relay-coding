@@ -49,6 +49,15 @@ export function useReloadState(key, initial) {
   return [value, setValue];
 }
 
+// As useReloadState, and the value also lasts while its component is gone: a panel closes at one key press, and what the
+// user typed there, or the request a retry must repeat, must outlast that.
+export const takeKeptValue = (key, initial) => fields.has(key) ? fields.get(key)() : takeReloadValue(key, initial);
+export function useKeptState(key, initial) {
+  const [value, setValue] = useState(() => takeKeptValue(key, initial));
+  useLayoutEffect(() => { keepForReload(key, () => value); }, [key, value]);
+  return [value, setValue];
+}
+
 let held = 0;
 export function holdReload() {
   held++;

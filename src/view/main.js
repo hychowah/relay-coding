@@ -1,8 +1,10 @@
 // The screen: the bar on the left, one session or conversation (or the new-session composer, or a draft) on the
 // right. The server owns the session model; this page draws its snapshots and fetches one again when an event
-// stream says it changed. Context: home reports its workspace's target id, a conversation its agent and id, a draft
+// stream says it changed. Context: home reports its workspace's target id (none while the
+// graph shows with no session open in its panel), a conversation its agent and id, a draft
 // its id; never paths, titles or messages.
-import { api, html, oneAtATime, pathOf, render } from './ui.js';
+import { api, html, lazy, oneAtATime, pathOf, render } from './ui.js';
+import { useErrorBoundary } from './preact.js';
 import { useCodeBrowser } from './code-browser.js';
 import { ResizeHandle, Workbench } from './workbench.js';
 import { useReloadState } from './refresh.js';
@@ -15,11 +17,13 @@ import { FolderPicker } from './folders.js';
 import { agentTarget, connectBridge, recordActivity } from './bridge.js';
 import { connectUpdates } from './updates.js';
 import { restored, watchVersion } from './refresh.js';
+import { ViewSwitch, rememberView, rememberedView } from './view-switch.js';
 
 if (new URLSearchParams(location.search).has('reportForm')) {
   const { mountReportForm } = await import('./report-form.js');
   mountReportForm();
 } else {
+const Graph = lazy(() => import('./graph.js'), 'Graph', html`<p class="graph-empty quiet" role="status">Loading the graph…</p>`);
 const narrow = matchMedia('(max-width: 760px)');
 const state = {
   workspaces: [], // [{id, name, agents, added?}]: visible targets and added folders in menu order
@@ -28,6 +32,10 @@ const state = {
   filter: '', // the sessions shown in a workspace: '' for all worktrees, or one worktree's name
   newSessionNumber: 0, // Each explicit + remounts the form, clearing its error and trust prompt; its unstarted request returns.
   route: { view: 'home' }, // or {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
+  // Workspace, or the graph of all projects. Both share the one open session, `route`. `panel` is what the user picked
+  // in the graph: {kind: 'you'}, {kind: 'pair', a, b}, or the open session as {kind: 'session', conversation, title, tab}.
+  view: 'workspace', panel: null,
+  graphWaiting: undefined, // how much waits in the graph; null when that could not be told
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches, browserRoot: null, alignedPath: '', folderPickerOpen: false,
 };
@@ -63,8 +71,17 @@ function opened() {
   return open.conversation && pathOf(open);
 }
 
+// The conversation the user can see now, or none: the graph shows the open session only in its panel. It decides what
+// is read, followed and reported.
+function onScreen() {
+  const { conversation } = showing();
+  return state.view === 'workspace' || state.panel?.kind === 'session' ? conversation : undefined;
+}
+const shownPath = () => { const conversation = onScreen(); return conversation && pathOf({ conversation }); };
+
 function context() {
   const { route, space } = state;
+  if (state.view === 'graph' && !onScreen()) return { viewId: 'home' };
   if (route.view === 'conversation') return { viewId: 'conversation', state: { agent: route.agent, id: route.id } };
   if (route.view === 'draft') return { viewId: 'draft', state: { draftId: route.draftId } };
   return space === 'all' ? { viewId: 'home' } : { viewId: 'home', state: { targetId: space } };
@@ -78,16 +95,28 @@ let recheck, snapshotRequest;
 const loadSnapshot = oneAtATime(async () => {
   clearTimeout(recheck);
   await readSnapshot();
-  if (!document.hidden && WORKING.includes(state.snapshot?.session?.status)) recheck = setTimeout(loadSnapshot, 5_000);
+  if (!document.hidden && onScreen() && WORKING.includes(state.snapshot?.session?.status)) recheck = setTimeout(loadSnapshot, 5_000);
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && WORKING.includes(state.snapshot?.session?.status)) loadSnapshot();
   refreshRows();
 });
 
+// Moves the sidebar and the code pane to the open session's workspace and worktree, once per opening. Only Workspace
+// shows them, so a session opened in the graph moves them on the way back: until then its worktree's terminal stays.
+function align(path, session) {
+  if (state.alignedPath === path) return;
+  state.alignedPath = path;
+  state.browserRoot = session.targetId && session.worktree
+    ? { targetId: session.targetId, folder: session.worktree, branch: session.branch, git: session.hasGit !== false } : null;
+  if (session.targetId && state.space !== session.targetId) {
+    Object.assign(state, { space: session.targetId, bar: null, filter: '' }); loadBar();
+  }
+}
+
 let snapshotFailed = false;
 async function readSnapshot() {
-  const path = opened();
+  const path = shownPath();
   if (!path) return;
   const request = snapshotRequest = new AbortController();
   // A slow read can still succeed. Only navigation and an explicit retry supersede it.
@@ -96,7 +125,7 @@ async function readSnapshot() {
   }, 15_000);
   const { ok, body, unanswered } = await api(path, undefined, request.signal);
   clearTimeout(warning);
-  if (request !== snapshotRequest || path !== opened()) return;
+  if (request !== snapshotRequest || path !== shownPath()) return;
   snapshotRequest = null;
   if (!ok || !body?.session) {
     if (!snapshotFailed) snapshotFailed = recordActivity('conversation.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
@@ -112,22 +141,14 @@ async function readSnapshot() {
     listed.asked = body.session.asked;
     listed.replyRevision = Math.max(listed.replyRevision || 0, body.session.replyRevision || 0);
   }
-  if (state.alignedPath !== path) {
-    state.alignedPath = path;
-    const session = body.session;
-    state.browserRoot = session.targetId && session.worktree
-      ? { targetId: session.targetId, folder: session.worktree, branch: session.branch, git: session.hasGit !== false } : null;
-    if (session.targetId && state.space !== session.targetId) {
-      Object.assign(state, { space: session.targetId, bar: null, filter: '' }); loadBar();
-    }
-  }
+  if (state.view === 'workspace') align(path, body.session);
   update({ snapshot: body, snapshotError: '' });
 }
 
 // While a conversation is shown, the update stream follows it: its transcript watch starting, the file
 // changing or, for a Claude Code background job, its saved model or effort changing refreshes it.
 function followed() {
-  const { conversation } = showing();
+  const conversation = onScreen();
   return conversation ? { agent: conversation.agent, id: conversation.id } : null;
 }
 
@@ -147,6 +168,7 @@ const readBar = oneAtATime(async () => {
   clearTimeout(timeout);
   if (barRequest?.controller !== controller) return;
   barRequest = null;
+  if (state.graphWaiting === undefined) readWaiting();
   if (space !== state.space || (rowsOnly && !state.bar)) return;
   if (!ok) {
     if (!barFailed) barFailed = recordActivity('workspace.load', { phase: 'failed', target: space === 'all' ? 'all' : 'workspace', code: unanswered ? 'network-error' : 'load-failed' });
@@ -171,8 +193,18 @@ const loadBar = () => {
   fullBarRequested = true;
   return readBar();
 };
+// How much waits in all projects, for the switch above the sidebar, or nothing while that is not known. It is asked for
+// apart and after the sidebar's first answer, so a slow or failing graph holds up nothing here.
+const readWaiting = oneAtATime(async () => {
+  const { ok, body } = await api('/api/graph/waiting', undefined, AbortSignal.timeout(60_000));
+  update({ graphWaiting: ok ? body.count ?? null : null });
+});
 // Conversations can change without an event, even while a different one is open.
-const refreshRows = () => { if (state.barOpen && !document.hidden && !barRequest) readBar(); };
+const refreshRows = () => {
+  if (state.view !== 'workspace' || !state.barOpen || document.hidden) return;
+  if (!barRequest) readBar();
+  if (state.graphWaiting !== undefined) readWaiting();
+};
 setInterval(refreshRows, 15_000);
 
 function go(route, patch = {}) {
@@ -189,13 +221,28 @@ function go(route, patch = {}) {
     snapshotFailed = false;
     Object.assign(state, { snapshot: null, snapshotError: '', alignedPath: patch.alignedPath ?? '' });
   }
+  // The panel shows the open session, so it closes when another opens under it, as when a start answers late.
+  if (state.panel?.kind === 'session' && pathOf(state.panel) !== opened()) state.panel = null;
   if (narrow.matches) state.barOpen = false;
-  updates.follow(followed());
+  updates.follow(followed(), state.view === 'graph');
   draw();
   return loadSnapshot();
 }
 // The user's own view changes are published; present() must not publish.
 const byUser = (route, patch) => { go(route, patch); bridge?.updateContext(context()); };
+
+// The graph reads itself (graph.js) while it shows; what it missed or caused reaches it here.
+let readGraph = () => {};
+// The other view, over the same open session. A stalled read of a session that leaves the screen is let go.
+function showView(view, panel = null) {
+  const before = shownPath();
+  Object.assign(state, { view, panel });
+  if (before && before !== shownPath()) { snapshotRequest?.abort(); snapshotRequest = null; }
+  if (view === 'workspace' && opened() && state.snapshot) align(opened(), state.snapshot.session);
+  updates.follow(followed(), view === 'graph');
+  draw();
+  if (shownPath() && shownPath() !== before) loadSnapshot();
+}
 
 /** What the views may do. */
 const app = {
@@ -208,6 +255,30 @@ const app = {
     const alignedPath = keepWorktree ? pathOf({ conversation: { agent, id } }) : '';
     byUser({ view: 'conversation', agent, id }, { alignedPath });
     recordActivity('conversation.open', { phase: 'succeeded', target: agentTarget(agent) });
+  },
+  chooseView(view) {
+    if (view === state.view) return;
+    rememberView(view);
+    if (state.panel?.kind === 'session' && narrow.matches) state.barOpen = false; // it would cover the session
+    showView(view);
+    if (view === 'workspace') { readBar(); readWaiting(); }
+    bridge?.updateContext(context());
+    recordActivity('view.select', { phase: 'succeeded', target: view });
+  },
+  // What the user picked in the graph, or null for nothing. A picked session becomes the open session.
+  pick(panel) {
+    const opens = panel?.kind === 'session' && pathOf(panel) !== opened();
+    if (opens) {
+      state.panel = panel;
+      const { agent, id } = panel.conversation;
+      go({ view: 'conversation', agent, id });
+      recordActivity('conversation.open', { phase: 'succeeded', target: agentTarget(agent) });
+    } else showView('graph', panel);
+    bridge?.updateContext(context());
+  },
+  onGraphChange(read) {
+    readGraph = read;
+    return () => { if (readGraph === read) readGraph = () => {}; };
   },
   chooseSpace(space) {
     barFailed = false;
@@ -278,7 +349,7 @@ const app = {
     markRead(session);
     // Show the session as it is now: it may have asked something new since.
     if (pathOf(session) === opened()) loadSnapshot();
-    await readBar();
+    await (state.view === 'graph' ? readGraph() : readBar());
     return '';
   },
   // The same from a sidebar row, which shows a failure in the sidebar's note as the other row actions do.
@@ -309,7 +380,7 @@ const app = {
     return loadSnapshot();
   },
   // After the user's own start, send or stop.
-  reloadBar: loadBar,
+  reloadBar: () => state.view === 'graph' ? readGraph() : loadBar(),
   toggleBar() {
     update({ barOpen: !state.barOpen });
     recordActivity('sidebar.toggle', { phase: 'succeeded', target: state.barOpen ? 'open' : 'closed' });
@@ -355,17 +426,21 @@ function App() {
   // The Terminal layout hides the code pane, so a file opened from the sidebar shows in Code only. Where Terminal
   // is not what shows (an unstarted form, or no worktree; see Workbench), the stored layout stays.
   const barBrowser = mode === 'terminal' && !special && root ? { ...browser, open: (...args) => { setMode('code'); browser.open(...args); } } : browser;
+  // The one place the open session is drawn: Workspace, or the graph's panel. A draft has one composer at a time (drafts.js).
+  const inGraph = state.view === 'graph';
+  const chat = (children) => path && html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
+    notice=${notice} busy=${busy} stop=${stop} stopError=${inGraph && stopError} error=${snapshotError}>${children}</${SessionView}>`;
   let main;
-  if (path)
-    main = html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
-      notice=${notice} busy=${busy} stop=${stop} error=${snapshotError} />`;
+  if (path) main = inGraph ? '' : chat();
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
     : html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="error" role="status">${snapshotError}</p></div>`;
   else if (route.view === 'new') main = html`<${NewSession} key=${`${space}:${state.newSessionNumber}`} app=${app} targetId=${space === 'all' ? '' : space} workspace=${space === 'all' ? null : bar}
     barError=${barError} barOpen=${true} />`;
   else main = html`<div class="code-empty"><h2>Choose a session</h2><p>Browse files freely, or select a session from the sidebar to discuss the code.</p>
     ${space !== 'all' && html`<button type="button" onClick=${app.newSession}>New session</button>`}</div>`;
+  // Workspace stays as it was under the graph, so its terminal, files and unsent forms last.
   return html`<div class="app ${barOpen ? 'bar-open' : ''}" style=${{ '--bar-width': `${barWidth}px` }}>
+    <div class="workspace-view" hidden=${inGraph} inert=${inGraph}>
     <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${barBrowser} section=${section} onSectionChange=${chooseSection} />
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
@@ -373,23 +448,35 @@ function App() {
       sessionHeader=${session && html`<${SessionHeading} key=${path} session=${session} app=${app} busy=${busy} stop=${stop} stopError=${stopError} />`}
       destinations=${root && space === root.targetId ? (bar?.sessions ?? []).filter((row) => row.worktreeFolder === root.folder) : []}
       opened=${path} snapshotError=${snapshotError} special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
+    </div>
+    ${inGraph && html`<${GraphView} chat=${chat} />`}
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
     ${stopConfirmation}
   </div>`;
 }
+// The graph under its switch, which works whatever becomes of the graph.
+function GraphView({ chat }) {
+  const [failure, retry] = useErrorBoundary((error) => console.error(error));
+  return html`<section class="graph-view" aria-label="All projects">
+    <header><${ViewSwitch} view="graph" choose=${app.chooseView} /></header>
+    ${failure ? html`<div class="graph-empty"><p class="error" role="status">The graph could not be shown.</p><button type="button" onClick=${retry}>Try again</button></div>`
+      : html`<${Graph} app=${app} panel=${state.panel} snapshot=${state.snapshot} chat=${chat} />`}
+  </section>`;
+}
 narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !event.defaultPrevented && narrow.matches && state.barOpen) app.toggleBar();
+  if (event.key === 'Escape' && !event.defaultPrevented && state.view === 'workspace' && narrow.matches && state.barOpen) app.toggleBar();
 });
 const { body: listed } = await api('/api/workspaces');
 state.workspaces = listed.workspaces ?? [];
 state.space = state.workspaces[0]?.id ?? 'all';
+state.view = restored?.view ?? rememberedView();
 if (restored) {
   const { space, filter, barOpen, route, text, notice, browserRoot, folderPickerOpen } = restored;
   if (space === 'all' || state.workspaces.some((workspace) => workspace.id === space)) Object.assign(state, { space, filter });
-  Object.assign(state, { barOpen, route, text, notice, browserRoot, folderPickerOpen: !!folderPickerOpen });
+  Object.assign(state, { panel: restored.panel ?? null, barOpen, route, text, notice, browserRoot, folderPickerOpen: !!folderPickerOpen });
   if (route.view === 'folders') { state.route = { view: 'home' }; state.folderPickerOpen = true; }
-  state.alignedPath = opened() || ''; // Restore browser selection independently of the open conversation.
+  state.alignedPath = restored.alignedPath ?? (opened() || ''); // Restore browser selection independently of the open conversation.
   if (route.view === 'draft') {
     const { ok, body } = await api(`/api/drafts/${encodeURIComponent(route.draftId)}`);
     if (ok) route.draft = body;
@@ -399,10 +486,11 @@ if (restored) {
 // The page's own loads never wait for the stream, so a stream the browser holds back cannot hold up the screen.
 const updates = connectUpdates({
   conversation: () => loadSnapshot(),
+  graph: () => readGraph(),
   // A bar still loading reads after the change anyway; a bar that failed loads again.
-  missed: () => { loadSnapshot(); if (state.bar || state.barError) readBar(); },
+  missed: () => { loadSnapshot(); readGraph(); if (state.view === 'workspace' && (state.bar || state.barError)) readBar(); },
 });
-updates.follow(followed());
+updates.follow(followed(), state.view === 'graph');
 draw();
 Promise.allSettled([loadSnapshot(), loadBar()]).then(updates.firstReadsAnswered);
 
@@ -412,11 +500,13 @@ if (window.parent !== window) {
   const previousContext = restored?.relayContext;
   bridge = connectBridge({
     token: params.get('token'), parentOrigin: params.get('parentOrigin'), getContext: context, initialGeneration: previousContext?.generation,
+    // What Relay presents always shows in Workspace, and is not the user's choice of a view.
     async present(intent, { signal }) {
       if (intent.viewId === 'home') {
         const targetId = intent.state?.targetId;
         const space = state.workspaces.some((workspace) => workspace.id === targetId) ? targetId : state.space;
         if (space !== state.space) { barFailed = false; Object.assign(state, { space, bar: null, filter: '', browserRoot: null }); }
+        showView('workspace');
         go({ view: 'home' });
         loadBar();
       } else if (intent.viewId === 'conversation') {
@@ -426,6 +516,7 @@ if (window.parent !== window) {
           throw new Error('A conversation view needs state.agent and state.id.');
         }
         // A conversation that cannot be read now still opens, with the reason.
+        showView('workspace');
         await go({ view: 'conversation', agent, id });
         const targetId = state.snapshot?.session.targetId;
         if (targetId && targetId !== state.space) { barFailed = false; update({ space: targetId, bar: null, filter: '' }); loadBar(); }
@@ -441,6 +532,7 @@ if (window.parent !== window) {
           throw new Error(body.error || 'This request cannot be opened.');
         }
         signal.throwIfAborted();
+        showView('workspace');
         await go({ view: 'draft', draftId: id, draft: body });
       }
       await settle();
@@ -454,6 +546,6 @@ if (window.parent !== window) {
 
 watchVersion(() => {
   const { space, filter, barOpen, route: { draft, ...route }, notice, text } = state;
-  return { space, filter, barOpen, route, notice, text, browserRoot: state.browserRoot, folderPickerOpen: state.folderPickerOpen, relayContext: bridge?.context };
+  return { view: state.view, panel: state.panel, space, filter, barOpen, route, notice, text, browserRoot: state.browserRoot, alignedPath: state.alignedPath, folderPickerOpen: state.folderPickerOpen, relayContext: bridge?.context };
 });
 }

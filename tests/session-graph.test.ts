@@ -235,7 +235,11 @@ test("while the mailbox cannot be read no session counts as halted, and an answe
   assert.deepEqual(w.graph({ mailbox: undefined, incomplete: true }).waiting, []);
   w.ask(one);
   assert.equal("answering" in w.graph().waiting[0]!, false);
-  assert.equal((w.graph({ stands: () => "answering" }).waiting[0] as any).answering, true);
+  assert.equal(w.find(one)?.state, "asking");
+  const under = { stands: () => "answering" as const };
+  assert.equal((w.graph(under).waiting[0] as any).answering, true);
+  assert.equal(w.graph(under).waiting.length, 1, "it does not count as stopped either");
+  assert.equal(["asking", "halted"].includes(w.find(one, under)!.state), false);
 });
 
 test("a folder belongs to its worktree's repository, and projects keep the menu's order", () => {

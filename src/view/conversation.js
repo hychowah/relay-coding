@@ -176,7 +176,7 @@ export function Conversation({ snapshot, app }) {
 // one answered stays on screen above that newer one. Each request's buttons wait a moment before they answer, so a
 // click meant for the request before it, such as a double click's second, does not approve one nobody has read.
 const PERMISSION_READ_TIME = 1_000; // ms
-function PermissionRequest({ request, session, app }) {
+export function PermissionRequest({ request, session, app }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [ready, setReady] = useState('');
   useEffect(() => {
     const timer = setTimeout(() => setReady(request.requestId), PERMISSION_READ_TIME);
@@ -209,8 +209,12 @@ function PermissionRequest({ request, session, app }) {
 
 // An optional Codex question can wait long after its turn. Its reply and Dismiss controls sit at the end of the
 // conversation, by the waiting label, wherever its row is in the history. The snapshot always carries it.
-const pendingFollowUps = (blocks) => blocks.flatMap((block) => [
+export const pendingFollowUps = (blocks) => blocks.flatMap((block) => [
   ...(block.approval?.state === 'pending' && block.approval.followUp ? [block] : []), ...pendingFollowUps(block.steps ?? [])]);
+
+/** The steps that wait for the user's Approve or Deny, wherever they are in `blocks`. */
+export const pendingApprovals = (blocks) => blocks.flatMap((block) => [
+  ...(block.approval?.state === 'pending' && !block.approval.followUp ? [block] : []), ...pendingApprovals(block.steps ?? [])]);
 
 // The last line of the conversation: whether the agent still works, and for how long. The page refetches a
 // working snapshot (main.js); this only ticks the elapsed time from the turn's start.
@@ -283,7 +287,7 @@ function Block({ block, previous, session, app, arriving }) {
 
 const ICON = { completed: '✓', running: '•', pending: '◦', error: '✕' };
 
-function Step({ step, session, app }) {
+export function Step({ step, session, app }) {
   const lines = (step.diffs ?? []).reduce((sum, diff) => sum + diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0);
   const [chosen, setOpen] = useState(!!step.proposal || (lines > 0 && lines <= 30));
   // A pending approval of a file change shows its changes, which are what it asks, however it was left.

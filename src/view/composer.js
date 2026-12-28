@@ -1,7 +1,7 @@
 // Replies and follow-ups for an existing session, with its draft kept in this browser (drafts.js).
 import { AgentMark, api, html, pathOf, permissionLabel, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
-import { keepForReload, takeReloadValue, useHoldReload, useReloadState } from './refresh.js';
+import { keepForReload, takeKeptValue, useHoldReload, useKeptState, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, uuid } from './drafts.js';
 import { withFiles, useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
@@ -34,7 +34,7 @@ export async function postMessage(session, payload, files = []) {
   return outcome;
 }
 
-function QuestionChoices({ question, selected, choose }) {
+export function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
   return html`<div class="pending-question" role="radiogroup" aria-labelledby=${group}>
     <strong id=${group}>${question.text}</strong>
@@ -47,22 +47,22 @@ function QuestionChoices({ question, selected, choose }) {
   </div>`;
 }
 
-// Keep the original request ID when the user retries an unconfirmed Claude send after a refresh.
+// Keep the original request ID when the user retries an unconfirmed Claude send after a refresh, or after leaving it.
 function useClaudeAttempt(key) {
   const attempt = useRef(null);
   useLayoutEffect(() => {
-    attempt.current = takeReloadValue(key, () => null);
-    return keepForReload(key, () => attempt.current);
+    attempt.current = takeKeptValue(key, () => null);
+    keepForReload(key, () => attempt.current);
   }, [key]);
   return attempt;
 }
 
 // Claude's daemon resolves the whole prompt with one string under its first question.
-function GroupReply({ group, session, app }) {
+export function GroupReply({ group, session, app }) {
   const key = `${pathOf(session)}:group:${group.id}`;
-  const [answers, setAnswers] = useReloadState(key, () => group.questions.map(() => ''));
-  const [sent, setSent] = useReloadState(`${key}:sent`, () => false);
-  const [sending, setSending] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
+  const [answers, setAnswers] = useKeptState(key, () => group.questions.map(() => ''));
+  const [sent, setSent] = useKeptState(`${key}:sent`, () => false);
+  const [sending, setSending] = useState(false), [error, setError] = useKeptState(`${key}:error`, () => '');
   const attempt = useClaudeAttempt(`${key}:attempt`);
   const fields = useRef(null);
   const answered = answers.filter((answer) => answer.trim()).length;
@@ -115,9 +115,9 @@ function GroupReply({ group, session, app }) {
 // dismissed question leaves the next snapshot, so the conversation (`dismissed`) shows that notice.
 export function FollowUp({ approval, session, app, dismissed }) {
   const key = `${pathOf(session)}:answer:${approval.requestId}`;
-  const [text, edit] = useReloadState(key, () => '');
-  const [busy, setBusy] = useState(false), [error, setError] = useReloadState(`${key}:error`, () => '');
-  const [notice, setNotice] = useReloadState(`${key}:notice`, () => '');
+  const [text, edit] = useKeptState(key, () => '');
+  const [busy, setBusy] = useState(false), [error, setError] = useKeptState(`${key}:error`, () => '');
+  const [notice, setNotice] = useKeptState(`${key}:notice`, () => '');
   const submit = async (dismiss) => {
     if (busy || notice || (!dismiss && !text.trim())) return;
     setBusy(true);

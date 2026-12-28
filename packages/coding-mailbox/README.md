@@ -86,7 +86,7 @@ One session can be the orchestrator of a repository. The others do one change ea
 | `claim_orchestrator` | Makes the calling session the orchestrator of its repository. The session passes `repository`, the path it works in, and the claim is refused when the mailbox finds it in another one. While another session holds the role, the claim is refused unless it passes `replace`. |
 | `release_orchestrator` | Gives up the role with a handover text, which the next orchestrator reads first. |
 | `read_open_messages` | Lists the messages to the session, or to the role it holds, that still need a reply. `unconfirmed` marks one whose delivery was never confirmed. |
-| `start_session` | Starts a Claude Code background session with a brief, in a worktree of the orchestrator’s repository. |
+| `start_session` | Starts a Claude Code background session with a brief, in an existing worktree of the orchestrator’s repository. |
 | `post_status` | Replaces what the session says about itself: its purpose, steps and decisions. |
 | `ask_user` | Records a question to the user, with up to four choices. It stays open until the session closes it. |
 | `close_question` | Closes one of the session’s own questions. |

@@ -142,7 +142,7 @@ if (provider) {
     description: "Only the orchestrator uses this, once the user has agreed to the work. Starts a background Claude Code session with the brief in a worktree of the orchestrator's repository, in permission mode auto. Pass the request's message ID, so that asking again returns the same session. If the status is unknown, a session may be running: do not start another one.",
     inputSchema: z.strictObject({
       name: z.string().max(100).refine(name => /^[^\s\p{Cc}-][^\p{Cc}]*$/u.test(name), "Use one line that starts with a letter or digit").describe("The session's name, on one line."),
-      folder: z.string().min(1).max(4096).describe("The worktree's folder, as a full path."),
+      folder: z.string().min(1).max(4096).describe("The worktree's folder, as a full path. It must exist: create it with git worktree add first."),
       brief: messageBody.max(SESSION_BODY_LIMIT),
       request: messageId.optional().describe("The message ID of the request this answers, if there is one."),
     }),

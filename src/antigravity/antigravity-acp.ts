@@ -164,7 +164,7 @@ export interface AntigravityAcp {
    * held, agy too old or unreadable, start or resume refused, the mode, the model or the prompt refused). Throws
    * RpcUnconfirmed when the message was written and is not confirmed.
    */
-  send(id: string, message: { text: string; requestId: string; files?: MessageFile[]; onSent?: () => void; onQueueSent?: () => void }, guard: Guard): Promise<void | "queued">;
+  send(id: string, message: { text: string; requestId: string; files?: MessageFile[]; onSent?: () => void; onDelivered?: () => void }, guard: Guard): Promise<void | "queued">;
   /** Remove a waiting or halted entry. A send already in progress needs Stop. */
   withdraw(id: string, requestId: string): boolean;
   /** Halt the queue and cancel preparation, or end a running turn with session/cancel, then the held requests answered as cancelled (the
@@ -261,13 +261,13 @@ interface Proc {
 interface Turn { record: SendRecord; interrupted?: boolean; startedAt?: number; ended: Promise<void>; end: () => void }
 interface Conversation {
   proc?: Proc; turn?: Turn; lastTurnEndedAt?: number;
-  messageQueue?: { queued: (SendRecord & { requestId: string; guard: Guard; onQueueSent?: () => void })[]; error?: string };
+  messageQueue?: { queued: (SendRecord & { requestId: string; guard: Guard })[]; error?: string };
 }
 /** A prompt's fate: open, answered by agy, refused by agy (it took nothing), or lost when the process ended after the write. */
 type Prompt = "open" | "answered" | "refused" | "lost";
 // One send, under its key (conversation and request id; none for a start's first message): the text, a press of it
 // under way, and the facts of its last write: the baseline, the prompt's fate and agy's refusal.
-interface SendRecord { key?: string; text: string; pending?: Promise<void | "queued">; baseline?: number; prompt?: Prompt; refusal?: RpcRefused }
+interface SendRecord { key?: string; text: string; onDelivered?: () => void; pending?: Promise<void | "queued">; baseline?: number; prompt?: Prompt; refusal?: RpcRefused }
 
 // Only include native blocks the process advertised. agy added embedded video and PDF in 1.5.27.
 // Other files travel by staged path alone. A rejected media prompt gets no automatic retry.
@@ -551,9 +551,10 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     const directory = staged?.directory;
     // Confirmation can precede the end of the turn. Only the latter releases the next entry.
     const confirmed = () => {
+      delivered(record);
       const queue = known.messageQueue;
       if (queue?.queued[0] !== record) return;
-      queue.queued.shift()!.onQueueSent?.();
+      queue.queued.shift();
       if (queue.error) queue.error = HALTED; // a late confirmation clears only this entry
       if (!queue.queued.length) known.messageQueue = undefined;
       changed(id);
@@ -591,7 +592,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
         } else { confirmed(); sent(); }
       };
       const look = () => void stateOf(id, record).then((state) => {
-        if (state === "sent") finish();
+        if (state === "sent") { delivered(record); finish(); }
         else if (record.prompt === "refused") finish(record.refusal);
         else if (record.prompt === "lost") finish(new RpcUnconfirmed("Antigravity's process ended before it confirmed the message"));
       });
@@ -603,16 +604,23 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
 
   // New presses and safe retries make the same decision. Waiting records retain neither files
   // nor the request body. They stay outside the settled-record eviction list until dispatched.
-  async function admit(id: string, record: SendRecord, requestId: string, guard: Guard, files?: MessageFile[], onQueueSent?: () => void) {
+  async function admit(id: string, record: SendRecord, requestId: string, guard: Guard, files?: MessageFile[]) {
     const known = conversations.get(id);
     if (!known?.turn) return write(id, record, () => ready(id, guard), files);
     if (files?.length) throw new RpcUnavailable("Attach files once the turn ends");
     if (known.turn.interrupted || known.messageQueue?.error) throw new RpcUnavailable(known.messageQueue ? HALTED : BUSY);
     const queue = known.messageQueue ??= { queued: [] };
     if (queue.queued.length >= 10) throw new RpcUnavailable("The queue is full");
-    queue.queued.push(Object.assign(record, { requestId, guard, onQueueSent }));
+    queue.queued.push(Object.assign(record, { requestId, guard }));
     changed(id);
     return "queued" as const;
+  }
+
+  // agy has the message: tells its sender once, however late that is known and whether it was sent directly or queued.
+  function delivered(record: SendRecord) {
+    const tell = record.onDelivered;
+    record.onDelivered = undefined;
+    tell?.();
   }
 
   // Keeps a send record whose prompt is no longer open among the settled ones, the oldest dropped past SENDS_KEPT.
@@ -685,10 +693,10 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       return { kind: "started", conversationId };
     },
 
-    async send(id, { text, requestId, files, onSent, onQueueSent }, guard) {
+    async send(id, { text, requestId, files, onSent, onDelivered }, guard) {
       // Only a fresh direct delivery reports work. Replaying an earlier receipt does not reopen the session.
       const submit = async (record: SendRecord) => {
-        const result = await admit(id, record, requestId, guard, files, onQueueSent);
+        const result = await admit(id, record, requestId, guard, files);
         if (result !== "queued") onSent?.();
         return result;
       };
@@ -700,13 +708,14 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
         return "queued";
       }
       if (!prior) {
-        const record: SendRecord = { key, text };
+        const record: SendRecord = { key, text, onDelivered };
         records.set(key, record);
         return track(record, submit(record));
       }
+      prior.onDelivered = onDelivered;
       if (prior.pending) return prior.pending;
       return track(prior, stateOf(id, prior).then((state) => {
-        if (state === "sent") return;
+        if (state === "sent") return delivered(prior);
         if (state === "unconfirmed") throw new RpcUnconfirmed("Antigravity has not confirmed the earlier send of this message");
         // Nothing reached agy. Restage from this press, never cache the upload in SendRecord.
         prior.text = text;

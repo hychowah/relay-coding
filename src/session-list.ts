@@ -62,8 +62,15 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
   cleanup: SessionCleanup, place: Placement) {
   const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked } }: Listed): Row =>
     ({ agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision, status, asking, asked, pinned: pins.has(agent, id) });
-  const gather = () => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
+  const candidates = () => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
     .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
+  // Listings that overlap share one gathering, the costly part of each.
+  let gathering: ReturnType<typeof candidates> | undefined;
+  const gather = () => {
+    if (gathering) return gathering;
+    const own = gathering = candidates().finally(() => { if (gathering === own) gathering = undefined; });
+    return own;
+  };
   const warningOf = (answers: { warning?: string }[]) => answers.flatMap(({ warning }) => warning ? [warning] : []).join(" ") || undefined;
   async function all(wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) {
     const answers = await gather(), rows: FullRow[] = [];
@@ -121,5 +128,7 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
     }
     return { rows, finished, days, ...await activityByWorkspace([...rows, ...unlisted], latest, place), warning: warningOf(answers) };
   }
-  return { sidebar, all };
+  return { sidebar, all,
+    /** The user just did something: a listing asked for from now on shows it, so it joins no gathering begun before. */
+    changed() { gathering = undefined; } };
 }

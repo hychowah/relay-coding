@@ -29,7 +29,7 @@ async function graphed(t: TestContext) {
 }
 
 test("the graph lists sessions the sidebar's cut leaves out, with their last reply, and counts what waits", async (t) => {
-  const { claude, say, db, graph, repo, linked, request, dir } = await graphed(t);
+  const { claude, say, db, graph, repo, linked, request, post, dir } = await graphed(t);
   const old = claude(linked, 40 * 24 * hour), lead = claude(repo, 30 * 24 * hour);
   for (let count = 0; count < 31; count++) claude("/srv/example/notes", hour);
   db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
@@ -44,12 +44,12 @@ test("the graph lists sessions the sidebar's cut leaves out, with their last rep
   assert.ok(session.replyRevision > 0);
   assert.deepEqual(lines.map(({ a, b }: any) => [a, b].sort()), [[`claude:${old.id}`, `orchestrator:${repo}`]]);
   assert.deepEqual(waiting.map(({ kind, text }: any) => [kind, text]), [["question", "Which?"]]);
-  for (const path of ["/api/sessions", "/api/workspaces/repo?sessions=only", "/api/workspaces/repo"]) assert.equal((await (await request(path)).json()).graphWaiting, 1);
+  assert.deepEqual(await (await request("/api/graph/waiting")).json(), { count: 1 });
 
   const pair = await request("/api/graph/messages?" + new URLSearchParams({ a: old.side, b: `orchestrator:${repo}` }));
   assert.deepEqual((await pair.json()).messages.map(({ kind, text }: any) => [kind, text]), [["brief", "brief"]]);
   assert.equal((await request("/api/graph/messages?a=x&b=y")).status, 400);
-  for (const path of ["/api/graph", "/api/graph/messages"]) assert.equal((await request(path, { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  for (const path of ["/api/graph", "/api/graph/waiting", "/api/graph/messages"]) assert.equal((await request(path, { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
 
   // Two files of one conversation are one session.
   const copy = join(dir, "claude", "projects", "-elsewhere");
@@ -57,10 +57,24 @@ test("the graph lists sessions the sidebar's cut leaves out, with their last rep
   writeFileSync(join(copy, `${old.id}.jsonl`), claudeLines.map((line) => JSON.stringify({ ...line, cwd: linked }) + "\n").join(""));
   assert.equal((await graph()).waiting.length, 1);
 
+  // A mailbox another program holds: nobody is called stopped, there is no count, and an answer or dismissal may be tried again.
+  const question = askUser(db, old.side, { question: "And now?", choices: [] });
+  db.exec("BEGIN EXCLUSIVE");
+  const held = await graph();
+  assert.deepEqual([held.incomplete, held.waiting], [true, []]);
+  assert.match(held.notice, /could not be read/);
+  assert.deepEqual(await (await request("/api/graph/waiting")).json(), {});
+  assert.equal((await post(`/api/graph/questions/${question}/dismiss`, {})).status, 502);
+  const answer = await post(`${old.path}/messages`, { text: "A", requestId: randomUUID(), mailboxQuestion: question });
+  assert.deepEqual([answer.status, /Try again/.test((await answer.json()).error)], [502, true]);
+  db.exec("ROLLBACK");
+  assert.equal((await graph()).incomplete, undefined);
+
   // Without a mailbox the sessions stay, and nothing makes one.
   rmSync(join(dir, "mailbox"), { recursive: true });
   const without = await graph();
   assert.match(without.notice, /no coding mailbox/);
+  assert.equal(without.incomplete, undefined);
   assert.deepEqual([without.lines, without.projects.length > 0, existsSync(join(dir, "mailbox"))], [[], true, false]);
 });
 
@@ -142,6 +156,7 @@ test("an answer that waits in Antigravity's queue keeps its question until agy h
   const open = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question").length;
   assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
   assert.equal(await open(), 1);
+  assert.equal((await graph()).waiting.find(({ kind }: any) => kind === "question").answering, true);
   assert.equal((await send({ text: "B", mailboxQuestion })).status, 409);
   assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
   // Taken out of the queue, the question may be answered again.
@@ -153,6 +168,42 @@ test("an answer that waits in Antigravity's queue keeps its question until agy h
     await new Promise((done) => setTimeout(done, 20));
   }
   assert.equal((await send({ text: "D", mailboxQuestion })).status, 409);
+});
+
+test("an answer agy confirms only after the wait settles its question, and one it never confirms leaves it open", async (t) => {
+  const { dir, linked, db, post, graph, agy } = await graphed(t);
+  const id = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
+  store.conversation(id, { title: "Third", workspace: linked });
+  store.steps(id, agyLines(), Date.now());
+  const answer = (mailboxQuestion: string, text: string) => post(`/api/conversations/antigravity/${id}/messages`, { requestId: randomUUID(), text, mailboxQuestion });
+  const ask = () => askUser(db, `antigravity:${id}`, { question: "Which?", choices: [] });
+  const open = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question").map(({ id, answering }: any) => [id, answering]);
+  const until = async (done: () => Promise<boolean>) => { for (const deadline = performance.now() + 5_000; !await done();) { assert.ok(performance.now() < deadline); await new Promise((next) => setTimeout(next, 20)); } };
+  agy.answers["session/prompt"] = () => HOLD; // nothing typed, so nothing confirms it in time
+  const late = ask();
+  assert.equal((await answer(late, "A")).status, 502);
+  assert.deepEqual(await open(), [[late, undefined]]);
+  assert.equal((await answer(late, "B")).status, 502, "nothing goes out while the first is in doubt");
+  agy.finish();
+  await until(async () => !(await open()).length);
+  assert.equal((await answer(late, "C")).status, 409);
+  assert.equal(agy.sent("session/prompt").length, 1);
+
+  const never = ask();
+  agy.answers["session/prompt"] = () => { throw "exit"; };
+  assert.equal((await answer(never, "D")).status, 502);
+  assert.deepEqual(await open(), [[never, undefined]]);
+});
+
+test("a record of the changes that cannot be read stops nothing", async (t) => {
+  const { claude, linked, repo, say, db, dir, graph, restart, request } = await graphed(t), one = claude(linked, hour), lead = claude(repo, hour);
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
+  say(one.side, lead.side, "hand-back");
+  assert.equal((await graph()).projects[0].sessions[0].stage, "handed-back");
+  writeFileSync(join(dir, "data", "graph-changes.json"), "{\"half");
+  restart();
+  assert.equal((await request("/api/sessions")).status, 200);
+  assert.equal((await graph()).projects[0].sessions[0].stage, "handed-back");
 });
 
 test("a stream that shows the graph hears of a mailbox write, once for a burst, and one that left does not", { timeout: 10_000 }, async (t) => {

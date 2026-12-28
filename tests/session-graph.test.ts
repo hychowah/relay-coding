@@ -37,7 +37,7 @@ function world() {
       log.questions.push({ id, session: side, at, text: "Which one?", choices: ["A", "B"] });
       return id;
     },
-    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), settled: (id) => settled.has(id), ...fields }),
+    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", ...fields }),
     find(side: string, fields: Partial<GraphFacts> = {}): GraphSession | undefined {
       return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
     } };
@@ -206,21 +206,36 @@ test("a change keeps its project once git no longer lists its worktree", () => {
   assert.deepEqual([w.find(one)?.stage, w.graph().projects.map(({ name }) => name)], ["merged", ["Relay"]]);
 });
 
-test("a merge whose message failed leaves nobody owing for that change, and a wait that failed tells nobody to wait", () => {
-  const w = world(), one = w.session(), two = w.session();
+test("a wait that failed tells nobody to wait", () => {
+  const w = world(), two = w.session();
   w.orchestrator();
-  w.say(role, one, "brief", { replyDue: true });
-  w.say(one, role, "hand-back", { replyDue: true });
-  assert.equal(w.find(role)?.state, "halted");
-  w.say(role, one, "merged", { delivery: "failed" });
-  assert.deepEqual([w.find(role)?.state, w.find(one)?.state, w.graph().lines[0]!.due], ["asleep", "merged", undefined]);
-  w.say(one, role, "question", { replyDue: true });
-  assert.equal(w.find(role)?.state, "halted", "a question still wants its answer");
   w.say(role, two, "wait", { delivery: "failed" });
   assert.equal(w.find(two)?.state, "halted");
   w.say(role, two, "wait");
   w.say(role, two, "note", { delivery: "failed" });
   assert.equal(w.find(two)?.state, "waiting");
+});
+
+test("an orchestrator whose own change was merged is asleep, and alone keeps no project", () => {
+  const w = world(), lead = w.session({ lastWriteAt: now - 2 * hour });
+  w.say(role, lead, "merged", { at: now - hour });
+  assert.equal(w.find(lead)?.state, "merged");
+  w.log.orchestrators.set(project, lead);
+  w.log.messages.length = 0;
+  w.kept.set(lead, { project, stage: "merged", at: now - hour });
+  assert.deepEqual(w.graph().projects, []);
+  w.session();
+  assert.deepEqual([w.find(role)?.state, w.find(role)?.stage], ["asleep", undefined]);
+});
+
+test("while the mailbox cannot be read no session counts as halted, and an answer under way shows at its question", () => {
+  const w = world(), one = w.session();
+  assert.equal(w.find(one, { mailbox: undefined })?.state, "halted");
+  assert.notEqual(w.find(one, { mailbox: undefined, incomplete: true })?.state, "halted");
+  assert.deepEqual(w.graph({ mailbox: undefined, incomplete: true }).waiting, []);
+  w.ask(one);
+  assert.equal("answering" in w.graph().waiting[0]!, false);
+  assert.equal((w.graph({ stands: () => "answering" }).waiting[0] as any).answering, true);
 });
 
 test("a folder belongs to its worktree's repository, and projects keep the menu's order", () => {

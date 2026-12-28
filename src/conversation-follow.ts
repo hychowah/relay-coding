@@ -20,4 +20,3 @@ export function createFollow<Followed>(watch: (followed: Followed, onChange: () 
     close() { closed = true; return follow(); },
   };
 }
-

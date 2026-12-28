@@ -38,6 +38,9 @@ export interface LoggedMessage {
 }
 /** What a session last said of itself, and when. */
 export interface Report { at: number; purpose?: string; now?: string; done: string[]; next: string[]; decided: string[]; reviewing: Side[] }
+/** Why the mailbox says nothing, a sentence for the screen. `missing`: there is none. Otherwise it could not be read
+    now, so what it holds is not known. */
+export interface Unavailable { unavailable: string; missing?: true }
 /** A question to the user that its session has not closed. */
 export interface AskedQuestion { id: string; session: Side; at: number; text: string; choices: string[] }
 
@@ -65,19 +68,19 @@ export function mailboxLog(directory: string) {
   const file = join(directory, "mailbox.sqlite");
 
   /** Runs `query` over the mailbox, opened for this one read, after the checks its own processes make of it. */
-  function reading<T>(query: (db: DatabaseSync) => T): T | { unavailable: string } {
+  function reading<T>(query: (db: DatabaseSync) => T): T | Unavailable {
     let db: DatabaseSync | undefined;
     try {
       if (!isAbsolute(directory)) return { unavailable: "CODING_MAILBOX_DIR is not an absolute path." };
       const folder = lstatSync(directory, { throwIfNoEntry: false }), found = folder && lstatSync(file, { throwIfNoEntry: false });
-      if (!found) return { unavailable: "There is no coding mailbox on this computer yet." };
+      if (!found) return { unavailable: "There is no coding mailbox on this computer yet.", missing: true };
       const own = process.getuid?.();
       if (!folder.isDirectory() || !found.isFile() || found.nlink !== 1 || folder.uid !== own || found.uid !== own || (folder.mode | found.mode) & 0o077)
         return { unavailable: "The coding mailbox is not a private file of this user." };
       db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_MS });
       db.exec("BEGIN"); // every query sees the same moment
       return query(db);
-    } catch { return { unavailable: "The coding mailbox could not be read." }; }
+    } catch { return { unavailable: "The coding mailbox could not be read just now." }; }
     finally { db?.close(); }
   }
 
@@ -110,9 +113,13 @@ export function mailboxLog(directory: string) {
   const holdersOf = (orchestrators: MailboxState["orchestrators"]) =>
     new Map([...orchestrators].flatMap(([project, session]) => session ? [[session, project] as const] : []));
 
+  const askedQuestion = (row: Record<string, unknown>): AskedQuestion[] => typeof row.session !== "string" || !SESSION.test(row.session) ? []
+    : [{ id: String(row.id), session: row.session, at: Number(row.asked_at), text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, 200) }];
+  const OPEN_QUESTIONS = "SELECT id, session, asked_at, substr(question, 1, 2000) AS question, choices FROM user_questions WHERE closed_at IS NULL";
+
   return {
     /** Everything the mailbox says now, or why it cannot be read, a sentence for the screen. Never throws. */
-    read: (): MailboxState | { unavailable: string } => reading((db) => {
+    read: (): MailboxState | Unavailable => reading((db) => {
       const orchestrators = orchestratorsIn(db);
       const reports = new Map(db.prepare("SELECT session, updated_at, status FROM session_statuses").all().flatMap((row) => {
         const status = parsed(row.status);
@@ -122,10 +129,8 @@ export function mailboxLog(directory: string) {
           done: texts(status.done, 8, 120), next: texts(status.next, 8, 120), decided: texts(status.decided, 8, 200),
           reviewing: texts(status.reviewing, 10, 100).filter((session) => SESSION.test(session)) }] as const];
       }));
-      const questions = db.prepare(`SELECT id, session, asked_at, substr(question, 1, 2000) AS question, choices FROM user_questions
-        WHERE closed_at IS NULL ORDER BY asked_at LIMIT ${QUESTIONS_SHOWN}`).all().flatMap((row): AskedQuestion[] =>
-        typeof row.session !== "string" || !SESSION.test(row.session) ? [] : [{ id: String(row.id), session: row.session, at: Number(row.asked_at),
-          text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, 200) }]);
+      // The newest ones: the mailbox keeps those the user settled in this app open for good.
+      const questions = db.prepare(`${OPEN_QUESTIONS} ORDER BY asked_at DESC, rowid DESC LIMIT ${QUESTIONS_SHOWN}`).all().reverse().flatMap(askedQuestion);
       const holders = holdersOf(orchestrators);
       const formerOrchestrators = new Set(db.prepare(`SELECT DISTINCT sender AS session FROM session_messages WHERE sender_role IS NOT NULL
         UNION SELECT DISTINCT recipient FROM session_messages WHERE recipient_role IS NOT NULL AND recipient IS NOT NULL`).all()
@@ -133,8 +138,11 @@ export function mailboxLog(directory: string) {
       return { orchestrators, formerOrchestrators, reports, questions, messages: messagesIn(db, holders) };
     }),
 
+    /** The question `id`, however old, while its session has not closed it. */
+    question: (id: string): AskedQuestion | Unavailable | undefined => reading((db) => db.prepare(`${OPEN_QUESTIONS} AND id = ?`).all(id).flatMap(askedQuestion)[0]),
+
     /** The newest messages between two sides, oldest first, each with its text (up to 32,000 characters). */
-    between: (a: Side, b: Side): { messages: (LoggedMessage & { text: string })[] } | { unavailable: string } => reading((db) => {
+    between: (a: Side, b: Side): { messages: (LoggedMessage & { text: string })[] } | Unavailable => reading((db) => {
       const pair = messagesIn(db, holdersOf(orchestratorsIn(db)))
         .filter(({ from, to }) => (from === a && to === b) || (from === b && to === a)).slice(-PAIR_SHOWN);
       const body = db.prepare(`SELECT substr(body, 1, ${BODY}) AS body FROM session_messages WHERE seq = ?`);

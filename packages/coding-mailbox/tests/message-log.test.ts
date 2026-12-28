@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { openLog } from "../src/message-log.ts";
+import { delivered, openLog, record, Undelivered, type Address, type MessageKind } from "../src/message-log.ts";
 import { claudeAgents } from "../../../tests/claude-stand-in.ts";
 import { mailboxSessions } from "./mailbox-sessions.ts";
 
@@ -125,4 +125,27 @@ test("opening the mailbox leaves the permissions of files that later commands cr
   t.after(() => { process.umask(before); rmSync(root, { recursive: true, force: true }); });
   openLog(join(root, "mail")).close();
   assert.equal(process.umask(), 0o022);
+});
+
+test("a merge settles the change however its message ends, and a findings message only once it is there", async t => {
+  const root = mkdtempSync(join(tmpdir(), "message-log-")), db = openLog(join(root, "mail"));
+  t.after(() => { db.close(); rmSync(root, { recursive: true }); });
+  for (const outcome of ["failed", "unknown"] as const) {
+    const lead = `claude:${randomUUID()}` as const, worker = `claude:${randomUUID()}` as const;
+    const send = async (from: Address, to: Address, kind: MessageKind, end?: Undelivered) => {
+      const id = randomUUID();
+      record(db, { id, from, to, kind, body: kind });
+      await delivered(db, id, async () => { if (end) throw end; return {}; }).catch(() => {});
+      return id;
+    };
+    const due = () => db.prepare("SELECT kind FROM session_messages WHERE reply_due = 1 AND (sender = ? OR recipient = ?)").all(lead, lead).map(row => row.kind);
+    await send(lead, worker, "brief");
+    await send(worker, lead, "hand-back");
+    await send(worker, lead, "question");
+    assert.deepEqual(due(), ["hand-back", "question"]);
+    await send(lead, worker, "findings", new Undelivered("failed", "Gone"));
+    assert.deepEqual(due(), ["hand-back", "question"]);
+    await send(lead, worker, "merged", new Undelivered(outcome, "Gone"));
+    assert.deepEqual(due(), ["question"], outcome);
+  }
 });

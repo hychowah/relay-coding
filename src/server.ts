@@ -36,6 +36,7 @@ import { addVersion, designName, discoverDesigns, history, parentId, readVersion
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import { isSide, mailboxLog } from "./mailbox-log.ts";
+import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
 import { createSessionGraph, placesOf } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { relistFor, type Change, type Worktree } from "./workspace.ts";
@@ -196,6 +197,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // JSON answers only: event streams and the terminal's output must reach the page as they are written. Its answers
   // carry no secret, and cross-site requests are refused above, so compression reveals nothing.
   app.use("/api/*", compress({ encoding: "gzip", contentTypeFilter: /^application\/json/ }));
+  app.use("/api/*", async (c, next) => {
+    await next();
+    if (c.req.method !== "GET") sessionList.changed();
+  });
   app.get("/api/version", (c) => c.json({ version }));
   const body = async (c: Context): Promise<Record<string, unknown>> => {
     // Read once without keeping the unparsed text in Hono's body cache through delivery.
@@ -479,7 +484,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
     const host = hostOf(target), rowsOnly = c.req.query("sessions") === "only";
     const device = () => host.device ? { device: remote.view(host.device) } : {};
-    const waiting = graphWaiting();
     try {
       // A sidebar status refresh never connects to a device.
       const trees = await treesOf(target, rowsOnly);
@@ -491,7 +495,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const branchOf = (folder: string) => trees.find((tree) => tree.folder === folder)?.branch;
         const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: row.folder,
           ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) });
-        return { ...await waiting, sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
+        return { sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
           ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder,
           ...(warning ? { warning } : {}) };
       };
@@ -616,7 +620,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
   // repository's project. Groups keep the order of their most recent session.
   app.get("/api/sessions", async (c) => {
-    const waiting = graphWaiting();
     try {
       const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar();
       // Each row's visible workspace and branch, from the worktrees last listed, for a mention's reference (mentions.js).
@@ -629,7 +632,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         groups.get(project)!.sessions.push({ ...listed(row),
           ...(space ? { targetId: space.target.id, ...(branch ? { branch } : {}) } : {}) });
       }
-      return c.json({ ...await waiting, groups: [...groups.values()], ...(finished.length ? { finished: finished.map(listed) } : {}),
+      return c.json({ groups: [...groups.values()], ...(finished.length ? { finished: finished.map(listed) } : {}),
         ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder, ...(warning ? { warning } : {}) });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
@@ -643,15 +646,21 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
-  const mailbox = mailboxLog(mailboxDir), graphChoices = new GraphChoices(dataDir), settledQuestions = new SettledQuestions(dataDir);
-  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, settled: settledQuestions,
+  const mailbox = mailboxLog(mailboxDir), graphChoices = new GraphChoices(dataDir);
+  const questions = createMailboxQuestions({ mailbox, settled: new SettledQuestions(dataDir), queued: ({ agent, id }, requestId) =>
+    agent === "antigravity" && !!antigravity.live(id)?.messageQueue?.queued.some((entry) => entry.requestId === requestId) });
+  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions,
     places: async () => placesOf(await listings(workspaces()), existsSync) });
-  // How much waits for the user in all projects, for the switch beside the sidebar. A listing never fails for it, and
-  // asks at its own start, so both share one call for what runs.
-  const graphWaiting = () => graph.read().then(({ waiting }) => ({ graphWaiting: waiting.length }), () => ({}));
   app.get("/api/graph", async (c) => {
     try { return c.json(await graph.read()); }
     catch (error) { return c.json(failed("The graph could not be read", error), 502); }
+  });
+  // Only how much waits, for the switch beside the sidebar, which asks apart so that no listing waits for it.
+  app.get("/api/graph/waiting", async (c) => {
+    try {
+      const { waiting, incomplete } = await graph.read();
+      return c.json(incomplete ? {} : { count: waiting.length });
+    } catch (error) { return c.json(failed("The graph could not be read", error), 502); }
   });
   app.get("/api/graph/messages", (c) => {
     const { a, b } = c.req.query();
@@ -659,13 +668,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const found = mailbox.between(a, b);
     return "unavailable" in found ? c.json({ error: found.unavailable }, 502) : c.json(found);
   });
-  const questionClosed = (how: "settled" | "gone") => ({ error: how === "settled" ? "You already answered or dismissed this question." : "This question is no longer open." });
+  const questionRefused = (c: Context, how: Refusal) => c.json({ error: {
+    settled: "You already answered or dismissed this question.", gone: "This question is no longer open.",
+    answering: "An answer to this question is on its way.", unreadable: "The coding mailbox could not be read just now. Try again." }[how] }, how === "unreadable" ? 502 : 409);
   app.post("/api/graph/questions/:id/dismiss", (c) => {
     const id = c.req.param("id");
     if (!CONVERSATION_ID.test(id)) return c.json({ error: "Not a question." }, 400);
-    const how = graph.question(id);
-    if (how !== "open") return c.json(questionClosed(how), 409);
-    try { settledQuestions.add(id); return c.json({ ok: true }); }
+    try {
+      const kept = questions.dismiss(id);
+      return kept ? questionRefused(c, kept.refused) : c.json({ ok: true });
+    }
     catch { return c.json({ error: "The choice could not be saved." }, 500); }
   });
 
@@ -892,8 +904,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return { text: text ?? "", files };
   }
 
-  // Sends a checked message to its conversation. `delivered` is called once the agent has it, which for one
-  // that waits in this app's Antigravity queue is after the answer to this request.
+  // Sends a checked message to its conversation. `delivered` is called once the agent has it, which for Antigravity can
+  // be after the answer to this request: for one that waits in its queue, or that agy confirms late.
   const sendMessage = async (c: Context, agent: DrivenAgent, id: string, { text, files, requestId }: { text: string; files: MessageFile[]; requestId: string },
     input: Record<string, unknown>, delivered: () => void) => {
     // Codex and agy say whether they took a message, which is never sent twice: an unclear one asks the user to check
@@ -924,7 +936,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (input.answerTo !== undefined || input.resume !== undefined || input.clearStaleClaim !== undefined)
           return c.json({ error: "Antigravity messages cannot answer a question or request a resume." }, 400);
         if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
-        return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id), onQueueSent: delivered }));
+        return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id), onDelivered: delivered }));
       case "claude": {
         const answerTo = input.answerTo;
         if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo)))
@@ -947,9 +959,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       default: return noCase(agent);
     }
   };
-  // The mailbox questions an answer is on its way to, so two presses never answer one twice; and the request of each
-  // answer that Antigravity's queue here still held when it was last looked at.
-  const answering = new Set<string>(), queuedAnswers = new Map<string, string>();
   app.post(`${CONVERSATION}/messages`, async (c) => {
     const input = await body(c), id = c.req.param("id")!, requestId = input.requestId;
     if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
@@ -963,19 +972,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const question = input.mailboxQuestion;
     if (question === undefined) return send(() => {});
     if (typeof question !== "string" || !CONVERSATION_ID.test(question) || input.answerTo !== undefined) return c.json({ error: "Invalid question." }, 400);
-    const how = graph.question(question, { agent, id });
-    if (how !== "open") return c.json(questionClosed(how), 409);
-    const waits = queuedAnswers.get(question);
-    if (answering.has(question) || (waits !== undefined && waits !== requestId && antigravity.live(id)?.messageQueue?.queued.some((entry) => entry.requestId === waits))) return c.json({ error: "An answer to this question is being sent." }, 409);
-    answering.add(question);
-    // The session has the answer, so a failed save must not turn it into a failed send.
-    const settle = () => {
-      queuedAnswers.delete(question);
-      try { settledQuestions.add(question); } catch { console.warn("A question was answered but that could not be saved."); }
-    };
-    if (agent === "antigravity") queuedAnswers.set(question, requestId);
-    try { return await send(settle); }
-    finally { answering.delete(question); }
+    const answered = await questions.answer(question, { agent, id }, requestId, send);
+    return "refused" in answered ? questionRefused(c, answered.refused) : answered.sent;
   });
   // The user's choice for a halted session in the graph: `later`, off their list until the next day, or `closed`, off
   // the graph. It changes nothing in the session. `replyRevision` is the reply they saw, so a newer one ends it.

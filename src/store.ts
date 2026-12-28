@@ -190,16 +190,17 @@ export class AppStarts extends ConversationValues {
 /** How far a change is, by the messages between it and its project's orchestrator (session-graph.ts). */
 export type Stage = "building" | "handed-back" | "in-review" | "fixing-findings" | "merged";
 /** What the mailbox's messages said of a session, kept because the mailbox drops them after 30 days: its project and
-    how far its change was, since when for a merged one, and whether it was an orchestrator (`led`). */
+    how far its change was, since when for a merged one, and whether it was an orchestrator (`led`). A
+    file that cannot be read counts as empty: the messages of the last 30 days say most of it again. */
 export interface ChangeRecord { project?: string; stage?: Exclude<Stage, "in-review">; at?: number; led?: true }
 export class ChangeRecords {
   private readonly file: string;
-  private records: Record<string, ChangeRecord>;
+  private records: Record<string, ChangeRecord> = {};
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.file = join(dataDir, "graph-changes.json");
-    this.records = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    try { this.records = JSON.parse(readFileSync(this.file, "utf8")) ?? {}; } catch { /* No file, or one that cannot be read. */ }
   }
 
   get(session: string): ChangeRecord | undefined { return Object.hasOwn(this.records, session) ? this.records[session] : undefined; }
@@ -251,10 +252,18 @@ export class SettledQuestions {
 
   has(id: string) { return this.ids.has(id); }
 
+  /** The user dismissed it. Throws, with nothing changed, when that cannot be saved. */
   add(id: string) {
     if (this.ids.has(id)) return;
     save(this.file, [...this.ids, id]);
     this.ids = new Set([...this.ids, id]);
+  }
+
+  /** The session has the user's answer, which no failed save undoes: it counts from now on, else a second press would
+      send it again. The next save writes it too. */
+  addDelivered(id: string) {
+    this.ids = new Set([...this.ids, id]);
+    try { save(this.file, [...this.ids]); } catch { console.warn("A question was answered but that could not be saved."); }
   }
 }
 

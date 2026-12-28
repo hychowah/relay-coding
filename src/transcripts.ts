@@ -64,31 +64,41 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
     described with, the description, and its latest reply once read. Its agent may keep more of the same reads on it. */
 interface Described<About> { size: number; mtime: number; key?: string; about: About; reply?: LatestReply;
   checked?: { after: number; found: boolean } }
-const unreadable = Symbol("unreadable");
 
 /**
  * An agent's display metadata between sidebar listings, so a listing reads only the transcripts that changed, whichever
  * listing (another workspace's, or all of them) looked at the rest. Each call starts a listing of `files`, every
  * transcript that exists now, and answers its `describe`: what was kept of a file while its size, mtime and `key` are
  * the same, else what `read` answers now. A file `read` describes as nothing (one the sidebar never shows) is kept as
- * nothing; one that fails to read is read again next time. What is kept of a file goes once a listing no longer has it.
+ * nothing; one that fails to read is read again next time. Listings that overlap share a file's read. What is kept of a
+ * file goes once a listing no longer has it.
  */
 export function listingCache<About, Kept extends object = {}>() {
   type Entry = Described<About> & Partial<Kept>;
   const kept = new Map<string, Entry | Described<undefined>>();
+  const reading = new Map<string, Pick<Described<About>, "size" | "mtime" | "key"> & { entry: Promise<Entry | Described<undefined> | undefined> }>();
   return (files: TranscriptFile[]) => {
     const listed = new Set(files.map((file) => file.path));
     for (const path of kept.keys()) if (!listed.has(path)) kept.delete(path);
     return async function describe(file: TranscriptFile, read: () => Promise<About | undefined>, key?: string): Promise<Entry | undefined> {
-      const cached = kept.get(file.path);
-      let entry = cached && cached.size === file.size && cached.mtime === file.mtime && cached.key === key ? cached : undefined;
+      const { size, mtime } = file;
+      const current = <T extends { size: number; mtime: number; key?: string }>(one: T | undefined) => one && one.size === size && one.mtime === mtime && one.key === key ? one : undefined;
+      let entry = current(kept.get(file.path));
       if (!entry) {
-        const about = await read().catch(() => unreadable);
-        if (about === unreadable) { kept.delete(file.path); return; }
-        entry = { size: file.size, mtime: file.mtime, key, about } as Entry | Described<undefined>;
-        kept.set(file.path, entry);
+        let under = current(reading.get(file.path));
+        if (!under) {
+          const own = under = { size, mtime, key, entry: read().then((about) => ({ size, mtime, key, about }) as Entry | Described<undefined>, () => undefined).then((entry) => {
+            if (reading.get(file.path) === own) {
+              reading.delete(file.path);
+              if (entry) kept.set(file.path, entry); else kept.delete(file.path);
+            }
+            return entry;
+          }) };
+          reading.set(file.path, own);
+        }
+        entry = await under.entry;
       }
-      return entry.about === undefined ? undefined : entry as Entry;
+      return entry?.about === undefined ? undefined : entry as Entry;
     };
   };
 }
@@ -125,9 +135,11 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
 export interface LatestReply { replyRevision: number; lastReply: string }
 export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "" };
 
-/** A described transcript's latest reply, read once (a failed read counts as none and is tried again at the next look). */
-export async function latestReply<E extends Entry>(entry: { reply?: LatestReply }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {
-  entry.reply ??= await page(file, decoder, { bodies: false }).then(({ replyRevision, lastReply }) => ({ replyRevision, lastReply }), () => undefined);
+/** A described transcript's latest reply, read once, also by listings that overlap (a failed read counts as none and is
+    tried again at the next look). */
+export async function latestReply<E extends Entry>(entry: { reply?: LatestReply; replying?: Promise<LatestReply | undefined> }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {
+  entry.reply ??= await (entry.replying ??= page(file, decoder, { bodies: false }).then(({ replyRevision, lastReply }) => ({ replyRevision, lastReply }), () => undefined)
+    .finally(() => { entry.replying = undefined; }));
   return entry.reply ?? NO_REPLY;
 }
 

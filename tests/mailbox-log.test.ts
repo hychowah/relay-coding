@@ -74,6 +74,22 @@ test("statuses and open questions are bounded, and a form it does not know count
   assert.deepEqual(questions.map(({ id, text, choices }) => [id, text, choices]), [[open, "Which?\nThis one?", ["A", "B"]]]);
 });
 
+test("the newest open questions show however many older ones stay open, and any is found by its id", (t) => {
+  const { read, db, log, directory } = mailbox(t), one = someone(), first = askUser(db, one, { question: "First?", choices: ["A"] });
+  const add = db.prepare("INSERT INTO user_questions (id, session, asked_at, question, choices) VALUES (?, ?, ?, 'Old?', '[]')");
+  for (let count = 0; count < 500; count++) add.run(randomUUID(), one, 5);
+  db.prepare("UPDATE user_questions SET asked_at = 1 WHERE id = ?").run(first);
+  const last = askUser(db, one, { question: "Last?", choices: [] }), { questions } = read();
+  assert.deepEqual([questions.length, questions.at(-1)!.id, questions.some(({ id }) => id === first)], [500, last, false]);
+  assert.deepEqual(log.question(first), { id: first, session: one, at: 1, text: "First?", choices: ["A"] });
+  closeQuestion(db, one, first);
+  assert.deepEqual([log.question(first), log.question(randomUUID())], [undefined, undefined]);
+  db.exec("BEGIN EXCLUSIVE");
+  assert.ok("unavailable" in log.question(last)!);
+  db.exec("ROLLBACK");
+  assert.equal((mailboxLog(directory + "-none").question(last) as any).missing, true);
+});
+
 test("a mailbox that is missing, open to others, linked, damaged or locked says why, and is left as it is", (t) => {
   const { root, directory, file, log, db } = mailbox(t);
   const why = (at = log) => (at.read() as { unavailable: string }).unavailable;

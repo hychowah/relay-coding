@@ -5,7 +5,8 @@ import { agentNames, type Agent, type Target } from "./config.ts";
 import { deviceOf, LOCAL_DEVICE, placeKey, placeOf } from "./devices.ts";
 import { roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
-import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, SettledQuestions, Stage } from "./store.ts";
+import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
+import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, Stage } from "./store.ts";
 import type { Worktree } from "./workspace.ts";
 
 const HOUR = 60 * 60_000;
@@ -62,7 +63,8 @@ export interface GraphLine {
 
 /** Something for the user to deal with, about the session with key `session`. */
 export type GraphWaiting =
-  | { kind: "question"; session: Side; at: number; id: string; text: string; choices: string[]; laterMessages: number }
+  | { kind: "question"; session: Side; at: number; id: string; text: string; choices: string[]; laterMessages: number;
+      answering?: true } // the user's answer is on its way, or waits in this app's Antigravity queue
   | { kind: "request"; session: Side; at: number } // a prompt, approval or asking reply: its snapshot says what
   | { kind: "halted"; session: Side; at: number };
 
@@ -71,6 +73,8 @@ export interface Graph {
   lines: GraphLine[];
   waiting: GraphWaiting[]; // questions and requests, oldest first, then halted sessions. Its length is the count
   notice?: string; // why there are no lines
+  /** The mailbox could not be read now, so `waiting` lacks its questions and the halted sessions: no count to show. */
+  incomplete?: true;
   warning?: string; // an agent that could not say which of its sessions run
 }
 
@@ -116,7 +120,9 @@ export interface GraphFacts {
   rows: FullRow[]; mailbox?: MailboxState; places: Places; now: number;
   recordOf(session: Side): ChangeRecord | undefined; // recordsOf, else what was kept
   choiceOf(agent: Agent, id: string): GraphChoice | undefined;
-  settled(questionId: string): boolean;
+  stands(questionId: string): Standing;
+  /** The mailbox could not be read now, so nobody can say who waits for a reply. */
+  incomplete?: boolean;
 }
 
 const sideOf = ({ agent, id }: { agent: Agent; id: string }): Side => `${agent}:${id}`;
@@ -151,21 +157,15 @@ export function recordsOf(mailbox: MailboxState, kept: (session: Side) => Change
 }
 
 /** The graph those facts make. */
-export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, settled }: GraphFacts): Omit<Graph, "notice" | "warning"> {
+export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
   const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
   for (const [project, session] of mailbox?.orchestrators ?? []) if (session) roleOf.set(session, project);
   const questions = new Map<Side, AskedQuestion[]>();
   for (const question of mailbox?.questions ?? [])
-    if (!settled(question.id)) questions.set(question.session, [...questions.get(question.session) ?? [], question]);
+    if (stands(question.id) !== "settled") questions.set(question.session, [...questions.get(question.session) ?? [], question]);
   const about = new Map<Side, LoggedMessage[]>(); // each side's messages, in order
   for (const message of messages) for (const side of new Set([message.from, message.to]))
     if (side) { const own = about.get(side); if (own) own.push(message); else about.set(side, [message]); }
-
-  // What still waits for a reply, as the mailbox says, except on a change that is merged: a merge whose message failed
-  // settles nothing there, and nobody will reply to that change's brief or hand-back any more.
-  const mergedAfter = (message: LoggedMessage) => ["brief", "hand-back", "findings"].includes(message.kind) && about.get(message.from)!.some((later) => later.kind === "merged"
-    && later.seq > message.seq && (later.from === message.from ? later.to === message.to : later.from === message.to && later.to === message.from));
-  const due = new Set(messages.filter((message) => message.replyDue && message.to && message.delivery !== "failed" && !mergedAfter(message)));
 
   function sessionOf(row: FullRow) {
     const session = sideOf(row), held = roleOf.get(session), key = held === undefined ? session : roleSide(held);
@@ -173,7 +173,7 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, settle
     // Once its worktree is gone from git's list, only its messages say which project it worked for.
     const project = held ?? (place.listed ? place.project : record?.project ?? place.project);
     const report = mailbox?.reports.get(session), asked = questions.get(session) ?? [], own = about.get(key) ?? [];
-    const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building", merged = said === "merged";
+    const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building", merged = held === undefined && said === "merged";
     const stage: Stage = said === "handed-back" && lead && mailbox?.reports.get(lead)?.reviewing.includes(session) ? "in-review" : said;
     const working = row.status === "running", asks = needsUser(row) || asked.length > 0;
 
@@ -186,7 +186,7 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, settle
     const change = held === undefined && !record?.led && (!!report || place.linked);
     const unfinished = change && !merged && !closed;
 
-    const waits = own.filter((message) => message.from === key && due.has(message)), owes = own.filter((message) => message.to === key && due.has(message));
+    const waits = own.filter((message) => message.from === key && message.to && message.replyDue), owes = own.filter((message) => message.to === key && message.replyDue);
     const fromOrchestrator = own.findLast((message) => message.from === roleSide(project) && message.to === key && message.delivery !== "failed");
     const toldToWait = held === undefined && fromOrchestrator?.kind === "wait";
     const workLeft = unfinished && (stage === "building" || stage === "fixing-findings");
@@ -194,7 +194,7 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, settle
     const quiet = !working && !asks && !row.uncertain && now - lastSign >= QUIET;
     // A brief is due from its session's start until its hand-back, so a session that owes counts only when it waits for
     // nothing itself. An orchestrator that owes counts also while other work of its is out.
-    const halted = quiet && (held !== undefined ? owes.length > 0
+    const halted = quiet && !incomplete && (held !== undefined ? owes.length > 0
       : !closed && !toldToWait && !waits.length && (workLeft || owes.length > 0));
     const waitsFor = waits.findLast(({ kind }) => kind !== "brief")?.to;
     const state: GraphState = asks ? "asking" : working ? "working" : closed ? "closed" : merged && !halted ? "merged"
@@ -228,12 +228,11 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, settle
 
   const ends = new Set(projects.flatMap(({ key, sessions }) => [key, ...sessions.map((session) => session.key)]));
   const lines = new Map<string, GraphLine>();
-  for (const message of messages) {
-    const { from, to, kind, at, delivery, reason } = message;
+  for (const { from, to, kind, at, delivery, reason, replyDue } of messages) {
     if (!to || from === to || !ends.has(from) || !ends.has(to)) continue;
     const [a, b] = [from, to].sort(), pair = JSON.stringify([a, b]);
     // A brief stays due for as long as its session builds, which is work and no reply to wait for.
-    const open = due.has(message) && kind !== "brief" ? { from, to, at } : lines.get(pair)?.due;
+    const open = replyDue && kind !== "brief" ? { from, to, at } : lines.get(pair)?.due;
     lines.set(pair, { a, b, newest: { from, to, kind, at, delivery, ...(reason ? { reason } : {}) }, ...(open ? { due: open } : {}) });
   }
 
@@ -241,7 +240,8 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, settle
     const session = drawn.key;
     // Sessions write a question in their reply too, so a reply that only asks is that question. A prompt is its own.
     const request = needsUser(row) && !(asked.length && row.status !== "waiting" && row.status !== "blocked");
-    return [...asked.map(({ id, at, text, choices }) => ({ kind: "question" as const, session, at, id, text, choices, laterMessages: own.filter((message) => message.at > at).length })),
+    return [...asked.map(({ id, at, text, choices }) => ({ kind: "question" as const, session, at, id, text, choices, laterMessages: own.filter((message) => message.at > at).length,
+        ...(stands(id) === "answering" ? { answering: true as const } : {}) })),
       ...(request ? [{ kind: "request" as const, session, at: row.lastWriteAt }] : [])];
   });
   const byTime = (a: GraphWaiting, b: GraphWaiting) => a.at - b.at;
@@ -251,14 +251,14 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, settle
 }
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */
-export function createSessionGraph({ listing, mailbox, records: kept, choices, settled, places }: {
+export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, places }: {
   listing: (wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) => Promise<{ rows: FullRow[]; warning?: string }>;
   mailbox: Pick<MailboxLog, "read">; records: Pick<ChangeRecords, "get" | "keep">;
-  choices: Pick<GraphChoices, "get">; settled: Pick<SettledQuestions, "has">; places: () => Promise<Places>;
+  choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; places: () => Promise<Places>;
 }) {
   return {
     async read(): Promise<Graph> {
-      const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), now = Date.now();
+      const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), now = Date.now(), incomplete = "unavailable" in found && !found.missing;
       // Every session a rule could show. What works or needs the user comes anyway.
       const named = new Set<Side>([...log?.reports.keys() ?? [], ...log?.questions.map(({ session }) => session) ?? [],
         ...[...log?.orchestrators.values() ?? []].flatMap((session) => session ?? []), ...log?.messages.flatMap(({ from, to }) => [from, to ?? from]) ?? []]);
@@ -267,16 +267,8 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, s
       const records = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>();
       // Unsaved, it is worked out again from the messages at the next read, for as long as the mailbox has them.
       try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
-      return { ...graphOf({ rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), settled: (id) => settled.has(id) }),
-        ...("unavailable" in found ? { notice: found.unavailable } : {}), ...(warning ? { warning } : {}) };
-    },
-    /** How the mailbox's question `id` stands: `open`, already `settled` by the user, or `gone` (closed by its session,
-        not one `conversation` asked when that is given, or in a mailbox that cannot be read). */
-    question(id: string, conversation?: { agent: Agent; id: string }): "open" | "settled" | "gone" {
-      if (settled.has(id)) return "settled";
-      const found = mailbox.read();
-      return !("unavailable" in found) && found.questions.some((question) => question.id === id
-        && (!conversation || question.session === sideOf(conversation))) ? "open" : "gone";
+      return { ...graphOf({ rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, incomplete }),
+        ...("unavailable" in found ? { notice: found.unavailable } : {}), ...(incomplete ? { incomplete } : {}), ...(warning ? { warning } : {}) };
     },
   };
 }

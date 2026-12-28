@@ -139,12 +139,13 @@ export function record(db: DatabaseSync, message: Message, result: "sending" | "
         coalesce(:role, (SELECT project FROM orchestrators WHERE session = :to)), :kind, :replyTo, :body, :result, :due, :start)
     `).run({ id: message.id, now: Date.now(), from: message.from, to: message.to ?? null, role: message.role ?? null, kind: message.kind,
       replyTo: message.replyTo ?? null, body: message.body, result, due: REPLY_DUE.includes(message.kind) ? 1 : 0, start: message.start ? 1 : 0 });
-    if (result === "waiting") settle(db, message.id);
+    if (result === "waiting" || message.kind === "merged") settle(db, message.id);
   });
 }
 
 /**
- * Clears `reply_due` on what a message that reached its recipient (or waits for one) deals with:
+ * Clears `reply_due` on what a message deals with, once it reached its recipient or waits for one. `merged` does so when
+ * it is recorded, however its delivery ends, because the merge is a fact whether or not its session hears of it:
  * - an answer: the request or question it names as its reply. Work stays due until the next step of the change, so
  *   "Got it" to a hand-back leaves that open;
  * - a hand-back or findings: the message it names, and the other side's earlier brief, hand-backs and findings;

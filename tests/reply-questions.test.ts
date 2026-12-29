@@ -268,3 +268,14 @@ test("a question also open in the mailbox shows once, and a marked one leaves th
   assert.equal((await w.post("/api/graph/hide-after", { hours: 4 })).status, 200);
   assert.equal((await w.look("claude", id)).inGraph, false);
 });
+
+test("a question at rest counts in a hidden workspace too, and stops counting once it is marked", async (t) => {
+  const { repo, write, post, json, act } = await world(t), id = randomUUID();
+  write("claude", id, ASKS);
+  assert.equal((await post("/api/graph/hidden", { project: repo, hidden: true })).status, 200);
+  const hidden = async () => { const { projects, waiting, counts, workspaces } = await json("/api/graph"); return [projects, waiting, counts, workspaces.find(({ project }: any) => project === repo).waiting]; };
+  assert.deepEqual(await hidden(), [[], [], { asking: 0, halted: 0 }, 1]);
+  const { asked } = (await json(`/api/conversations/claude/${id}`)).session;
+  await act("claude", id, "not-waiting", { asked });
+  assert.deepEqual(await hidden(), [[], [], { asking: 0, halted: 0 }, undefined]);
+});

@@ -1,5 +1,5 @@
 import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
-import { asks, oneLine, watchAll } from "../agent-shared.ts";
+import { asks, oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
 import { conversationContext, deliver, type ResumeRule } from "./claude-delivery.ts";
@@ -265,6 +265,16 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const now = activity(listed);
       return { listed: rowOf(listed, now), before: newest.before,
         page: await pageOf({ ...listed, prompt, listedName: claudeCode.listedName(running, id), entries: newest.entries }) };
+    },
+
+    // Its own fresh list says what runs, and without it nobody can say; a session it does not name has no process.
+    async now(id) {
+      const running = await claudeCode.roster(claudePath, true).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); });
+      const file = await claudeTranscript.newest(id), about = file && await describe(file);
+      if (!file || !about) return;
+      const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot)), listed = conversation(file, about, running, newest);
+      return { folder: about.folder, runs: listed.busy || listed.blocked ? "turn" : listed.running ? "process" : "nothing",
+        needsUser: listed.blocked || !!activity(listed).asking, contextUsed: pageBlocks(newest.entries, about.folder).contextUsed };
     },
 
     async history(id, before) {

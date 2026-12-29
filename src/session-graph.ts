@@ -162,11 +162,6 @@ export function recordsOf(mailbox: MailboxState, kept: (session: Side) => Change
 /** Whether `lead`, an orchestrator, has `session`'s change in review: it was handed back, and `lead` says it reviews it. */
 const inReview = (mailbox: MailboxState | undefined, lead: Side | undefined, session: Side, stage: Stage | undefined) =>
   stage === "handed-back" && !!lead && !!mailbox?.reports.get(lead)?.reviewing.includes(session);
-/** The sessions whose change `lead` has in review. */
-export function reviewsOf(mailbox: MailboxState, lead: Side, kept: (session: Side) => ChangeRecord | undefined): Side[] {
-  const records = recordsOf(mailbox, kept);
-  return (mailbox.reports.get(lead)?.reviewing ?? []).filter((session) => inReview(mailbox, lead, session, (records.get(session) ?? kept(session))?.stage));
-}
 
 /** The graph those facts make. */
 export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, hideAfterHours, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
@@ -278,6 +273,13 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
   choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; hideAfter: Pick<GraphHideAfter, "hours">; places: () => Promise<Places>;
 }) {
   return {
+    /** Whether `lead`, an orchestrator, has a change in review now; undefined while the mailbox cannot say. */
+    hasReview(lead: Side): boolean | undefined {
+      const log = mailbox.read();
+      if ("unavailable" in log) return;
+      const records = recordsOf(log, (session) => kept.get(session));
+      return (log.reports.get(lead)?.reviewing ?? []).some((session) => inReview(log, lead, session, (records.get(session) ?? kept.get(session))?.stage));
+    },
     async read(): Promise<Graph> {
       const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), now = Date.now(), hideAfterHours = hideAfter.hours, incomplete = "unavailable" in found && !found.missing;
       // Every session a rule could show. What works or needs the user comes anyway.

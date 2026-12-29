@@ -39,7 +39,7 @@ import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts"
 import { isSide, mailboxLog } from "./mailbox-log.ts";
 import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
 import { createOrchestrators, OFFERS, STEPS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal, type Step } from "./orchestrator.ts";
-import { createSessionGraph, placesOf, reviewsOf } from "./session-graph.ts";
+import { createSessionGraph, placesOf } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { relistFor, type Change, type Worktree } from "./workspace.ts";
 import { localHost } from "./workspace-host.ts";
@@ -666,8 +666,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
   } });
-  const changeRecords = new ChangeRecords(dataDir);
-  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: changeRecords, choices: graphChoices, questions, hideAfter,
+  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, hideAfter,
     places: async () => placesOf(await listings(workspaces()), existsSync) });
   app.get("/api/graph", async (c) => {
     try { return c.json(await graph.read()); }
@@ -1231,27 +1230,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
   const drivenOf = (side: string) => { const { agent, id } = conversationOf(side); return isDriven(agent) ? { agent, id } : undefined; };
   const orchestrators = createOrchestrators({ store: new OrchestratorStore(dataDir), mailbox,
-    reviewing: (log, lead) => reviewsOf(log, lead, (session) => changeRecords.get(session)),
+    reviewing: graph.hasReview,
     async defaults(project) {
       const target = (await projectSpace(project))?.target;
       return target && { agent: target.agents[0], permissionMode: modeOf(target, target.agents[0]), message: ORCHESTRATOR_TEXTS.message };
     },
     skipsApprovals: ({ agent, permissionMode }) => MODES[agent].skipsApprovals(permissionMode),
     sessions: {
-      async look(side) {
+      look(side) {
         const { agent, id } = conversationOf(side);
-        // Claude Code's own fresh list, read here: a snapshot shows a session as stopped when that list cannot be read,
-        // which must not pass for rest, and a turn that just began must show.
-        const listed = agent === "claude" ? (await claudeCode.roster(claudePath, true)).get(id) : undefined;
-        const opened = await agents[agent].read(id);
-        if (!opened) return;
-        const { folder, activity: { status, asking } } = opened.listed, { contextUsed } = opened.page;
-        // A turn that waits for the user is still a turn. A Codex follow-up counts too, though its turn is over: the user
-        // then decides about the stop.
-        const working = agent === "claude" ? !!listed && (listed.busy || listed.blocked) : status !== "idle" && status !== "stopped";
-        // Only Claude Code keeps a process for an idle conversation. The others' stop ends a turn.
-        return { folder, working, needsUser: !!asking || !!listed?.blocked || status === "waiting", atRest: agent === "claude" ? !listed : !working,
-          ...(contextUsed !== undefined ? { contextUsed } : {}) };
+        return agents[agent].now(id);
       },
       async start(project, folder, { agent, message: _, ...choice }, text, trustDirectory) {
         const refused = (reason: string) => ({ kind: "refused" as const, reason });

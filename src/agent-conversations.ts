@@ -9,6 +9,16 @@ export interface SessionActivity {
   asked?: string;
 }
 
+/** What runs in a conversation now, for an action that rests on it. */
+export interface ConversationNow {
+  folder: string;
+  /** `turn`: it works, or its turn stands at a prompt, an approval or a question; `process`: it is idle and keeps a
+      process, which a stop would end; `nothing`: a stop would end nothing. */
+  runs: "turn" | "process" | "nothing";
+  needsUser: boolean; // its turn stands at something for the user, or it ended and its last reply or a follow-up asks
+  contextUsed?: number;
+}
+
 /** What each agent answers about its conversations. server.ts holds one entry per agent in its agents table, the only
     place that picks an agent. Start, send and stop are not here; they still branch on the agent in server.ts. */
 export interface AgentConversations {
@@ -20,6 +30,10 @@ export interface AgentConversations {
       exists but cannot be read now, so that is not taken for absent (today only Antigravity's unreadable list does).
       Starts and attaches nothing. */
   read(id: string): Promise<Opened | undefined>;
+  /** What runs in it now, read afresh. Where `read` shows a conversation as idle because nothing was written for a
+      while, an open turn counts here however quiet it is. Undefined when it could not be found here; throws `Unreadable`
+      when that cannot be told now. Starts and attaches nothing. */
+  now(id: string): Promise<ConversationNow | undefined>;
   /** The page before `before` (a position from `read` or `history`) as blocks; undefined when nothing is there. Throws
       `Unreadable` as `read` does. */
   history(id: string, before: number): Promise<{ blocks: Block[]; before: number | null } | undefined>;

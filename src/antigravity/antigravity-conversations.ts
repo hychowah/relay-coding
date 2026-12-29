@@ -42,8 +42,9 @@ const listWorking = (summary: agy.Summary, file: TranscriptFile) => summary.work
  * turn, or one a service restart cut), and this app's process runs no turn. The one guard for the page's `cannotSend`
  * and for `send`.
  */
-const otherProgram = (summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined) => listWorking(summary, file)
-  && !(live?.ownEndedAt !== undefined && summary.modifiedAt <= live.ownEndedAt) && !live?.turnStartedAt;
+const otherProgram = (summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined) => listWorking(summary, file) && notOwn(summary, live);
+const notOwn = (summary: agy.Summary, live: AntigravityLive | undefined) =>
+  !(live?.ownEndedAt !== undefined && summary.modifiedAt <= live.ownEndedAt) && !live?.turnStartedAt;
 
 /**
  * The rule for what an Antigravity conversation is doing, the same for its row, the workspace counts and its page: a
@@ -126,6 +127,15 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
           efforts: catalog.models.find((model) => model.id === parts?.model)?.efforts ?? [], permissionModes: MODE_CHOICES },
         own: { ...(live?.messageQueue ? { messageQueue: live.messageQueue } : {}), settingsNote: SETTINGS_NOTE + (next.model === undefined ? OWN_MODEL_NOTE : "") } };
       return { listed, before: newest.before, page: shown };
+    },
+
+    // As its activity, but a turn agy's list says another program runs counts however long it has been quiet. A stop
+    // ends a turn; the process this app keeps for a conversation at rest closes by itself.
+    async now(id) {
+      const found = await find(id);
+      if (!found) return;
+      const { summary, file } = found, live = acp.live(id), { status } = activityOf(summary, file, live);
+      return { folder: summary.folder, runs: status !== "idle" || (summary.working && notOwn(summary, live)) ? "turn" : "nothing", needsUser: status === "waiting" };
     },
 
     async history(id, before) {

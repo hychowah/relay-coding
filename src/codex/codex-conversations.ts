@@ -4,7 +4,7 @@
 // routes; this module trusts it.
 import { randomUUID } from "node:crypto";
 import type { AgentConversations, Listed, SessionActivity } from "../agent-conversations.ts";
-import { asks, oneLine, watchAll } from "../agent-shared.ts";
+import { asks, oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks, type Entry, type Request } from "../blocks.ts";
 import type { MessageFile } from "../config.ts";
 import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode, type Policy } from "./codex.ts";
@@ -206,6 +206,20 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       // The page shows paths in the conversation's folder relative to it, as Codex wrote them on its device.
       return { listed: rowOf(listed, now), before: newest.before,
         page: await pageOf({ ...listed, folder: about.folder, entries: newest.entries, latest }, now) };
+    },
+
+    // Codex's own status while this app's connection follows it, else the rollout: a turn it opened and did not end
+    // counts however long it has been quiet. A stop ends a turn, and Codex keeps no process for a conversation at rest.
+    async now(id) {
+      try {
+        const file = await find(id), about = file && await describe(file, undefined);
+        if (!file || !about) return;
+        const [newest, turn, latest] = await Promise.all([page(file, codexTranscript.decoder), codexTranscript.turn(file.path, file.size), codexTranscript.latest(file.path, file.size)]);
+        const folder = placed(id, about), live = codex.live(id);
+        const { status, asking } = activityOf(conversation(file, { ...about, folder }, newest, turn, latest.followUps.map((question) => question.id)));
+        return { folder, runs: (live ? live.status !== "idle" : turn !== "idle") ? "turn" : "nothing",
+          needsUser: !!asking || status === "waiting", contextUsed: pageBlocks(newest.entries, about.folder).contextUsed };
+      } catch { throw new Unreadable("Codex's record of this conversation could not be read."); }
     },
 
     async history(id, before) {

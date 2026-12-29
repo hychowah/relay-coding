@@ -206,6 +206,32 @@ test("a Codex orchestrator hands over to a Codex session, and nothing of it is s
   assert.deepEqual([previous, left, codex.calls.filter(({ method }) => method === "turn/interrupt")], [old, undefined, []]);
 });
 
+test("a turn that was left open long ago still counts, so nothing is sent into it", async (t) => {
+  const { act, read, codex, agy, hold, dir, repo, check } = await led(t), long = Date.now() - 40 * minute;
+  const codexId = "019f0000-0000-7000-8000-00000000abcd", agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
+  const lines = codexLines(codexId).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line);
+  const ended = { timestamp: at(4), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } };
+  store.steps(agyId, agyLines(), long);
+  for (const { old, write, sent } of [
+    { old: `codex:${codexId}`, write: (open: boolean) => { transcript(dir, "codex", codexId, open ? lines : [...lines, ended], long); }, sent: () => codex.calls.filter(({ method }) => method === "turn/start").length },
+    { old: `antigravity:${agyId}`, write: (open: boolean) => store.conversation(agyId, { workspace: repo, working: open, modified: long }), sent: () => agy.sent("session/prompt").length }]) {
+    write(true);
+    hold(old as Address);
+    assert.equal((await act("handover", { session: old })).status, 200);
+    await check();
+    const { step, oldBusy } = (await read()).takeover;
+    assert.deepEqual([step, oldBusy, sent()], ["waiting", "working", 0], old);
+    write(false);
+    await check();
+    assert.deepEqual([(await read()).takeover.step, sent()], ["asked", 1], old);
+    // The next agent's round begins without it.
+    hold(`claude:${randomUUID()}`);
+    await check();
+    const { id, step: ended } = (await read()).takeover;
+    await act("handover", { id, step: ended, action: "leave" });
+  }
+});
+
 test("a request that waits in an Antigravity session's queue is not taken for sent", async (t) => {
   const { act, read, agy, hold, dir, repo, press, later } = await led(t), id = randomUUID(), old = `antigravity:${id}` as Address, store = antigravityStore(join(dir, "antigravity"));
   store.conversation(id, { workspace: repo });

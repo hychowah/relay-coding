@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { linkSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileBytes, localFiles } from '../src/code-browser.ts';
 import { claudeAgents, gitTarget, setup } from './fixture.ts';
 
 const route = (root: string, what: string, params = {}, target = 'repo') => `/api/workspaces/${target}/browser/${what}?` + new URLSearchParams({ worktree: root, ...params });
@@ -184,4 +185,19 @@ test('a deleted daemon key stays excluded when its configured directory uses a s
   rmSync(join(config, 'daemon'), { recursive: true });
   const response = await request('/api/workspaces/repo/worktrees/file?' + new URLSearchParams({ worktree: root, file }));
   assert.equal(response.status, 403); assert.doesNotMatch(await response.text(), /synthetic-deleted-alias-key/);
+});
+
+test('a file or folder swapped between the check and the read is refused', async (t) => {
+  const { dir } = await setup(t, (dir) => [gitTarget(dir)]), root = realpathSync(join(dir, 'repo')), files = localFiles(() => []);
+  mkdirSync(join(root, 'notes'));
+  mkdirSync(join(root, 'other'));
+  writeFileSync(join(root, 'notes', 'a.txt'), 'shown');
+  writeFileSync(join(root, 'other', 'a.txt'), 'secret');
+  assert.equal(String(await fileBytes(files, root, 'notes/a.txt', 100)), 'shown');
+  assert.equal(await fileBytes(files, root, 'notes/a.txt', 4), 'too large');
+  const swapped = (swap: () => void) => fileBytes({ ...files, read: (...given) => { swap(); return files.read(...given); } }, root, 'notes/a.txt', 100);
+  await assert.rejects(swapped(() => { rmSync(join(root, 'notes', 'a.txt')); symlinkSync('../other/a.txt', join(root, 'notes', 'a.txt')); }), /unavailable or is a symbolic link/);
+  rmSync(join(root, 'notes', 'a.txt'));
+  writeFileSync(join(root, 'notes', 'a.txt'), 'shown');
+  await assert.rejects(swapped(() => { renameSync(join(root, 'notes'), join(root, 'before')); symlinkSync('other', join(root, 'notes')); }), /unavailable or is a symbolic link/);
 });

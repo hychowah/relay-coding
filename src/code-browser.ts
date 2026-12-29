@@ -1,6 +1,6 @@
 // The code browser's rules, once for every machine a worktree can be on: paths relative to a checked root, every step
 // refused when it is a symbolic link and the path checked again after a read, `.git` never listed, text only when
-// UTF-8 and at most 512 KiB (8 MiB for a local working HTML preview), and every search bounded. The machine's own file system comes through `BrowserFiles`:
+// UTF-8 and at most 512 KiB (8 MiB for a local working HTML preview), a file's bytes up to the caller's limit, and every search bounded. The machine's own file system comes through `BrowserFiles`:
 // this computer's (`localFiles`, which also keeps Claude Code's daemon key out by path and by hard-link identity) or a
 // device's worker (remote/remote-workspace.ts). Errors omit file system paths. A device that cannot be reached passes
 // through as itself (`DeviceUnavailable`), never as an unavailable path.
@@ -169,22 +169,30 @@ export async function fileRevision(files: BrowserFiles, root: string, file: stri
   }
 }
 
+/**
+ * A file's bytes, at most `limit`, by the rules above: every step refused when it is a link, a regular file that is still
+ * the one at its path once opened, and never a protected one. `root` is a real path and `file` a relative one.
+ */
+export async function fileBytes(files: BrowserFiles, root: string, file: string, limit: number): Promise<Buffer | 'too large' | 'protected'> {
+  try {
+    const read = await files.read(await locate(files, root, file), limit, () => locate(files, root, file));
+    return typeof read !== 'string' && read.length > limit ? 'too large' : read;
+  } catch (error) { throw closed(error); }
+}
+
 /** Text beyond the ordinary limit is for preview and download only, never the editor or version history. */
 export async function fileText(files: BrowserFiles, root: string, file: string, purpose?: "preview"):
   Promise<{ text?: string; previewOnly?: boolean; unavailable?: string }> {
   const limit = purpose === "preview" ? PREVIEW_BYTES : FILE_BYTES;
+  const read = await fileBytes(files, root, file, limit);
+  if (read === 'protected') return { unavailable: 'This file is not available in the code browser.' };
+  if (read === 'too large') return { unavailable: purpose === "preview" ? 'This file is larger than 8 MiB.' : 'This file is larger than 512 KiB.' };
+  if (read.includes(0)) return { unavailable: 'Binary files cannot be displayed.' };
   try {
-    const read = await files.read(await locate(files, root, file), limit, () => locate(files, root, file));
-    if (read === 'protected') return { unavailable: 'This file is not available in the code browser.' };
-    if (read === 'too large' || read.length > limit)
-      return { unavailable: purpose === "preview" ? 'This file is larger than 8 MiB.' : 'This file is larger than 512 KiB.' };
-    if (read.includes(0)) return { unavailable: 'Binary files cannot be displayed.' };
-    try {
-      // Keep a leading UTF-8 marker in the downloaded copy.
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: purpose === 'preview' }).decode(read);
-      return read.length > FILE_BYTES ? { text, previewOnly: true } : { text };
-    } catch { return { unavailable: 'This file is not UTF-8 text.' }; }
-  } catch (error) { throw closed(error); }
+    // Keep a leading UTF-8 marker in the downloaded copy.
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: purpose === 'preview' }).decode(read);
+    return read.length > FILE_BYTES ? { text, previewOnly: true } : { text };
+  } catch { return { unavailable: 'This file is not UTF-8 text.' }; }
 }
 
 // A matching line as a result shows it: from 100 characters before the match, at most 300.

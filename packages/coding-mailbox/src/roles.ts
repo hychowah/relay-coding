@@ -57,7 +57,7 @@ export const folderOf = (project: string) => workingFolder(project, project);
  * The repository a session works in: for Claude Code, from the folder its transcript records; for the others, and for
  * a Claude Code session whose folder is gone, from the folder this mailbox process was started in.
  */
-async function callerProject(caller: Address) {
+export async function callerProject(caller: Address) {
   const folder = caller.startsWith("claude:") ? (await conversationContext(caller.slice("claude:".length), false))?.folder : undefined;
   const found = folder ? await projectOf(folder).catch(() => undefined) : undefined;
   return found ?? await projectOf(process.cwd());

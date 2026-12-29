@@ -57,7 +57,7 @@ export async function mailboxSessions(t: TestContext) {
     const transport = new StdioClientTransport({
       command: process.execPath, args: [fileURLToPath(new URL("../src/mailbox-mcp.ts", import.meta.url)), mail, "claude", "codex"],
       cwd: root, stderr: "pipe",
-      env: { PATH: process.env.PATH!, HOME: root, CLAUDE_CONFIG_DIR: config, CLAUDE_PATH: claude, CLAUDE_CODE_SESSION_ID: id, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR! },
+      env: { PATH: process.env.PATH!, HOME: root, TMPDIR: root, CLAUDE_CONFIG_DIR: config, CLAUDE_PATH: claude, CLAUDE_CODE_SESSION_ID: id, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR! },
     });
     await client.connect(transport);
     async function answer(name: string, input: object = {}) {

@@ -1,6 +1,7 @@
 // The mailbox's record of its sessions: who told whom what, what each session says about itself, what the user was
 // asked, and who coordinates a repository. All its tables and what they mean are here. This file alone writes the
-// messages and statuses, roles.ts the orchestrators and user-questions.ts the questions. Every delivery between
+// messages and statuses, roles.ts the orchestrators, user-questions.ts the questions and session-files.ts the files
+// shown to the user. Every delivery between
 // sessions goes through `logged` (or, for a start, `record` and `delivered`), so what a log failure may do is decided
 // here once.
 import type { DatabaseSync } from "node:sqlite";
@@ -64,6 +65,24 @@ const SCHEMA = `
     choices TEXT NOT NULL,          -- a JSON array of up to four texts
     closed_at INTEGER               -- null while open
   );
+
+  -- Files sessions gave the user to read. The bytes are a private copy made then, files/<id> beside this database, so a
+  -- later change of the original changes nothing. The user can open one for a day after it was shown or, with a question,
+  -- after that question closed; the app holds to this too, because a copy goes only while some mailbox runs. A row stays
+  -- 30 days after its bytes went, to say so. Title and name are untrusted.
+  CREATE TABLE IF NOT EXISTS session_files (
+    id TEXT PRIMARY KEY,            -- a UUID, and the copy's file name
+    session TEXT NOT NULL,
+    question_id TEXT,               -- the question it came with, if any; that row may be gone
+    shown_at INTEGER NOT NULL,
+    title TEXT NOT NULL,            -- the session's own words, up to 120 characters
+    name TEXT NOT NULL,             -- the original's file name, never a path
+    type TEXT NOT NULL,             -- pdf, png, jpeg, gif, webp, html, markdown or text, checked against the bytes
+    size INTEGER NOT NULL,          -- bytes of the copy
+    gone_at INTEGER,                -- null while the copy is kept
+    gone TEXT                       -- 'expired', 'removed' or 'replaced'
+  );
+  CREATE INDEX IF NOT EXISTS session_files_session ON session_files(session, shown_at);
 
   -- Who coordinates each project: at most one session per project, and one project per session.
   CREATE TABLE IF NOT EXISTS orchestrators (

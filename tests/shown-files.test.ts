@@ -1,0 +1,109 @@
+// Files a session showed the user, over the real routes and a synthetic mailbox that its own package wrote.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chmodSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { openLog, type Address } from "../packages/coding-mailbox/src/message-log.ts";
+import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
+import { KEPT_DAYS } from "../packages/coding-mailbox/src/session-files.ts";
+import { claudeLines, gitTarget, setup, transcript } from "./fixture.ts";
+
+async function showing(t: TestContext) {
+  const app = await setup(t, (dir) => [gitTarget(dir)]), { dir, request } = app, db = openLog(join(dir, "mailbox"));
+  t.after(() => db.close());
+  const folder = join(dir, "mailbox", "files"), id = randomUUID();
+  mkdirSync(folder, { mode: 0o700 });
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: join(dir, "repo") })));
+  return { ...app, db, folder, session: `claude:${id}` as Address,
+    show(session: Address, bytes: string, { type = "html", title = "A page", at = Date.now(), gone = null as string | null, size = bytes.length, question = null as string | null } = {}) {
+      const file = randomUUID();
+      if (!gone) writeFileSync(join(folder, file), bytes, { mode: 0o600 });
+      db.prepare("INSERT INTO session_files VALUES (?, ?, ?, ?, ?, 'page.html', ?, ?, ?, ?)").run(file, session, question, at, title, type, size, gone && 6, gone);
+      return file;
+    },
+    snapshot: async (at = id) => (await request(`/api/conversations/claude/${at}`)).json(),
+    get: (file: string, headers = {}) => request(`/api/files/${file}`, { headers }) };
+}
+
+test("a conversation lists the files its session showed, bounded, and those that are gone with the reason", async (t) => {
+  const { show, session, snapshot, db } = await showing(t);
+  assert.deepEqual((await snapshot()).files, []);
+  const at = Date.now(), page = show(session, "<p>Hi</p>", { title: `Two\nlines ${"x".repeat(400)}`, at }), gone = show(session, "", { gone: "replaced", at: 4 });
+  show(session, "x", { type: "program" });
+  show(`claude:${randomUUID()}`, "another's");
+  const { files } = await snapshot();
+  assert.deepEqual(files.map(({ title: _, ...file }: any) => file), [{ id: gone, at: 4, name: "page.html", type: "html", size: 0, gone: "replaced" }, { id: page, at, name: "page.html", type: "html", size: 9 }]);
+  assert.ok(files[1].title.startsWith("Two lines") && files[1].title.length <= 120);
+  db.exec("BEGIN EXCLUSIVE");
+  const held = await snapshot();
+  db.exec("ROLLBACK");
+  assert.deepEqual([held.files, held.filesUnavailable, held.blocks.length > 0], [undefined, true, true]);
+});
+
+test("a file is served by its id only, as bytes that no browser shows as a page of this app", async (t) => {
+  const { show, session, get, folder, db, dir, request } = await showing(t);
+  const page = "<script>alert(1)</script>", file = show(session, page), answer = await get(file);
+  assert.equal(await answer.text(), page);
+  assert.deepEqual([answer.status, ...["Content-Type", "Content-Disposition", "Content-Security-Policy", "X-Content-Type-Options", "Cache-Control"].map((name) => answer.headers.get(name))],
+    [200, "application/octet-stream", "attachment", "default-src 'none'; sandbox", "nosniff", "no-store"]);
+  assert.equal((await get(file, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await get(file, { "Sec-Fetch-Site": "same-site" })).status, 403);
+
+  writeFileSync(join(folder, "notes.txt"), "secret", { mode: 0o600 });
+  for (const path of ["notes.txt", "..%2Fmailbox.sqlite", encodeURIComponent(join(dir, "mailbox", "mailbox.sqlite")), file.toUpperCase(), `${file}%00`]) assert.equal((await get(path)).status, 400, path);
+  assert.equal((await request(`/api/files/../../mailbox/files/${file}`)).status, 404);
+  assert.equal((await get(randomUUID())).status, 404);
+  const unrecorded = randomUUID();
+  writeFileSync(join(folder, unrecorded), "secret", { mode: 0o600 });
+  assert.equal((await get(unrecorded)).status, 404);
+
+  // What stands at a copy's place but is not the copy.
+  const secret = join(dir, "secret");
+  writeFileSync(secret, "secret", { mode: 0o600 });
+  for (const swap of [(at: string) => symlinkSync(secret, at), (at: string) => linkSync(secret, at), (at: string) => writeFileSync(at, "longer than it was", { mode: 0o600 }),
+    (at: string) => writeFileSync(at, "secret", { mode: 0o644 }), (at: string) => mkdirSync(at), () => {}]) {
+    const id = show(session, "copied"), at = join(folder, id);
+    rmSync(at);
+    swap(at);
+    const refused = await get(id);
+    assert.deepEqual([refused.status, await refused.json()], [404, { error: "This file is no longer kept." }], String(swap));
+  }
+  const removed = show(session, "x");
+  db.prepare("UPDATE session_files SET gone_at = 6, gone = 'removed' WHERE id = ?").run(removed);
+  assert.equal((await get(removed)).status, 404);
+  db.exec("BEGIN EXCLUSIVE");
+  assert.equal((await get(file)).status, 502);
+  db.exec("ROLLBACK");
+  chmodSync(folder, 0o755);
+  assert.equal((await get(file)).status, 404);
+});
+
+test("a mailbox from before files, and none at all, leave the conversation and the graph as they were", async (t) => {
+  const { db, dir, snapshot, request, get } = await showing(t);
+  db.exec("DROP TABLE session_files");
+  assert.deepEqual((await snapshot()).files, []);
+  assert.equal((await get(randomUUID())).status, 404);
+  assert.equal((await (await request("/api/graph")).json()).notice, undefined);
+  rmSync(join(dir, "mailbox"), { recursive: true });
+  assert.deepEqual((await snapshot()).files, []);
+  assert.equal((await get(randomUUID())).status, 404);
+});
+
+test("a file can be opened as long as the mailbox promises, also while no mailbox runs to delete it", async (t) => {
+  const { show, session, snapshot, get, db } = await showing(t), day = 24 * 60 * 60 * 1000 * KEPT_DAYS, now = Date.now();
+  const [open, closed, over] = ["Open?", "Closed today?", "Over?"].map((question) => askUser(db, session, { question, choices: [] }));
+  db.prepare("UPDATE user_questions SET closed_at = ? WHERE id = ?").run(now - day / 2, closed);
+  db.prepare("UPDATE user_questions SET closed_at = ? WHERE id = ?").run(now - 1.1 * day, over);
+  const old = now - 9 * day;
+  const opens = [show(session, "a", { at: now - 0.9 * day }), show(session, "b", { at: old, question: open }), show(session, "c", { at: old, question: closed })];
+  const ended = [show(session, "d", { at: now - 1.1 * day }), show(session, "e", { at: old, question: over }), show(session, "f", { at: old, question: randomUUID() })];
+  for (const file of opens) assert.equal((await get(file)).status, 200);
+  for (const file of ended) assert.equal((await get(file)).status, 404);
+  // Many that are gone never hide one that opens.
+  for (let count = 0; count < 100; count++) show(session, "", { gone: "removed", at: now });
+  const { files } = await snapshot();
+  assert.equal(files.length, 100);
+  assert.deepEqual(files.filter(({ gone }: any) => !gone).map(({ id }: any) => id).sort(), opens.sort());
+  assert.deepEqual(files.map(({ at }: any) => at), files.map(({ at }: any) => at).sort((a: number, b: number) => a - b));
+});

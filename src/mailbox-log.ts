@@ -1,8 +1,9 @@
 // The coding mailbox's record of its sessions, read only: who told whom what, what each session says of itself, what
-// the user was asked, and who coordinates a project. The tables and what they mean are the mailbox's own contract
+// the user was asked, which files it showed them, and who coordinates a project. The tables and what they mean are the mailbox's own contract
 // (SCHEMA in packages/coding-mailbox/src/message-log.ts), and this file is the app's one reader of it: no other knows a
 // column. It never writes, creates or starts anything. All text in it is untrusted; every answer here bounds it.
-import { lstatSync } from "node:fs";
+import { constants, lstatSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { oneLine } from "./agent-shared.ts";
@@ -48,6 +49,10 @@ export interface Unavailable { unavailable: string; missing?: true }
 /** A question to the user that its session has not closed. */
 export interface AskedQuestion { id: string; session: Side; at: number; text: string; choices: string[] }
 
+const FILE_TYPES = ["pdf", "png", "jpeg", "gif", "webp", "html", "markdown", "text"] as const;
+/** A file a session gave the user to read: what its card says. `type` agrees with the bytes. `gone`: why it can no longer be opened. */
+export interface ShownFile { id: string; at: number; title: string; name: string; type: typeof FILE_TYPES[number]; size: number; gone?: "expired" | "removed" | "replaced" }
+
 export interface MailboxState {
   messages: LoggedMessage[]; // in order
   reports: Map<Side, Report>; // by session, also for one that holds a role
@@ -67,7 +72,11 @@ export type Role = { kind: "held"; by: Side; since: number } | { kind: "released
 
 const BUSY_MS = 200; // a write under way makes a read wait this long, then the read says the mailbox is unavailable
 const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts as unconfirmed
-const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, NEWEST_SHOWN = 300, QUESTIONS_SHOWN = 500;
+const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, NEWEST_SHOWN = 300, QUESTIONS_SHOWN = 500, FILES_SHOWN = 100;
+
+// How long the user can open a file, as the mailbox's contract says. Its processes delete the copies, and none may be running.
+const FILE_OPEN = 24 * 60 * 60 * 1000;
+const CAN_OPEN = `(gone_at IS NULL AND (shown_at >= :since OR EXISTS (SELECT 1 FROM user_questions WHERE user_questions.id = question_id AND (closed_at IS NULL OR closed_at >= :since))))`;
 
 const text = (value: unknown, max: number) => typeof value === "string" ? oneLine(value.slice(0, 4 * max), max) : "";
 const texts = (value: unknown, count: number, max: number) =>
@@ -129,6 +138,9 @@ export function mailboxLog(directory: string) {
   const holdersOf = (orchestrators: MailboxState["orchestrators"]) =>
     new Map([...orchestrators].flatMap(([project, session]) => session ? [[session, project] as const] : []));
 
+  // The table is a later addition: a mailbox that no newer process has opened yet lacks it.
+  const keepsFiles = (db: DatabaseSync) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_files'").get();
+
   const askedQuestion = (row: Record<string, unknown>): AskedQuestion[] => typeof row.session !== "string" || !SESSION.test(row.session) ? []
     : [{ id: String(row.id), session: row.session, at: Number(row.asked_at), text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, 200) }];
   const OPEN_QUESTIONS = "SELECT id, session, asked_at, substr(question, 1, 2000) AS question, choices FROM user_questions WHERE closed_at IS NULL";
@@ -183,6 +195,34 @@ export function mailboxLog(directory: string) {
     /** The newest messages sent after `at` (ms), at most NEWEST_SHOWN, oldest first, each with its text (up to 32,000 characters). */
     newest: (at: number): { messages: (LoggedMessage & { text: string })[] } | Unavailable => reading((db) =>
       withTexts(db, messagesIn(db, holdersOf(orchestratorsIn(db))).filter((message) => message.at > at).slice(-NEWEST_SHOWN))),
+
+    /** The newest files `session` showed the user, oldest first. A mailbox from before files has none. */
+    files: (session: Side): ShownFile[] | Unavailable => reading((db) => !keepsFiles(db) ? []
+      // Those that can be opened first, so that many gone ones never push one out.
+      : db.prepare(`SELECT * FROM (SELECT rowid AS seq, id, shown_at, substr(title, 1, 500) AS title, substr(name, 1, 500) AS name, type, size, NOT ${CAN_OPEN} AS is_gone, gone FROM session_files
+          WHERE session = :session ORDER BY is_gone, shown_at DESC, seq DESC LIMIT ${FILES_SHOWN}) ORDER BY shown_at, seq`).all({ session, since: Date.now() - FILE_OPEN }).flatMap((row): ShownFile[] => {
+        const type = FILE_TYPES.find((known) => known === row.type), gone = (["removed", "replaced"] as const).find((known) => known === row.gone) ?? "expired";
+        return type ? [{ id: String(row.id), at: Number(row.shown_at), title: text(row.title, 120), name: text(row.name, 255), type, size: Number(row.size), ...(row.is_gone ? { gone } : {}) }] : [];
+      })),
+
+    /** The copy of the shown file `id`, a UUID the caller checked: only what the mailbox made and still keeps, else `gone`. */
+    async fileBytes(id: string): Promise<{ bytes: Buffer<ArrayBuffer> } | { gone: true } | Unavailable> {
+      const found = reading((db) => ({ size: keepsFiles(db) ? db.prepare(`SELECT size FROM session_files WHERE id = :id AND ${CAN_OPEN}`).get({ id, since: Date.now() - FILE_OPEN })?.size : undefined }));
+      if ("unavailable" in found) return found.missing ? { gone: true } : found;
+      const folder = join(directory, "files"), own = process.getuid?.();
+      try {
+        const place = lstatSync(folder);
+        if (found.size === undefined || !place.isDirectory() || place.uid !== own || place.mode & 0o077) return { gone: true };
+        const file = await open(join(folder, id), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const copy = await file.stat();
+          if (!copy.isFile() || copy.nlink !== 1 || copy.uid !== own || copy.mode & 0o077 || copy.size !== found.size) return { gone: true };
+          const bytes = Buffer.alloc(copy.size);
+          const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+          return bytesRead === copy.size ? { bytes } : { gone: true };
+        } finally { await file.close(); }
+      } catch { return { gone: true }; }
+    },
 
     /** Calls `onChange` once it watches and after each write to the mailbox, also one created later, until the stop. */
     watch: (onChange: () => void): Promise<() => void> => watchTranscript(async () => file, onChange),

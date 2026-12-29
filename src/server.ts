@@ -723,6 +723,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     catch { return c.json({ error: "The choice could not be saved." }, 500); }
   });
 
+  // A file a session showed the user, by the id its card has. Never a path, and never an answer a browser would show as a
+  // page of this origin, whatever asks for it: the screen's viewer alone decides how the bytes are drawn.
+  app.get("/api/files/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!CONVERSATION_ID.test(id)) return c.json({ error: "Not a file." }, 400);
+    const found = await mailbox.fileBytes(id);
+    if ("unavailable" in found) return c.json({ error: found.unavailable }, 502);
+    if ("gone" in found) return c.json({ error: "This file is no longer kept." }, 404);
+    return c.body(found.bytes, 200, { "Content-Type": "application/octet-stream", "Content-Length": String(found.bytes.length), "Content-Disposition": "attachment",
+      "Content-Security-Policy": "default-src 'none'; sandbox" });
+  });
+
   // agy's usage has its own kept reading in `accountUsage`: at most one run a minute, a failed read included, and no
   // answer waits for it.
   const usage = accountUsage({ claude: () => claudeCode.weeklyUsage(claudePath), codex: () => codexWeeklyUsage(codexPath),
@@ -784,7 +796,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
     const { listed, page } = opened;
-    const place = placeIn(await workspaces.listed(), listed.folder), where = pathOf(listed.folder);
+    const place = placeIn(await workspaces.listed(), listed.folder), where = pathOf(listed.folder), files = mailbox.files(`${agent}:${id}`);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || (listed.folder === assistantDir ? ASSISTANT : listed.title) || lastName(listed.folder),
@@ -794,7 +806,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
       ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
-    }, blocks: page.blocks, before: transcriptCursor(opened.before) });
+    }, blocks: page.blocks, before: transcriptCursor(opened.before), ...("unavailable" in files ? files.missing ? { files: [] } : { filesUnavailable: true } : { files }) });
   });
 
   app.get(`${CONVERSATION}/history`, async (c) => {

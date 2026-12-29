@@ -239,6 +239,11 @@ headless Chromium: 25 sessions in seven projects dragged at 60 frames a second, 
 trackpad or touch screen, Safari's pinch and Firefox were not tried. What the moving lines cost on a real phone was
 not measured, and a card over a phone's keyboard was tried only as a shorter window.
 
+Files that a session shows the user are tested with synthetic files and mailboxes: what may be shown, the copy and how
+long it is kept in `packages/coding-mailbox/tests/session-files.test.ts`, and reading and serving it in
+`tests/shown-files.test.ts`. No real agent has called `show_file`. Not verified: which folder Codex's shared daemon and
+`agy acp` start the mailbox in, and whether Codex's sandbox lets a command write to the session's own folder under `/tmp`.
+
 The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for
 Claude Code, through the app's own `deliver` with the stand-in `claude` command and daemon (a running worker, live-only
 delivery refused for a parked job, a parked job resumed then sent to once, an idle worker on an earlier build

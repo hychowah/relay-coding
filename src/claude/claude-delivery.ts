@@ -1,4 +1,5 @@
-// What the coding mailbox may ask of Claude Code: one message into a conversation, and a new session.
+// What the coding mailbox may ask of Claude Code: one message into a conversation, and a new session; and the app's checked
+// file read, with Claude Code's daemon control key kept out, for a file a session shows the user.
 //
 // One message into a Claude Code conversation, the one way both the screen's send and the coding mailbox deliver:
 // the conversation's folder from its transcript, a resume only as the caller allows, delivery through the daemon's
@@ -10,6 +11,7 @@
 // it keeps its own de-duplication of requests and its record of sends. Claude Code's commands run in this process's
 // environment, so a caller that runs inside a Claude Code session removes that session's markers first (the mailbox
 // does, at start).
+import { fileBytes, localFiles } from "../code-browser.ts";
 import type { MessageFile, StartOutcome } from "../config.ts";
 import type { SendReceipt } from "../send-log.ts";
 import { page } from "../transcripts.ts";
@@ -43,6 +45,10 @@ export interface DeliveryRequest {
   wanted?: () => boolean; // asked right before a resume and before the message is written: false delivers nothing
   receipt?: SendReceipt; // the screen's send record, filled in as delivery goes
 }
+
+/** A file's bytes by the code browser's rules (`fileBytes`), for a relative path under `root`, a real path the caller checked. */
+export const readChecked = (root: string, file: string, limit: number) =>
+  fileBytes(localFiles(() => [claudeCode.daemonControlKeyPath()]), root, file, limit);
 
 /** A conversation's folder, for a resume, and, when `answering`, the transcript turn that checks a direct reply. */
 export async function conversationContext(id: string, answering: boolean) {

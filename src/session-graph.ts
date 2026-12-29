@@ -12,7 +12,7 @@ import type { Worktree } from "./workspace.ts";
 const HOUR = 60 * 60_000;
 const QUIET = HOUR / 4; // ms a session writes nothing before it can count as halted
 const DONE_SHOWN = 12 * HOUR; // how long a merged or closed session stays
-const OTHER_SHOWN = 24 * HOUR; // how long any other finished session stays after its last write
+const OTHER_SHOWN = 24 * HOUR; // how long any other session at rest stays after its last write
 
 /**
  * What the graph shows a session as, one of:
@@ -196,7 +196,9 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const toldToWait = held === undefined && fromOrchestrator?.kind === "wait";
     const workLeft = unfinished && (stage === "building" || stage === "fixing-findings");
     const lastSign = Math.max(row.lastWriteAt, report?.at ?? 0, ...owes.map(({ at }) => at));
-    const quiet = !working && !asks && !asked.length && !row.uncertain && now - lastSign >= QUIET;
+    // The user is done with a finished session, but not with a question it still asks through the mailbox.
+    const finished = row.finished && !asked.length;
+    const quiet = !finished && !working && !asks && !asked.length && !row.uncertain && now - lastSign >= QUIET;
     // A brief is due from its session's start until its hand-back, so a session that owes counts only when it waits for
     // nothing itself. An orchestrator that owes counts also while other work of its is out.
     const halted = quiet && !incomplete && (held !== undefined ? owes.length > 0
@@ -205,8 +207,8 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const state: GraphState = asks ? "asking" : working ? "working" : closed ? "closed" : merged && !halted ? "merged"
       : halted ? (choice ? "later" : "halted") : held !== undefined ? "asleep" : waitsFor || (toldToWait && workLeft) ? "waiting" : "idle";
     const since = state === "closed" ? choice!.at : state === "merged" ? record!.at! : row.lastWriteAt;
-    const shown = state === "closed" || state === "merged" ? now - since < DONE_SHOWN
-      : state !== "idle" && state !== "waiting" && state !== "asleep" || unfinished || now - row.lastWriteAt < OTHER_SHOWN;
+    const shown = !finished && (state === "closed" || state === "merged" ? now - since < DONE_SHOWN
+      : state !== "idle" && state !== "waiting" && state !== "asleep" || unfinished || now - row.lastWriteAt < OTHER_SHOWN);
     const { reviewing: _, ...summary } = report ?? { reviewing: [] };
     const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, agentName: agentNames[row.agent],
       status: row.status, state, since, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),

@@ -18,7 +18,7 @@ function world() {
   const log: MailboxState = { messages, reports: new Map(), questions: [], orchestrators: new Map(), formerOrchestrators: new Set() };
   const session = (fields: Partial<FullRow> = {}) => {
     const row: FullRow = { agent: "claude", id: randomUUID(), title: "A change", folder: linked, running: true, status: "idle", asking: undefined, asked: undefined,
-      lastWriteAt: now - hour, startedAt: 1, replyRevision: 10, lastReply: "Done so far.", pinned: false, uncertain: false, ...fields } as FullRow;
+      lastWriteAt: now - hour, startedAt: 1, replyRevision: 10, lastReply: "Done so far.", pinned: false, uncertain: false, finished: false, ...fields } as FullRow;
     rows.push(row);
     return `${row.agent}:${row.id}`;
   };
@@ -143,6 +143,36 @@ test("finished sessions leave by age, and a project with its last one", () => {
   assert.deepEqual(w.graph({ now: now + 2 * hour }).projects, [], "its sleeping orchestrator does not keep it");
   w.rows.at(-1)!.status = "running";
   assert.equal(w.graph({ now: now + 2 * hour }).projects[0]!.orchestrator?.state, "working");
+});
+
+test("a session the sidebar finished leaves the graph and its counts, unless a question of its is open", () => {
+  const w = world(), one = w.session(), done = w.session({ finished: true }), merged = w.session({ finished: true }), closed = w.session({ finished: true });
+  w.orchestrator();
+  w.say(role, done, "brief", { replyDue: true });
+  w.say(role, merged, "merged", { at: now - hour });
+  w.choices.set(closed, { choice: "closed", at: now - hour, replyRevision: 10 });
+  assert.deepEqual(w.graph().projects[0]!.sessions.map(({ key }) => key), [one]);
+  assert.deepEqual([w.graph().counts, w.graph().lines], [{ asking: 0, halted: 1 }, []]);
+  const question = w.ask(done);
+  assert.equal(w.find(done)?.state, "asking");
+  assert.deepEqual(w.graph().counts, { asking: 1, halted: 1 });
+  assert.notEqual(w.find(done, { stands: () => "answering" }), undefined, "its answer is still on its way");
+  w.settled.add(question);
+  assert.equal(w.find(done), undefined);
+  assert.deepEqual(w.graph().counts, { asking: 0, halted: 1 });
+});
+
+test("a finished session or orchestrator keeps no project, and the orchestrator its ring while another does", () => {
+  const w = world(), one = w.session({ finished: true });
+  w.orchestrator({ finished: true });
+  w.say(one, role, "hand-back", { replyDue: true });
+  assert.deepEqual([w.graph().projects, w.graph().waiting], [[], []]);
+  const other = w.session();
+  assert.deepEqual([w.find(role)?.state, w.find(other)?.state, w.find(one)], ["asleep", "halted", undefined]);
+  assert.deepEqual(w.graph().counts, { asking: 0, halted: 1 }, "a reply the finished orchestrator owes does not count");
+  w.rows[1]!.finished = false;
+  w.rows[2]!.finished = true;
+  assert.deepEqual([w.graph().projects.length, w.find(role)?.state], [1, "halted"], "one that is not finished and owes a reply keeps it");
 });
 
 test("what waits for the user is listed once each, questions before halted sessions", () => {

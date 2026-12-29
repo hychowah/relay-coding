@@ -81,8 +81,12 @@ keeps the draft and shows why until you edit it or send again.
 
 The switch above the sidebar changes between **Workspace**, the screen described above, and **Graph**, which shows
 the running and unfinished sessions of all projects at once. The number on **Graph** is how much waits for you there;
-it is left out while it is not known. The browser remembers your choice. Switching keeps the open session,
-its unsent message, the open files and the terminal. What Relay opens always shows in Workspace.
+it is left out while it is not known. A session under **Finished**, by hand or by automatic cleanup (also an older one the
+sidebar no longer has room for), is not in the graph and does not count, until something brings it back to **Recent**.
+One that asks you something through the mailbox stays until you answer or dismiss the question. A finished orchestrator
+keeps its ring only while another session keeps its project there, and never shows as stopped.
+The browser remembers your choice. Switching keeps the open session, its unsent message, the open files and the
+terminal. What Relay opens always shows in Workspace.
 
 In the graph each project has a ring for its orchestrator, with its sessions beside it and you in the middle (below the
 graph on a phone). The lines come from the coding mailbox:
@@ -440,7 +444,8 @@ A message whose answer did not come back is not sent again: check the conversati
   counts unchanged. Older sessions won’t take the places it clears.
   Restoring a session starts the clock again.
   Clear the field and save to turn cleanup off. Sessions you finished by
-  hand stay finished. Neither choice deletes history.
+  hand stay finished. Neither choice deletes history. Both also take a
+  session out of the [graph](#workspace-and-graph).
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Pins are kept in this

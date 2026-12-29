@@ -194,7 +194,7 @@ test('Not waiting clears an abandoned Codex question from the header and the wor
   assert.equal(await heading.locator('.badge').getAttribute('class'), 'badge idle');
   await picker.click();
   await frame.getByRole('button', { name: 'Repo', exact: true }).waitFor();
-  assert.equal(await frame.locator('#activity-repo').count(), 0);
+  await frame.locator('#activity-repo').waitFor({ state: 'detached' }); // with the next listing
   assert.deepEqual(failures, []);
 });
 

@@ -44,8 +44,8 @@ export const canFinish = (activity: SessionActivity) =>
   !activity.asking && (activity.status === "idle" || activity.status === "stopped");
 
 /** A conversation in the listing without a cut. `uncertain`: its agent could not say which conversations run, so a row
-    that looks idle may be working. */
-export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply"> & { uncertain: boolean };
+    that looks idle may be working. `finished`: by hand or by automatic cleanup, as the sidebar decides it. */
+export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply"> & { uncertain: boolean; finished: boolean };
 
 /**
  * The two listings over the same candidates.
@@ -55,8 +55,8 @@ export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply"> & { uncertai
  * without changing the transcript's age or the workspace order. Pins beyond the recent cut still show.
  * Activity counts include conversations outside either list. An agent with an uncertain roster stays visible.
  *
- * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts and cleanup, and every one that
- * works or needs the user. No order.
+ * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
+ * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement) {
@@ -72,38 +72,53 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
     return own;
   };
   const warningOf = (answers: { warning?: string }[]) => answers.flatMap(({ warning }) => warning ? [warning] : []).join(" ") || undefined;
+  type Answer = { agent: Agent; candidate: { id: string; lastWriteAt: number }; warning?: string };
+  /** The one rule of what is finished, for a listing that begins now. */
+  function finishing() {
+    const days = cleanup.days, cutoff = days === null ? -Infinity : Date.now() - days * 86_400_000;
+    return { days, of({ agent, candidate: { id, lastWriteAt }, warning }: Answer) {
+      const choice = cleanup.choice(agent, id), at = Math.max(lastWriteAt, choice?.at ?? 0);
+      const revision = warning ? undefined : choice?.finishedAtByte;
+      return { at, byHand: revision !== undefined,
+        /** How the looked-at row is finished, if it is. A newer message ends a finish by hand. */
+        async how(row: Row, messages: { since(after: number): Promise<boolean> } | undefined): Promise<"hand" | "cleanup" | undefined> {
+          if (!canFinish(row)) return;
+          if (revision !== undefined && messages && !await messages.since(revision).catch(() => true)) return "hand";
+          if (!warning && !row.pinned && at <= cutoff) return "cleanup";
+        } };
+    } };
+  }
   async function all(wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) {
-    const answers = await gather(), rows: FullRow[] = [];
+    const answers = await gather(), rows: FullRow[] = [], { of } = finishing();
     // One conversation can have files in two folders; the newest is the one it goes on in.
     const newest = new Map<string, number>();
     for (const { agent, candidates } of answers) for (const { id, lastWriteAt } of candidates) newest.set(`${agent}:${id}`, Math.max(lastWriteAt, newest.get(`${agent}:${id}`) ?? 0));
-    for (const { agent, candidates, warning } of answers) for (const { id, lastWriteAt, look } of candidates) {
+    for (const { agent, candidates, warning } of answers) for (const candidate of candidates) {
+      const { id, lastWriteAt, look } = candidate;
       if (newest.get(`${agent}:${id}`) !== lastWriteAt) continue;
       newest.delete(`${agent}:${id}`);
       let looked = await look((folder) => wanted({ agent, id, folder, lastWriteAt }));
       // A row it did not list has no reply, so one that shows all the same is looked at again.
       if (looked && !looked.listed && live(rowOf(agent, looked.row))) looked = await look(() => true);
-      if (looked?.listed) rows.push({ ...rowOf(agent, looked.row), startedAt: looked.row.startedAt, lastReply: looked.row.lastReply, uncertain: !!warning });
+      if (!looked?.listed) continue;
+      const row = rowOf(agent, looked.row), finished = !!await of({ agent, candidate, warning }).how(row, looked.messages);
+      rows.push({ ...row, startedAt: looked.row.startedAt, lastReply: looked.row.lastReply, uncertain: !!warning, finished });
     }
     return { rows, warning: warningOf(answers) };
   }
   async function sidebar(accept: (folder: string) => boolean = () => true) {
     const answers = await gather();
-    const days = cleanup.days, cutoff = days === null ? -Infinity : Date.now() - days * 86_400_000;
-    const candidates = answers.flatMap(({ agent, candidates, warning }) => candidates.map((candidate) => {
-      const choice = cleanup.choice(agent, candidate.id);
-      const at = Math.max(candidate.lastWriteAt, choice?.at ?? 0);
-      return { agent, candidate, choice, at, warning };
-    })).sort((a, b) => b.at - a.at);
+    const { days, of } = finishing();
+    const candidates = answers.flatMap(({ agent, candidates, warning }) =>
+      candidates.map((candidate) => ({ agent, candidate, ...of({ agent, candidate, warning }) }))).sort((a, b) => b.at - a.at);
     const rows: Row[] = [], finished: Row[] = [], unlisted: Row[] = [];
     // Track the two cuts before cleanup. Neither a lookup nor its activity depends on the age setting.
     let recentCount = 0, manualCount = 0;
     const latest = new Map<string, number>();
-    for (const { agent, candidate, choice, at, warning } of candidates) {
+    for (const { agent, candidate, byHand, how } of candidates) {
       const pinned = pins.has(agent, candidate.id);
-      const revision = warning ? undefined : choice?.finishedAtByte;
       const inRecent = pinned || recentCount < LISTED_SESSIONS;
-      const listable = inRecent || (revision !== undefined && manualCount < LISTED_SESSIONS);
+      const listable = inRecent || (byHand && manualCount < LISTED_SESSIONS);
       const looked = await candidate.look((folder) => {
         latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
         return listable && accept(folder);
@@ -114,15 +129,14 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
         unlisted.push(row);
         continue;
       }
-      const marked = canFinish(row) && revision !== undefined && looked.messages
-        && !await looked.messages.since(revision).catch(() => true);
-      if (marked) manualCount++;
+      const done = await how(row, looked.messages);
+      if (done === "hand") manualCount++;
       else if (inRecent) recentCount++;
       else {
         unlisted.push(row);
         continue;
       }
-      if (marked || (!warning && !pinned && at <= cutoff && canFinish(row))) {
+      if (done) {
         if (finished.length < LISTED_SESSIONS) finished.push(row);
       } else rows.push(row);
     }

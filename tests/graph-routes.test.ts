@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openLog, postStatus, record, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
-import { agyLines, antigravityStore, claudeAgents, claudeLines, codexLines, gitTarget, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
+import { agyLines, antigravityStore, claudeAgents, claudeLines, codexLines, gitTarget, said, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
 import { HOLD } from "./agy-stand-in.ts";
 
 const hour = 3_600_000;
@@ -20,8 +20,8 @@ async function graphed(t: TestContext) {
   t.after(() => db.close());
   return { ...app, db, repo: join(dir, "repo"), linked: join(dir, "repo-fix-x"),
     claude: (folder: string, age: number, id: string = randomUUID()) => {
-      transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: folder })), Date.now() - age);
-      return { id, side: `claude:${id}` as Address, path: `/api/conversations/claude/${id}` };
+      const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: folder })), Date.now() - age);
+      return { id, file, side: `claude:${id}` as Address, path: `/api/conversations/claude/${id}` };
     },
     running: (id: string) => writeFileSync(claudeAgents.list, JSON.stringify([{ id: id.slice(0, 8), kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "done" }])),
     say: (from: Address, to: Address, kind: any, body = kind) => record(db, { id: randomUUID(), from, to, kind, body }),
@@ -92,6 +92,64 @@ test("later and closed are saved over a restart, and only this app keeps them", 
   assert.equal((await state()).state, "halted", "it replied after what the user saw");
   await post(`${path}/graph`, { choice: "closed", replyRevision });
   assert.equal((await state()).state, "closed");
+});
+
+test("a session under Finished in the sidebar is not in the graph, at once and until something brings it back", async (t) => {
+  const { claude, linked, running, db, graph, post, request } = await graphed(t);
+  const one = claude(linked, 3 * hour), other = claude(linked, hour);
+  const shown = async () => (await graph()).projects.flatMap(({ sessions }: any) => sessions.map(({ conversation }: any) => conversation.id)).sort();
+  const count = async () => (await (await request("/api/graph/waiting")).json()).count;
+  const finish = async (finished: boolean) => {
+    const { groups, finished: done = [] } = await (await request("/api/sessions")).json();
+    const { lastUsedAt } = [...groups.flatMap(({ sessions }: any) => sessions), ...done].find(({ conversation }: any) => conversation.id === one.id);
+    assert.equal((await post(`${one.path}/finish`, { finished, lastUsedAt })).status, 200);
+  };
+  const both = [one.id, other.id].sort();
+  assert.deepEqual([await shown(), await count()], [both, 2]);
+  await finish(true);
+  assert.deepEqual([await shown(), await count()], [[other.id], 1]);
+  await finish(false);
+  assert.deepEqual([await shown(), await count()], [both, 2]);
+
+  // By hand, then a question through the mailbox, then a new message.
+  await finish(true);
+  const question = askUser(db, one.side, { question: "Which?", choices: [] });
+  assert.deepEqual([await shown(), await count()], [both, 2]);
+  assert.equal((await post(`/api/graph/questions/${question}/dismiss`, {})).status, 200);
+  assert.deepEqual(await shown(), [other.id]);
+  // It works: the finish by hand holds once its turn ends without a message.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: one.id.slice(0, 8), kind: "background", sessionId: one.id, pid: process.pid, status: "busy", state: "working" }]));
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(await shown(), both);
+  // It waits at a prompt.
+  writeFileSync(claudeAgents.list, JSON.stringify([{ id: one.id.slice(0, 8), kind: "background", sessionId: one.id, pid: process.pid, status: "waiting", state: "blocked" }]));
+  t.mock.timers.tick(5_000);
+  assert.deepEqual([await shown(), (await graph()).waiting[0].kind], [both, "request"]);
+  running(one.id);
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(await shown(), [other.id]);
+  // Claude Code cannot say what runs.
+  writeFileSync(claudeAgents.list, "broken");
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(await shown(), both);
+  writeFileSync(claudeAgents.list, "[]");
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(await shown(), [other.id]);
+  appendFileSync(one.file, JSON.stringify({ ...said("u2", 9, "user", "One more thing."), cwd: linked }) + "\n");
+  assert.deepEqual(await shown(), both);
+});
+
+test("automatic cleanup takes sessions off the graph too, also those past the sidebar's limits, but no pinned one", async (t) => {
+  const { claude, linked, graph, post } = await graphed(t);
+  const old = claude(linked, 72 * hour), pinned = claude(linked, 72 * hour), fresh = claude(linked, hour);
+  for (let count = 0; count < 31; count++) claude("/srv/example/notes", hour);
+  const shown = async () => (await graph()).projects.find(({ name }: any) => name === "Repo").sessions.map(({ conversation }: any) => conversation.id).sort();
+  assert.equal((await post(`${pinned.path}/pin`, { pinned: true })).status, 200);
+  assert.deepEqual(await shown(), [old.id, pinned.id, fresh.id].sort());
+  assert.equal((await post("/api/session-cleanup", { days: 2 })).status, 200);
+  assert.deepEqual(await shown(), [pinned.id, fresh.id].sort());
+  assert.equal((await post("/api/session-cleanup", { days: null })).status, 200);
+  assert.deepEqual(await shown(), [old.id, pinned.id, fresh.id].sort());
 });
 
 test("an answer settles its question only once the session has it", async (t) => {

@@ -1,0 +1,406 @@
+// A project's orchestrator: starting one, and handing its role over to a new session, by the user's press or by itself.
+// Both are one thing here, a takeover: a session is to become the orchestrator, in place of another or of none. A project
+// has at most one, saved, and this file holds every rule of it. `next` reads the record and what the mailbox and the
+// sessions say now, and answers what follows, so a restart, a late answer and a lost one need no rule of their own:
+//
+// 1. The next step is saved before its action. Only a refusal, which says that nothing happened, takes it back. So a
+//    crash, a lost answer and an unclear one leave the same record, and nothing is done twice. One takeover never starts
+//    a second session.
+// 2. An action that did not work waits for the user. Nothing repeats itself.
+// 3. Whether the app may act is worked out before each action, never kept: the user pressed for the whole takeover, or
+//    automatic is on and the saved mode asks for approvals.
+// 4. A time limit only changes what the user is offered. A release or a claim after it still counts.
+//
+// The mailbox alone says who holds the role, and the app never writes it: it asks sessions to release or claim. What is
+// not known moves nothing. This module knows no agent: server.ts gives it what it may do to sessions.
+import { randomUUID } from "node:crypto";
+import type { DrivenAgent, StartOutcome } from "./config.ts";
+import type { MailboxState, Role, Side } from "./mailbox-log.ts";
+import type { OrchestratorStore } from "./store.ts";
+
+/** What a project's new orchestrators start with. `model` and `effort` as the form names them; none is the agent's own. */
+export interface OrchestratorChoices { agent: DrivenAgent; model?: string; effort?: string; permissionMode: string; message: string }
+
+/**
+ * `waiting`: nothing was sent; the old session is still at something. `asked`: the request to hand over went out, or may have.
+ * `ready`: the new session may start, and none has. `claiming`: a start went out, or may have.
+ * `stopping`: the new session holds the role, and the old one is left to stop.
+ * `keeping`: the handover is off, and the old session was told to keep the role or take it back.
+ * `ended`: another session has the role, so nothing more is done here; the user has still to see it.
+ */
+export const STEPS = ["waiting", "asked", "ready", "claiming", "stopping", "keeping", "ended"] as const;
+export type Step = typeof STEPS[number];
+
+export interface Takeover {
+  id: string;
+  by: "user" | "auto"; // whose word the whole takeover rests on
+  from?: Side; // the orchestrator it replaces; none for a first start
+  folder?: string; // where that one works, and the new one starts
+  step: Step;
+  at: number; // when the step began, or the user last had it repeated (ms)
+  fresh?: true; // Start fresh: the new session replaces the old one, which did not release the role
+  session?: Side; // the new session, only once its start was confirmed
+  anyReview?: true; // the user said not to wait for a review
+  tried?: true; // the stop of the old session went out
+  problem?: string; // why the last action did not work, a sentence for the screen
+  trustDirectory?: string; // the folder the user would have to trust for the start
+}
+
+/** A session as it is now. `working`: in a turn, also one that stands at an approval or a question. `atRest`: nothing of
+    it runs that a stop would end. */
+export interface SessionLook { folder: string; working: boolean; needsUser: boolean; atRest: boolean; contextUsed?: number }
+
+/** What the lifecycle may do to sessions. Each call acts at most once, and none throws but `look` and `stop`. */
+export interface OrchestratorSessions {
+  /** Reads one, starting nothing. Undefined when it has no transcript here; throws when that cannot be told now. */
+  look(session: Side): Promise<SessionLook | undefined>;
+  /** Starts a session for the project, in `folder` while that is one of its worktrees, else in its main one. */
+  start(project: string, folder: string | undefined, choices: OrchestratorChoices, text: string, trustDirectory?: string): Promise<StartOutcome>;
+  /** Sends one message, first waking a session that sleeps. `refused`: it has nothing of it. `unconfirmed`: it may have,
+      or the message waits in this app's own queue, which a restart clears. */
+  tell(session: Side, text: string): Promise<{ kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string }>;
+  stop(session: Side): Promise<void>;
+}
+
+const FULL = .8; // how full its context is when automatic hands an orchestrator over
+const MINUTE = 60_000;
+const LATE: Record<Step, number> = { waiting: Infinity, asked: 10 * MINUTE, ready: Infinity, claiming: 5 * MINUTE, stopping: 5 * MINUTE, keeping: 10 * MINUTE, ended: Infinity };
+const KEPT = MINUTE; // how long the old session must have held the role after it was told to keep it
+const CONTEXT_EVERY = MINUTE; // how often automatic reads how full an orchestrator is
+
+const CLAIM = "Call claim_orchestrator for this repository, then read_open_messages.";
+const REPLACE = "Call claim_orchestrator for this repository with replace set to true, because the user asked for it, then read_open_messages.";
+/** Every text the app sends of its own, which the screen shows. `claim` and `replace` follow the user's start message. */
+export const TEXTS = {
+  message: "You are the orchestrator for this repository.",
+  claim: CLAIM, replace: REPLACE,
+  request: "Please hand over your role as this repository's orchestrator to a new session. Write down what it must know: the merge order, "
+    + "held merges, what the user decided, and what you learned that is not written anywhere. If you have open questions to the user, include "
+    + "them and close them with close_question. Then call release_orchestrator with that text and end your turn. If you do not have that tool, "
+    + "say so and end your turn.",
+  keep: "The handover is off. You stay this repository's orchestrator. If you already called release_orchestrator, call claim_orchestrator "
+    + "again, then read_open_messages.",
+};
+
+/** What a takeover's next step rests on. `old`: the session it replaces, read only in the steps that need it; undefined
+    when that cannot be told. `reviewing`: the old session has a change in review. */
+interface Facts { now: number; role: Role; old?: SessionLook; reviewing: boolean; auto: boolean; skipsApprovals: boolean }
+
+// The mode matters only for a start still to come.
+const permitted = ({ by, step }: Takeover, { auto, skipsApprovals }: Facts) => by === "user" || (auto && (!skipsApprovals || step === "stopping"));
+const late = ({ step, at }: Takeover, now: number) => now - at >= LATE[step];
+
+/** `end`: the takeover goes. `done`: its session has the role. `kept`: it came to nothing, so automatic leaves the old session alone.
+    `dropped`: automatic has no more reason for it. */
+type Next = { kind: "wait" } | { kind: "step"; step: Step } | { kind: "act"; act: "ask" | "start" | "stop" } | { kind: "end"; how: "done" | "kept" | "dropped" };
+
+/** What follows for a takeover, without the user. */
+function next(takeover: Takeover, facts: Facts): Next {
+  const { step, from, session, fresh, problem } = takeover, { role, old, now } = facts;
+  const wait: Next = { kind: "wait" }, holder = role.kind === "held" ? role.by : undefined;
+  const act = (act: "ask" | "start" | "stop"): Next => permitted(takeover, facts) && !problem ? { kind: "act", act } : wait;
+  if (role.kind === "unreadable" || step === "ended") return wait;
+  // Nobody ever held it: true for a first start. Else the mailbox lost what it knew, which is no release.
+  if (role.kind === "never" && from) return wait;
+  if (holder && holder !== from && (holder !== session || step === "keeping")) return from || session ? { kind: "step", step: "ended" } : { kind: "end", how: "done" };
+  switch (step) {
+    case "waiting":
+      if (!holder) return { kind: "step", step: "ready" };
+      if (takeover.by === "auto" && (!facts.auto || (old?.contextUsed !== undefined && old.contextUsed < FULL))) return { kind: "end", how: "dropped" };
+      return !old || old.working || old.needsUser || (facts.reviewing && !takeover.anyReview) ? wait : act("ask");
+    case "asked": return holder ? wait : { kind: "step", step: "ready" };
+    case "ready": return holder && !fresh ? { kind: "step", step: "ended" } : act("start");
+    case "claiming":
+      if (session && holder === session) return from ? { kind: "step", step: "stopping" } : { kind: "end", how: "done" };
+      return holder && !fresh ? { kind: "step", step: "ended" } : wait;
+    case "stopping":
+      if (holder === from) return { kind: "step", step: "ended" };
+      if (!holder || !old) return wait;
+      return old.atRest ? { kind: "end", how: "done" } : old.working || takeover.tried ? wait : act("stop");
+    case "keeping":
+      return holder === from && now - takeover.at >= KEPT && old && !old.working ? { kind: "end", how: "kept" } : wait;
+  }
+}
+
+/**
+ * What the user can press. `continue` gives their word for the whole takeover; every other press allows that one action.
+ * `cancel`: the handover is off; `ask-now`: not to wait for the review; `retry`: the step's own action once more;
+ * `fresh`: start without a handover; `remind`: ask the new session to claim the role; `give-back`: ask the old one to
+ * take it back; `stop`: stop the old session; `leave`: the app does nothing more; `dismiss`: seen.
+ */
+export const OFFERS = ["cancel", "ask-now", "continue", "retry", "fresh", "remind", "give-back", "stop", "leave", "dismiss"] as const;
+export type Offer = typeof OFFERS[number];
+
+/** What is offered now: the one rule for what the screen draws and what a press may do. */
+function offers(takeover: Takeover, facts: Facts): Offer[] {
+  const { step, from, session, problem } = takeover, { role, old } = facts;
+  const holder = role.kind === "held" ? role.by : undefined, passed = late(takeover, facts.now), allowed = permitted(takeover, facts);
+  // Without the mailbox nobody can say what an action would meet; only looking away is safe.
+  if (role.kind === "unreadable" || (role.kind === "never" && from)) return ["leave"];
+  switch (step) {
+    case "waiting": return [...(!allowed ? ["continue" as const] : problem ? ["retry" as const] : []),
+      ...(allowed && !problem && facts.reviewing && !takeover.anyReview && old && !old.working && !old.needsUser ? ["ask-now" as const] : []), "cancel"];
+    case "asked": return holder !== from ? [] : [...(passed || problem ? ["retry" as const, "fresh" as const] : []), "cancel"];
+    case "ready": return !allowed && !problem ? ["continue", "give-back"] : problem ? ["retry", from ? "give-back" : "dismiss"] : [];
+    case "claiming": return passed || problem ? [...(session ? ["remind" as const] : []), ...(from ? ["give-back" as const] : []), "leave"] : [];
+    case "stopping": return !allowed || takeover.tried || passed ? [...(holder === session ? ["stop" as const] : []), "leave"] : [];
+    case "keeping": return passed || problem ? ["retry", "leave"] : [];
+    case "ended": return from && holder && holder !== from ? ["stop", "leave"] : ["dismiss"];
+  }
+}
+
+/** A takeover as the screen shows it. `needsUser`: it goes no further without them. */
+export interface TakeoverView {
+  id: string; step: Step; by: "user" | "auto"; at: number; from?: Side; session?: Side; fresh?: true; holder?: Side;
+  problem?: string; trustDirectory?: string;
+  late: boolean; reviewing: boolean; oldBusy: "working" | "asking" | null;
+  /** Why the app may not go on by itself: automatic was turned off, or the saved mode skips approvals. */
+  paused?: "off" | "mode";
+  unknown?: true; // the mailbox cannot say who holds the role
+  offers: Offer[]; needsUser: boolean;
+}
+
+function viewOf(takeover: Takeover, facts: Facts): TakeoverView {
+  const { id, step, by, at, from, session, fresh, problem, trustDirectory } = takeover, { role, old } = facts, offered = offers(takeover, facts);
+  const unknown = role.kind === "unreadable" || (role.kind === "never" && !!from);
+  return { id, step, by, at, late: late(takeover, facts.now), reviewing: facts.reviewing, oldBusy: old?.needsUser ? "asking" : old?.working ? "working" : null,
+    offers: offered, needsUser: offered.some((offer) => offer !== "cancel" && offer !== "ask-now") && !unknown,
+    ...(from ? { from } : {}), ...(session ? { session } : {}), ...(fresh ? { fresh } : {}), ...(role.kind === "held" ? { holder: role.by } : {}),
+    ...(problem ? { problem } : {}), ...(trustDirectory ? { trustDirectory } : {}), ...(unknown ? { unknown: true as const } : {}),
+    ...(permitted(takeover, facts) || !["waiting", "ready", "stopping"].includes(step) ? {} : { paused: facts.auto ? "mode" as const : "off" as const }) };
+}
+
+/** Why nothing was done: `stale`, what the user saw is no longer so; `unavailable`, nothing can be told or saved now. */
+export type Refusal = { refused: string; why: "stale" | "unavailable" };
+const STALE: Refusal = { refused: "This has changed meanwhile. Look at it again.", why: "stale" };
+const UNREADABLE: Refusal = { refused: "The saved handovers could not be read (orchestrators.json in the data folder), so the app starts and stops no orchestrator.", why: "unavailable" };
+const NO_MAILBOX: Refusal = { refused: "The coding mailbox could not be read just now. Try again.", why: "unavailable" };
+
+/**
+ * The orchestrators this app starts and hands over. `check` moves everything that can move on by itself; the server
+ * calls it from a timer, and nothing here waits for a screen. What concerns one project runs one after another.
+ */
+export function createOrchestrators({ store, mailbox, sessions, reviewing, defaults, skipsApprovals }: {
+  store: OrchestratorStore; sessions: OrchestratorSessions;
+  mailbox: { role(project: string): Role; read(): MailboxState | { unavailable: string } };
+  /** The sessions whose change `lead` has in review. */
+  reviewing: (mailbox: MailboxState, lead: Side) => Side[];
+  /** The choices of a project the user has saved none for. */
+  defaults: (project: string) => Promise<OrchestratorChoices | undefined>;
+  skipsApprovals: (choices: OrchestratorChoices) => boolean;
+}) {
+  const turns = new Map<string, Promise<unknown>>(), contextRead = new Map<string, number>(), checking = new Set<string>();
+  const seen = new Map<string, Pick<Facts, "old" | "reviewing">>(); // the last look, so a page's read starts none
+  function inTurn<T>(project: string, work: () => Promise<T>): Promise<T> {
+    const done = (turns.get(project) ?? Promise.resolve()).then(work), settled = done.then(() => {}, () => {});
+    turns.set(project, settled);
+    void settled.then(() => { if (turns.get(project) === settled) turns.delete(project); });
+    return done;
+  }
+  // The default choices as last worked out, so that nothing has to wait between an action's permission and its save.
+  const fallback = new Map<string, OrchestratorChoices>();
+  const choicesNow = (project: string) => store.get(project).choices ?? fallback.get(project);
+  async function choicesOf(project: string) {
+    const usual = store.get(project).choices ? undefined : await defaults(project);
+    if (usual) fallback.set(project, usual);
+    return choicesNow(project);
+  }
+
+  /** Reads what the takeover's step rests on, then answers the facts. */
+  async function factsOf(project: string, { step, from }: Takeover): Promise<Facts> {
+    let old = from && ["waiting", "stopping", "keeping", "ended"].includes(step) ? await sessions.look(from).catch(() => undefined) : undefined;
+    let reviews = false;
+    if (from && step === "waiting") {
+      const log = mailbox.read();
+      if ("unavailable" in log) old = undefined; // nobody can say what it has in hand
+      else reviews = reviewing(log, from).length > 0;
+    }
+    seen.set(project, { old, reviewing: reviews });
+    await choicesOf(project);
+    return factsNow(project);
+  }
+  /** The facts by the last look; the role, automatic and the choices as they are now. */
+  function factsNow(project: string): Facts {
+    const choices = choicesNow(project);
+    return { now: Date.now(), role: mailbox.role(project), reviewing: false, ...seen.get(project), auto: !!store.get(project).auto, skipsApprovals: !choices || skipsApprovals(choices) };
+  }
+  const change = (project: string, takeover: Takeover, fields: Partial<Takeover>) => {
+    const changed = { ...takeover, ...fields };
+    store.set(project, { takeover: changed });
+    return changed;
+  };
+  /** To another step, without what the last one left. */
+  const toStep = (project: string, takeover: Takeover, step: Step, fields: Partial<Takeover> = {}) =>
+    change(project, takeover, { step, at: Date.now(), problem: undefined, trustDirectory: undefined, ...fields });
+  function end(project: string, { from, session }: Takeover, how: "done" | "kept" | "dropped") {
+    store.set(project, { takeover: undefined, ...(how === "done" && from && session ? { previous: { by: session, of: from } } : {}),
+      ...(how === "kept" && from ? { declined: from } : {}) });
+    seen.delete(project);
+  }
+
+  async function ask(project: string, takeover: Takeover) {
+    // Once a request went out, a refused repeat does not make it unsent.
+    const first = takeover.step === "waiting", asked = toStep(project, takeover, "asked");
+    const told = await sessions.tell(takeover.from!, TEXTS.request);
+    if (told.kind !== "sent") change(project, asked, { ...(first && told.kind === "refused" ? { step: "waiting" } : {}), problem: told.reason });
+  }
+  async function start(project: string, takeover: Takeover, trustDirectory?: string): Promise<StartOutcome> {
+    const choices = choicesNow(project);
+    if (!choices) {
+      const reason = "No workspace here lists this project";
+      change(project, takeover, { problem: `${reason}.` });
+      return { kind: "refused", reason };
+    }
+    const starting = toStep(project, takeover, "claiming");
+    const outcome = await sessions.start(project, takeover.folder, choices, `${choices.message}\n\n${takeover.fresh ? REPLACE : CLAIM}`, trustDirectory);
+    if (outcome.kind === "started") change(project, starting, { session: `${choices.agent}:${outcome.conversationId}` });
+    else change(project, starting, { problem: `${outcome.reason}.`, ...(outcome.kind === "refused" ? { step: "ready", trustDirectory: outcome.trustDirectory } : {}) });
+    return outcome;
+  }
+  async function stop(project: string, takeover: Takeover) {
+    const trying = change(project, takeover, { tried: true, problem: undefined });
+    // At rest there is nothing to stop, and an agent may refuse a stop then.
+    try { if (!seen.get(project)?.old?.atRest) await sessions.stop(takeover.from!); return true; }
+    catch (error) { change(project, trying, { problem: `${(error as Error).message.replace(/\.$/, "")}.` }); return false; }
+  }
+  async function keep(project: string, takeover: Takeover) {
+    const keeping = toStep(project, takeover, "keeping"), told = await sessions.tell(takeover.from!, TEXTS.keep);
+    if (told.kind !== "sent") change(project, keeping, { problem: told.reason });
+  }
+
+  /** Moves a project's takeover on until it has to wait. */
+  async function advance(project: string) {
+    for (let moves = 0; moves < 8; moves++) {
+      const takeover = store.get(project).takeover;
+      if (!takeover) return;
+      const facts = await factsOf(project, takeover), then = next(takeover, facts);
+      if (then.kind === "wait") return;
+      if (then.kind === "end") return end(project, takeover, then.how);
+      if (then.kind === "step") toStep(project, takeover, then.step);
+      else await { ask, start, stop }[then.act](project, takeover);
+    }
+  }
+
+  /** Begins an automatic handover once the orchestrator's context is nearly full. */
+  async function watchContext(project: string) {
+    const role = mailbox.role(project), { declined } = store.get(project);
+    if (role.kind !== "held" || role.by === declined || Date.now() - (contextRead.get(project) ?? -Infinity) < CONTEXT_EVERY) return;
+    contextRead.set(project, Date.now());
+    const now = await sessions.look(role.by).catch(() => undefined);
+    if (!now || (now.contextUsed ?? 0) < FULL || !store.get(project).auto) return;
+    store.set(project, { takeover: { id: randomUUID(), by: "auto", from: role.by, folder: now.folder, step: "waiting", at: Date.now() } });
+  }
+
+  /** Saves with a reason for the screen when it cannot. */
+  const saved = <T>(work: () => Promise<T>): Promise<T | Refusal> => work().catch((error): Refusal => {
+    console.warn(`An orchestrator's handover could not go on: ${(error as Error).message}`);
+    return { refused: "The handover could not be saved, so nothing more was done.", why: "unavailable" };
+  });
+
+  return {
+    /** Why this app starts and stops no orchestrator, if so. */
+    unavailable: store.unreadable ? UNREADABLE.refused : undefined,
+
+    /** Moves on what can move by itself. A project whose last check still waits or runs gets no second one. Never throws. */
+    async check() {
+      if (store.unreadable) return;
+      await Promise.all(store.projects.filter((project) => !checking.has(project)).map(async (project) => {
+        const { takeover, auto } = store.get(project);
+        if (!takeover && !auto) return;
+        checking.add(project);
+        await inTurn(project, () => saved(async () => {
+          if (!store.get(project).takeover) await watchContext(project);
+          await advance(project);
+        }));
+        checking.delete(project);
+      }));
+    },
+
+    /** The project's settings, who holds the role, and the takeover under way. Starts nothing. */
+    async read(project: string) {
+      const { takeover, auto, previous } = store.get(project), role = mailbox.role(project);
+      return { choices: await choicesOf(project), auto: !!auto, role, ...(takeover ? { takeover: viewOf(takeover, factsNow(project)) } : {}),
+        // Only while the session it brought in still leads.
+        ...(previous && role.kind === "held" && role.by === previous.by ? { previous: previous.of } : {}) };
+    },
+
+    /** Saves the choices new orchestrators of the project start with. */
+    choose(project: string, choices: OrchestratorChoices): Refusal | undefined {
+      if (store.unreadable) return UNREADABLE;
+      store.set(project, { choices });
+    },
+    /** Turns automatic on or off, at once also for a takeover that is under way. */
+    automatic(project: string, auto: boolean): Refusal | undefined {
+      if (store.unreadable) return UNREADABLE;
+      const { takeover } = store.get(project), unsent = !auto && takeover?.by === "auto" && takeover.step === "waiting";
+      store.set(project, { auto: auto || undefined, ...(auto ? { declined: undefined } : {}), ...(unsent ? { takeover: undefined } : {}) });
+      contextRead.delete(project);
+    },
+
+    /** The user's Start orchestrator, for a project whose role is free: saves the choices and starts one session. A refused start leaves nothing. */
+    start: (project: string, choices: OrchestratorChoices, trustDirectory?: string): Promise<StartOutcome | Refusal> => inTurn(project, () => saved(async (): Promise<StartOutcome | Refusal> => {
+      if (store.unreadable) return UNREADABLE;
+      if (store.get(project).takeover) return STALE;
+      const role = mailbox.role(project);
+      if (role.kind === "unreadable") return NO_MAILBOX;
+      if (role.kind === "held") return { ...STALE, refused: "This project already has an orchestrator." };
+      const takeover: Takeover = { id: randomUUID(), by: "user", step: "ready", at: Date.now() };
+      store.set(project, { choices, takeover });
+      const outcome = await start(project, takeover, trustDirectory);
+      if (outcome.kind === "refused") store.set(project, { takeover: undefined });
+      return outcome;
+    })),
+
+    /** The user's Hand over, for the orchestrator they saw. */
+    handOver: (project: string, session: Side): Promise<{ ok: true } | Refusal> => inTurn(project, () => saved(async (): Promise<{ ok: true } | Refusal> => {
+      if (store.unreadable) return UNREADABLE;
+      const role = mailbox.role(project);
+      if (role.kind === "unreadable") return NO_MAILBOX;
+      if (store.get(project).takeover || role.kind !== "held" || role.by !== session) return STALE;
+      const old = await sessions.look(session).catch(() => undefined);
+      if (!old) return { refused: "The orchestrator’s session could not be read just now. Try again.", why: "unavailable" };
+      store.set(project, { takeover: { id: randomUUID(), by: "user", from: session, folder: old.folder, step: "waiting", at: Date.now() } });
+      await advance(project);
+      return { ok: true };
+    })),
+
+    /** One press on what a takeover offers. `id` and `step` are those the user saw. */
+    press: (project: string, { id, step, action, trustDirectory }: { id: string; step: Step; action: Offer; trustDirectory?: string }): Promise<{ ok: true } | Refusal> => inTurn(project, () => saved(async (): Promise<{ ok: true } | Refusal> => {
+      if (store.unreadable) return UNREADABLE;
+      const takeover = store.get(project).takeover;
+      if (!takeover || takeover.id !== id || takeover.step !== step) return STALE;
+      const facts = await factsOf(project, takeover), then = next(takeover, facts);
+      // The mailbox or the session moved it on before the page or the timer saw it: the press was meant for what was.
+      if (then.kind === "step" || then.kind === "end") {
+        await advance(project);
+        return action === "cancel" && facts.role.kind === "released" ? { ...STALE, refused: "The old session already gave up the role, so the handover goes on." } : STALE;
+      }
+      if (!offers(takeover, facts).includes(action)) return STALE;
+      switch (action) {
+        case "cancel":
+          if (step === "asked") await keep(project, takeover);
+          else end(project, takeover, "kept");
+          break;
+        case "ask-now": change(project, takeover, { anyReview: true }); break;
+        case "continue": change(project, takeover, { by: "user", problem: undefined }); break;
+        case "retry":
+          if (step === "waiting") change(project, takeover, { problem: undefined });
+          else if (step === "asked") await ask(project, takeover);
+          else if (step === "ready") await start(project, takeover, trustDirectory);
+          else await keep(project, takeover);
+          break;
+        case "fresh": await start(project, change(project, takeover, { fresh: true })); break;
+        case "remind": {
+          const reminded = toStep(project, takeover, "claiming"), told = await sessions.tell(takeover.session!, takeover.fresh ? REPLACE : CLAIM);
+          if (told.kind !== "sent") change(project, reminded, { problem: told.reason });
+          break;
+        }
+        case "give-back": await keep(project, takeover); break;
+        case "stop": if (await stop(project, takeover) && step === "ended") end(project, takeover, "kept"); break;
+        case "leave": case "dismiss": end(project, takeover, step === "stopping" ? "done" : "kept"); break;
+      }
+      await advance(project);
+      return { ok: true };
+    })),
+  };
+}

@@ -159,6 +159,15 @@ export function recordsOf(mailbox: MailboxState, kept: (session: Side) => Change
   return records;
 }
 
+/** Whether `lead`, an orchestrator, has `session`'s change in review: it was handed back, and `lead` says it reviews it. */
+const inReview = (mailbox: MailboxState | undefined, lead: Side | undefined, session: Side, stage: Stage | undefined) =>
+  stage === "handed-back" && !!lead && !!mailbox?.reports.get(lead)?.reviewing.includes(session);
+/** The sessions whose change `lead` has in review. */
+export function reviewsOf(mailbox: MailboxState, lead: Side, kept: (session: Side) => ChangeRecord | undefined): Side[] {
+  const records = recordsOf(mailbox, kept);
+  return (mailbox.reports.get(lead)?.reviewing ?? []).filter((session) => inReview(mailbox, lead, session, (records.get(session) ?? kept(session))?.stage));
+}
+
 /** The graph those facts make. */
 export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, hideAfterHours, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
   const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
@@ -177,7 +186,7 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const project = held ?? (place.listed ? place.project : record?.project ?? place.project);
     const report = mailbox?.reports.get(session), asked = questions.get(session) ?? [], own = about.get(key) ?? [];
     const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building", merged = held === undefined && said === "merged";
-    const stage: Stage = said === "handed-back" && lead && mailbox?.reports.get(lead)?.reviewing.includes(session) ? "in-review" : said;
+    const stage: Stage = inReview(mailbox, lead, session, said) ? "in-review" : said;
     // Sessions write a question in their reply too, so a reply that only asks is that question. A prompt is its own.
     const request = needsUser(row) && !(asked.length && row.status !== "waiting" && row.status !== "blocked");
     // A question the user has answered, with the answer on its way, waits for the user no more.

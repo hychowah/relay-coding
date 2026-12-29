@@ -134,3 +134,18 @@ test("a write to the mailbox is seen, and reading it is not", { timeout: 10_000 
   say(someone(), someone(), "note");
   while (changes === before) await settled();
 });
+
+test("the role is told as held, released or never held, and what cannot be read is none of these", (t) => {
+  const { log, hold, root, db, file } = mailbox(t), one = someone();
+  assert.deepEqual([log.role("/srv/example/repo"), mailboxLog(join(root, "none")).role("/srv/example/repo")], [{ kind: "never" }, { kind: "never" }]);
+  hold("/srv/example/repo", one);
+  assert.deepEqual(log.role("/srv/example/repo"), { kind: "held", by: one, since: 5 });
+  hold("/srv/example/repo", null);
+  assert.deepEqual(log.role("/srv/example/repo"), { kind: "released" });
+  hold("/srv/example/repo", "someone" as Address);
+  assert.deepEqual(log.role("/srv/example/repo"), { kind: "unreadable" });
+  hold("/srv/example/repo", null);
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  chmodSync(file, 0o666);
+  assert.deepEqual(log.role("/srv/example/repo"), { kind: "unreadable" });
+});

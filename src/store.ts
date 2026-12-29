@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import type { OrchestratorChoices, Takeover } from "./orchestrator.ts";
 import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
@@ -212,6 +213,39 @@ export class ChangeRecords {
     const next = { ...this.records, ...Object.fromEntries(fresh) };
     save(this.file, next);
     this.records = next;
+  }
+}
+
+/** What this app keeps of one project's orchestrator (orchestrator.ts): the choices a new one starts with, whether it is
+    handed over by itself, the takeover under way, the last one that ended well, and the session automatic leaves alone. */
+export interface OrchestratorRecord { choices?: OrchestratorChoices; auto?: true; takeover?: Takeover; previous?: { by: string; of: string }; declined?: string }
+/** The orchestrators' records by project path. A takeover under way may already have started a session, so a file that is
+    there but cannot be read is not taken for empty: `unreadable` is then set, and nothing is saved over it. */
+export class OrchestratorStore {
+  private readonly file: string;
+  private records: Record<string, OrchestratorRecord> = {};
+  readonly unreadable: boolean = false;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "orchestrators.json");
+    if (!existsSync(this.file)) return;
+    try {
+      const saved = JSON.parse(readFileSync(this.file, "utf8"));
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("Not the orchestrators' records.");
+      this.records = saved;
+    } catch { this.unreadable = true; }
+  }
+
+  get projects(): string[] { return Object.keys(this.records); }
+  get(project: string): OrchestratorRecord { return Object.hasOwn(this.records, project) ? this.records[project] : {}; }
+
+  /** Changes some of a project's record; an undefined field goes. Saved before it returns, and with nothing changed when it throws. */
+  set(project: string, fields: Partial<OrchestratorRecord>) {
+    if (this.unreadable) throw new Error("orchestrators.json could not be read");
+    const records = { ...this.records, [project]: { ...this.get(project), ...fields } };
+    save(this.file, records);
+    this.records = JSON.parse(JSON.stringify(records));
   }
 }
 

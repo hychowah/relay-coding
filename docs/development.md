@@ -213,6 +213,14 @@ Record which steps passed, the Codex version, and the device's platform here.
 
 ## What is verified
 
+Starting and handing over an orchestrator is verified only against stand-ins: its rules in `tests/orchestrator.test.ts`,
+over a made-up mailbox and sessions, with the server cut off during the request, the start and the stop, and its routes
+in `tests/orchestrator-routes.test.ts`, over the mailbox package's own claim and release, a stand-in Claude Code and a
+stand-in Codex. Not verified: that a real session hands over, releases and claims when asked; that `claude --bg` takes a
+start message of several lines that begins with `/`; whether a new session stops for an approval before it claims;
+a Codex or Antigravity orchestrator that is woken and answers; and what the reading once a minute of a long
+orchestrator's conversation costs.
+
 The session graph is verified only against stand-ins: a synthetic mailbox made with the mailbox package's
 own code, synthetic transcripts, and the stand-in `claude`, Codex app-server and `agy acp` for answers. The mailbox's
 messages, statuses and questions of a real day of work, and how many old sessions show as stopped there, were not

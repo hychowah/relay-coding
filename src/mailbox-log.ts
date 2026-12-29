@@ -54,6 +54,13 @@ export interface MailboxState {
   formerOrchestrators: Set<Side>;
 }
 
+/**
+ * Who holds a project's orchestrator role, as the mailbox says it. What starts or stops a session rests on this, so what
+ * is not known is never told as free. `released`: its last holder gave it up, and only that empties a role. `never`: no
+ * session ever held it, or there is no mailbox. `unreadable`: nobody can say now.
+ */
+export type Role = { kind: "held"; by: Side; since: number } | { kind: "released" | "never" | "unreadable" };
+
 const BUSY_MS = 200; // a write under way makes a read wait this long, then the read says the mailbox is unavailable
 const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts as unconfirmed
 const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, QUESTIONS_SHOWN = 500;
@@ -137,6 +144,17 @@ export function mailboxLog(directory: string) {
         .map((row) => String(row.session)).filter((session) => !holders.has(session)));
       return { orchestrators, formerOrchestrators, reports, questions, messages: messagesIn(db, holders) };
     }),
+
+    /** Who holds `project`'s role now. Never throws. */
+    role: (project: string): Role => {
+      const found = reading((db): Role => {
+        const row = db.prepare("SELECT session, changed_at FROM orchestrators WHERE project = ?").get(project);
+        if (!row) return { kind: "never" };
+        if (row.session === null) return { kind: "released" };
+        return typeof row.session === "string" && SESSION.test(row.session) ? { kind: "held", by: row.session, since: Number(row.changed_at) } : { kind: "unreadable" };
+      });
+      return "unavailable" in found ? { kind: found.missing ? "never" : "unreadable" } : found;
+    },
 
     /** The question `id`, however old, while its session has not closed it. */
     question: (id: string): AskedQuestion | Unavailable | undefined => reading((db) => db.prepare(`${OPEN_QUESTIONS} AND id = ?`).all(id).flatMap(askedQuestion)[0]),

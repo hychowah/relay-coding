@@ -11,14 +11,30 @@ These govern the app: everything in `src/` (the server, the screen and the PTY
 hosts). The coding mailbox follows its own section.
 
 - Only the user's action on this app's own screen starts a session, sends a
-  message, answers an approval, resumes or stops a run, saves a design version or
-  changes a setting. No Relay
-  operation and no presentation intent may do any of these. One exception:
-  another app of the user's, listed by name for one workspace in the targets
-  file, may start a session in that workspace for something the user marked in
-  that app, even hours later, and may stop a session it started. It never starts
-  one in a mode that skips approvals, and it never sends a message, answers an
-  approval or changes a setting.
+  message, answers an approval, resumes or stops a run, saves a design version
+  or changes a setting. No Relay operation and no presentation intent may do any
+  of these. Two exceptions: the orchestrator handover below; and another app of
+  the user's, listed by name for one workspace in the targets file, may start a
+  session in that workspace for something the user marked in that app, even
+  hours later, and may stop a session it started. It never starts one in a mode
+  that skips approvals, and it never sends a message, answers an approval or
+  changes a setting.
+- Pressing **Hand over** on this app's own screen lets the app ask that
+  project's orchestrator for a handover, start one new session with the
+  project's saved choices, and stop the old one once the mailbox shows that the
+  new one holds the role. When another session took the role instead, the old
+  one stops only on the user's press. Cancel, **Give the role back** and a
+  reminder send the old or the new session one fixed message. Automatic
+  handover, off until the user turns it on for one project, lets it do the same
+  from 80% context until the user turns it off. It never starts a mode that
+  skips approvals without the user's press. Each of these messages may resume a
+  stopped conversation or restart an idle worker on an earlier build, as the
+  screen's send does. These count as the user's send, resume, start and stop
+  wherever a rule here names one. A start or stop whose outcome is not known is
+  never repeated without the user's press, and one handover never starts a
+  second session. The start message is the user's saved text; the app adds only
+  its fixed texts, which the screen shows. The rules are in
+  `src/orchestrator.ts`. No Relay operation or view context reaches them.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
   a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts
@@ -146,7 +162,7 @@ hosts). The coding mailbox follows its own section.
     the background, and a service restart ends it.
   - The server runs two other agy commands, and only these: the model list,
     `agy --output-format=json models`, at server start and for the + form, the
-    settings route and a page's choices, at most once every ten minutes (a minute
+    settings route, an orchestrator's choices and start, and a page's choices, at most once every ten minutes (a minute
     after a failed read); and account usage, `agy --output-format json -p /usage`,
     at server start and for Weekly usage, at most once a minute (a failed read
     included). Each runs one at a time, through one runner in
@@ -283,7 +299,8 @@ hosts). The coding mailbox follows its own section.
   target's mode when agy has that mode (Always proceed included), else
   `default`; a later send the mode this app recorded for it, the user's change
   on the screen included, else its workspace's agy mode unless that is Always
-  proceed, else `default`.
+  proceed, else `default`. A new orchestrator
+  gets the mode saved for its project, else its target's, for every agent.
 - The embedded report form (`reportForm=1`, `src/view/report-form.js`) is
   this app's own screen. It shows the fixed `$deliver-change` request with
   placeholders for the report id and description, and names the attachments
@@ -347,7 +364,8 @@ hosts). The coding mailbox follows its own section.
   and drafts use only the targets file; an added folder is the screen's alone.
   No folder is ever shown to the agent.
 - The app reads the mailbox log and never writes it. Reading starts and sends
-  nothing. Only `src/mailbox-log.ts` reads it, by the tables' contract (Coding
+  nothing, and only an orchestrator's start or handover the user allowed (above)
+  acts on what it says. Only `src/mailbox-log.ts` reads it, by the tables' contract (Coding
   mailbox, below), and bounds its text. What the user answered, dismissed or put
   off in the graph is kept in this app's own data.
 - Every good account usage reading is logged for good in `usage-log.jsonl` in

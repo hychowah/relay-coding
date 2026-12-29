@@ -1,0 +1,431 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { StartOutcome } from "../src/config.ts";
+import type { MailboxState, Role } from "../src/mailbox-log.ts";
+import { createOrchestrators, TEXTS, type Offer, type OrchestratorChoices, type SessionLook } from "../src/orchestrator.ts";
+import { OrchestratorStore } from "../src/store.ts";
+
+const OLD = "claude:00000000-0000-4000-8000-000000000001", NEW = "claude:00000000-0000-4000-8000-000000000002", OTHER = "claude:00000000-0000-4000-8000-000000000003";
+const PROJECT = "/srv/example/repo", minute = 60_000;
+const choices: OrchestratorChoices = { agent: "claude", permissionMode: "auto", message: "Lead." };
+const started: StartOutcome = { kind: "started", conversationId: NEW.slice("claude:".length) };
+
+/** The lifecycle over a saved record, with sessions and a mailbox a test sets. `crash` ends an action as a killed server
+    does: it never answers, and `restart` goes on from what was saved. */
+function lifecycle(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "orchestrator-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
+  t.mock.method(console, "warn", () => {});
+  const world = {
+    role: { kind: "held", by: OLD, since: 1 } as Role, old: { folder: PROJECT, working: false, needsUser: false, atRest: false } as SessionLook | undefined,
+    unread: false, reviews: 0, did: [] as string[], start: started as StartOutcome, startFails: false, tell: { kind: "sent" } as { kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string },
+    stopFails: false, crash: "" as "" | "tell" | "start" | "stop", during: () => {},
+  };
+  const never = new Promise<never>(() => {});
+  const act = (what: "tell" | "start" | "stop", said: string) => { world.did.push(said); world.during(); return world.crash === what; };
+  const build = () => createOrchestrators({ store: new OrchestratorStore(dir), mailbox: { role: () => world.role, read: () => world.unread ? { unavailable: "x" } : {} as MailboxState },
+    reviewing: () => Array(world.reviews).fill(OTHER), defaults: async () => choices, skipsApprovals: ({ permissionMode }) => permissionMode === "yolo",
+    sessions: {
+      look: async () => world.old && { ...world.old },
+      start: async (_project, _folder, chosen, text) => act("start", `start ${chosen.permissionMode}${text.endsWith(TEXTS.replace) ? " replace" : text.endsWith(TEXTS.claim) ? "" : " ?"}`) ? never : world.start,
+      tell: async (to, text) => act("tell", `${text === TEXTS.request ? "ask" : text === TEXTS.keep ? "keep" : text === TEXTS.claim ? "remind" : "?"} ${to === OLD ? "old" : "new"}`) ? never : world.tell,
+      stop: async (session) => { if (act("stop", `stop ${session === OLD ? "old" : "?"}`)) return never; if (world.stopFails) throw new Error("it would not"); world.old!.atRest = true; },
+    } });
+  let app = build();
+  const hold = (by: string) => { world.role = { kind: "held", by, since: Date.now() }; };
+  const view = async () => (await app.read(PROJECT)).takeover;
+  return { world, dir, hold, release: () => { world.role = { kind: "released" }; }, view,
+    did: () => world.did.splice(0), pass: (ms: number) => t.mock.timers.tick(ms),
+    app: () => app, restart: () => { world.crash = ""; app = build(); }, check: () => app.check(),
+    handOver: () => app.handOver(PROJECT, OLD),
+    async press(action: Offer) { const { id, step } = (await view())!; return app.press(PROJECT, { id, step, action }); },
+    /** A crash leaves its action unanswered, so nothing waits for it. */
+    async cut(work: () => unknown) { void work(); for (let turn = 0; turn < 30; turn++) await Promise.resolve(); } };
+}
+
+test("a handover by click asks, starts one session, and stops the old one only once the new one holds the role", async (t) => {
+  const { world, handOver, did, check, release, hold, view, app } = lifecycle(t);
+  assert.deepEqual(await app().handOver(PROJECT, OTHER), { refused: "This has changed meanwhile. Look at it again.", why: "stale" });
+  world.old!.working = true;
+  await handOver();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.oldBusy], [[], "waiting", "working"]);
+  world.old!.working = false;
+  await check();
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [["ask old"], "asked"]);
+  release();
+  await check();
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.session], [["start auto"], "claiming", NEW]);
+  world.old!.working = true;
+  hold(NEW);
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [[], "stopping"], "it ends its turn first");
+  world.old!.working = false;
+  await check();
+  assert.deepEqual([did(), await view(), (await app().read(PROJECT)).previous], [["stop old"], undefined, OLD]);
+  hold(OTHER);
+  assert.equal((await app().read(PROJECT)).previous, undefined);
+});
+
+test("a review in hand is waited for until the user says not to, and so is an answer of theirs", async (t) => {
+  const { world, handOver, did, check, press, view } = lifecycle(t);
+  Object.assign(world, { reviews: 1 });
+  await handOver();
+  assert.deepEqual([did(), (await view())!.offers, (await view())!.needsUser], [[], ["ask-now", "cancel"], false]);
+  world.old!.needsUser = true;
+  await check();
+  assert.deepEqual([(await view())!.offers, (await view())!.oldBusy], [["cancel"], "asking"]);
+  world.old!.needsUser = false;
+  world.unread = true;
+  world.reviews = 0;
+  await check();
+  assert.deepEqual(did(), [], "what is in review cannot be told");
+  Object.assign(world, { unread: false, reviews: 1 });
+  await check();
+  await press("ask-now");
+  assert.deepEqual(did(), ["ask old"]);
+});
+
+test("cancel is free before the request, tells the session after it, and comes too late once the role is free", async (t) => {
+  const { world, handOver, did, check, press, view, release, hold, pass, app } = lifecycle(t);
+  world.old!.working = true;
+  await handOver();
+  await press("cancel");
+  assert.deepEqual([did(), await view()], [[], undefined]);
+  world.old!.working = false;
+  await handOver();
+  await press("cancel");
+  assert.deepEqual([did(), (await view())!.step], [["ask old", "keep old"], "keeping"]);
+  // It had released already: nothing starts, and the record stays until it has the role again.
+  release();
+  pass(2 * minute);
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [[], "keeping"]);
+  hold(OLD);
+  await check();
+  assert.equal(await view(), undefined);
+  await handOver();
+  did();
+  release();
+  assert.match(((await press("cancel")) as { refused: string }).refused, /already gave up the role/);
+  await check();
+  assert.deepEqual(did(), ["start auto"]);
+  assert.deepEqual(await app().press(PROJECT, { id: "x", step: "claiming", action: "leave" }), { refused: "This has changed meanwhile. Look at it again.", why: "stale" });
+});
+
+test("no release: after 10 minutes the user may ask again or start fresh, and a late release still counts", async (t) => {
+  const { handOver, did, check, press, view, release, hold, pass } = lifecycle(t);
+  await handOver();
+  assert.deepEqual((await view())!.offers, ["cancel"]);
+  pass(10 * minute);
+  await check();
+  assert.deepEqual([did(), (await view())!.offers, (await view())!.needsUser], [["ask old"], ["retry", "fresh", "cancel"], true]);
+  await press("retry");
+  assert.deepEqual([did(), (await view())!.late], [["ask old"], false]);
+  pass(11 * minute);
+  await press("fresh");
+  assert.deepEqual([did(), (await view())!.step], [["start auto replace"], "claiming"]);
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [[], "claiming"], "the old session still holds the role");
+  hold(NEW);
+  await check();
+  assert.deepEqual([did(), await view()], [["stop old"], undefined]);
+  hold(OLD);
+  await handOver();
+  pass(30 * minute);
+  release();
+  await check();
+  assert.deepEqual(did(), ["ask old", "start auto"]);
+});
+
+test("a refused request or start says why and waits for the user", async (t) => {
+  const { world, handOver, did, check, press, view, release, hold } = lifecycle(t);
+  world.tell = { kind: "refused", reason: "Not reached." };
+  await handOver();
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.problem, (await view())!.offers], [["ask old"], "waiting", "Not reached.", ["retry", "cancel"]]);
+  world.tell = { kind: "unconfirmed", reason: "No answer." };
+  await press("retry");
+  assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [["ask old"], "asked", ["retry", "fresh", "cancel"]]);
+  world.tell = { kind: "refused", reason: "Not reached." };
+  await press("retry");
+  assert.deepEqual([did(), (await view())!.step], [["ask old"], "asked"], "the first request may still have arrived");
+  world.start = { kind: "refused", reason: "Not trusted", trustDirectory: PROJECT };
+  release();
+  await check();
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.problem, (await view())!.trustDirectory, (await view())!.offers], [["start auto"], "ready", "Not trusted.", PROJECT, ["retry", "give-back"]]);
+  // The role is taken before the page or the timer knows: the press starts nothing.
+  hold(OLD);
+  assert.equal(((await press("retry")) as { why: string }).why, "stale");
+  assert.deepEqual([did(), (await view())!.step], [[], "ended"]);
+  await press("dismiss");
+  world.tell = { kind: "sent" };
+  await handOver();
+  release();
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [["ask old", "start auto"], "ready"]);
+  world.start = started;
+  await press("retry");
+  assert.deepEqual([did(), (await view())!.step, (await view())!.problem], [["start auto"], "claiming", undefined]);
+  hold(OLD);
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [[], "ended", ["dismiss"]]);
+});
+
+test("a new session that does not claim is reminded or given up, never started again", async (t) => {
+  const { world, handOver, did, check, press, view, release, hold, pass } = lifecycle(t);
+  await handOver();
+  release();
+  await check();
+  assert.deepEqual((await view())!.offers, []);
+  pass(5 * minute);
+  assert.deepEqual((await view())!.offers, ["remind", "give-back", "leave"]);
+  did();
+  await press("remind");
+  assert.deepEqual([did(), (await view())!.late], [["remind new"], false]);
+  pass(5 * minute);
+  world.tell = { kind: "refused", reason: "Not reached." };
+  await press("remind");
+  assert.deepEqual([did(), (await view())!.problem, (await view())!.offers, (await view())!.needsUser], [["remind new"], "Not reached.", ["remind", "give-back", "leave"], true]);
+  world.tell = { kind: "sent" };
+  pass(5 * minute);
+  await press("give-back");
+  assert.deepEqual([did(), (await view())!.step], [["keep old"], "keeping"]);
+  // The new one claims after all: nobody is stopped by itself.
+  hold(NEW);
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [[], "ended", ["stop", "leave"]]);
+  world.stopFails = true;
+  await press("stop");
+  assert.deepEqual([did(), (await view())!.problem], [["stop old"], "it would not."]);
+  world.stopFails = false;
+  world.old!.atRest = true;
+  await press("stop");
+  assert.deepEqual([did(), await view()], [[], undefined], "it ended meanwhile, so nothing is stopped");
+});
+
+test("a press that comes after the claim does not undo it", async (t) => {
+  for (const action of ["give-back", "leave"] as const) await t.test(action, async (t) => {
+    const { handOver, did, check, press, view, release, hold, pass, app } = lifecycle(t);
+    await handOver();
+    release();
+    await check();
+    pass(5 * minute);
+    did();
+    hold(NEW);
+    assert.equal(((await press(action)) as { why: string }).why, "stale");
+    assert.deepEqual([did(), await view(), (await app().read(PROJECT)).previous], [["stop old"], undefined, OLD]);
+  });
+});
+
+test("after an unclear start nothing starts again, and whoever takes the role stops nobody", async (t) => {
+  const { world, handOver, did, check, press, view, release, hold, pass } = lifecycle(t);
+  world.start = { kind: "unknown", reason: "No answer in time" };
+  await handOver();
+  release();
+  for (let turn = 0; turn < 3; turn++) { await check(); pass(10 * minute); }
+  assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [["ask old", "start auto"], "claiming", ["give-back", "leave"]]);
+  hold(NEW);
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [[], "ended", ["stop", "leave"]]);
+  // The one that took it gave it up again: then the old one is not to be stopped.
+  release();
+  assert.deepEqual((await view())!.offers, ["dismiss"]);
+  await press("dismiss");
+  assert.equal(await view(), undefined);
+});
+
+test("a failed stop is not repeated by itself", async (t) => {
+  const { world, handOver, did, check, press, view, release, hold } = lifecycle(t);
+  world.stopFails = true;
+  await handOver();
+  release();
+  await check();
+  hold(NEW);
+  await check();
+  await check();
+  assert.deepEqual([did(), (await view())!.problem, (await view())!.offers], [["ask old", "start auto", "stop old"], "it would not.", ["stop", "leave"]]);
+  hold(OLD);
+  await check();
+  assert.deepEqual([(await view())!.step, (await view())!.offers], ["ended", ["dismiss"]], "the holder is never offered for a stop");
+  await press("dismiss");
+  assert.deepEqual(did(), []);
+});
+
+test("a restart at every step goes on, and one handover starts one session", async (t) => {
+  const { world, handOver, did, check, cut, view, release, hold, pass, restart } = lifecycle(t);
+  world.old!.working = true;
+  await handOver();
+  restart();
+  world.old!.working = false;
+  // Cut while the request is on its way: it may have arrived.
+  world.crash = "tell";
+  await cut(check);
+  restart();
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [["ask old"], "asked"]);
+  release();
+  // Cut while the start is on its way: a session may run.
+  world.crash = "start";
+  await cut(check);
+  restart();
+  for (let turn = 0; turn < 3; turn++) { await check(); pass(10 * minute); restart(); }
+  assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [["start auto"], "claiming", ["give-back", "leave"]]);
+});
+
+test("a restart after the claim stops the old session once", async (t) => {
+  const { world, handOver, did, check, cut, view, release, hold, restart } = lifecycle(t);
+  await handOver();
+  release();
+  await check();
+  restart();
+  hold(NEW);
+  world.crash = "stop";
+  await cut(check);
+  restart();
+  await check();
+  assert.deepEqual([did(), (await view())!.offers], [["ask old", "start auto", "stop old"], ["stop", "leave"]]);
+  world.old!.atRest = true;
+  await check();
+  assert.equal(await view(), undefined);
+});
+
+test("what the mailbox cannot say moves nothing", async (t) => {
+  const { world, handOver, did, check, view, release } = lifecycle(t);
+  await handOver();
+  did();
+  for (const kind of ["unreadable", "never"] as const) {
+    world.role = { kind };
+    await check();
+    assert.deepEqual([did(), (await view())!.step, (await view())!.unknown, (await view())!.offers], [[], "asked", true, ["leave"]]);
+  }
+  release();
+  await check();
+  assert.deepEqual(did(), ["start auto"]);
+});
+
+test("automatic begins at 80%, only where it is on, and leaves alone a session it was cancelled for", async (t) => {
+  const { world, did, check, press, view, pass, app } = lifecycle(t);
+  world.old!.contextUsed = .85;
+  await check();
+  assert.equal(await view(), undefined);
+  app().automatic(PROJECT, true);
+  world.old!.contextUsed = .79;
+  await check();
+  world.old!.contextUsed = .8;
+  await check();
+  assert.equal(await view(), undefined, "read once a minute");
+  pass(minute);
+  await check();
+  assert.deepEqual([did(), (await view())!.by, (await view())!.step], [["ask old"], "auto", "asked"]);
+  await press("cancel");
+  pass(2 * minute);
+  await check();
+  pass(2 * minute);
+  await check();
+  assert.deepEqual([did(), await view()], [["keep old"], undefined]);
+  app().automatic(PROJECT, false);
+  app().automatic(PROJECT, true);
+  await check();
+  assert.deepEqual(did(), ["ask old"]);
+});
+
+test("turning automatic off stops it before each step that starts or stops, and one press allows one action", async (t) => {
+  const { world, did, check, press, view, pass, app, release, hold } = lifecycle(t);
+  world.old!.contextUsed = .9;
+  world.old!.working = true;
+  app().automatic(PROJECT, true);
+  await check();
+  assert.equal((await view())!.step, "waiting");
+  app().automatic(PROJECT, false);
+  assert.equal(await view(), undefined, "nothing was sent, so nothing is left");
+  world.old!.working = false;
+  app().automatic(PROJECT, true);
+  await check();
+  pass(10 * minute);
+  await press("retry");
+  assert.deepEqual([did(), (await view())!.by], [["ask old", "ask old"], "auto"]);
+  app().automatic(PROJECT, false);
+  release();
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.paused, (await view())!.offers, (await view())!.needsUser], [[], "ready", "off", ["continue", "give-back"], true]);
+  app().automatic(PROJECT, true);
+  await check();
+  app().automatic(PROJECT, false);
+  hold(NEW);
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [["start auto"], "stopping", ["stop", "leave"]]);
+  await press("stop");
+  assert.deepEqual([did(), await view()], [["stop old"], undefined]);
+});
+
+test("automatic turned off while the request is on its way starts nothing", async (t) => {
+  const { world, did, check, view, app, release } = lifecycle(t);
+  world.old!.contextUsed = .9;
+  world.during = () => { app().automatic(PROJECT, false); release(); };
+  app().automatic(PROJECT, true);
+  await check();
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [["ask old"], "ready"]);
+});
+
+test("automatic asks the user before it uses a mode that skips approvals, and before it asks the session", async (t) => {
+  const { world, did, check, press, view, app, release } = lifecycle(t);
+  app().choose(PROJECT, { ...choices, permissionMode: "yolo" });
+  world.old!.contextUsed = .9;
+  app().automatic(PROJECT, true);
+  await check();
+  assert.deepEqual([did(), (await view())!.paused, (await view())!.offers, (await view())!.needsUser], [[], "mode", ["continue", "cancel"], true]);
+  await press("continue");
+  release();
+  await check();
+  assert.deepEqual(did(), ["ask old", "start yolo"]);
+});
+
+test("a first start needs a free role, saves its choices, and a refused one leaves nothing", async (t) => {
+  const { world, did, check, view, app, hold, dir, pass } = lifecycle(t);
+  assert.match(((await app().start(PROJECT, choices)) as { refused: string }).refused, /already has an orchestrator/);
+  world.role = { kind: "unreadable" };
+  assert.equal(((await app().start(PROJECT, choices)) as { why: string }).why, "unavailable");
+  world.role = { kind: "never" };
+  world.start = { kind: "refused", reason: "Not trusted", trustDirectory: PROJECT };
+  assert.deepEqual(await app().start(PROJECT, { ...choices, message: "Go." }), world.start);
+  assert.deepEqual([await view(), (await app().read(PROJECT)).choices!.message], [undefined, "Go."]);
+  world.start = started;
+  const both = await Promise.all([app().start(PROJECT, choices), app().start(PROJECT, choices)]);
+  assert.deepEqual([both[0], (both[1] as { why: string }).why, did()], [started, "stale", ["start auto", "start auto"]]);
+  assert.equal(JSON.parse(readFileSync(join(dir, "orchestrators.json"), "utf8"))[PROJECT].takeover.step, "claiming");
+  pass(6 * minute);
+  assert.deepEqual((await view())!.offers, ["remind", "leave"]);
+  hold(NEW);
+  await check();
+  assert.deepEqual([did(), await view()], [[], undefined]);
+});
+
+test("records that cannot be read or saved start nothing and are not written over", async (t) => {
+  const { world, dir, did, check, app, handOver, restart, release } = lifecycle(t), file = join(dir, "orchestrators.json");
+  await handOver();
+  did();
+  writeFileSync(file, "{");
+  restart();
+  release();
+  await check();
+  assert.match(app().unavailable!, /could not be read/);
+  assert.equal(((await app().start(PROJECT, choices)) as { why: string }).why, "unavailable");
+  assert.equal(app().automatic(PROJECT, true)!.why, "unavailable");
+  assert.deepEqual([did(), readFileSync(file, "utf8")], [[], "{"]);
+  // Without its data folder a step cannot be saved, so its action does not happen.
+  rmSync(file);
+  restart();
+  world.role = { kind: "never" };
+  rmSync(dir, { recursive: true });
+  assert.equal(((await app().start(PROJECT, choices)) as { why: string }).why, "unavailable");
+  assert.deepEqual(did(), []);
+  restart(); // makes the folder again, for the end of the test
+});

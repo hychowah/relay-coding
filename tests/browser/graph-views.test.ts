@@ -49,7 +49,10 @@ test('what Relay presents from the graph opens in its own workspace, past the gr
 
   // Workspace reads its list again, also when Relay leads there.
   await fromGraph();
-  const listed = page.waitForRequest((request) => /\/api\/workspaces\/notes/.test(request.url()));
+  // Relay's workspace is read twice, on entering and then in full. Both must have ended: while one runs, going back
+  // to Workspace starts no other.
+  let read = 0;
+  const listed = page.waitForResponse((response) => /\/api\/workspaces\/notes/.test(response.url()) && ++read === 2).then((response) => response.finished());
   assert.deepEqual(await present({ viewId: 'home', state: { targetId: 'notes' } }), { viewId: 'home', state: { targetId: 'notes' } });
   await listed;
   await fromGraph();

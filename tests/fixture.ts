@@ -19,6 +19,7 @@ import { standInAgy } from "./agy-stand-in.ts";
 import { claudeAgents, standInDaemon } from "./claude-stand-in.ts";
 import { createRemoteWorkspaces, type RemoteWorkspaces } from "../src/remote/remote-workspace.ts";
 import { codexBuild } from "../src/remote/worker.ts";
+import type { ReplyQuestions } from "../src/reply-questions.ts";
 import { createCodexes } from "../src/codex/codex-remote.ts";
 
 export const base = "http://127.0.0.1:3263";
@@ -302,3 +303,6 @@ export async function recentConversation(request: (path: string) => Promise<Resp
   const { groups } = await (await request("/api/sessions")).json();
   return groups.flatMap((group: { sessions: unknown[] }) => group.sessions).find((row: { conversation?: { id: string } }) => row.conversation?.id === id);
 }
+
+/** The rule for replies that ask (reply-questions.ts), for a conversations module made without the app: none asks. */
+export const noQuestions: ReplyQuestions = { mayAsk: () => false, of: () => ({}) };

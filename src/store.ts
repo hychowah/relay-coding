@@ -112,6 +112,15 @@ export class SessionCleanup {
   get days() { return this.state.days; }
   choice(agent: Agent, id: string): SessionChoice | undefined { return this.state.choices[`${agent}:${id}`]; }
 
+  /** Since when the conversation counts as inactive: its last write, or the user's later choice about it. */
+  restsSince(agent: Agent, id: string, lastWriteAt: number) { return Math.max(lastWriteAt, this.choice(agent, id)?.at ?? 0); }
+
+  /** From when automatic cleanup finishes the conversation, while it is at rest: never while cleanup is off, for a pinned
+      one, or while its agent cannot say which conversations run (`uncertain`). */
+  finishesAt(agent: Agent, id: string, lastWriteAt: number, { pinned, uncertain }: { pinned: boolean; uncertain: boolean }) {
+    return this.days === null || pinned || uncertain ? Infinity : this.restsSince(agent, id, lastWriteAt) + this.days * 86_400_000;
+  }
+
   setDays(days: number | null) { this.update({ ...this.state, days }); }
   set(agent: Agent, id: string, finishedAtByte?: number) {
     const choices = { ...this.state.choices, [`${agent}:${id}`]: { at: Date.now(), finishedAtByte } };
@@ -178,9 +187,16 @@ export class ConversationNames extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "conversation-names.json"); }
 }
 
-/** For a conversation, what it asked when the user chose Not waiting (`Conversation.question`). */
+/** For a conversation, what it asked when the user chose Not waiting: the call id of a Codex question,
+    or the reply that asks (`replyQuestion`). */
 export class DismissedQuestions extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "dismissed-questions.json"); }
+}
+
+/** For a Claude Code conversation, the reply Claude Code itself last said asks the user (`replyQuestion`), which its list
+    no longer says once the process has exited. */
+export class ClaudeAsked extends ConversationValues {
+  constructor(dataDir: string) { super(dataDir, "claude-asked.json"); }
 }
 
 /** For a conversation another app of the user's started (`Target.startApps`), that app's name: what it may stop. */

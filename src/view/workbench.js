@@ -75,15 +75,17 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
     onModeChange('focus'); app.askCode(reference);
     recordActivity('code.ask', { phase: 'succeeded' });
   };
+  // A reply that asks takes any message as its answer. A prompt, an approval or a question of its own form does not.
+  const mustAnswer = !!session && (session.status === 'blocked' || (session.asking && session.status === 'waiting'));
   // A destination choice opens a conversation. Sending requires a separate press after that exact
   // conversation's snapshot and matching composer have arrived. A comment goes as a message of its own and
   // leaves the composer's draft alone; `append` puts one that could not be sent into that draft.
   const designSessions = {
     destinations, opened, open: (conversation) => app.openConversation(conversation, true),
-    ready: matchingComposer && !snapshotError && !session.asking && session.status !== 'blocked' && pathOf(session) === opened,
+    ready: matchingComposer && !snapshotError && !mustAnswer && pathOf(session) === opened,
     kind: session && followUpKind(session),
     error: snapshotError || session?.cannotSend
-      || (session && (session.asking || session.status === 'blocked') ? 'This session is waiting for your answer. Answer it in Chat first.' : ''),
+      || (mustAnswer ? 'This session is waiting for your answer. Answer it in Chat first.' : ''),
     async send(text, requestId) {
       const outcome = await postMessage(session, { text, requestId });
       app.refresh();

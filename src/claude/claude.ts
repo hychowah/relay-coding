@@ -68,10 +68,10 @@ export const claudeModelId = (value: unknown): string | undefined =>
 /**
  * A running Claude Code session. `terminal`: an interactive one, which takes input only in its own terminal.
  * `blocked`: a prompt waits for an answer in its terminal; `atPermissionPrompt` when that prompt asks to use a tool.
- * `asking`: idle, its last reply asks the user something.
+ * `asking`: idle, its last reply asks the user something. `listedAt`: when Claude Code was asked for the list (ms).
  */
 export interface Running { pid: number; ambiguous?: boolean; id: string; name: string; terminal: boolean; busy: boolean; blocked: boolean;
-  waitingFor?: string; atPermissionPrompt: boolean; asking: boolean }
+  waitingFor?: string; atPermissionPrompt: boolean; asking: boolean; listedAt: number }
 /** Running sessions by conversation id. */
 export type Roster = Map<string, Running>;
 
@@ -118,6 +118,7 @@ export function listFailure(error: { killed?: boolean; signal?: string | null; c
 }
 
 async function ask(claudePath: string): Promise<Listing> {
+  const listedAt = Date.now();
   const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: LIST_TIMEOUT, maxBuffer: 2 * 1024 * 1024 })
     .catch((error) => { throw new Error(listFailure(error)); });
   const running: Roster = new Map(), withoutProcess = new Set<string>();
@@ -139,7 +140,7 @@ async function ask(claudePath: string): Promise<Listing> {
       // Claude Code 2.1.340 lists a tool's permission prompt as "permission prompt" (and a question as "input needed");
       // 2.1.348 lists it as "approve <tool>: <what>", such as "approve Bash: npm test".
       atPermissionPrompt: waitingFor === "permission prompt" || /^approve ./.test(waitingFor ?? ""),
-      asking: !waiting && agent.state === "blocked" };
+      asking: !waiting && agent.state === "blocked", listedAt };
     running.set(agent.sessionId, row);
   }
   for (const [sessionId, row] of running)

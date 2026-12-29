@@ -31,7 +31,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHideAfter, LastModels, OrchestratorStore, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHideAfter, LastModels, OrchestratorStore, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -39,6 +39,7 @@ import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts"
 import { isSide, mailboxLog } from "./mailbox-log.ts";
 import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
+import { createReplyQuestions } from "./reply-questions.ts";
 import { createSessionGraph, placesOf } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { relistFor, type Change, type Worktree } from "./workspace.ts";
@@ -414,16 +415,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return c.json({ error: `${result.reason}.`, ...(result.kind === "unknown" ? { uncertain: true } : {}), trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
   });
 
-  const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir);
-  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, dismissed, claudePermissions, (id) => reopen("claude", id));
+  const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir), graphChoices = new GraphChoices(dataDir), cleanup = new SessionCleanup(dataDir);
+  const replyQuestions = createReplyQuestions({ dismissed, cleanup, closed: graphChoices, pins });
+  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, replyQuestions, new ClaudeAsked(dataDir), claudePermissions, (id) => reopen("claude", id));
   // The workspace's own Codex mode, which a conversation whose rollout records no settings loads in.
-  const codexConversations = createCodexConversations(codex, dismissedFollowUps, dismissed, async (folder) => {
+  const codexConversations = createCodexConversations(codex, dismissedFollowUps, dismissed, replyQuestions, async (folder) => {
     const mode = (await placeOf(folder))?.target.permissionMode;
     return isCodexMode(mode) ? mode : undefined;
   }, codex.place, codexTitles);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
-  const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels,
+  const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels, replyQuestions,
     async (folder) => (await placeOf(folder))?.target.permissionMode);
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
@@ -484,7 +486,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     else folders.setVisible(target.id, false);
     return c.json({ ok: true });
   });
-  const cleanup = new SessionCleanup(dataDir);
   app.post("/api/session-cleanup", async (c) => {
     const { days } = await body(c);
     if (days !== null && (typeof days !== "number" || !Number.isSafeInteger(days) || days < 1))
@@ -660,7 +661,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
-  const mailbox = mailboxLog(mailboxDir), graphChoices = new GraphChoices(dataDir), hideAfter = new GraphHideAfter(dataDir);
+  const mailbox = mailboxLog(mailboxDir), hideAfter = new GraphHideAfter(dataDir);
   const questions = createMailboxQuestions({ mailbox, settled: new SettledQuestions(dataDir), queued: ({ agent, id }, requestId) => {
     // A halted queue keeps its entries and never sends them, so an answer in one is not on its way.
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;

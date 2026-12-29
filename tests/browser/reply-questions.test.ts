@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { PHONE, closed, graphScene, overlay } from './graph-scene.ts';
+
+const DAYS = 3 * 24 * 60; // minutes, as the scene's ages: past the graph's hours
+
+for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as const)
+  test(`on ${size} a sleeping session's question is answered from its card, and another stops waiting`, { timeout: 60_000 }, async (t) => {
+    const s = await graphScene(t, options), { page } = s;
+    // Titles of its own per size: the app keeps Claude Code's list, by the id a title makes, for some seconds.
+    const answered = `Pick a map on ${size}`, marked = `Pick a scale on ${size}`;
+    for (const title of [answered, marked]) s.session(title, join(s.dir, 'repo'), DAYS, undefined, 'I drew both versions.\n\n**Which one do you want?**');
+    await s.openGraph();
+    const press = (target: ReturnType<typeof page.locator>) => options ? target.tap() : target.click();
+    const card = (title: string) => overlay(page).locator('.waiting-card').filter({ hasText: `from ${title}` });
+    await s.node(marked).waitFor();
+    await press(page.getByRole('button', { name: 'You, 3 waiting, 1 stopped' }));
+    await card(marked).getByText('Which one do you want?').waitFor();
+    await press(card(marked).getByRole('button', { name: 'Not waiting' }));
+    await card(marked).waitFor({ state: 'detached' });
+    assert.equal(s.daemon.requests.length, 0);
+    await card(answered).getByRole('textbox').fill('The second one.');
+    await press(card(answered).getByRole('button', { name: 'Send answer' }));
+    // Resumed first, it then gets the answer once.
+    for (let tries = 0; tries < 200 && !s.daemon.requests.length; tries++) await page.waitForTimeout(50);
+    await page.waitForTimeout(200);
+    assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), ['The second one.']);
+    // Marked, the other one leaves by the hours.
+    await press(overlay(page).getByRole('button', { name: 'Close', exact: true }).first());
+    await closed(page);
+    await s.node(marked).waitFor({ state: 'detached' });
+    assert.deepEqual(s.failures, []);
+  });

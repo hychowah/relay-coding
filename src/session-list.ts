@@ -39,9 +39,9 @@ async function activityByWorkspace(rows: Row[], latest: Map<string, number>, pla
   return { activity: [...workspaces.values()], workspaceOrder };
 }
 
-/** Finishing never hides a turn, a prompt or an approval. An idle worker may still have a process. */
-export const canFinish = (activity: SessionActivity) =>
-  !activity.asking && (activity.status === "idle" || activity.status === "stopped");
+/** Finishing never hides a turn, a prompt or an approval. An idle worker may still have a process, and its reply may ask
+    something: the user's Finish then ends that question (reply-questions.ts). */
+export const canFinish = (activity: SessionActivity) => activity.status === "idle" || activity.status === "stopped";
 
 /** A conversation in the listing without a cut. `uncertain`: its agent could not say which conversations run, so a row
     that looks idle may be working. `finished`: by hand or by automatic cleanup, as the sidebar decides it. */
@@ -75,16 +75,17 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
   type Answer = { agent: Agent; candidate: { id: string; lastWriteAt: number }; warning?: string };
   /** The one rule of what is finished, for a listing that begins now. */
   function finishing() {
-    const days = cleanup.days, cutoff = days === null ? -Infinity : Date.now() - days * 86_400_000;
-    return { days, of({ agent, candidate: { id, lastWriteAt }, warning }: Answer) {
-      const choice = cleanup.choice(agent, id), at = Math.max(lastWriteAt, choice?.at ?? 0);
-      const revision = warning ? undefined : choice?.finishedAtByte;
+    const now = Date.now();
+    return { days: cleanup.days, of({ agent, candidate: { id, lastWriteAt }, warning }: Answer) {
+      const at = cleanup.restsSince(agent, id, lastWriteAt), finishesAt = cleanup.finishesAt(agent, id, lastWriteAt, { pinned: pins.has(agent, id), uncertain: !!warning });
+      const revision = warning ? undefined : cleanup.choice(agent, id)?.finishedAtByte;
       return { at, byHand: revision !== undefined,
         /** How the looked-at row is finished, if it is. A newer message ends a finish by hand. */
         async how(row: Row, messages: { since(after: number): Promise<boolean> } | undefined): Promise<"hand" | "cleanup" | undefined> {
           if (!canFinish(row)) return;
           if (revision !== undefined && messages && !await messages.since(revision).catch(() => true)) return "hand";
-          if (!warning && !row.pinned && at <= cutoff) return "cleanup";
+          // Only a conversation that still runs asks past this time (reply-questions.ts).
+          if (!row.asking && finishesAt <= now) return "cleanup";
         } };
     } };
   }

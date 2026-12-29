@@ -90,7 +90,7 @@ keeps its ring only while another session keeps its project there, and never sho
 message. Press it and enter 1 to 720 whole hours; it holds for every screen of the app. It counts for every session
 that is idle, waits for another session or was put off until tomorrow. A merged or closed one leaves after 12 hours or
 after your number, whichever comes first. A session that works, asks you something or shows as stopped always stays, so
-the number on **Graph** does not change. An orchestrator keeps its ring while its project shows. A project leaves with
+the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator keeps its ring while its project shows. A project leaves with
 its last session; its orchestrator alone keeps it only while it works, asks or owes a reply. When nothing is left, the
 graph says so.
 
@@ -256,8 +256,9 @@ conversation.
 **Send** sends the comment to that session as a message of its own. The canvas
 stays open for the next one, and a draft in the session's message box stays as
 it is. The button says **Queue** when the message waits for the current turn, and
-**Resume and send** for a stopped Claude Code session. A session waiting for your
-answer takes no comment until you answer it in **Chat**.
+**Resume and send** for a stopped Claude Code session. A session that waits at a
+prompt, an approval or a question of its own form takes no comment until you answer it in **Chat**. One whose reply asks
+you something takes the comment as your next message.
 
 If a send fails, the comment stays with the reason. Send it again, or choose
 **Add to draft** to put it in the session's message box and open **Chat**.
@@ -448,8 +449,9 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Automatic cleanup** starts off. Click the sliders beside **Finished**,
   enter the number of days without activity and choose **Save**. On each
   refresh, idle and stopped sessions that old move to **Finished** across
-  all projects and browsers. Cleanup skips pins, working sessions and
-  sessions waiting for you. It leaves the other rows and workspace activity
+  all projects and browsers, also one whose process has exited after its last
+  reply asked you something. Cleanup skips pins, working sessions, and sessions
+  that wait at a prompt or ask you something while they run. It leaves the other rows and workspace activity
   counts unchanged. Older sessions won’t take the places it clears.
   Restoring a session starts the clock again.
   Clear the field and save to turn cleanup off. Sessions you finished by
@@ -716,23 +718,27 @@ A message whose answer did not come back is not sent again: check the conversati
   list (`claude agents`) says which of its sessions run, work, or wait for a
   prompt's answer (status `waiting`, shown as blocked); an
   idle one in state `blocked` has asked the user something and still takes a
-  message (shown as waiting for your reply). A Codex one counts as
+  message. A Codex one counts as
   running while its rollout was written in the last minute, or in the last 15
   minutes while its newest turn has not ended (a long command writes nothing until
   it ends), and as working while it runs and that turn has not ended. An unanswered synchronous Codex question stays
   **Waiting for your reply** until its call receives an output or the turn ends.
-  To stop such a Codex question, or a Claude Code reply that asks
-  you something, from counting as waiting, rest the pointer on that label in the
+- **A reply that asks you something.** A session at rest also shows **Waiting for your reply** when its latest reply
+  ends with a question, for every agent, and when Claude Code says that the reply asks. It stays so after the session's
+  process exits and after a restart. Only the end of the last paragraph counts: a question earlier in the reply, in code
+  or in a quoted line does not. It ends when you write to the session, or when its next reply asks nothing. In a session
+  without a process, a question counts until automatic cleanup would finish the session, or for 30 days (your
+  cleanup days if more) while cleanup is off or skips it because of a pin. When Claude Code says that a reply without a question mark asks, the app keeps that only
+  if it read Claude Code's list before the process exited.
+- **Stop a question from waiting.** To stop such a reply, or a Codex question, from counting as waiting, rest the pointer on that label in the
   sidebar, which turns it into **Mark as not waiting**, and click it. On a touch
   screen, tap the label once to turn it and again to confirm. **Not waiting** in
   the session header does the same. Nothing is sent to the agent. The session
   then shows as idle in the header, the sidebar and the workspace menu, its
   latest reply counts as read in this browser, and the choice is kept in the
-  data folder. It counts again when Codex asks a new question, or when Claude
-  Code's next reply asks again. To also move it out of **Recent**, click the
-  check mark that then appears; automatic cleanup may move an old one.
-  Without that choice, a Claude Code conversation stops waiting once its
-  background job exits.
+  data folder. The choice is for that one question: the next one counts again.
+  The check mark that finishes a session ends the question of its latest reply too. So does an earlier
+  **Close** on its card in the graph, which a session that asks no longer offers. Restoring a finished session brings its question back.
 - **Antigravity conversations** (`agy`, started here or in a terminal on this
   machine). The sidebar lists each one whose workspace matches, under agy's own
   title (else its first request), and opening one shows its requests, thinking,

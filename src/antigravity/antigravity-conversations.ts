@@ -10,6 +10,7 @@ import { RpcUnavailable } from "../json-rpc.ts";
 import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type SettingsChange } from "./antigravity-acp.ts";
 import { catalogOf, type AntigravityModels } from "./antigravity-models.ts";
 import * as agy from "./antigravity-transcript.ts";
+import type { ReplyQuestions } from "../reply-questions.ts";
 import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type TranscriptFile } from "../transcripts.ts";
 
 export interface AntigravityConversations extends AgentConversations {
@@ -49,13 +50,13 @@ const notOwn = (summary: agy.Summary, live: AntigravityLive | undefined) =>
 /**
  * The rule for what an Antigravity conversation is doing, the same for its row, the workspace counts and its page: a
  * held question waits and asks; a held approval waits; a send in preparation or a turn runs; otherwise it runs while
- * another program does (`otherProgram`), else it is idle.
+ * another program does (`otherProgram`), else it is idle, and its latest reply may ask (`atRest`).
  */
-function activityOf(summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined): SessionActivity {
+function activityOf(summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined, atRest: () => Pick<SessionActivity, "asking" | "asked"> = () => ({})): SessionActivity {
   const requests = [...live?.requests.values() ?? []];
   if (requests.some((request) => request.followUp)) return { status: "waiting", asking: true };
   if (requests.length) return { status: "waiting" };
-  return { status: live?.preparing || live?.turnStartedAt || otherProgram(summary, file, live) ? "running" : "idle" };
+  return live?.preparing || live?.turnStartedAt || otherProgram(summary, file, live) ? { status: "running" } : { status: "idle", ...atRest() };
 }
 
 // Its row: agy's title, else its first prompt, bounded as every agent's title is.
@@ -70,10 +71,12 @@ function rowOf(summary: agy.Summary, file: TranscriptFile, { prompt, startedAt }
  * belongs to, if any, as the workspace records it; the driver's `next` decides what a conversation with no recorded
  * mode sends in.
  */
-export function createAntigravityConversations(root: string, acp: AntigravityAcp, models: AntigravityModels,
+export function createAntigravityConversations(root: string, acp: AntigravityAcp, models: AntigravityModels, questions: ReplyQuestions,
   workspaceMode: (folder: string) => Promise<string | undefined>): AntigravityConversations {
   const listing = listingCache<About>();
   const decode = () => agy.decoder(acp.attachmentRoot);
+  const activity = (summary: agy.Summary, file: TranscriptFile, live: AntigravityLive | undefined, reply: LatestReply) =>
+    activityOf(summary, file, live, () => questions.of("antigravity", { id: file.id, lastWriteAt: file.mtime, reply }));
   // A conversation in agy's list with its transcript here, or nothing. A list that cannot be read is not taken for one
   // without the conversation.
   async function find(id: string) {
@@ -97,12 +100,12 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
         const mayRun = activityOf(summary, file, live).status !== "idle";
         return { id: file.id, lastWriteAt: file.mtime, look: async (accept: (folder: string) => boolean) => {
           const listed = accept(summary.folder);
-          if (!listed && !mayRun) return;
+          if (!listed && !mayRun && !questions.mayAsk("antigravity", file.id, file.mtime)) return;
           const entry = await described(file, () => agy.describe(file.path, file.size, acp.attachmentRoot));
           if (!entry) return;
-          return { row: rowOf(summary, file, entry.about, listed ? await latestReply(entry, file, decode) : NO_REPLY,
-            activityOf(summary, file, acp.live(file.id))), listed,
-            messages: messages(entry, file, decode) };
+          const reply = !listed && mayRun ? NO_REPLY : await latestReply(entry, file, decode);
+          const row = rowOf(summary, file, entry.about, reply, activity(summary, file, acp.live(file.id), reply));
+          return listed || mayRun || row.activity.asking ? { row, listed, messages: messages(entry, file, decode) } : undefined;
         } };
       }), ...(unreadable ? { warning: UNREADABLE } : {}) };
     },
@@ -116,7 +119,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const { summary, file } = found, live = acp.live(id);
       const [newest, about, workspace] = await Promise.all([page(file, decode), agy.describe(file.path, file.size, acp.attachmentRoot),
         workspaceMode(summary.folder)]);
-      const listed = rowOf(summary, file, about, newest, activityOf(summary, file, live));
+      const listed = rowOf(summary, file, about, newest, activity(summary, file, live, newest));
       const next = acp.next(id, workspace), catalog = catalogOf(models.kept());
       const parts = next.model === undefined ? undefined : catalog.parts(next.model);
       const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks,

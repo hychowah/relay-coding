@@ -1,0 +1,227 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { Agent } from "../src/config.ts";
+import { createReplyQuestions, endsWithQuestion } from "../src/reply-questions.ts";
+import { createCodexConversations } from "../src/codex/codex-conversations.ts";
+import type { Codex } from "../src/codex/codex.ts";
+import { CodexTitles, DismissedFollowUps, DismissedQuestions, SessionCleanup } from "../src/store.ts";
+import { NO_REPLY } from "../src/transcripts.ts";
+import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
+import { openLog } from "../packages/coding-mailbox/src/message-log.ts";
+import { agyStep, antigravityStore, at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, said, setup, transcript } from "./fixture.ts";
+
+test("a reply asks when its closing paragraph ends with a question, and not when it only looks like one", () => {
+  for (const text of ["Shall I?", "Done.\n\nShall I go on?\n", "One line,\nand shall I go on?", "**Shall I go on?**", "_Shall I?_ ", "He asked “why?”", "(Or both?)",
+    "Shall I (as [the plan](https://example.org/a?b=c) says?)", "See [what is left?](https://example.org/x)", "Really?!", "続けますか？", "## Which one?", "- a\n- or b?",
+    "1. First\n\n    And the second?", "```\ncode\n```\nShall I run it?", "> You said so.\n\nIs that right?", "Use `a?.b` here?", "```js``` or not?"])
+    assert.equal(endsWithQuestion(text), true, text);
+  for (const text of ["", "   ", "Done.", "Shall I? I did it.", "Shall I go on?\n\nI will wait.", "Which one?\n\n- a\n- b", "Run `git log -S what?`", "```\nwhy?\n```", "~~~\nwhy?", "````\n```\nwhy?\n```\n````",
+    "Like this:\n\n    why?", "You wrote:\n> why?", "> why?", "It says:\n\n<?php ?>", "See [this](https://example.org/x?)."])
+    assert.equal(endsWithQuestion(text), false, text);
+  // Untrusted text of any form is read in time that follows its length.
+  const started = performance.now();
+  for (const mark of ["*", "[", "](", "`", " ", "?"]) endsWithQuestion(mark.repeat(400_000) + "?x");
+  assert.ok(performance.now() - started < 2_000);
+});
+
+const HOUR = 3_600_000, DAY = 24 * HOUR, AGENTS: Agent[] = ["claude", "codex", "antigravity"];
+// One clock for the file, only ever later: the app keeps Claude Code's list for some seconds, also across these tests.
+let now = Date.now() + DAY;
+type Said = ["user" | "agent", string];
+/** The app with one repository, and conversations of any agent in it by what was said in turn. */
+async function world(t: TestContext) {
+  const app = await setup(t, (dir) => [gitTarget(dir)]), { dir, request, post } = app, repo = join(dir, "repo"), store = antigravityStore(join(dir, "antigravity"));
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const roster = (agents: object[]) => {
+    writeFileSync(claudeAgents.list, JSON.stringify(agents));
+    t.mock.timers.setTime(now += 60_000);
+  };
+  roster([]);
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const write = (agent: Agent, id: string, turns: Said[], mtime = now - 3 * DAY) => {
+    const spokenAt = (n: number) => ({ timestamp: new Date(mtime - (turns.length - n) * 1000).toISOString() });
+    if (agent === "antigravity") {
+      store.conversation(id, { title: "A session", workspace: repo });
+      store.steps(id, turns.map(([who, text], n) => who === "user" ? agyStep(n, n, "USER_INPUT", { content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })
+        : agyStep(n, n, "PLANNER_RESPONSE", { content: text })).map((step, n) => ({ ...step, created_at: spokenAt(n).timestamp })), mtime);
+    } else if (agent === "codex") transcript(dir, agent, id, [{ timestamp: at(1), type: "session_meta", payload: { id, cwd: repo, timestamp: at(1), source: "cli" } },
+      ...turns.map(([who, text], n) => codexItem(n + 2, who === "user" ? "UserMessage" : "AgentMessage", text)).map((line, n) => ({ ...line, ...spokenAt(n) })), { type: "event_msg", payload: { type: "task_complete" } }], mtime);
+    else transcript(dir, agent, id, turns.map(([who, text], n) => said(`l${n}`, n + 1, who === "user" ? "user" : "assistant", [{ type: "text", text }], { cwd: repo, ...spokenAt(n) })), mtime);
+  };
+  const json = async (path: string) => (await request(path)).json();
+  /** What the sidebar's row, the page, the workspace counts and the graph say of a conversation, which must agree. */
+  const look = async (agent: Agent, id: string) => {
+    const bar = await json("/api/workspaces/repo?sessions=only"), { session } = await json(`/api/conversations/${agent}/${id}`), graph = await json("/api/graph");
+    const own = (row: any) => row.conversation.id === id, row = bar.sessions.find(own), finished = bar.finished?.find(own);
+    const drawn = graph.projects.flatMap(({ sessions }: any) => sessions).find(own), key = `${agent}:${id}`;
+    const counted = bar.activity.some(({ waiting }: any) => waiting.includes(key));
+    const says = [row ?? finished, session].map(({ asking, asked }: any) => [!!asking, asked]);
+    assert.deepEqual(says[0], says[1], "the page says what the row says");
+    assert.deepEqual([counted, drawn?.state === "asking", graph.waiting.some(({ session }: any) => session === key)], Array(3).fill(!!session.asking), "the counts and the graph agree");
+    return { asked: session.asked as string | undefined, asking: !!session.asking, status: session.status, finished: !!finished, inGraph: !!drawn, lastUsedAt: (row ?? finished).lastUsedAt, replyRevision: session.replyRevision };
+  };
+  return { ...app, repo, roster, write, look, json, now: () => now, tick: (ms: number) => t.mock.timers.setTime(now += ms),
+    act: async (agent: Agent, id: string, action: string, body: object) => assert.equal((await post(`/api/conversations/${agent}/${id}/${action}`, body)).status, 200) };
+}
+
+const ASKS: Said[] = [["user", "Fix it."], ["agent", "I found two ways.\n\n**Shall I take the first?**"]];
+for (const agent of AGENTS) test(`a question ${agent} left open asks without a process and after a restart, until it is answered, followed or marked`, async (t) => {
+  const w = await world(t), id = randomUUID();
+  w.write(agent, id, ASKS);
+  const first = await w.look(agent, id);
+  // Three days old, so past the graph's hours.
+  assert.deepEqual([first.asking, first.status, first.inGraph], [true, agent === "claude" ? "stopped" : "idle", true]);
+  w.restart();
+  assert.deepEqual(await w.look(agent, id), first);
+  // The user's answer, then a reply that asks nothing.
+  const answered: Said[] = [...ASKS, ["user", "Yes?"]], followed: Said[] = [...answered, ["agent", "Why? Because it is smaller. Done."]];
+  for (const turns of [answered, followed]) {
+    w.write(agent, id, turns);
+    assert.deepEqual([(await w.look(agent, id)).asking, (await w.look(agent, id)).inGraph], [false, false]);
+  }
+  // A mark holds for that question, and the next one counts again.
+  let turns = followed;
+  const marks = [(seen: any) => w.act(agent, id, "not-waiting", { asked: seen.asked }), (seen: any) => w.act(agent, id, "finish", { finished: true, lastUsedAt: seen.lastUsedAt }),
+    (seen: any) => w.act(agent, id, "graph", { choice: "closed", replyRevision: seen.replyRevision })];
+  const asked = new Set([first.asked]);
+  for (const mark of marks) {
+    turns = [...turns, ["user", "And now?"], ["agent", "One more: shall I push it?"]];
+    w.write(agent, id, turns);
+    const seen = await w.look(agent, id);
+    assert.deepEqual([seen.asking, seen.finished, asked.has(seen.asked)], [true, false, false]);
+    asked.add(seen.asked);
+    await mark(seen);
+    assert.equal((await w.look(agent, id)).asking, false);
+    w.restart();
+    assert.equal((await w.look(agent, id)).asking, false);
+  }
+  // Restore takes the mark of Finish back.
+  turns = [...turns, ["user", "Go."], ["agent", "Which branch?"]];
+  w.write(agent, id, turns);
+  const last = await w.look(agent, id);
+  await w.act(agent, id, "finish", { finished: true, lastUsedAt: last.lastUsedAt });
+  assert.deepEqual([(await w.look(agent, id)).asking, (await w.look(agent, id)).finished], [false, true]);
+  await w.act(agent, id, "finish", { finished: false, lastUsedAt: last.lastUsedAt });
+  assert.deepEqual([(await w.look(agent, id)).asked, (await w.look(agent, id)).finished], [last.asked, false]);
+});
+
+test("a question counts beyond the listed rows, and in the graph", async (t) => {
+  const w = await world(t), ids = Object.fromEntries(AGENTS.map((agent) => [agent, randomUUID()])) as Record<Agent, string>, other = join(w.dir, "other");
+  mkdirSync(other);
+  for (const agent of AGENTS) w.write(agent, ids[agent], ASKS);
+  for (let n = 0; n < 31; n++) transcript(w.dir, "claude", randomUUID(), claudeLines.map((line) => ({ ...line, cwd: other })), w.now() - DAY - n);
+  const keys = AGENTS.map((agent) => `${agent}:${ids[agent]}`).sort(), bar = await w.json("/api/sessions");
+  assert.equal(bar.groups.flatMap(({ sessions }: any) => sessions).some((row: any) => Object.values(ids).includes(row.conversation.id)), false);
+  assert.deepEqual([...bar.activity[0].waiting].sort(), keys);
+  const graph = await w.json("/api/graph");
+  assert.deepEqual([graph.waiting.map(({ session }: any) => session).sort(), graph.counts.asking], [keys, 3]);
+});
+
+test("Claude Code's own word that a reply asks outlives its process and a restart, for that reply only", async (t) => {
+  const w = await world(t), id = randomUUID(), worker = { kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "idle", state: "blocked" };
+  const told: Said[] = [["user", "Fix it."], ["agent", "Tell me which of the two you want."]];
+  w.write("claude", id, told);
+  assert.equal((await w.look("claude", id)).asking, false);
+  w.roster([worker]);
+  const live = await w.look("claude", id);
+  assert.deepEqual([live.asking, live.status], [true, "idle"]);
+  w.roster([]);
+  assert.deepEqual(await w.look("claude", id), { ...live, status: "stopped" });
+  w.restart();
+  assert.deepEqual(await w.look("claude", id), { ...live, status: "stopped" });
+  // Resumed without a message, Claude Code may say it no longer.
+  w.roster([{ ...worker, state: "done" }]);
+  assert.equal((await w.look("claude", id)).asking, true);
+  w.roster([]);
+  await w.act("claude", id, "not-waiting", { asked: live.asked });
+  assert.equal((await w.look("claude", id)).asking, false);
+  // It says so after an API error too, which asks nothing once the process has exited.
+  const failed = randomUUID();
+  transcript(w.dir, "claude", failed, [said("l0", 1, "user", [{ type: "text", text: "Fix it." }], { cwd: w.repo }),
+    { ...said("l1", 2, "assistant", [{ type: "text", text: "API Error: Overloaded" }], { cwd: w.repo }), error: "overloaded" }], w.now() - DAY);
+  w.roster([{ ...worker, id: failed.slice(0, 8), sessionId: failed }]);
+  assert.equal((await w.look("claude", failed)).asking, true);
+  w.roster([]);
+  assert.equal((await w.look("claude", failed)).asking, false);
+  // A reply newer than the list is not the one Claude Code spoke of.
+  const later = randomUUID();
+  w.write("claude", later, told, w.now() + 2 * 60_000);
+  w.roster([{ ...worker, id: later.slice(0, 8), sessionId: later }]);
+  await w.look("claude", later);
+  w.roster([]);
+  assert.equal((await w.look("claude", later)).asking, false);
+});
+
+test("a Codex question call the user set aside does not come back through the reply before it", async (t) => {
+  const w = await world(t), id = randomUUID();
+  transcript(w.dir, "codex", id, [{ timestamp: at(1), type: "session_meta", payload: { id, cwd: w.repo, timestamp: at(1), source: "cli" } },
+    codexItem(2, "UserMessage", "Fix it."), codexItem(3, "AgentMessage", "Which one?"),
+    { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask", arguments: "{}" } }], w.now() - HOUR);
+  assert.equal((await w.look("codex", id)).asked, "ask");
+  await w.act("codex", id, "not-waiting", { asked: "ask" });
+  assert.equal((await w.look("codex", id)).asking, false);
+});
+
+test("a question outlives cleanup's days while its agent cannot say what runs, or while it runs", () => {
+  const now = Date.now(), reply = { ...NO_REPLY, replyRevision: 5, hasText: true, endsAsking: true }, dir = mkdtempSync(join(tmpdir(), "reply-questions-"));
+  try {
+    const cleanup = new SessionCleanup(dir), questions = createReplyQuestions({ dismissed: { get: () => undefined }, closed: { get: () => undefined }, pins: { has: () => false }, cleanup });
+    cleanup.setDays(1);
+    const asks = (days: number, how: object) => !!questions.of("claude", { id: "a", lastWriteAt: now - days * DAY, reply }, how).asking;
+    assert.deepEqual([asks(2, {}), asks(2, { uncertain: true }), asks(31, { uncertain: true }), asks(31, { running: true })], [false, true, false, true]);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("a Codex conversation this app's connection holds asks past cleanup's days, listed or not", async (t) => {
+  const w = await world(t), id = randomUUID(), dir = join(w.dir, "data");
+  w.write("codex", id, ASKS, w.now() - 40 * DAY);
+  const none = { get: () => undefined }, cleanup = new SessionCleanup(dir), questions = createReplyQuestions({ dismissed: none, closed: none, pins: { has: () => false }, cleanup });
+  cleanup.setDays(1);
+  for (const held of [true, false]) {
+    const codex = { live: () => held ? { status: "idle", requests: new Map() } : undefined } as unknown as Codex;
+    const { candidates } = await createCodexConversations(codex, new DismissedFollowUps(dir), new DismissedQuestions(dir), questions, async () => undefined, (_id, folder) => folder, new CodexTitles(dir)).candidates();
+    for (const listed of [true, false])
+      assert.equal(!!(await candidates.find((candidate) => candidate.id === id)!.look(() => listed))?.row.activity.asking, held);
+  }
+});
+
+test("automatic cleanup finishes a stopped session that asks, never a running one, and 30 days bound a question while it is off", async (t) => {
+  const w = await world(t), ids = Object.fromEntries(AGENTS.map((agent) => [agent, randomUUID()])) as Record<Agent, string>;
+  for (const agent of AGENTS) w.write(agent, ids[agent], ASKS, w.now() - 29 * DAY);
+  const all = () => Promise.all(AGENTS.map(async (agent) => { const { asking, finished, inGraph } = await w.look(agent, ids[agent]); return [asking, finished, inGraph]; }));
+  assert.deepEqual(await all(), Array(3).fill([true, false, true]));
+  assert.equal((await w.post("/api/session-cleanup", { days: 7 })).status, 200);
+  assert.deepEqual(await all(), Array(3).fill([false, true, false]));
+  // A pin keeps cleanup away, so the question goes on.
+  await w.act("codex", ids.codex, "pin", { pinned: true });
+  assert.deepEqual(await all(), [[false, true, false], [true, false, true], [false, true, false]]);
+  const worker = { kind: "background", id: ids.claude.slice(0, 8), sessionId: ids.claude, pid: process.pid, status: "idle", state: "done" };
+  w.roster([worker]);
+  assert.deepEqual((await all())[0], [true, false, true]);
+  w.roster([]);
+  // More days than 30 count as chosen.
+  assert.equal((await w.post("/api/session-cleanup", { days: 60 })).status, 200);
+  w.tick(2 * DAY);
+  assert.deepEqual(await all(), Array(3).fill([true, false, true]));
+  assert.equal((await w.post("/api/session-cleanup", { days: null })).status, 200);
+  assert.deepEqual(await all(), Array(3).fill([false, false, false]));
+});
+
+test("a question also open in the mailbox shows once, and a marked one leaves the graph by the hours", async (t) => {
+  const w = await world(t), id = randomUUID();
+  w.write("claude", id, ASKS, w.now() - 5 * HOUR);
+  const db = openLog(join(w.dir, "mailbox"));
+  t.after(() => db.close());
+  askUser(db, `claude:${id}`, { question: "Shall I take the first?", choices: [] });
+  assert.deepEqual((await w.json("/api/graph")).waiting.map(({ kind }: any) => kind), ["question"]);
+  db.exec("DELETE FROM user_questions");
+  const seen = await w.look("claude", id);
+  await w.act("claude", id, "not-waiting", { asked: seen.asked });
+  assert.deepEqual([(await w.look("claude", id)).asking, (await w.look("claude", id)).inGraph], [false, true]);
+  assert.equal((await w.post("/api/graph/hide-after", { hours: 4 })).status, 200);
+  assert.equal((await w.look("claude", id)).inGraph, false);
+});

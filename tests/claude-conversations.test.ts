@@ -8,7 +8,7 @@ import { test } from "node:test";
 import * as claudeCode from "../src/claude/claude.ts";
 import { createClaudeConversations } from "../src/claude/claude-conversations.ts";
 import { createFollow } from "../src/conversation-follow.ts";
-import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
+import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript, noQuestions } from "./fixture.ts";
 
 // Native Claude Code background conversations: worker selection, daemon delivery, settings wake and resume.
 
@@ -807,7 +807,7 @@ test("a followed conversation's watches start in order, report its changes and s
     changes.push(onChange);
     return () => { watching.delete(name); };
   } };
-  const claude = createClaudeConversations(claudeAgents.command, join(dir, "data", "claude-attachments"), { get: () => undefined }, permissions);
+  const claude = createClaudeConversations(claudeAgents.command, join(dir, "data", "claude-attachments"), noQuestions, { get: () => undefined, set: () => {} }, permissions);
   let changed = 0;
   const following = createFollow(({ id }: { agent: string; id: string }, onChange) => claude.watch(id, onChange), () => { changed++; });
   await following.follow({ agent: "claude", id: a });

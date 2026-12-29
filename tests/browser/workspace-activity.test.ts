@@ -231,7 +231,7 @@ test('The waiting label of a sidebar row turns into Mark as not waiting, and qui
   const notWaiting = row.getByRole('button', { name: 'Mark as not waiting Login fix' }), finish = row.getByRole('button', { name: 'Mark as finished Login fix' });
   const action = notWaiting.getByText('Mark as not waiting');
   assert.equal(await badge.innerText(), 'Waiting for your reply');
-  assert.equal(await finish.count(), 0);
+  await finish.waitFor(); // Finish ends the question too
   // Resting on the label shows the action in its exact place, so nothing moves under the pointer; leaving shows the label again.
   assert.equal(await action.isVisible(), false);
   await notWaiting.hover();
@@ -261,7 +261,6 @@ test('The waiting label of a sidebar row turns into Mark as not waiting, and qui
   await frame.getByRole('button', { name: 'Repo', exact: true }).waitFor();
   assert.equal(await frame.locator('#activity-repo').count(), 0);
 
-  await finish.waitFor(); // offered only now that nothing is asked
   assert.deepEqual(failures, []);
 });
 

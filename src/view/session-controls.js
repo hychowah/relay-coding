@@ -173,8 +173,8 @@ function CopyDetails({ text }) {
   </button>`;
 }
 
-// A conversation left asking something: a Codex question, or a Claude Code reply that asks. The user sets
-// it aside, so it no longer counts as waiting for them. Its status then comes from Claude Code or Codex, as without a
+// A conversation left asking something: a Codex question, or a reply of any agent that asks. The user sets
+// it aside, so it no longer counts as waiting for them. Its status then comes from its agent, as without a
 // question. A later question counts again. A Codex conversation's open follow-up question has its own card instead.
 function NotWaiting({ session, app }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');

@@ -3,7 +3,9 @@ import type { Block } from "./blocks.ts";
 /** What a conversation is doing, as the list and the screen show it. */
 export interface SessionActivity {
   status: "running" | "idle" | "waiting" | "blocked" | "stopped";
-  asking?: boolean; // an explicit request for the user's reply
+  /** It waits for the user's reply. With `waiting`: to a question of the agent's own form, which only an answer to that
+      form takes. With `idle` or `stopped`: to its latest reply (reply-questions.ts), which any next message answers. */
+  asking?: boolean;
   /** What it asks, as the id Not waiting sets aside. Only with `asking`, and absent when Not waiting cannot clear it:
       a follow-up question or a held request is answered or dismissed on its own card. */
   asked?: string;

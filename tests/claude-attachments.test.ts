@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { ATTACHMENT_RETENTION, attachmentRoot, pruneAttachments } from "../src/attachments.ts";
 import { displayedClaudeAttachments, stageClaudeAttachments } from "../src/claude/claude-attachments.ts";
 import { createClaudeConversations } from "../src/claude/claude-conversations.ts";
-import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript } from "./fixture.ts";
+import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript, noQuestions } from "./fixture.ts";
 
 test("Claude Code stores the attachment privately and sends its reference only to the selected worker", async (t) => {
   const { post, request, dir, seen } = await setup(t);
@@ -142,7 +142,7 @@ test("one message's files share a folder and read back in order; a one-file mess
 test("pending attachment sends stay deduplicated while other requests fill the send history", async (t) => {
   const { dir } = await setup(t);
   t.mock.method(console, "info", () => {});
-  const { send } = createClaudeConversations(claudeAgents.command, attachmentRoot(join(dir, "data"), "claude"), { get: () => undefined }, { held: () => undefined, watch: () => () => {} });
+  const { send } = createClaudeConversations(claudeAgents.command, attachmentRoot(join(dir, "data"), "claude"), noQuestions, { get: () => undefined, set: () => {} }, { held: () => undefined, watch: () => () => {} });
   const id = randomUUID(), requestId = randomUUID();
   const file = { filename: "image.png", mimeType: "image/png", content: "YQ==", size: 1 };
   const pending = send(id, requestId, { text: "", files: [file] });

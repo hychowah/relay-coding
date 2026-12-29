@@ -275,7 +275,7 @@ function Row({ session, current, app, finished }) {
   const title = session.title || session.folder || 'Untitled session';
   const pinLabel = `${session.pinned ? 'Unpin' : 'Pin'} ${title}`;
   const finishLabel = `${finished ? 'Restore' : 'Mark as finished'} ${title}`;
-  const canFinish = !session.asking && ['idle', 'stopped'].includes(session.status);
+  const canFinish = ['idle', 'stopped'].includes(session.status);
   async function change(event, action) {
     if (saving) return;
     const button = event.currentTarget, row = button.parentElement;

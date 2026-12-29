@@ -15,7 +15,7 @@ import { fromPatch } from "../src/diff.ts";
 import { RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
 import { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../src/store.ts";
 import { standInCodex, StandInError } from "./codex-stand-in.ts";
-import { codexLines, gitTarget, recentConversation, setup, transcript } from "./fixture.ts";
+import { codexLines, gitTarget, recentConversation, setup, transcript, noQuestions } from "./fixture.ts";
 
 const ID = "019f0000-0000-7000-8000-000000000001";
 const policy = (mode: PermissionMode) => async () => PERMISSION_MODES[mode].policy;
@@ -339,7 +339,7 @@ test("a followed Codex conversation's watches start in order, report its changes
     return () => { watching.delete(name); stop(); };
   } };
   await client.send(a, { text: "Go on.", files: [], requestId: randomUUID() }, policy("default"));
-  const conversations = createCodexConversations(connection, new DismissedFollowUps(join(dir, "data")), new DismissedQuestions(join(dir, "data")),
+  const conversations = createCodexConversations(connection, new DismissedFollowUps(join(dir, "data")), new DismissedQuestions(join(dir, "data")), noQuestions,
     async () => undefined, (_id, folder) => folder, new CodexTitles(join(dir, "data")));
   let changed = 0;
   const following = createFollow(({ id }: { agent: string; id: string }, onChange) => conversations.watch(id, onChange), () => { changed++; });

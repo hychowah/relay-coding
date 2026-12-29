@@ -10,6 +10,7 @@ import type { MessageFile } from "../config.ts";
 import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode, type Policy } from "./codex.ts";
 import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
+import { QUESTION_DAYS, type ReplyQuestions } from "../reply-questions.ts";
 import type { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../store.ts";
 import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
@@ -23,7 +24,7 @@ export interface CodexConversations extends AgentConversations {
 
 const CODEX_RECENT = 60_000;
 const CODEX_TURN = 15 * 60_000;
-const CODEX_ASKING = 3 * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's question still counts
+const CODEX_ASKING = QUESTION_DAYS * 24 * 60 * 60_000; // how far back an unlisted Codex conversation's own question form still counts
 
 /** A Codex conversation as its activity rule and page read it. Titles are untrusted text. */
 interface Conversation {
@@ -102,7 +103,7 @@ interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
  * program has loaded loads in the policy its rollout last recorded, as recorded; in its workspace's mode, else
  * Default, only when the rollout records none. One recorded in a way this app cannot pass on as it is is refused.
  */
-export function createCodexConversations(codex: Codex, dismissedFollowUps: DismissedFollowUps, dismissed: DismissedQuestions,
+export function createCodexConversations(codex: Codex, dismissedFollowUps: DismissedFollowUps, dismissed: DismissedQuestions, questions: ReplyQuestions,
   workspaceMode: (folder: string) => Promise<PermissionMode | undefined>,
   place: (id: string, folder: string, onDevice: boolean) => string, suggestions: CodexTitles): CodexConversations {
   // A screen rename overrides this whole choice. A name supplied by Codex wins over our generated title.
@@ -126,7 +127,8 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
    * The rule for what a Codex conversation is doing, the same for the sidebar, the workspace counts and its page:
    * Codex's own status while this app's connection follows it, else its rollout's: waiting while its question, unless
    * the user set it aside, has no answer; else working, or idle. A follow-up question still open in the rollout,
-   * which the user has not dismissed, waits for the user while the conversation does not work.
+   * which the user has not dismissed, waits for the user while the conversation does not work. Idle, with no question of
+   * those forms, its latest reply may ask.
    * `followed`: this app's connection follows it, so the answer is Codex's own.
    */
   function activityOf(conversation: Conversation): SessionActivity & { followed: boolean } {
@@ -135,7 +137,10 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       : asking.asking ? { status: "waiting", ...asking }
       : { status: conversation.busy ? "running" : "idle" };
     const open = (conversation.followUps ?? []).some((question) => !dismissedFollowUps.has(conversation.id, question));
-    return { ...(open && own.status !== "running" ? { status: "waiting" as const, asking: true } : own), followed: !!live };
+    if (open && own.status !== "running") return { status: "waiting", asking: true, followed: !!live };
+    // A question call the user set aside is still what the conversation asked last.
+    const reply = own.status === "idle" && !own.asking && !conversation.asking ? questions.of("codex", conversation, { running: !!live }) : {};
+    return { ...own, ...reply, followed: !!live };
   }
 
   // A conversation this app's connection follows shows as active however long its rollout has been quiet.
@@ -157,12 +162,10 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     entry.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
     entry.followUps ??= await codexTranscript.followUps(file.path, file.size).then((questions) => questions.map((question) => question.id), () => undefined);
     const followUps = entry.followUps ?? [];
-    if (!listed) {
-      return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || followUps.length
-        ? { row: rowOf(conversation(file, about, NO_REPLY, entry.turn, followUps)), listed } : undefined;
-    }
-    return { row: rowOf(conversation(file, about, await latestReply(entry, file, codexTranscript.decoder), entry.turn, followUps)), listed,
-      messages: messages(entry, file, codexTranscript.decoder) };
+    const reply = listed || followed || questions.mayAsk("codex", file.id, file.mtime) ? await latestReply(entry, file, codexTranscript.decoder) : NO_REPLY;
+    const row = rowOf(conversation(file, about, reply, entry.turn, followUps));
+    if (!listed) return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || followUps.length || row.activity.asking ? { row, listed } : undefined;
+    return { row, listed, messages: messages(entry, file, codexTranscript.decoder) };
   }
 
   // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
@@ -182,13 +185,13 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   }
 
   return {
-    // Every rollout. A conversation waiting for an answer stops writing, so one from the last 3 days may still ask. One
-    // this app's connection follows may run however long it has been quiet.
+    // Every rollout. A conversation waiting for an answer stops writing, so an older one may still ask. One this app's
+    // connection follows may run however long it has been quiet.
     async candidates() {
       const [files, title] = await Promise.all([rollouts(), titles()]);
       const described = listing(files);
       return { candidates: files.map((file) => {
-        const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING;
+        const followed = codex.live(file.id) !== undefined, mayRun = followed || Date.now() - file.mtime < CODEX_ASKING || questions.mayAsk("codex", file.id, file.mtime);
         return { id: file.id, lastWriteAt: file.mtime,
           look: (accept: (folder: string) => boolean) => look(file, title(file.id), followed, mayRun, described, accept) };
       }) };

@@ -7,8 +7,10 @@ import { open, stat } from "node:fs/promises";
 import { oneLine } from "./agent-shared.ts";
 import type { Entry } from "./blocks.ts";
 import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
+import { endsWithQuestion } from "./reply-questions.ts";
 
 const ENTRIES_SHOWN = 200;
+const LISTED_WINDOW = WINDOW / 8;
 const TRANSCRIPT_RETRY = 3_000; // ms between looks for a watched transcript that does not exist yet
 
 /** A conversation's transcript file as it is now. */
@@ -29,34 +31,39 @@ type Paged<E extends Entry> = E & { source: number; position: number };
 /**
  * The last ENTRIES_SHOWN entries before byte `before` (the end by default), decoded from a window at the end that
  * doubles until it holds more or reaches the start, a batch at a time, so memory follows the page, not the window. The
- * reply revision is the position of the page's latest unread entry, and the last reply the start of its text on one line;
- * `lastEntryAt` is when its latest entry with a time was written, or zero.
- * Without `bodies` (a listing, which needs only those three), the page keeps no parts. `before` in the answer is the byte
+ * latest reply is the page's latest unread entry (`LatestReply`).
+ * Without `bodies` (a listing, which needs only that reply), the page keeps no parts and starts from a smaller window,
+ * which is enough once it holds the reply and the entry before it, which can say that the reply is none. `before` in the answer is the byte
  * offset of the page's first record, when records come before it.
  */
 export async function page<E extends Entry>(file: TranscriptFile, decoder: () => (line: Line) => E | undefined,
   { before = file.size, bodies = true }: { before?: number; bodies?: boolean } = {}) {
   const handle = await open(file.path, "r");
   try {
-    let start = before, decoded = 0, kept: Paged<E>[] = [], reply: E | undefined;
-    for (let window = WINDOW; start > 0 && decoded <= ENTRIES_SHOWN; window *= 2) {
+    let start = before, decoded = 0, kept: Paged<E>[] = [], reply: E | undefined, replyAt = 0, answered = false;
+    for (let window = bodies ? WINDOW : LISTED_WINDOW; start > 0 && decoded <= ENTRIES_SHOWN && (bodies || replyAt < 2); window *= 2) {
       start = Math.max(0, before - window);
       decoded = 0;
       kept = [];
       reply = undefined;
+      replyAt = 0;
+      answered = false;
       const decode = decoder();
       for await (const batch of lineBatches(handle, start, before)) for (const line of batch) {
         const entry = decode(line);
         if (!entry) continue;
         decoded++;
-        if (entry.unread) reply = entry;
+        if (entry.unread) { reply = entry; replyAt = decoded; answered = false; }
+        else if (entry.parts.some((part) => part.type === "user")) answered = true;
         if (kept.push({ ...entry, ...(bodies ? {} : { parts: [] }), source: line.at, position: line.at + 1 }) >= 2 * ENTRIES_SHOWN)
           kept.splice(0, kept.length - ENTRIES_SHOWN);
       }
     }
     const entries = kept.slice(-ENTRIES_SHOWN), first = entries[0]?.source;
     const replyRevision = entries.findLast((entry) => entry.unread)?.position ?? 0;
-    return { entries, replyRevision, lastReply: replyRevision && reply ? replyLine(reply) : "",
+    return { entries, replyRevision, lastReply: replyRevision && reply ? replyLine(reply) : "", answered,
+      hasText: !!replyRevision && !!reply?.parts.some((part) => part.type === "text"),
+      endsAsking: !!replyRevision && !!reply && endsWithQuestion(reply.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n")),
       lastEntryAt: entries.findLast((entry) => entry.time)?.time ?? 0, before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
   } finally { await handle.close(); }
 }
@@ -134,14 +141,16 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
 
 /** A conversation's latest readable reply: its position, or zero, and the start of its text on one line. With it,
     `lastEntryAt`: when its latest message or step was written (ms), or zero. The file can be written later than that:
-    an agent also adds titles, modes and costs to an idle transcript. */
-export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number }
-export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "", lastEntryAt: 0 };
+    an agent also adds titles, modes and costs to an idle transcript. `answered`: a prompt came after the reply;
+    `hasText`: the agent wrote it, so it is not only a notice of an error;
+    `endsAsking`: its text ends with a question (reply-questions.ts). */
+export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number; answered: boolean; hasText: boolean; endsAsking: boolean }
+export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "", lastEntryAt: 0, answered: false, hasText: false, endsAsking: false };
 
 /** A described transcript's latest reply, read once, also by listings that overlap (a failed read counts as none and is
     tried again at the next look). */
 export async function latestReply<E extends Entry>(entry: { reply?: LatestReply; replying?: Promise<LatestReply | undefined> }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {
-  entry.reply ??= await (entry.replying ??= page(file, decoder, { bodies: false }).then(({ replyRevision, lastReply, lastEntryAt }) => ({ replyRevision, lastReply, lastEntryAt }), () => undefined)
+  entry.reply ??= await (entry.replying ??= page(file, decoder, { bodies: false }).then(({ entries: _, before: _before, ...reply }) => reply, () => undefined)
     .finally(() => { entry.replying = undefined; }));
   return entry.reply ?? NO_REPLY;
 }

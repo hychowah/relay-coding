@@ -364,16 +364,17 @@ test("a live folder that fits no workspace lists the worktrees again at most onc
   assert.deepEqual(await activity(), { repo: { id: "repo", working: 1, waiting: 0 } });
 });
 
-test("an old Codex question counts where the sidebar shows it, and not where newer rows hide it", async (t) => {
+test("a Codex question counts behind newer rows for 30 days, and an older one only where the sidebar shows it", async (t) => {
   const { request, post, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const other = join(dir, "other");
   mkdirSync(other);
   const { workspace } = await (await post("/api/workspaces", { folder: other })).json();
   const id = randomUUID();
-  transcript(dir, "codex", id, [...codexLines(id).map((line: any) => line.type === "session_meta"
+  const day = 24 * 60 * 60_000, write = (days: number) => transcript(dir, "codex", id, [...codexLines(id).map((line: any) => line.type === "session_meta"
     ? { ...line, payload: { ...line.payload, cwd: join(dir, "repo") } } : line),
     { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask-1", arguments: "{}" } }],
-    Date.now() - 4 * 24 * 60 * 60_000);
+    Date.now() - days * day);
+  write(31);
   // 30 newer Claude Code conversations in the other folder, none running.
   for (let i = 0; i < 30; i++)
     transcript(dir, "claude", randomUUID(), claudeLines.map((line) => ({ ...line, cwd: other })), Date.now() - 1_000 - i);
@@ -384,7 +385,11 @@ test("an old Codex question counts where the sidebar shows it, and not where new
     assert.deepEqual(body.workspaceOrder, [workspace.id, "repo", "notes", "planner"], path);
   }
   const repo = await (await request("/api/workspaces/repo?sessions=only")).json();
-  assert.deepEqual([shownQuestion(repo), counts(repo)], [true, { repo: { id: "repo", working: 0, waiting: 1 } }]);
+  const waiting = { repo: { id: "repo", working: 0, waiting: 1 } };
+  assert.deepEqual([shownQuestion(repo), counts(repo)], [true, waiting]);
+  write(29);
+  const later = await (await request("/api/sessions")).json();
+  assert.deepEqual([shownQuestion(later), counts(later)], [false, waiting]);
 });
 
 test("a sidebar refresh reads only the transcripts that changed, whichever workspace's listing read the rest", async (t) => {

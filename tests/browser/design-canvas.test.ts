@@ -641,10 +641,11 @@ test('the comment button follows the status of its Claude Code session, and its 
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route('**/messages', async (route) => { await held; await route.fulfill({ json: { status: 'queued' } }); });
   // The transcript alone reads as stopped; the page is told the other states.
-  let status: string | undefined = 'blocked';
+  let status: string | undefined = 'blocked', asking = false;
   await page.route(`**/api/conversations/claude/${id}`, async (route) => {
     const response = await route.fetch(), json = await response.json();
     if (status) json.session.status = status;
+    if (asking) json.session.asking = true;
     await route.fulfill({ response, json });
   });
   const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -663,6 +664,10 @@ test('the comment button follows the status of its Claude Code session, and its 
   status = 'running';
   await refresh();
   await canvas.getByRole('button', { name: 'Queue', exact: true, disabled: false }).waitFor();
+  // A question of the agent's own form takes no comment; a reply that only asks does.
+  [status, asking] = ['waiting', true];
+  await refresh();
+  await canvas.getByText('This session is waiting for your answer. Answer it in Chat first.').waitFor();
   status = undefined;
   await refresh();
   const sent = page.waitForRequest('**/messages');

@@ -19,7 +19,7 @@
 // refused, never run here instead, and so is one whose rollout says it ran on a device this app has no record of.
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
@@ -31,6 +31,7 @@ import type { StreamLink } from "../remote/worker.ts";
 import { DeviceBindings } from "../store.ts";
 import { createCodex, type Codex, type CodexRuntime } from "./codex.ts";
 import { ranOnDevice } from "./codex-conversations.ts";
+import { openSwitchedOff, reachOf, switchedOff } from "./codex-private.ts";
 import { openDeviceCodex, type CodexChannel } from "./codex-rpc.ts";
 
 const ENVIRONMENT = "remote"; // the id Codex gives the environment CODEX_EXEC_SERVER_URL names
@@ -43,43 +44,9 @@ const NO_FILES = "Files cannot be attached to a conversation on another device y
 // Codex's features that run or reach something of this computer's (source-read in Codex 0.177.3): plugins (their MCP
 // servers, hooks and skills), hooks from the user's settings, ChatGPT apps, MCP servers a skill installs, and browser and
 // computer use. A device's app-server starts with each off, with notify (a program run after each turn) empty, and
-// with each MCP server of the user's settings disabled by name, the only way Codex offers. Codex resolves features
-// through the active profile and older names too, so the check asks Codex for the features as it resolved them.
+// with each MCP server of the user's settings disabled by name (codex-private.ts).
 const LOCAL_FEATURES = ["plugins", "hooks", "apps", "skill_mcp_dependency_install", "browser_use", "computer_use", "in_app_browser"];
-const MCP_NAME = /^[A-Za-z0-9_:@/.-]+$/; // the names Codex starts an MCP server under; each is written as a TOML key
 const VETTED = new Set(["thread/start", "thread/resume", "turn/start"]);
-
-const startArguments = (servers: string[]) => [...LOCAL_FEATURES.flatMap((feature) => ["-c", `features.${feature}=false`]), "-c", "notify=[]",
-  ...(servers.length ? ["-c", `mcp_servers={${servers.map((name) => `"${name}"={enabled=false}`).join(",")}}`] : [])];
-
-const isTable = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const UNEXPECTED = "Codex's settings did not come in the form this app knows";
-
-/**
- * What Codex, as configured now and seen from `folder`, would run or reach on this computer for a conversation there:
- * the MCP servers it would start and anything else, by name, and the markers by which it finds a project here. An
- * answer not in the form Codex 0.177.3 gives throws. `config/read` and `experimentalFeature/list` start nothing.
- */
-async function localReach(rpc: CodexChannel, folder?: string) {
-  const answer: any = await rpc.request("config/read", { includeLayers: true, ...(folder ? { cwd: folder } : {}) });
-  const config = answer?.config, mcp = config?.mcp_servers ?? {}, markers = config?.project_root_markers ?? [];
-  if (!isTable(config) || !Array.isArray(answer.layers) || !isTable(mcp) || !Array.isArray(markers) || markers.some((marker) => typeof marker !== "string"))
-    throw new Error(UNEXPECTED);
-  const servers = Object.entries(mcp).flatMap(([name, server]) => isTable(server) && server.enabled === false ? [] : [name]), others: string[] = [];
-  // Features as Codex resolved them, its profile and older names included, without a project's settings (refused below).
-  const features = new Map<string, unknown>();
-  for (let cursor: string | undefined, page = 0; page === 0 || cursor; page++) {
-    const listed: any = await rpc.request("experimentalFeature/list", cursor ? { cursor } : {});
-    if (!Array.isArray(listed?.data) || page >= 20) throw new Error(UNEXPECTED);
-    for (const feature of listed.data) features.set(feature?.name, feature?.enabled);
-    cursor = typeof listed.nextCursor === "string" ? listed.nextCursor : undefined;
-  }
-  for (const feature of LOCAL_FEATURES) if (features.get(feature) !== false) others.push(`its ${feature} feature`);
-  if (Array.isArray(config.notify) ? config.notify.length : config.notify != null) others.push("its notify program");
-  if (answer.layers.some((layer: any) => layer?.name?.type === "project" && !(layer.disabledReason ?? layer.disabled_reason)))
-    others.push("a project's .codex settings on this computer");
-  return { servers, others, markers: [".git", ...markers as string[]] };
-}
 
 /**
  * Why Codex would take a device's `folder` for one of this computer's, if it would. It reads a project's settings and
@@ -96,15 +63,9 @@ async function hereToo(folder: string, markers: string[]) {
   }
 }
 
-/**
- * The MCP servers the user's own settings file names, read without Codex, so a device's app-server starts with them
- * disabled; Codex's own answer, checked after, names any this misses (a managed setting, an unusual way of writing).
- */
-async function settingsServers(codexHome: string) {
-  const text = await readFile(join(codexHome, "config.toml"), "utf8").catch(() => "");
-  const names = [...text.matchAll(/^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(?:"([^"\\\n]+)"|'([^'\n]+)'|([A-Za-z0-9_-]+))[ \t]*[.\]]/gm)]
-    .map((match) => match[1] ?? match[2] ?? match[3]);
-  return [...new Set(names)].filter((name) => MCP_NAME.test(name));
+async function localReach(rpc: CodexChannel, folder?: string) {
+  const { servers, others, markers, projects } = await reachOf(rpc, LOCAL_FEATURES, folder);
+  return { servers, markers, others: projects.length ? [...others, "a project's .codex settings on this computer"] : others };
 }
 const reachMessage = (servers: string[], others: string[]) => "Codex's settings on this computer would run " +
   [...(servers.length ? [`MCP server ${servers.join(", ")}`] : []), ...others].join(" and ") + " for this conversation, so it does not run on the device";
@@ -174,7 +135,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
       // The user's environment as their own programs get it (config.ts): without this app's settings, its launcher's
       // markers or any CODEX_ variable but CODEX_HOME, one of which could point the executor elsewhere
       // (CODEX_EXEC_SERVER_*) or record another originator (CODEX_INTERNAL_ORIGINATOR_OVERRIDE).
-      return openDeviceCodex(codexPath, startArguments([...disabled]), { ...userEnvironment(agentEnvironment()), CODEX_EXEC_SERVER_URL: url },
+      return openDeviceCodex(codexPath, switchedOff([...disabled], LOCAL_FEATURES), { ...userEnvironment(agentEnvironment()), CODEX_EXEC_SERVER_URL: url },
         emptyFolder(), {
           onNotification(method, params) {
             if (method === "thread/status/changed" && typeof params?.threadId === "string") {
@@ -235,20 +196,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
         if (existsSync(join(codexHome, "environments.toml")))
           throw new RpcUnavailable("Codex's environments.toml would decide where this conversation runs. Remove it to use Codex on another device");
         const { url } = await bridge();
-        // Names come from this start's own reading: one the user removed since would stop Codex loading its settings. The
-        // user's settings file names their servers, so the first app-server starts with them disabled.
-        disabled.clear();
-        for (const name of await settingsServers(codexHome)) disabled.add(name);
-        let rpc = await open(handlers, url);
-        // Codex names every server once it runs: one this start did not disable means one more start.
-        const found = await localReach(rpc).catch((error) => { rpc.close(); throw error; });
-        const unnamed = found.servers.filter((name) => !disabled.has(name));
-        if (unnamed.length && unnamed.every((name) => MCP_NAME.test(name))) {
-          rpc.close();
-          for (const name of unnamed) disabled.add(name);
-          rpc = await open(handlers, url);
-        }
-        const { servers, others } = await localReach(rpc).catch((error) => { rpc.close(); throw error; });
+        const { rpc, reach: { servers, others } } = await openSwitchedOff(disabled, codexHome, () => open(handlers, url), localReach);
         if (servers.length || others.length) {
           rpc.close();
           throw new RpcUnavailable(reachMessage(servers, others));

@@ -356,8 +356,8 @@ On a phone, expand the session header first.
 
 An HTML file opened from the sidebar previews in the code pane. **Fit** uses the pane width. **Phone** (390 px),
 **Tablet** (768 px) and **Desktop** (1440 px) set the layout width and scale down
-to fit. While the page is visible, Design checks for file changes about every
-five seconds. If the host provides file timestamps, the canvas and Files preview
+to fit. While the page is visible and the graph does not show, Design checks for file changes about every
+five seconds, and at once when you come back from the graph. If the host provides file timestamps, the canvas and Files preview
 share up to three recent HTML files in this tab. Close and reopen
 **Design** to reuse the preview. When Design detects a change, it downloads
 the updated file in full. Switching worktrees or reloading the page clears
@@ -494,8 +494,8 @@ to append its relative filename, line range and exact displayed text to the curr
 conversation's draft. This requires a send-capable session in that same worktree and
 a selection of at most 20,000 characters. Review or edit the draft, then explicitly
 press **Send**. Nothing is sent by browsing, searching or choosing Ask agent.
-Open files and their changes refresh every five seconds while visible; **↻** refreshes
-the explorer. A changed file keeps its reading position where possible and clears its
+Open files and their changes refresh every five seconds while visible, and at once when you
+come back from the graph; **↻** refreshes the explorer. A changed file keeps its reading position where possible and clears its
 old selection. The terminal is your login shell in the code pane's worktree, opened
 only by clicking **Terminal** at the bottom of the code pane, choosing the **Terminal** layout or
 pressing its **Open the terminal** or **Open a new shell**. It works the same for

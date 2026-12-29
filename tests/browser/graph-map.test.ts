@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { BrowserContextOptions, Page } from 'playwright';
-import { closed, graphScene, overlay, PHONE, tab } from './graph-scene.ts';
+import { closed, graphScene, ORIGIN, overlay, PHONE, tab } from './graph-scene.ts';
 
 const ASKS = 'Read the new export format', WORKS = 'Speed up the import';
 
@@ -335,3 +337,49 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     assert.ok(await page.locator('.link.failed').count() >= 2);
     assert.deepEqual(s.failures, []);
   });
+
+test('the code behind the graph is not read again and draws nothing, and Workspace reads it at once', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, code = /\/worktrees\/changes\?|\/browser\/designs\?/, repo = join(s.dir, 'repo');
+  const asked: string[] = [], readings: string[] = [];
+  page.on('request', (request) => { if (code.test(request.url())) asked.push(request.url().includes('designs') ? 'designs' : 'changes'); });
+  page.on('response', (response) => { if (/\/api\/(graph|usage)$/.test(response.url())) readings.push(response.url()); });
+  await page.evaluate(() => { const drawn = ((window as any).drawn = { times: 0 }); new MutationObserver(() => drawn.times++).observe(document.querySelector('.graph-map')!, { attributes: true, childList: true, subtree: true }); });
+  await page.waitForTimeout(6_000);
+  const drawn = await page.evaluate(() => (window as any).drawn.times);
+  assert.deepEqual(asked, []);
+  assert.ok(drawn <= readings.length, `${drawn} drawings after ${readings.length} readings`);
+  // Changed meanwhile: there at once, well before the next check.
+  const count = page.locator('.review-changes .count'), before = Number(await count.textContent());
+  writeFileSync(join(repo, 'one.txt'), 'one\n');
+  await s.show('Workspace');
+  await count.getByText(String(before + 1), { exact: true }).waitFor({ timeout: 2_000 });
+  assert.deepEqual(asked.toSorted(), ['changes', 'designs']);
+  await page.waitForTimeout(5_500);
+  assert.ok(['changes', 'designs'].every((what) => asked.filter((one) => one === what).length >= 2), 'and goes on there');
+  // A page that a deployment reloads out of sight on the graph makes its first check when it is seen, so that the pane is ready.
+  await s.show('Graph');
+  await page.addInitScript(() => { (window as any).away = true; Object.defineProperty(document, 'hidden', { get: () => (window as any).away }); });
+  await page.evaluate((folder) => history.replaceState({ 'coding-sessions:reload': { view: 'graph', panel: null, space: 'repo', filter: '', barOpen: true, route: { view: 'home' }, notice: '', text: '',
+    browserRoot: { targetId: 'repo', folder, branch: 'main', git: true }, fields: {} } }, ''), repo);
+  asked.length = 0;
+  await page.reload();
+  await page.locator('.graph-view').waitFor();
+  await page.waitForTimeout(500);
+  assert.deepEqual(asked, []);
+  await page.evaluate(() => { (window as any).away = false; document.dispatchEvent(new Event('visibilitychange')); });
+  for (let n = 0; asked.length < 2 && n < 30; n++) await page.waitForTimeout(100);
+  assert.deepEqual(asked.toSorted(), ['changes', 'designs']);
+  await s.show('Workspace');
+  // A check still out from before the graph has the old answer, so another follows it.
+  let release = () => {}, held = false;
+  const released = new Promise<void>((done) => { release = done; });
+  await page.route(/\/worktrees\/changes\?/, async (route) => { const response = await route.fetch({ url: route.request().url().replace(ORIGIN, s.local) }); held = true; await released; await route.fulfill({ response }); }, { times: 1 });
+  for (let n = 0; !held && n < 80; n++) await page.waitForTimeout(100);
+  assert.ok(held);
+  await s.show('Graph');
+  writeFileSync(join(repo, 'two.txt'), 'two\n');
+  await s.show('Workspace');
+  release();
+  await count.getByText(String(before + 2), { exact: true }).waitFor({ timeout: 2_000 });
+  assert.deepEqual(s.failures, []);
+});

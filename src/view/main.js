@@ -476,7 +476,7 @@ function App() {
     targetId: space, folder: bar.worktrees?.[0]?.folder ?? bar.folder,
     branch: bar.worktrees?.[0]?.branch ?? '', git: !!bar.worktrees?.length,
   } : null);
-  const browser = useCodeBrowser(root);
+  const browser = useCodeBrowser(root, state.view === 'workspace');
   // The Terminal layout hides the code pane, so a file opened from the sidebar shows in Code only. Where Terminal
   // is not what shows (an unstarted form, or no worktree; see Workbench), the stored layout stays.
   const barBrowser = mode === 'terminal' && !special && root ? { ...browser, open: (...args) => { setMode('code'); browser.open(...args); } } : browser;

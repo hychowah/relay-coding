@@ -17,7 +17,38 @@ const defaultMode = (file) => isMarkdown(file) ? 'preview' : 'code';
 // Only the object's own keys: a file named `constructor` or `__proto__` has no saved mode.
 const modeOf = (modes, file) => modes && Object.hasOwn(modes, file) ? modes[file] : defaultMode(file);
 
-export function useCodeBrowser(root) {
+/**
+ * Decides when the code pane reads, for all it shows. Answers `keepReading(read)`, which reads now, then every five
+ * seconds while the pane and the page are in sight and at once when they come back, one read at a time, and answers how
+ * to stop. The first read also happens behind the graph, so that a pane restored there is ready.
+ */
+function useReadsInSight(inSight) {
+  const pane = useRef({ returns: new Set() }).current;
+  pane.inSight = inSight;
+  // Before the effects that start reading, whose first read is their own.
+  useEffect(() => { if (inSight) for (const back of pane.returns) back(); }, [inSight]);
+  return (read) => {
+    let started = false, reading = false, again = false, stopped = false, timer;
+    const run = async () => {
+      if (reading || document.hidden) return;
+      started = reading = true;
+      do { again = false; await read(); } while (again && !stopped);
+      reading = false;
+    };
+    const tick = () => { if (pane.inSight || !started) run(); };
+    const repeat = () => { clearInterval(timer); timer = setInterval(tick, 5_000); };
+    // A read from before the user left may miss what changed since, so another follows it.
+    const back = () => { again = reading; run(); repeat(); };
+    run();
+    repeat();
+    document.addEventListener('visibilitychange', tick);
+    pane.returns.add(back);
+    return () => { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', tick); pane.returns.delete(back); };
+  };
+}
+
+/** `inSight`: whether Workspace shows, with the code pane or a count of what it holds. */
+export function useCodeBrowser(root, inSight) {
   const id = root ? `${root.targetId}:${root.folder}` : '';
   const [saved, setSaved] = useReloadState('code-browser', () => ({}));
   const [contents, setContents] = useState(null), [changed, setChanged] = useState([]), [error, setError] = useState('');
@@ -25,6 +56,7 @@ export function useCodeBrowser(root) {
   const designCache = useMemo(() => new Map(), [id]);
   const [discovery, setDiscovery] = useState(null);
   const [revision, refresh] = useState(0);
+  const keepReading = useReadsInSight(inSight);
   const current = saved[id] ?? { tabs: [], active: '', expanded: [''], positions: {}, modes: {}, pane: 'files' };
   const update = (patch) => setSaved((all) => ({ ...all, [id]: { ...all[id] ?? current, ...patch } }));
   const mode = modeOf(current.modes, current.active);
@@ -47,21 +79,14 @@ export function useCodeBrowser(root) {
   useEffect(() => {
     if (!root) return;
     const controller = new AbortController();
-    let loading = false;
-    const scan = async () => {
-      if (loading || document.hidden) return;
-      loading = true;
+    const stop = keepReading(async () => {
       const { ok, body } = await api(url('designs', watch ? { watch } : {}), undefined, controller.signal);
-      loading = false;
       if (controller.signal.aborted) return;
       // A failed scan says nothing about the files, so this worktree keeps what the last good one found.
       setDiscovery((last) => ok ? { id, watch, files: body.files, revisions: body.revisions, latest: body.latest, truncated: body.truncated, error: '' }
         : { ...(last?.id === id ? last : { id, files: [] }), watch, error: body.error });
-    };
-    scan();
-    const timer = setInterval(scan, 5000);
-    document.addEventListener('visibilitychange', scan);
-    return () => { controller.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', scan); };
+    });
+    return () => { stop(); controller.abort(); };
   }, [id, revision, watch]);
   const open = (file, line, requestedMode) => {
     // Line navigation always reveals source; each tab otherwise retains its presentation.
@@ -79,28 +104,22 @@ export function useCodeBrowser(root) {
     recordActivity('file.close', { phase: 'succeeded' });
   };
   useEffect(() => {
-    let closed = false, loading = false;
+    let closed = false;
     setContents(null); setChanged([]); setError('');
     if (!root) return;
     const fileUrl = diff ? gitUrl('file', { file: current.active }) : url('text', { path: current.active });
-    const load = async () => {
-      if (loading || document.hidden) return;
-      loading = true;
+    const stop = keepReading(async () => {
       const [files, doc] = await Promise.all([
         root.git ? api(gitUrl('changes')) : Promise.resolve({ ok: true, body: { changes: [] } }),
         current.pane !== 'design' && current.active && readMode !== 'preview' ? api(fileUrl) : Promise.resolve(null),
       ]);
-      loading = false;
       if (closed) return;
       setChanged(files.ok ? files.body.changes : []);
       setError(files.ok ? '' : files.body.error);
       if (doc) setContents(doc.ok ? { ...doc.body, file: current.active, root: id, readMode }
         : { unavailable: doc.body.error, file: current.active, root: id, readMode });
-    };
-    load();
-    const timer = setInterval(load, 5_000);
-    document.addEventListener('visibilitychange', load);
-    return () => { closed = true; clearInterval(timer); document.removeEventListener('visibilitychange', load); };
+    });
+    return () => { closed = true; stop(); };
   }, [id, current.active, current.pane === 'design', readMode, revision]);
   const remember = (file, position) => setSaved((all) => {
     const previous = all[id];

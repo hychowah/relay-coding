@@ -7,7 +7,7 @@ import { Undelivered, delivered, openLog, postStatus, record, type Address } fro
 import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
 import { standInSealedCodex } from '../sealed-codex-stand-in.ts';
-import { servedPage } from './served-page.ts';
+import { answerFrom, servedPage } from './served-page.ts';
 
 const minute = 60_000;
 export const ORIGIN = 'https://coding.example.test';
@@ -97,7 +97,7 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
   await page.route(`${ORIGIN}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+    await route.fulfill({ response: await answerFrom(local, route) });
   });
   return { ...app, sealed, page, local, failures, db, daemon, question, session, say, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
     open: () => page.goto(`${direct ? local : ORIGIN}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`),

@@ -3,7 +3,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { BrowserContextOptions, Page } from 'playwright';
-import { closed, graphScene, ORIGIN, overlay, PHONE, tab } from './graph-scene.ts';
+import { closed, graphScene, overlay, PHONE, tab } from './graph-scene.ts';
+import { answerFrom } from './served-page.ts';
 
 const ASKS = 'Read the new export format', WORKS = 'Speed up the import';
 
@@ -373,7 +374,7 @@ test('the code behind the graph is not read again and draws nothing, and Workspa
   // A check still out from before the graph has the old answer, so another follows it.
   let release = () => {}, held = false;
   const released = new Promise<void>((done) => { release = done; });
-  await page.route(/\/worktrees\/changes\?/, async (route) => { const response = await route.fetch({ url: route.request().url().replace(ORIGIN, s.local) }); held = true; await released; await route.fulfill({ response }); }, { times: 1 });
+  await page.route(/\/worktrees\/changes\?/, async (route) => { const response = await answerFrom(s.local, route); held = true; await released; await route.fulfill({ response }); }, { times: 1 });
   for (let n = 0; !held && n < 80; n++) await page.waitForTimeout(100);
   assert.ok(held);
   await s.show('Graph');

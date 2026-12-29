@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { serve } from '@hono/node-server';
-import { chromium, type BrowserContextOptions } from 'playwright';
+import { chromium, type BrowserContextOptions, type Route } from 'playwright';
 import { base, parent } from '../fixture.ts';
 
 /**
@@ -22,6 +22,16 @@ export async function servedPage(t: { after: (fn: () => unknown) => void }, app:
   await new Promise<void>((done) => server.once('listening', done));
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   return { browser, page, local: `http://127.0.0.1:${address.port}` };
+}
+
+/**
+ * What the listener at `local` answers to the page's request. Node closes a kept connection after 5 s without use, so a
+ * request can meet one that is just closing. A GET is then sent again. Playwright would send a POST again too, also one
+ * that the server already acted on, so a POST is sent once.
+ */
+export function answerFrom(local: string, route: Route) {
+  const { pathname, search } = new URL(route.request().url());
+  return route.fetch({ url: local + pathname + search, maxRetries: route.request().method() === 'GET' ? 2 : 0 });
 }
 
 // Relay's sandbox blocks native form submission before a submit event reaches the screen.

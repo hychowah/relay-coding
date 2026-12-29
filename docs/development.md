@@ -567,4 +567,4 @@ Add a version to `SEALED_VERSIONS` in either `-sealed.ts` file only after the sa
 the timer, a real check's size in tokens, a message of 60 KB over Claude Code's daemon socket and the quality of the answers.
 Not verified: Claude Code after its daemon restarts. What the app cannot prevent: someone who resumes the
 assistant's conversation from their own terminal or Codex runs it with what that program gives it. The coding mailbox refuses it, by the
-originator in its Codex rollout (`relay_coding_sessions_assistant`, a client name the live check did not use) or the flags in its Claude Code saved job.
+originator in its Codex rollout (`relay_coding_sessions_assistant`; the live check named its client `live_check`, so the app's own name was not part of it) or the flags in its Claude Code saved job.

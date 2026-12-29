@@ -101,7 +101,8 @@ longer in the workspace menu. A new workspace shows by itself. A hidden workspac
 cards, its share of the number on **Graph** and its place under **Quiet projects**. Only the graph changes: its sessions,
 a handover and automatic handover go on, and **Workspace** and its menu stay as they are. The button then says how many are
 hidden and how much waits for you there, such as **2 hidden, 1 waiting**, and the list says in which workspace. A session
-in the graph that waits for one in a hidden workspace still names it. When all are hidden, the graph says so. On a phone
+in the graph that waits for one in a hidden workspace still names it. Once a hidden workspace is
+removed from the workspace menu, its sessions in subfolders or in worktrees outside `.claude/worktrees` can show again. When all are hidden, the graph says so. On a phone
 one button holds both settings, with **Hide after** above the list. **Escape** or a press outside closes the list.
 
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the

@@ -13,7 +13,7 @@ import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shar
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `style` places it beside what was picked. Escape closes it unless something inside
+ * key, and `found` the picked one. `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
 export function Overlay({ panel, open, graph, names, sessions, found, stamp, snapshot, chat, app, style }) {

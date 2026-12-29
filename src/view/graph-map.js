@@ -3,7 +3,7 @@
 import { html, useLayoutEffect, useRef } from './ui.js';
 import { clamp, createCamera } from './graph-camera.js';
 import { curveBetween, RING, YOU } from './graph-layout.js';
-import { createMotion, focusedIn, still } from './graph-motion.js';
+import { createMotion, standing, still } from './graph-motion.js';
 import { onZoomGestures } from './zoom-gestures.js';
 
 const STEP = 1.25;
@@ -22,19 +22,20 @@ let kept = null;
  * Until the user moves the view it shows everything by itself; after that only the user, or Show all, moves it.
  * `asking`: `[{key, name}]` in order; those outside the view get a label at the edge that goes there.
  * `aside`: px a panel covers at the right; `clear`: the places to keep in sight beside it, the first above all. The view
- * makes room when the panel opens and goes back when it closes, unless the user moved it meanwhile.
+ * makes room when the panel opens and goes back when it closes, unless the user moved it meanwhile. `foot`: px the row of
+ * projects at rest covers at the bottom; `sure`: as for the movement.
  * `onBackground`: a press, not a drag, on nothing.
  */
-export function GraphMap({ at, lines, size, asking, aside, clear, onBackground, children }) {
+export function GraphMap({ at, lines, size, asking, aside, clear, foot, sure, onBackground, children }) {
   const root = useRef(null), scene = useRef(null), background = useRef(null);
   background.current = onBackground;
   // Preact moves and removes elements after this, and takes the keyboard's place with them.
-  const focused = scene.current && focusedIn(root.current);
+  const before = scene.current && standing(root.current);
   useLayoutEffect(() => {
     scene.current = sceneIn(root.current, () => background.current?.());
     return () => { scene.current.end(); scene.current = null; };
   }, []);
-  useLayoutEffect(() => { scene.current.show({ at, lines, size, asking, aside, clear }, focused); });
+  useLayoutEffect(() => { scene.current.show({ at, lines, size, asking, aside, clear, foot, sure }, before ?? standing(root.current)); });
   return html`<div class="graph-canvas graph-map" ref=${root} tabindex="0" role="group"
       aria-label="Map of the sessions. Drag to move and scroll to zoom. With the keyboard, arrow keys move it, plus and minus zoom, and 0 shows all. On a session, arrow keys go to the next one.">
     ${children}
@@ -51,21 +52,22 @@ function sceneIn(root, onBackground) {
   const camera = createCamera(kept, still);
   const dotScale = () => clamp(.72, camera.zoom * 1.15, 1.5), youScale = () => clamp(.62, camera.zoom * 1.12, 1.35);
   const motion = createMotion(root, {
-    onScreen: camera.onScreen, step: camera.step, drawn,
+    onScreen: camera.onScreen, under: camera.under, step: camera.step, drawn,
     radius: (spot) => spot.you ? 49 * youScale() : (spot.home ? 5 : spot.session ? 12 : 16) * dotScale(),
     curve: (from, to, { lane }) => curveBetween(from, to, { you: places.get(YOU).shown, zoom: camera.zoom, lane }),
   }), { places, lines, wake } = motion;
-  let W = 0, H = 0, asking = [], clearKeys = null;
+  let W = 0, H = 0, foot = 0, asking = [], clearKeys = null;
 
   // ---- What there is to show
-  function show(next, focused) {
+  function show(next, before) {
     const first = !W, resized = next.size.width !== W || next.size.height !== H, sameClear = String(next.clear) === String(clearKeys);
-    W = next.size.width; H = next.size.height; asking = next.asking; clearKeys = next.clear;
-    motion.show({ at: next.at, lines: next.lines, now: first }, focused, () => {
-      camera.resize(W, H);
+    W = next.size.width; H = next.size.height; foot = next.foot; asking = next.asking; clearKeys = next.clear;
+    motion.show({ at: next.at, lines: next.lines, sure: next.sure, now: first }, before, () => {
+      camera.resize(W, H, foot);
       if (first || resized) fit({ now: true });
       camera.panel(next.aside, inSight(next.clear), { again: !sameClear || resized, now: first || resized });
-      if (!first) fit({ ifNeeded: true });
+      root.parentElement.style.setProperty('--covered', `${W - camera.room}px`);
+      if (!first && !fingers.size) fit({ ifNeeded: true });
     });
   }
 
@@ -92,7 +94,6 @@ function sceneIn(root, onBackground) {
     const level = `${Math.round(zoom * 100)}%`;
     if (written.level !== level) { $('[data-zoom=level]').textContent = written.level = level; $('[data-zoom=level]').setAttribute('aria-label', `${level}, back to 100%`); }
     $('[data-zoom=out]').disabled = camera.smallest; $('[data-zoom=in]').disabled = camera.largest;
-    $('.map-zoom').style.right = `${W - camera.room + 20}px`;
     if (camera.theirs) $('.map-hint').hidden = true;
     labelEdges();
   }
@@ -105,7 +106,7 @@ function sceneIn(root, onBackground) {
     for (const { key, name } of asking) {
       const place = places.get(key);
       if (!place) continue;
-      const { x, y } = camera.heading({ x: place.tx, y: place.ty }), out = { left: 24 - x, right: x - room + 24, top: 24 - y, bottom: y - H + 24 };
+      const { x, y } = camera.heading({ x: place.tx, y: place.ty }), out = { left: 24 - x, right: x - room + 24, top: 24 - y, bottom: y - H + foot + 24 };
       const edge = EDGES.reduce((most, one) => out[one] > out[most] ? one : most);
       if (out[edge] > 0) away[edge].push({ key, name, x, y });
     }
@@ -117,7 +118,7 @@ function sceneIn(root, onBackground) {
       if (words.textContent !== text) { words.textContent = text; label.setAttribute('aria-label', `${text}, outside the view. Go there`); }
       const middle = (axis) => all.reduce((sum, one) => sum + one[axis], 0) / all.length, wide = label.offsetWidth, high = label.offsetHeight;
       const x = edge === 'left' ? 16 : edge === 'right' ? room - wide - 16 : clamp(16, middle('x') - wide / 2, room - wide - (edge === 'bottom' ? 290 : 16));
-      const y = edge === 'top' ? 16 : edge === 'bottom' ? H - high - 16 : clamp(70, middle('y') - high / 2, H - high - 76);
+      const y = edge === 'top' ? 16 : edge === 'bottom' ? H - foot - high - 16 : clamp(70, middle('y') - high / 2, H - foot - high - 76);
       label.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
       label.firstElementChild.style.rotate = `${Math.atan2(middle('y') - y - high / 2, middle('x') - x - wide / 2).toFixed(2)}rad`;
       label.goTo = all.map(({ key }) => key);
@@ -213,6 +214,7 @@ function sceneIn(root, onBackground) {
     if (!fingers.delete(event.pointerId) || !hand) return;
     const runs = hand.moved && event.type === 'pointerup' && event.timeStamp - hand.time < 60;
     camera.letGo(runs ? hand.vx : 0, runs ? hand.vy : 0);
+    if (!fingers.size) fit({ ifNeeded: true }); // what a change during the press has put off
     hand = null;
     root.classList.remove('dragging');
     wake();

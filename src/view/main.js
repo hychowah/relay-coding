@@ -12,7 +12,7 @@ import { Bar, useBarSwipe } from './bar.js';
 import { observe } from './workspace-activity.js';
 import { restoreGroupMessages, unstoredGroupMessages } from './group-message.js';
 import { noteStatus, restoreDrafts, unstoredDrafts } from './drafts.js';
-import { GraphNew, placeToStart } from './graph-new.js';
+import { GraphNew, placeOf, placeToStart } from './graph-new.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { SessionHeading, useSessionStop } from './session-controls.js';
 import { FolderPicker } from './folders.js';
@@ -526,7 +526,7 @@ function GraphView({ chat, usage }) {
         ${!phone && hideAfter}
         <button type="button" class="new-button" ref=${button} aria-label=${phone ? 'New session' : undefined} onClick=${() => app.newInGraph(placeToStart(state.workspaces, graph, onScreen(), state.space))}>${phone ? '+' : 'New session'}</button></div></header>
     ${failure ? html`<div class="graph-empty"><p class="error" role="status">The graph could not be shown.</p><button type="button" onClick=${retry}>Try again</button></div>`
-      : html`<${Graph} app=${app} phone=${phone} panel=${adding ? null : state.panel} open=${onScreen()} finished=${state.finished} leaving=${state.leaving} snapshot=${state.snapshot} chat=${chat} onRead=${setGraph}>
+      : html`<${Graph} app=${app} phone=${phone} panel=${adding ? null : state.panel} open=${onScreen()} finished=${state.finished} leaving=${state.leaving} snapshot=${state.snapshot} chat=${chat} startIn=${(key) => placeOf(state.workspaces, graph, key)} onRead=${setGraph}>
         ${adding && html`<${GraphNew} app=${app} targetId=${adding.targetId} workspaces=${state.workspaces} graph=${graph} choose=${(targetId) => update({ panel: { kind: 'new', targetId } })} close=${closeNew} />`}</${Graph}>`}
   </section>`;
 }

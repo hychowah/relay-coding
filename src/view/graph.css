@@ -61,10 +61,10 @@
 .graph { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .graph-notes { padding: 0 24px 6px; }
 .graph-notes p { margin: 0; }
-.graph-space { position: relative; flex: 1; min-height: 0; scrollbar-width: thin; }
+.graph-space { position: relative; isolation: isolate; flex: 1; min-height: 0; scrollbar-width: thin; }
 .graph.phone .graph-space { overflow: hidden auto; }
 .graph-empty { padding: 24px; }
-.graph-canvas { position: relative; isolation: isolate; }
+.graph-canvas { position: relative; }
 .graph-canvas svg { position: absolute; inset: 0; fill: none; pointer-events: none; }
 .graph-canvas > svg { z-index: 0; }
 
@@ -110,20 +110,45 @@
 .graph button:is(.hub, .you):enabled:hover { background: none; }
 .graph .you.asks .you-disc { --fill: var(--waiting-fill); color: #221a08; box-shadow: 0 0 0 9px color-mix(in srgb, var(--waiting-fill) 15%, transparent); }
 
-/* A phone's lanes put each place where graph.js says. */
-.graph.phone .node { left: calc(var(--x) - 6px); top: calc(var(--y) - 24px); width: calc(var(--label) + 26px); height: 48px; }
-.graph.phone .hub { left: calc(var(--x) - 14px); top: calc(var(--y) - 14px); }
+/* The script (graph-motion.js) moves each place's own point, the middle of its dot, and `transform` puts the dot on it. */
+.graph-canvas :is(.node, .hub, .you, .home) { left: 0; top: 0; transform-origin: 0 0; }
+.graph-canvas .hub { transform: translate(-14px, -14px); }
+.graph-canvas > div.leaving { position: absolute; inset: 0; pointer-events: none; }
+/* A project between the row at the bottom and its place: a ring without its words, over everything. */
+.graph .hub[data-flying] { z-index: 4; }
+.hub[data-flying] .hub-label { opacity: 0; }
+.leaving .hub[data-flying] { --shade: var(--resting); }
+
+.graph.phone .node { transform: translate(-6px, -24px); width: calc(var(--label) + 26px); height: 48px; }
 .graph.phone .hub-label { left: 34px; width: var(--label); text-align: left; }
 
-/* The map on a computer. Its script (graph-map.js) moves each place's own point, the middle of its dot, and sets --dot,
-   --you, --text-scale and the widths of names for the zoom. `transform` puts the dot on that point. */
+/* The projects at rest. On a phone the row stays at the bottom of what scrolls. --foot is its height, for what stands above it. */
+.graph-rest { z-index: 2; display: flex; background: var(--bg); }
+.graph:not(.phone) .graph-rest { position: absolute; left: 0; right: var(--covered, 0px); bottom: 0; }
+.graph.phone .graph-rest { position: sticky; bottom: 0; padding-left: 50px; }
+.graph-rest.passed::before { content: ""; position: absolute; left: 35px; top: 0; bottom: 0; width: 2px; background: var(--waiting); }
+.graph-rest .scrolls { flex: 1; min-width: 0; display: flex; overflow: auto hidden; scrollbar-width: none; }
+.graph-rest .scrolls > div { flex: none; margin: 0 auto; padding: 0 14px; display: flex; align-items: center; gap: 14px; }
+.graph.phone .graph-rest .scrolls > div { margin: 0; padding: 0 6px; gap: 2px; }
+.graph-rest button { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 10px; border: 0; border-radius: 10px; white-space: nowrap; }
+.graph.phone .graph-rest button { height: 44px; }
+.graph-rest button[aria-current] { background: var(--raised); }
+.graph-rest [data-ring] { flex: none; width: 16px; height: 16px; border: 2px solid var(--resting); border-radius: 50%; background: radial-gradient(circle, var(--resting) 3px, transparent 3.5px); }
+.graph-rest .words { display: flex; align-items: baseline; gap: 10px; }
+.graph-rest strong { max-width: 240px; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; }
+.graph-rest small { display: inline-block; font-size: 13px; color: var(--muted); }
+.graph-rest small::first-letter { text-transform: uppercase; }
+.graph-rest.faded button { opacity: .5; }
+/* Its ring is still on the way. */
+.graph-rest [data-landing] > * { opacity: 0; }
+
+/* The map on a computer. Its script (graph-map.js) sets --dot, --you, --text-scale and the widths of names for the zoom, and
+   --covered, what a panel covers at the right. */
 .graph:not(.phone) .graph-space { overflow: clip; }
 .graph-map { position: absolute; inset: 0; overflow: clip; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .graph-map:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .graph-map.dragging, .graph-map.dragging * { cursor: grabbing; }
 .graph-map > svg { width: 100%; height: 100%; }
-.graph-map > div.leaving { position: absolute; inset: 0; pointer-events: none; }
-.graph-map :is(.node, .hub, .you, .home) { left: 0; top: 0; transform-origin: 0 0; }
 .graph-map .node { max-width: calc(var(--name) + 26px); min-height: 28px; transform: translate(-6px, -50%); }
 .graph-map .node[data-words="left"] { flex-direction: row-reverse; text-align: right; transform: translate(calc(-100% + 6px), -50%); }
 .graph-map .node-dot, .graph-map .hub-dot { scale: var(--dot); }
@@ -133,7 +158,6 @@
 .graph-map small { font-size: calc(13px * var(--text-scale)); line-height: 1.4; }
 .graph-map .node[data-queued] { z-index: 2; max-width: calc(var(--queue-name) + 26px); }
 .graph-map .node[data-queued] strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.28; white-space: normal; }
-.graph-map .hub { transform: translate(-14px, -14px); }
 .graph-map .hub-label { width: max-content; max-width: var(--ring-name); }
 .graph-map .hub[data-words="left"] .hub-label { left: auto; right: 2px; text-align: right; }
 .graph-map .hub[data-words="right"] .hub-label { left: 2px; text-align: left; }
@@ -154,8 +178,8 @@
 .edge-label[hidden], .map-hint[hidden] { display: none; }
 .edge-label span { overflow: hidden; text-overflow: ellipsis; }
 .graph-canvas .edge-label svg { position: static; flex: none; width: 14px; height: 14px; stroke: currentColor; stroke-width: 2.2; }
-.map-hint { position: absolute; left: 24px; bottom: 18px; margin: 0; padding: 8px 0; font-size: 13px; color: var(--muted); pointer-events: none; }
-.map-zoom { position: absolute; z-index: 3; right: 20px; bottom: 18px; display: flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / .16); cursor: default; }
+.map-hint { position: absolute; left: 24px; bottom: max(18px, var(--foot) + 6px); margin: 0; padding: 8px 0; font-size: 13px; color: var(--muted); pointer-events: none; }
+.map-zoom { position: absolute; z-index: 3; right: calc(var(--covered, 0px) + 20px); bottom: max(18px, var(--foot) + 6px); display: flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / .16); cursor: default; }
 .map-zoom button { min-width: 38px; height: 38px; padding: 0 10px; border: 0; border-radius: 9px; font-variant-numeric: tabular-nums; }
 .map-zoom button:enabled:hover { background: var(--raised); }
 .map-zoom [data-zoom="level"] { min-width: 58px; }
@@ -183,13 +207,13 @@
  .graph button.link { padding: 0; border: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 /* What Finish asks first, under the heading. */
 .finish-sure { flex: none; padding: 0 24px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text); }
-.finished-notes { position: absolute; z-index: 4; left: 50%; bottom: 28px; translate: -50% 0; width: min(100% - 24px, 440px); display: flex; flex-direction: column; gap: 8px; }
+.finished-notes { position: absolute; z-index: 4; left: 50%; bottom: calc(var(--foot) + 28px); translate: -50% 0; width: min(100% - 24px, 440px); display: flex; flex-direction: column; gap: 8px; }
 .finished-note { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgb(0 0 0 / .3); }
 .finished-note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .finished-note button { flex: none; min-height: 38px; padding: 0 12px; }
 .finished-note .undo { font-weight: 600; color: var(--accent); }
-.graph.phone .finished-notes { bottom: 92px; }
+.graph.phone .finished-notes { bottom: calc(var(--foot) + 104px); }
 .graph.phone .finish-sure { padding-inline: 18px; }
 .graph.phone .finished-note button, .graph.phone .finish-sure button { min-height: 44px; }
 
@@ -201,7 +225,7 @@
 .overlay-body h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .purpose { font-size: 16px; }
 .stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
-.stages li { border-top: 3px solid var(--line); padding-top: 6px; }
+.stages li { border-top: 3px solid var(--line); padding-top: 6px; white-space: nowrap; }
 .stages .past { border-color: color-mix(in srgb, var(--going) 50%, var(--line)); }
 .stages .here { border-color: var(--going); color: var(--text); }
 .stages .here.asking, .stages .here.halted { border-color: var(--waiting); }
@@ -342,8 +366,9 @@
   .graph:not(.still) .light { display: inline; }
   .graph:not(.still) .light path { stroke-dashoffset: var(--from); animation: graph-light 3.4s linear infinite; }
   .graph :is(.node, .hub, .link) > * { transition: opacity .4s; }
-  /* The map's script writes these buttons' `translate`, `scale` and `opacity` for every frame. */
-  .graph-map > button { transition-property: background-color, color, border-color; }
+  /* The script (graph-motion.js) writes these buttons' `translate`, `scale` and `opacity` for every frame. */
+  .graph-canvas > button, .graph-rest button { transition-property: background-color, color, border-color; }
+  .graph-rest .words { transition: opacity .3s; }
   .graph-map .node[data-words="left"] .node-label { animation: words-left .45s var(--ease-out); }
   .graph-map .node[data-words="right"] .node-label { animation: words-right .45s var(--ease-out); }
   .graph-map .hub-dot.took { animation: graph-took .6s .3s var(--ease-out); }

@@ -68,8 +68,9 @@ export interface GraphWorkspace {
 }
 
 /** A project that is neither on the graph nor hidden, and has an orchestrator or can get one here. `led`: a session holds
-    its role, and `orchestrator` is that session where it is found. */
-export interface QuietProject { key: Side; name: string; led?: true; orchestrator?: GraphSession }
+    its role, and `orchestrator` is that session where it is found, with when it last did anything (`restedAt`): such a
+    project is at rest and stands in the row under the graph. */
+export interface QuietProject { key: Side; name: string; led?: true; orchestrator?: GraphSession; restedAt?: number }
 
 type Sent = Pick<LoggedMessage, "from" | "to" | "kind" | "at" | "delivery" | "reason">;
 /** Two sides that exchanged messages, both on the graph. */
@@ -113,14 +114,16 @@ export interface Happened { left?: Named; changed: Change[] }
 export interface Away { id: string; from: number; to: number; left?: Omit<Named, "project"> & Pick<LastSession, "was">; changed: Omit<Change, "project">[]; more?: number }
 
 export interface Graph {
-  projects: GraphProject[]; // in the workspace menu's saved order, then the others by name
+  /** Those with a session that shows, a takeover, or an orchestrator with something to do (`sessionOf` decides), in the
+   *  workspace menu's saved order, then the others by name. Any other project with an orchestrator rests in `quiet`. */
+  projects: GraphProject[];
   lines: GraphLine[];
   features: GraphFeature[]; // those with a session that shows
   waiting: GraphWaiting[]; // questions, requests and handovers, oldest first, then halted sessions, and what is only listed (`answering`)
   /** How much of `waiting` the user still has to deal with. Absent while `incomplete`, when nobody can say. */
   counts?: { asking: number; halted: number };
   hideAfterHours: number; // the user's setting: a session at rest for longer is not here
-  quiet: QuietProject[]; // in the order of `projects`; empty while `incomplete`, when nobody can say who holds a role
+  quiet: QuietProject[]; // in the order of `projects`, those at rest and those that can get an orchestrator; empty while `incomplete`, when nobody can say who holds a role
   workspaces: GraphWorkspace[]; // in the order of `projects`, with the quiet ones; nothing of a hidden one is anywhere else here, but in `waitsForName` and a half's `name`
   away?: Away; // the user's latest absence, without what is hidden now
   notice?: string; // why there are no lines
@@ -262,10 +265,18 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const since = state === "closed" ? choice!.at : state === "merged" ? record!.at! : row.lastWriteAt;
     // What works, asks or stopped always stays, also while nobody can say yet that it stopped (`stuck`) and while the
     // user's answer is on its way. The rest leaves by its last message.
-    const stays = state === "asking" || state === "working" || state === "halted" || open || (state === "idle" && stuck && !choice);
+    const underWay = (message: LoggedMessage) => message.delivery === "sending" || message.delivery === "waiting";
+    const stays = state === "asking" || state === "working" || state === "halted" || open || (state === "idle" && stuck && !choice)
+      // An orchestrator deals with what came for it, or is on its way, before it rests.
+      || (held !== undefined && !closed && (stuck || own.some((message) => message.to === key && underWay(message))));
+    // Otherwise it rests at once, unless it waits for something: a reply, a message of its own under way, or a session it
+    // started that has written nothing yet. One it briefed is on the graph itself. While its agent cannot say what runs, it
+    // may be working or asking.
+    const rests = held !== undefined && !row.uncertain && !waits.some(({ kind, to }) => !["brief", "findings"].includes(kind) || !found.has(to!))
+      && !own.some((message) => message.from === key && underWay(message));
     const restsSince = state === "closed" || state === "merged" ? since : restedAt;
     const restShown = Math.min(hideAfterHours * HOUR, state === "closed" || state === "merged" ? DONE_SHOWN : Infinity);
-    const shown = !finished && (stays || now - restsSince < restShown);
+    const shown = !finished && (stays || (!rests && now - restsSince < restShown));
     const { reviewing: _, needsProject: __, feature: ___, ...summary } = report ?? { reviewing: [] };
     const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, agentName: agentNames[row.agent],
       status: row.status, state, since, lastUsedAt: row.lastWriteAt, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
@@ -326,7 +337,7 @@ function awayOf({ id, from, to, last, happened }: Absence & { happened: Happened
 export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
   const { rows, mailbox, places, stands, hideAfterHours, takeovers, incomplete } = facts, { all, roleOf } = sessionsIn(facts);
   const hidden = hiddenIn(facts.hidden, places), messages = mailbox?.messages ?? [];
-  // Any session that shows keeps its project, its orchestrator too, and so does a takeover.
+  // Any session that shows keeps its project, an orchestrator with something to do too, and so does a takeover.
   const present = new Set(all.filter(({ shown }) => shown).map(({ project }) => project).concat([...takeovers.keys()]));
   const drawable = all.filter(({ project, orchestrates, shown }) => present.has(project) && (orchestrates || shown))
     .sort((a, b) => a.startedAt - b.startedAt || a.drawn.key.localeCompare(b.drawn.key));
@@ -403,8 +414,8 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
     return { ...entry, hidden: true, ...(asking + halted ? { waiting: asking + halted } : {}) };
   });
   const quietOf = (project: string): QuietProject => {
-    const orchestrator = all.find((entry) => entry.project === project && entry.orchestrates)?.drawn;
-    return { key: roleSide(project), name: nameOf(project), ...(mailbox?.orchestrators.get(project) ? { led: true } : {}), ...(orchestrator ? { orchestrator } : {}) };
+    const lead = all.find((entry) => entry.project === project && entry.orchestrates);
+    return { key: roleSide(project), name: nameOf(project), ...(mailbox?.orchestrators.get(project) ? { led: true } : {}), ...(lead ? { orchestrator: lead.drawn, restedAt: lead.restedAt } : {}) };
   };
   return { projects, lines: [...lines.values()], features, waiting, hideAfterHours, quiet: quiet.map(quietOf), workspaces, ...(incomplete ? {} : { counts }) };
 }

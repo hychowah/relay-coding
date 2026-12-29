@@ -1,7 +1,7 @@
 // The panel over the graph: what waits for the user with the quiet projects, one session as its summary
 // or its chat, a project without an orchestrator, a feature that sessions share, or the messages between two sessions. It draws the graph's answer and
 // the open session's snapshot, and changes neither.
-import { html, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
+import { html, lastActive, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
 import { WaitingList } from './waiting.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
@@ -15,10 +15,10 @@ import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shar
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `style` sets its width; Chat has its own. Escape closes it unless something inside
+ * key, and `found` the picked one. `startIn(key)`: the workspace a session of that project can start in, if one can. `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ panel, open, graph, names, sessions, found, stamp, snapshot, chat, app, style }) {
+export function Overlay({ panel, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, app, style }) {
   const box = useRef(null);
   useEscape(() => app.pick(null));
   const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? open.id : panel.key ?? panel.kind;
@@ -26,6 +26,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
   const chatting = panel.kind === 'session' && panel.tab === 'chat';
   const own = found ? graph.waiting.filter((item) => item.session === found.session.key) : [];
   const finish = useFinish({ id, found: panel.kind === 'session' ? found : undefined, own, status: snapshot?.session.status, app });
+  const lead = panel.kind === 'project' ? panel.key : panel.kind === 'session' && found?.orchestrates ? found.session.key : undefined, place = lead && startIn(lead);
   const takeovers = new Map(graph.projects.filter(({ takeover }) => takeover).map((project) => [project.key, project]));
   const see = (key) => sessions.has(key) ? app.pick({ kind: 'session', tab: 'summary' }, sessions.get(key).session.conversation)
     : app.pick({ kind: 'project', key, name: takeovers.get(key)?.name });
@@ -56,7 +57,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
     body = html`<${Pair} key=${id} a=${panel.a} b=${panel.b} names=${names} stamp=${stamp} />`;
   } else {
     title = found?.session.title || snapshot?.session.title || 'Untitled session';
-    sub = [found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName].filter(Boolean).join(' · ');
+    sub = [found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName, found?.restedAt && `last active ${lastActive(found.restedAt)}`].filter(Boolean).join(' · ');
     body = chatting ? html`<div class="overlay-chat chat-panel">${chat(html`<div class="chat-cards">
         <${WaitingList} items=${own.filter((item) => item.kind !== 'request')} sessions=${sessions} app=${app} stamp=${stamp} /></div>`)}</div>`
       : html`<${Summary} graph=${graph} found=${found} names=${names} snapshot=${snapshot} own=${own} sessions=${sessions} stamp=${stamp} app=${app} />`;
@@ -67,6 +68,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
         <header class="overlay-head">
           <div class="overlay-title"><h2 title=${title}>${title}</h2><p><span>${sub}</span>
             ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}
+            ${place && html`<button type="button" class="link" onClick=${() => app.newInGraph(place)}>New session</button>`}
             ${finish.link}</p></div>
           ${panel.kind === 'session' && html`<div class="view-switch" role="group" aria-label="Session view">
             ${['summary', 'chat'].map((tab) => html`<button type="button" aria-pressed=${panel.tab === tab} onClick=${() => app.pick({ ...panel, tab })}>${tab === 'chat' ? 'Chat' : 'Summary'}</button>`)}</div>`}
@@ -109,7 +111,7 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {
   </div>`;
 }
 
-// The projects that are not on the graph: from here one opens its orchestrator, or gets one.
+// Every project that is not on the graph, also those in the row under it: from here one opens its orchestrator, or gets one.
 function QuietProjects({ quiet, app }) {
   return quiet.length > 0 && html`<section><h3>Quiet projects</h3><p class="quiet">None of these has a session on the graph. Choose one to open its orchestrator, or to start one.</p>
     <div class="quiet-projects">${quiet.map(({ key, name, led, orchestrator }) => html`<button type="button" key=${key}

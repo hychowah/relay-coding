@@ -107,6 +107,12 @@ export function ago(at) {
 /** The same as a phrase: "just now" or "5m ago". */
 export const since = (at) => ago(at) === 'just now' ? 'just now' : `${ago(at)} ago`;
 
+/** When something rested was last active, within a sentence: today as `since` says it, then by the days of the calendar. */
+export function lastActive(at, now = Date.now()) {
+  const midnight = (time) => new Date(time).setHours(0, 0, 0, 0), days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  return days < 1 ? since(at) : days === 1 ? 'yesterday' : days < 14 ? `${days} days ago` : `${Math.floor(days / 7)} weeks ago`;
+}
+
 /** A message's date and time, with the year only when it is not this year's. */
 export function time(at, now = Date.now()) {
   const when = new Date(at);

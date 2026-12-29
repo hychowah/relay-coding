@@ -17,7 +17,7 @@ export function createCamera(last, still) {
   // null, or a `kind`: 'go' to `aim`, 'around' a point that stays where it is, in the 'hand', or a 'glide' after it.
   let motion = null;
   let follow = last?.follow ?? true, before = null, touched = false; // the view when a panel opened, and whether the user moved it since
-  let W = 0, H = 0, aside = 0;
+  let W = 0, H = 0, aside = 0, foot = 0;
 
   const taken = () => { follow = false; touched = true; };
   const stopHere = () => { Object.assign(aim, { x: cam.x, y: cam.y, zoom: cam.zoom }); cam.vx = cam.vy = cam.vzoom = 0; motion = null; };
@@ -56,22 +56,23 @@ export function createCamera(last, still) {
     zoomBy(factor, x, y) { camera.zoomTo(aim.zoom * factor, x, y); },
     shift(dx, dy) { taken(); go({ x: aim.x + dx / aim.zoom, y: aim.y + dy / aim.zoom }); },
     /** To a point, in the middle of the room there is, near enough to read. */
-    goTo({ x, y }) { taken(); const zoom = clamp(.8, aim.zoom, 1.1); go({ x: x + (W - room()) / 2 / zoom, y, zoom }); },
+    goTo({ x, y }) { taken(); const zoom = clamp(.8, aim.zoom, 1.1); go({ x: x + (W - room()) / 2 / zoom, y: y + foot / 2 / zoom, zoom }); },
     /** Gives the view back, so that `fit` moves it again. */
     showAll() { touched = follow = true; before = null; },
 
     // ---- What happens by itself
-    resize(width, height) { W = width; H = height; },
+    /** `covered`: px at the bottom that belong to something else, though the map goes on under it. */
+    resize(width, height, covered = 0) { W = width; H = height; foot = covered; },
     /** Everything in view, unless the view is the user's. `side` is the px a name needs beside it. `ifNeeded`: only when
      * something would be outside, or everything much too small, and no panel is open. */
     fit({ left, right, top, bottom }, side, { now, ifNeeded } = {}) {
       if (!follow || (ifNeeded && aside)) return;
-      const zoom = clamp(MIN_ZOOM, Math.min((room() - 2 * side) / (right - left), (H - 135) / (bottom - top + 24)), 1.1);
+      const zoom = clamp(MIN_ZOOM, Math.min((room() - 2 * side) / (right - left), (H - foot - 135) / (bottom - top + 24)), 1.1);
       if (ifNeeded) {
         const start = project(aim, { x: left, y: top }), end = project(aim, { x: right, y: bottom });
-        if (zoom < aim.zoom * 1.3 && start.x >= side - 12 && end.x <= W - side + 12 && start.y >= 34 && end.y <= H - 74) return;
+        if (zoom < aim.zoom * 1.3 && start.x >= side - 12 && end.x <= W - side + 12 && start.y >= 34 && end.y <= H - foot - 74) return;
       }
-      go({ x: (left + right) / 2 + (W - room()) / 2 / zoom, y: (top + bottom) / 2 + 16 / zoom, zoom }, now);
+      go({ x: (left + right) / 2 + (W - room()) / 2 / zoom, y: (top + bottom) / 2 + (16 + foot / 2) / zoom, zoom }, now);
     },
     /** Moves the view as little as it takes to show these places, the first above all: `[{x, y, left, right}]`, with the
      * px each needs on both sides. `forUser`: they asked for it, so a view that had to move is theirs. */
@@ -80,7 +81,7 @@ export function createCamera(last, still) {
       for (const spot of [...spots].reverse()) {
         const at = project({ x, y, zoom: aim.zoom }, spot), low = spot.left, high = room() - spot.right;
         x += (at.x - (low > high ? room() / 2 : clamp(low, at.x, high))) / aim.zoom;
-        y += (at.y - clamp(70, at.y, Math.max(70, H - 90))) / aim.zoom;
+        y += (at.y - clamp(70, at.y, Math.max(70, H - foot - 90))) / aim.zoom;
       }
       if (Math.hypot(x - aim.x, y - aim.y) * aim.zoom < .5) return;
       if (forUser) taken();

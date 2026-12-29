@@ -90,7 +90,7 @@ test("a line runs from its sender to its receiver along a path that can be drawn
   const layout = lanesOf(own, { width: 390, height: 700 }), sides = own.flatMap(({ key, sessions }) => [key, ...sessions.map((session) => session.key)]);
   for (const from of sides) for (const to of [...sides, YOU]) {
     if (from === to) continue;
-    const { d, x1, y1, x2, y2 } = laneCurve(layout, from, to);
+    const { d, x1, y1, x2, y2 } = laneCurve(layout.at.get(from), layout.at.get(to));
     assert.match(d, /^M [-\d. ]+( ?[CL] [-\d.e ]+)+$/, `${from} to ${to}`);
     assert.ok(Math.hypot(x1 - x2, y1 - y2) > 10 && d.startsWith(`M ${x1} ${y1} `) && d.endsWith(` ${x2} ${y2}`), `${from} to ${to}`);
   }
@@ -109,4 +109,14 @@ test("on a phone every place has room of its own and stays on the canvas", () =>
       assert.equal(rows.filter((other) => Math.abs(other.y - y) < 48).length, 1, what);
     }
   }
+});
+
+test("on a phone a project that comes up takes the top, and the others keep their order", () => {
+  const own = projects(2, 1, 0), size = { width: 390, height: 700 }, [a, b, c] = own, first = lanesOf([a, b], size);
+  assert.deepEqual(first.order, ["p0", "p1"]);
+  const more = lanesOf([a, b, c], size, first);
+  assert.deepEqual(more.order, ["p2", "p0", "p1"]);
+  assert.ok(more.at.get("p2").y < more.at.get("p0").y && more.at.get("p0").y < more.at.get("p1").y);
+  assert.deepEqual(lanesOf([b, a, c], size, more).order, more.order);
+  assert.deepEqual(lanesOf([a, b], size, more).order, first.order);
 });

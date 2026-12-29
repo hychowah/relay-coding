@@ -144,8 +144,7 @@ test("finished sessions leave by age, and a project with its last one", () => {
   assert.deepEqual([w.find(one)?.state, w.find(one)?.since], ["merged", now - 11 * hour]);
   assert.equal(w.graph().projects.length, 1);
   const later = w.graph({ now: now + 2 * hour }).projects;
-  assert.deepEqual([later[0]!.orchestrator?.state, later[0]!.sessions], ["asleep", []], "its orchestrator at rest keeps it for its own hours");
-  assert.deepEqual(w.graph({ now: now + 23 * hour }).projects, []);
+  assert.deepEqual(later, [], "its orchestrator at rest does not keep it");
 });
 
 /** One session in each state at rest, the last message of each `age` ago, in a project that a working session keeps. */
@@ -209,9 +208,6 @@ test("a project leaves with its last shown session, its orchestrator included", 
   const w = world(), hideAfterHours = 5, lead = w.orchestrator({ lastWriteAt: now - 6 * hour }), one = w.session({ folder: project, lastWriteAt: now - 6 * hour });
   const projects = () => w.graph({ hideAfterHours }).projects.map(({ orchestrator, sessions }) => [orchestrator?.state, sessions.length]);
   assert.deepEqual([w.graph().projects.length, projects()], [1, []]);
-  w.rows[0]!.lastEntryAt = w.rows[0]!.lastWriteAt = now - 5 * hour + minute;
-  assert.deepEqual(projects(), [["asleep", 0]], "an orchestrator alone stays for its hours");
-  w.rows[0]!.lastEntryAt = w.rows[0]!.lastWriteAt = now - 6 * hour;
   w.rows[0]!.status = "running";
   assert.deepEqual(projects(), [["working", 0]]);
   w.rows[0]!.status = "idle";
@@ -244,9 +240,79 @@ test("a project off the graph is a quiet one when it has an orchestrator or can 
   stale.log.orchestrators.set("/srv/atlas", side);
   const movedOut = stale.graph({ places: placesOf([own], () => true) });
   assert.deepEqual([movedOut.quiet, movedOut.workspaces.length], [[{ key: atlasRole, name: "Atlas" }], 1]);
-  // Within its hours the orchestrator is on the graph instead.
-  w.rows[0]!.lastEntryAt = w.rows[0]!.lastWriteAt = now - hour;
-  assert.deepEqual([graph().projects.map(({ name, orchestrator }) => [name, orchestrator?.state]), quiet().map(([, name]) => name)], [[["led", "asleep"], ["busy", undefined]], ["free", "done", "gone"]]);
+  // While it works, the orchestrator is on the graph instead.
+  w.rows[0]!.status = "running";
+  assert.deepEqual([graph().projects.map(({ name, orchestrator }) => [name, orchestrator?.state]), quiet().map(([, name]) => name)], [[["led", "working"], ["busy", undefined]], ["free", "done", "gone"]]);
+});
+
+test("an orchestrator alone is at rest unless it has something to do, however short or long ago that was", () => {
+  /** Whether the project of an orchestrator that last wrote `age` ago is on the graph or at rest, after `change`. */
+  const stands = (change: (w: ReturnType<typeof world>, lead: string) => void, { age = minute, ...fields }: Partial<GraphFacts> & { age?: number } = {}) => {
+    const w = world(), lead = w.orchestrator({ lastWriteAt: now - age });
+    change(w, lead);
+    const { projects, quiet } = w.graph(fields), [rests] = quiet;
+    assert.equal(projects.length + quiet.length, 1, "in one of the two");
+    if (!rests) return "on the graph";
+    assert.equal(rests.restedAt, now - age);
+    return "at rest";
+  };
+  const long = { age: 40 * hour };
+  assert.deepEqual([stands(() => {}), stands(() => {}, long), stands((w, lead) => w.settled.add(w.ask(lead)))], ["at rest", "at rest", "at rest"]);
+  assert.equal(stands((w) => { w.rows[0]!.finished = true; }), "at rest");
+  // What needs it or the user keeps it on the graph without end.
+  const needed: Record<string, Parameters<typeof stands>[0]> = {
+    works: (w) => { w.rows[0]!.status = "running"; }, prompts: (w) => { w.rows[0]!.status = "waiting"; }, blocked: (w) => { w.rows[0]!.status = "blocked"; },
+    "asks in its reply": (w) => { Object.assign(w.rows[0]!, { asking: true, asked: "q" }); }, "asks through the mailbox": (w, lead) => { w.ask(lead); },
+    "asks though finished": (w, lead) => { w.rows[0]!.finished = true; w.ask(lead); },
+    "owes a reply": (w) => w.say("claude:other", role, "hand-back", { replyDue: true }), "was just asked": (w) => w.say("claude:other", role, "request", { replyDue: true, at: now - 1 }),
+    "has a message on its way": (w) => w.say("claude:other", role, "note", { delivery: "sending" }), "has a message waiting": (w) => w.say("claude:other", role, "note", { delivery: "waiting" }),
+    "is put off until tomorrow": (w, lead) => { w.say("claude:other", role, "question", { replyDue: true }); w.choices.set(lead, { choice: "later", at: now, replyRevision: 10 }); },
+  };
+  for (const [what, change] of Object.entries(needed)) assert.deepEqual([stands(change), stands(change, long)], ["on the graph", "on the graph"], `one that ${what}`);
+  assert.equal(stands((w, lead) => w.ask(lead), { stands: () => "answering" }), "on the graph", "the user's answer is on its way");
+  // What it waits for keeps it for the user's hours.
+  const waits: Record<string, Parameters<typeof stands>[0]> = {
+    "for a reply": (w) => w.say(role, "orchestrator:/srv/other", "request", { replyDue: true }), "for its message to arrive": (w) => w.say(role, "claude:other", "note", { delivery: "sending" }),
+    "for the next orchestrator of another project": (w) => w.say(role, "orchestrator:/srv/other", "note", { delivery: "waiting" }),
+    "for a session that starts": (w) => w.say(role, "claude:new", "brief", { replyDue: true }), "to be known": (w) => { w.rows[0]!.uncertain = true; },
+  };
+  for (const [what, change] of Object.entries(waits)) assert.deepEqual([stands(change), stands(change, long)], ["on the graph", "at rest"], `one that waits ${what}`);
+  // A brief to a session that left, a message that failed and work the user closed keep nothing.
+  assert.equal(stands((w) => { w.say(role, w.session({ finished: true }), "brief", { replyDue: true }); }), "at rest");
+  assert.equal(stands((w) => w.say(role, "claude:other", "note", { delivery: "failed" })), "at rest");
+  assert.equal(stands((w, lead) => { w.say("claude:other", role, "question", { replyDue: true }); w.choices.set(lead, { choice: "closed", at: now, replyRevision: 10 }); }), "at rest");
+  // A start or a handover keeps it, and nobody knows of a role while the mailbox cannot be read.
+  assert.equal(stands(() => {}, { takeovers: new Map([[project, { needsUser: false, at: 1 } as any]]) }), "on the graph");
+  const w = world();
+  w.orchestrator({ lastWriteAt: now - minute });
+  const unread = w.graph({ mailbox: undefined, incomplete: true });
+  assert.deepEqual([unread.quiet, unread.projects.map(({ sessions }) => sessions.length)], [[], [1]]);
+});
+
+test("over one delivery a project comes up once and goes to rest once", () => {
+  const w = world(), lead = w.orchestrator({ lastWriteAt: now - 3 * day }), places: string[] = [];
+  const read = () => { const { projects, quiet } = w.graph(); assert.equal(projects.length + quiet.length, 1); const place = projects.length ? "up" : "at rest"; if (places.at(-1) !== place) places.push(place); };
+  const leader = w.rows[0]!, last = () => w.log.messages.at(-1)!;
+  /** What the mailbox does when a reply comes: what it answers is no longer due. */
+  const answer = (...said: Parameters<typeof w.say>) => { last().replyDue = false; w.say(...said); };
+  read();
+  leader.status = "running"; read();
+  w.say(role, "claude:new", "brief", { replyDue: true, delivery: "sending", at: now - 50 * minute }); read();
+  last().delivery = "accepted"; Object.assign(leader, { status: "idle", lastWriteAt: now - 49 * minute, lastEntryAt: now - 49 * minute }); read();
+  const one = w.session({ status: "running", lastWriteAt: now - 48 * minute }), worker = w.rows[1]!;
+  last().to = one; read();
+  Object.assign(worker, { status: "idle", lastWriteAt: now - 30 * minute, lastEntryAt: now - 30 * minute });
+  answer(one, role, "hand-back", { replyDue: true, delivery: "sending", at: now - 30 * minute }); read();
+  last().delivery = "accepted"; read();
+  leader.status = "running"; answer(role, one, "findings", { replyDue: true, at: now - 20 * minute }); read();
+  leader.status = "idle"; worker.status = "running"; read();
+  worker.status = "idle"; answer(one, role, "hand-back", { replyDue: true, at: now - 10 * minute }); read();
+  leader.status = "running"; answer(role, one, "merged", { at: now - 5 * minute }); read();
+  leader.status = "idle"; read();
+  assert.deepEqual(places, ["at rest", "up"], "its merged session is still there");
+  worker.finished = true; read();
+  assert.deepEqual(places, ["at rest", "up", "at rest"]);
+  assert.equal(`claude:${w.graph().quiet[0]!.orchestrator?.conversation.id}`, lead);
 });
 
 test("the hours count from the last message or step, not from what an agent adds to an idle transcript", () => {
@@ -342,6 +408,7 @@ test("a change keeps its project once git no longer lists its worktree", () => {
   const w = world(), one = w.session({ folder: "/srv/relay-fix-x" });
   w.orchestrator();
   w.report(one);
+  w.session();
   assert.deepEqual(w.graph().projects.map(({ name }) => name), ["Relay", "relay-fix-x"]);
   w.say(role, one, "merged", { delivery: "failed" });
   assert.deepEqual([w.find(one)?.stage, w.graph().projects.map(({ name }) => name)], ["merged", ["Relay"]]);
@@ -357,13 +424,14 @@ test("a wait that failed tells nobody to wait", () => {
   assert.equal(w.find(two)?.state, "waiting");
 });
 
-test("an orchestrator whose own change was merged is asleep, and stays like any orchestrator at rest", () => {
+test("an orchestrator whose own change was merged is asleep, like any orchestrator at rest", () => {
   const w = world(), lead = w.session({ lastWriteAt: now - 2 * hour });
   w.say(role, lead, "merged", { at: now - hour });
   assert.equal(w.find(lead)?.state, "merged");
   w.log.orchestrators.set(project, lead);
   w.log.messages.length = 0;
   w.kept.set(lead, { project, stage: "merged", at: now - hour });
+  w.session();
   assert.deepEqual([w.find(role)?.state, w.find(role)?.stage], ["asleep", undefined]);
 });
 

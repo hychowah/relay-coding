@@ -87,22 +87,30 @@ One under **Finished** that still asks you something through the mailbox stays u
 (**Mark as finished** in the graph dismisses it), and one that needs another project until both sessions are told, you
 dismiss it, or it takes the need out of its status before you asked. A finished orchestrator
 keeps its ring only while another session, a start or a handover keeps its project there, and never shows as stopped.
-Otherwise its project is one of the **Quiet projects**, from where it opens.
+Otherwise its project is at rest (below), from where it opens.
 
 **Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
 message. Press it and enter 1 to 720 whole hours; it holds for every screen of the app. It counts for every session
 that is idle, waits for another session or was put off until tomorrow. A merged or closed one leaves after 12 hours or
 after your number, whichever comes first. A session that works, asks you something or shows as stopped always stays, so
-the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator counts like any other
-session, and also keeps its ring for as long as its project shows. A project leaves with the last of them. One that
-has an orchestrator or can get one is then among the **Quiet projects** (below). When nothing is left, the graph says so, and **See the quiet projects** opens **You**,
-where they are listed.
+the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator
+keeps its ring for as long as its project shows. A project leaves with the last session, unless its orchestrator still has something to do;
+one with an orchestrator then goes to the row of projects at rest. When nothing is left and nothing rests, the graph says so, and **See the quiet projects** opens **You**,
+where the projects that can get an orchestrator are listed.
+
+**Projects at rest** stand in a row at the bottom of the graph, on a phone above **You**: a small ring, the name and when the orchestrator was last active.
+A project is there when it has an orchestrator, no session on the graph, and its orchestrator has nothing to do. One whose orchestrator's session is not found here is only under **Quiet projects**. An orchestrator has something to do while it works, asks you,
+stopped before it finished, still owes a reply (also when you put it off until tomorrow), has a message coming in, or starts or hands over; it then stays on the graph
+however long that lasts. One that only waits, for a reply or for a message of its own to arrive, stays for the hours of **Hide after**.
+Press a project to open its orchestrator; the line under the title says when it was last active. When a project gets something to do, its ring rises
+from the row to its place, on a phone at the top, and its sessions come out of it; when it comes to rest it goes back. With many projects the row
+scrolls sideways. While the mailbox cannot be read, nobody can say who has an orchestrator, so there is no row.
 
 **All workspaces**, beside it, opens the list of workspaces: clear a checkbox to hide that workspace from the graph, and
 check it again to bring it back. Each change applies at once and holds for every screen of the app. The list has one entry
 per project, also when several workspaces belong to one repository, and also the quiet ones and hidden ones that are no
 longer in the workspace menu. A repository that keeps its Git data in a folder of its own goes by its working folder, where git can tell which that is. A new workspace shows by itself. A hidden workspace leaves with its ring, sessions, lines and
-cards, its share of the number on **Graph** and its place under **Quiet projects**. Only the graph changes: its sessions,
+cards, its share of the number on **Graph** and its place in the row and under **Quiet projects**. Only the graph changes: its sessions,
 a handover and automatic handover go on, and **Workspace** and its menu stay as they are. The button then says how many are
 hidden and how much waits for you there, such as **2 hidden, 1 waiting**, and the list says in which workspace. A session
 in the graph that waits for one in a hidden workspace still names it. Once a hidden workspace is
@@ -117,7 +125,7 @@ what the past 24 hours used, striped after the bar. It is the same reading as **
 while the graph shows, also with the sidebar closed. **Escape**, a press outside or the button closes it.
 
 **New session** (**+** on a phone) starts a session without leaving the graph, with everything the **+** form of Workspace has
-(below). It opens for the project of the session whose panel is open, else for the one you last used here. **Project** lists
+(below). It opens for the project of the session whose panel is open, also from **New session** in the panel of an orchestrator or of a project's ring, else for the one you last used here. **Project** lists
 the workspaces a session can start in, those with sessions on the graph first, and is searched by typing, also with a typo;
 when only similar names match, it says so. Under the heading you read where the session runs; **Change worktree and name**
 there opens the worktree and, for Claude Code, the optional name. A mode that skips approvals is named on **Start** and under

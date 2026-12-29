@@ -88,3 +88,12 @@ test("under reduced motion every motion takes one step", () => {
   const { camera } = scene(undefined, true);
   for (const act of [() => camera.zoomBy(1.3), () => camera.shift(200, 0), () => { camera.dragBy(9, 9); camera.letGo(900, 0); }]) { act(); assert.equal(camera.step(0), false); }
 });
+
+test("what covers the bottom moves no view when it comes, and the next fit stays above it", () => {
+  const { camera, settle, zero } = scene(), first = zero(), tall = { ...all, top: -900, bottom: 900 };
+  camera.resize(1440, 840, 56);
+  near(zero(), first);
+  camera.fit(tall, SIDE);
+  settle();
+  assert.ok(camera.onScreen({ x: 0, y: 900 }).y <= 840 - 56 - 40);
+});

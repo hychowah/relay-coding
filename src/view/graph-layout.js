@@ -147,28 +147,34 @@ function rounded(points) {
 }
 
 const LANE = { you: 36, others: 49, hub: 66, session: 96 };
-/** A phone's lanes, `{width, height, at}`: everything on the left, with you under the canvas. `at` gives each place, by key, its centre, its
- * `project`'s key, the width of its `label` and whether it is a `session`; a project's ring also has its `labelTop`. The canvas grows past the space there is. */
-export function lanesOf(projects, { width, height: space }) {
-  const at = new Map();
+/** The phone's projects from the top. `before` is the last answer, and the only memory: one that comes up takes the top,
+ * where the user sees it arrive, and the others keep their order. */
+function inLanes(projects, before) {
+  const rank = new Map(before?.order.map((key, index) => [key, index]));
+  return [...projects].sort((a, b) => (rank.get(a.key) ?? -1) - (rank.get(b.key) ?? -1));
+}
+/** A phone's lanes, `{width, height, at, order}`: everything on the left, with you under the canvas. `at` gives each place, by key, its centre, its
+ * `project`'s key, the width of its `label`, whether it is a `session` and the place it comes out of (`from`); a project's ring also has its `labelTop`.
+ * The canvas grows past the space there is. `order`: the projects' keys, for the next time (`before`). */
+export function lanesOf(projects, { width, height: space }, before) {
+  const at = new Map(), own = inLanes(projects, before);
   let y = 4;
-  for (const project of projects) {
+  for (const project of own) {
     at.set(project.key, { x: LANE.hub, y: y + 22, project: project.key, labelTop: -6, label: width - LANE.hub - 32 });
     y += 44;
-    for (const session of project.sessions) { at.set(session.key, { x: LANE.session, y: y + 24, project: project.key, session: true, label: width - LANE.session - 26 }); y += 48; }
+    for (const session of project.sessions) { at.set(session.key, { x: LANE.session, y: y + 24, project: project.key, from: project.key, session: true, label: width - LANE.session - 26 }); y += 48; }
     y += 12;
   }
   const height = Math.max(space, y + 76);
-  at.set(YOU, { x: LANE.you, y: height });
-  return { width, height, at };
+  at.set(YOU, { x: LANE.you, y: height, you: true });
+  return { width, height, at, order: own.map(({ key }) => key) };
 }
 
 const path = (x1, y1, x2, y2, middle) => ({ x1, y1, x2, y2, d: `M ${x1} ${y1} ${middle}` });
-/** A line in the lanes, as `curveBetween` gives it. */
-export function laneCurve({ at }, from, to) {
-  const a = at.get(from), b = at.get(to), toYou = to === YOU;
+/** A line in the lanes between two of its places, as `curveBetween` gives it. */
+export function laneCurve(a, b) {
   const dy = Math.sign(b.y - a.y) || 1, { you, others, hub } = LANE;
-  if (toYou) return path(a.x - (a.session ? 12 : 15), a.y, you, b.y, `C ${you + 8} ${a.y} ${you} ${a.y + 12} ${you} ${Math.min(b.y, a.y + 44)} L ${you} ${b.y}`);
+  if (b.you) return path(a.x - (a.session ? 12 : 15), a.y, you, b.y, `C ${you + 8} ${a.y} ${you} ${a.y + 12} ${you} ${Math.min(b.y, a.y + 44)} L ${you} ${b.y}`);
   if (a.project !== b.project) { // down a lane of their own
     const x1 = a.session ? 84 : 51, x2 = b.session ? 84 : 51;
     return path(x1, a.y, x2, b.y, `C ${others} ${a.y} ${others} ${a.y + 10 * dy} ${others} ${a.y + 24 * dy} L ${others} ${b.y - 24 * dy} C ${others} ${b.y} ${others + 11} ${b.y} ${x2} ${b.y}`);

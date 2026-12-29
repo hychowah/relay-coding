@@ -1,11 +1,13 @@
 // The graph of all running projects: sessions, the lines between them, and you. It draws the server's answer
 // (`Graph`, src/session-graph.ts) and holds no rule about a session of its own. It says what each place and line looks like;
-// where they stand is graph-layout.js's, and on a computer graph-map.js moves them there. Loaded when the graph first opens.
-import { api, html, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+// where they stand is graph-layout.js's, and graph-motion.js moves them there, on a computer in graph-map.js and on a phone
+// in graph-lanes.js. Loaded when the graph first opens.
+import { api, html, lastActive, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { useMemo } from './preact.js';
 import { showStatus } from './drafts.js';
-import { arrange, crosses, homeOf, laneCurve, lanesOf, YOU } from './graph-layout.js';
+import { arrange, crosses, homeOf, lanesOf, YOU } from './graph-layout.js';
 import { GraphMap } from './graph-map.js';
+import { GraphLanes } from './graph-lanes.js';
 import { StageBar } from './change-progress.js';
 import { Overlay } from './session-overlay.js';
 import { KIND_LABELS } from './messages.js';
@@ -23,7 +25,14 @@ const CROSSING_FADES = 30 * 60_000; // ms in which one between projects dims, an
 const PANEL = 420; // px of a docked panel; Chat is wider, over the graph (graph.css)
 
 // Where everything stood in the last reading, so that a look at Workspace moves nothing. A reload starts tidy.
-let arranged = null;
+let arranged = null, laned = null; // on a computer and on a phone
+
+/** px, the height of the row of projects at rest. */
+const ROW = { phone: 48, computer: 56 };
+/** Whether a reading says who rests: with all of the mailbox, and what every agent runs. */
+const surely = (graph) => !graph.incomplete && !graph.warning;
+/** The projects that stand there, as the server says: those off the graph with an orchestrator. */
+const atRest = (graph) => (graph?.quiet ?? []).filter(({ restedAt }) => restedAt !== undefined);
 
 /** The line under a session's name. `line` names whom it waits for. */
 function saying(session, names, failed) {
@@ -48,8 +57,8 @@ function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
 /** `phone`: whether the style sheet's condition for a phone holds; a width measured here would change with the scrollbar
  * each layout brings or takes. `panel`: what the user picked, `open`: the open session's conversation while the panel shows it, with its `snapshot`
  * and `chat(cards)`, which draws it. `finished` holds the bars about what the user finished here, and `leaving` the paths of sessions that
- * go before a reading says so. `onRead` hears each reading, for the settings in the header. `children` is a panel of main.js's own over the graph. All are main.js's. */
-export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, onRead, children }) {
+ * go before a reading says so. `startIn` is the overlay's. `onRead` hears each reading, for the settings in the header. `children` is a panel of main.js's own over the graph. All are main.js's. */
+export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, startIn, onRead, children }) {
   const [read, setGraph] = useState(null), graph = useMemo(() => read && without(read, leaving), [read, leaving]), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
   const load = useRef(null);
   load.current ??= oneAtATime(async () => {
@@ -91,8 +100,8 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     return { names, sessions };
   }, [graph]);
   // A picked session is its conversation, so it stays picked when its key changes, as after a handover.
-  // The orchestrator of a quiet project opens from You, and stays open when its project leaves the graph.
-  const led = () => (graph?.quiet ?? []).flatMap(({ name, orchestrator }) => orchestrator ? [{ session: orchestrator, project: name, name: `${name} orchestrator`, orchestrates: true }] : []);
+  // The orchestrator of a quiet project opens from the row or You, and stays open when its project comes up or goes to rest.
+  const led = () => (graph?.quiet ?? []).flatMap(({ name, orchestrator, restedAt }) => orchestrator ? [{ session: orchestrator, project: name, name: `${name} orchestrator`, orchestrates: true, restedAt }] : []);
   const ofOpen = (entry) => panel?.kind === 'session' && entry?.session.conversation.id === open?.id, seen = useRef(null);
   // A reading without the mailbox knows no quiet projects, so an open one stays as last read, with what is typed there.
   const found = [...sessions.values(), ...led()].find(ofOpen) ?? (graph?.incomplete && ofOpen(seen.current) ? seen.current : undefined);
@@ -102,17 +111,17 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
   const last = useRef(null);
   useLayoutEffect(() => {
     if (panel) { last.current = picked; return; }
-    // What is not on the graph, such as the orchestrator of a quiet project, was opened from You.
-    const place = (key) => Array.from(space.current.parentElement.querySelectorAll('[data-place]')).find((place) => place.dataset.place === key);
+    // What is neither on the graph nor in the row was opened from You.
+    const place = (key) => Array.from(space.current.parentElement.querySelectorAll('[data-place]')).find((place) => place.dataset.place === key && !place.closest('.leaving'));
     if (last.current) (place(last.current) ?? place(YOU))?.focus({ preventScroll: true });
     last.current = null;
   }, [panel, picked]);
 
-  const empty = graph && !graph.projects.length, ready = graph && size && !empty;
+  const rests = atRest(graph), empty = graph && !graph.projects.length && !rests.length, ready = graph && size && !empty;
   // Beside every panel but Chat the graph on a computer stays in use.
   const covered = !!children || !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat'));
-  const drawing = { graph, size, names, sessions, picked, panel, app };
-  return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}">
+  const drawing = { graph, size, names, sessions, picked, panel, app, rests };
+  return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}" style=${{ '--foot': `${rests.length ? ROW[phone ? 'phone' : 'computer'] : 0}px` }}>
     ${(error || graph?.notice || graph?.warning) && html`<div class="graph-notes">
       ${error && html`<p class="error" role="status">${error} <button type="button" onClick=${load.current}>Try again</button></p>`}
       ${graph?.notice && html`<p class="quiet" role="status">${graph.notice} Sessions show without lines.</p>`}
@@ -123,7 +132,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${ready && (phone ? html`<${Lanes} ...${drawing} />` : html`<${Desk} ...${drawing} />`)}
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel || !!children} />`}
-    ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} stamp=${stamp} snapshot=${snapshot} chat=${chat} app=${app}
+    ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
     <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
@@ -154,7 +163,7 @@ const waitingKeys = (graph, sessions, ...states) => [...new Set([...[...sessions
 /** The sessions that stand under you, longest wait first, with when each asked. While the mailbox cannot be read nobody
  * knows of an answer or of an orchestrator's role, so those that stood there stay and `before.led` says who has a role. */
 function queueOf(graph, sessions, before) {
-  const asked = new Map(), led = graph.incomplete && before ? before.led : new Set(graph.projects.flatMap(({ orchestrator }) => orchestrator ? [orchestrator.conversation.id] : []));
+  const asked = new Map(), led = graph.incomplete && before ? before.led : new Set([...graph.projects, ...graph.quiet ?? []].flatMap(({ orchestrator }) => orchestrator ? [orchestrator.conversation.id] : []));
   for (const { kind, session, at, answering } of graph.waiting) if (kind !== 'halted' && !answering && !asked.has(session)) asked.set(session, at);
   const waits = waitingKeys(graph, sessions, 'asking').sort((a, b) => (asked.get(a) ?? Infinity) - (asked.get(b) ?? Infinity));
   const keys = new Set([...graph.incomplete && before ? before.queue : [], ...waits]);
@@ -163,7 +172,7 @@ function queueOf(graph, sessions, before) {
 
 /** The graph on a computer: a map, where a session with a question comes to you. */
 function Desk(props) {
-  const { graph, size, sessions, panel, picked, app } = props;
+  const { graph, size, sessions, panel, picked, app, rests } = props;
   const { at, queue, asked } = useMemo(() => {
     const { queue, asked, led } = queueOf(graph, sessions, arranged);
     arranged = { ...arrange(graph.projects, queue, arranged), queue, led };
@@ -172,19 +181,39 @@ function Desk(props) {
   const { lines, ends, beside, asks } = drawingOf(props, at, queue);
   const asking = asks.map((key) => ({ key, name: sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name }));
   const clear = !panel ? [] : panel.kind === 'you' ? [YOU] : panel.kind === 'project' ? [panel.key] : panel.kind === 'pair' ? ends : [picked, ...ends].filter(Boolean);
-  return html`<${GraphMap} at=${at} lines=${lines} size=${size} asking=${asking} aside=${panel ? PANEL : 0} clear=${clear} onBackground=${() => { if (panel) app.pick(null); }}>
+  return html`<${GraphMap} at=${at} lines=${lines} size=${size} asking=${asking} aside=${panel ? PANEL : 0} clear=${clear}
+      foot=${rests.length ? ROW.computer : 0} sure=${surely(graph)} onBackground=${() => { if (panel) app.pick(null); }}>
     <${Places} ...${props} at=${at} queue=${queue} asked=${asked} ends=${ends} beside=${beside} />
     <svg>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} />`)}</svg>
-  </${GraphMap}>`;
+  </${GraphMap}>
+  <${Rest} ...${props} height=${ROW.computer} />`;
 }
 
 /** The graph on a phone, upright in lanes. */
 function Lanes(props) {
-  const { graph, size } = props, layout = useMemo(() => lanesOf(graph.projects, size), [graph, size]), { at, width, height } = layout;
-  const { lines, ends, beside } = drawingOf(props, at, []);
-  return html`<div class="graph-canvas" style=${{ width: `${width}px`, height: `${height}px` }}>
+  const { graph, size, rests } = props, foot = rests.length ? ROW.phone : 0;
+  const { at, width, height } = useMemo(() => {
+    const layout = lanesOf(graph.projects, { ...size, height: size.height - foot }, laned);
+    // While nobody can say who has a role, a project can be missing or here by mistake, which changes no order.
+    if (!graph.incomplete) laned = layout;
+    return layout;
+  }, [graph, size, foot]);
+  const { lines, ends, beside, asks } = drawingOf(props, at, []);
+  return html`<${GraphLanes} at=${at} width=${width} height=${height} lines=${lines} sure=${surely(graph)}>
     <${Places} ...${props} at=${at} queue=${[]} ends=${ends} beside=${beside} upright />
-    <svg width=${width} height=${height}>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} curve=${laneCurve(layout, line.from, line.to)} />`)}</svg></div>`;
+    ${!graph.projects.length && html`<p class="graph-empty quiet">No session to show.</p>`}
+    <svg width=${width} height=${height}>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} />`)}</svg></${GraphLanes}>
+  <${Rest} ...${props} height=${ROW.phone} asks=${asks.length > 0} />`;
+}
+
+/** The projects at rest, in a row under the graph: a small ring each, the name and when it was last active. `asks`: a line
+ * to you passes it. */
+function Rest({ rests, height, panel, picked, asks, app }) {
+  // With a mouse alone nothing else scrolls it, and a turned wheel over it is not meant for the map.
+  const turn = (event) => { if (event.ctrlKey || event.shiftKey || !event.deltaY) return; event.preventDefault(); event.currentTarget.scrollLeft += event.deltaY; };
+  return rests.length > 0 && html`<div class="graph-rest ${asks ? 'passed' : ''} ${panel && !rests.some(({ key }) => key === picked) ? 'faded' : ''}" style=${{ height: `${height}px` }} role="group" aria-label="Projects at rest"><div class="scrolls" onWheel=${turn}><div>
+    ${rests.map(({ key, name, orchestrator, restedAt }) => html`<button type="button" key=${key} data-place=${key} aria-current=${panel && key === picked ? 'true' : undefined}
+      onClick=${() => app.pick({ kind: 'session', tab: 'summary' }, orchestrator.conversation)}><span data-ring></span><span class="words"><strong title=${name}>${name}</strong><small>${lastActive(restedAt)}</small></span></button>`)}</div></div></div>`;
 }
 
 /** Whether something picked leaves this place dim: it and what it touches stay bright. */
@@ -229,18 +258,17 @@ function useRises(value) {
 }
 
 let drawn = 0; // a number of its own for each line, so that a new one leaves the light of the others alone
-/** A line; `curve` only where nothing else puts it in place. */
-function Line({ id, thread, colour, moves, strength, dim, label, pick, curve }) {
-  const [number] = useState(() => ++drawn), d = curve?.d;
-  if (thread) return html`<g data-line=${id}><path class="thread" d=${d} /></g>`;
-  const delay = { animationDelay: `${-.7 * (number % 12)}s` }, { x1, y1, x2, y2 } = curve ?? {};
+function Line({ id, thread, colour, moves, strength, dim, label, pick }) {
+  const [number] = useState(() => ++drawn);
+  if (thread) return html`<g data-line=${id}><path class="thread" /></g>`;
+  const delay = { animationDelay: `${-.7 * (number % 12)}s` };
   return html`<g data-line=${id} class="link ${colour} ${dim ? 'dim' : ''}">
-    <defs><linearGradient id=${`graph-line-${number}`} gradientUnits="userSpaceOnUse" x1=${x1} y1=${y1} x2=${x2} y2=${y2}>
+    <defs><linearGradient id=${`graph-line-${number}`} gradientUnits="userSpaceOnUse">
       ${strength.map((opacity, stop) => html`<stop offset=${[0, .55, 1][stop]} stop-opacity=${opacity} />`)}</linearGradient></defs>
-    <path class="stroke" d=${d} stroke=${`url(#graph-line-${number})`} />
-    ${moves && html`<g class="light" style=${delay}>${LIGHT.map((length, layer) => html`<path d=${d} pathLength="100" stroke-dasharray=${`${length} 400`}
+    <path class="stroke" stroke=${`url(#graph-line-${number})`} />
+    ${moves && html`<g class="light" style=${delay}>${LIGHT.map((length, layer) => html`<path pathLength="100" stroke-dasharray=${`${length} 400`}
       style=${{ '--from': length, '--to': length - 170, ...delay }} stroke-opacity=${layer === LIGHT.length - 1 ? .55 : .17} />`)}</g>`}
-    ${pick && html`<path class="touch" d=${d} role="button" tabindex="0" aria-label=${label} data-place=${id} onClick=${pick}
+    ${pick && html`<path class="touch" role="button" tabindex="0" aria-label=${label} data-place=${id} onClick=${pick}
       onKeyDown=${(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); } }}><title>${label}</title></path>`}
   </g>`;
 }
@@ -251,7 +279,7 @@ function Places({ graph, at, names, queue, asked, ends, beside, panel, app, upri
   const reviews = new Set(graph.lines.flatMap(({ due }) => due ? [due.to] : [])), order = (list) => upright ? list : [...list].sort((a, b) => at.get(a.key).y - at.get(b.key).y);
   const open = (session) => app.pick({ kind: 'session', tab: 'summary' }, session.conversation), all = new Map(), owners = new Map();
   for (const project of graph.projects) for (const session of project.sessions) { all.set(session.key, session); owners.set(session.key, project.name); }
-  const lane = (key) => { const { x, y, label } = at.get(key); return upright ? { '--x': `${x}px`, '--y': `${y}px`, '--label': `${label}px` } : undefined; };
+  const lane = (key) => upright ? { '--label': `${at.get(key).label}px` } : undefined;
   const node = (session, asking) => {
     const { key } = session, other = session.state === 'waiting' && session.waitsFor && at.has(session.waitsFor) && crosses({ at }, key, session.waitsFor);
     return html`<${Session} key=${key} session=${session} style=${lane(key)} other=${other} undelivered=${undelivered.has(key)} dim=${dims(panel, ends, beside, key)} pick=${() => open(session)}

@@ -13,7 +13,7 @@ const bundle = await build({
     }));
   } }],
 });
-const { oneAtATime, api, time } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { oneAtATime, api, lastActive, time } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 test('a queued read runs even if the previous load throws', async (t) => {
   const errors = t.mock.method(console, 'error', () => {});
@@ -47,4 +47,11 @@ test('a message time carries its date, and its year only outside the current yea
   assert.match(shown, /\b3\b/);
   assert.doesNotMatch(shown, /2026/);
   assert.match(time(at, new Date(2027, 0, 2).getTime()), /2026/);
+});
+
+test('a project at rest was last active by the days of the calendar, then by weeks', () => {
+  const now = new Date(2026, 11, 29, 9).getTime(), at = (days: number, hour: number) => new Date(2026, 11, 29 - days, hour).getTime();
+  assert.deepEqual([at(1, 23), at(1, 1), at(2, 23), at(13, 9), at(14, 9), at(27, 9)].map((time) => lastActive(time, now)),
+    ['yesterday', 'yesterday', '2 days ago', '13 days ago', '2 weeks ago', '3 weeks ago']);
+  assert.doesNotMatch(lastActive(Date.now() - 1000), /day/);
 });

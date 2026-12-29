@@ -13,15 +13,20 @@ function placesFor(workspaces, graph) {
     .sort((a, b) => !!b.sessions - !!a.sessions);
 }
 
+/** The workspace a session of the project with this key starts in, or undefined where none can. */
+export function placeOf(workspaces, graph, key) {
+  const targets = graph?.workspaces.find((workspace) => workspace.key === key)?.targets ?? [];
+  return placesFor(workspaces, graph).find(({ id }) => targets.includes(id))?.id;
+}
+
 // Where it last stood on this page, with whatever is typed there.
 let last = '';
 /** The workspace it opens for: the open session's, if a panel shows one, else the last one here, else the sidebar's if the
  * graph shows sessions of it, else the first. */
 export function placeToStart(workspaces, graph, conversation, space) {
   const places = placesFor(workspaces, graph);
-  const beside = conversation && graph?.projects.find(({ orchestrator, sessions }) => [orchestrator, ...sessions].some((session) => session?.conversation.id === conversation.id));
-  const targets = beside ? graph.workspaces.find(({ key }) => key === beside.key)?.targets ?? [] : [];
-  return (places.find(({ id }) => targets.includes(id)) ?? places.find(({ id }) => id === last) ?? places.find(({ id, sessions }) => id === space && sessions) ?? places[0])?.id ?? '';
+  const beside = conversation && [...graph?.projects ?? [], ...graph?.quiet ?? []].find(({ orchestrator, sessions = [] }) => [orchestrator, ...sessions].some((session) => session?.conversation.id === conversation.id));
+  return placeOf(workspaces, graph, beside?.key) ?? (places.find(({ id }) => id === last) ?? places.find(({ id, sessions }) => id === space && sessions) ?? places[0])?.id ?? '';
 }
 
 /** `targetId`: the workspace it opened for, and `choose(id)` changes it. `graph`: the last reading, for the counts. */

@@ -303,7 +303,7 @@ export class GraphChoices {
   }
 }
 
-/** After how many hours without a message a session at rest leaves the graph (session-graph.ts). At most as long as the
+/** After how many hours without a message a session at rest leaves the graph (session-graph.ts, by which an orchestrator alone can rest sooner). At most as long as the
     mailbox keeps its messages. A file that cannot be read, or says anything else, counts as the default. */
 export class GraphHideAfter {
   static readonly MOST = 30 * 24;

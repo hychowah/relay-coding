@@ -4,6 +4,7 @@ import { createContext, useContext, useMemo } from './preact.js';
 import { AgentMark, ago, html, pathOf, useLayoutEffect, useRef, useState } from './ui.js';
 import { useHoldReload } from './refresh.js';
 import { sendError, uuid } from './drafts.js';
+import { onZoomGestures } from './zoom-gestures.js';
 
 export const DesignSessions = createContext(null);
 const devices = [
@@ -224,26 +225,10 @@ function useCanvasGestures(area, scale, setZoom) {
   };
   const zoomAt = (next, clientX, clientY) => place(next, under(clientX, clientY), clientX, clientY);
   useLayoutEffect(settle, [scale]);
-  useLayoutEffect(() => {
-    const el = area.current;
-    const wheel = (event) => {
-      event.preventDefault();
-      if (!event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY)) return el.scrollBy(event.deltaX, 0);
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-      zoomAt(current.current * Math.exp(-event.deltaY * unit * (event.ctrlKey ? .01 : .002)), event.clientX, event.clientY);
-    };
-    let base = 1;
-    const gestureStart = (event) => { event.preventDefault(); base = current.current; };
-    const gestureChange = (event) => { event.preventDefault(); zoomAt(base * event.scale, event.clientX, event.clientY); };
-    el.addEventListener('wheel', wheel, { passive: false });
-    el.addEventListener('gesturestart', gestureStart);
-    el.addEventListener('gesturechange', gestureChange);
-    return () => {
-      el.removeEventListener('wheel', wheel);
-      el.removeEventListener('gesturestart', gestureStart);
-      el.removeEventListener('gesturechange', gestureChange);
-    };
-  }, []);
+  useLayoutEffect(() => onZoomGestures(area.current, {
+    zoomBy: (factor, clientX, clientY) => zoomAt(current.current * factor, clientX, clientY),
+    panBy: (dx) => area.current.scrollBy(dx, 0),
+  }), []);
   const spread = () => {
     const [a, b] = [...touches.values()];
     return { distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };

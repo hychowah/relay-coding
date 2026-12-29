@@ -255,9 +255,9 @@ function claimsOf(reports: Map<Side, Report>) {
   });
 }
 
-/** The graph those facts make. */
-export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, hidden: saved, takeovers, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
-  const hidden = hiddenIn(saved, places), messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
+/** Each session as those facts make it, also one that no longer shows, and by session the project whose role it holds. */
+function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, incomplete }: Omit<GraphFacts, "hidden" | "takeovers">) {
+  const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
   // A role stored under what is now another project's folder, from before its Git data moved out of it, is out of date.
   const moved = new Set(places.projects.flatMap(({ path, folder }) => path === folder ? [] : [folder]));
   for (const [project, session] of mailbox?.orchestrators ?? []) if (session && !moved.has(project)) roleOf.set(session, project);
@@ -324,7 +324,13 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, needs, request, own };
   }
 
-  const all = rows.map(sessionOf);
+  return { all: rows.map(sessionOf), roleOf };
+}
+
+/** The graph those facts make. */
+export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
+  const { rows, mailbox, places, stands, hideAfterHours, takeovers, incomplete } = facts, { all, roleOf } = sessionsIn(facts);
+  const hidden = hiddenIn(facts.hidden, places), messages = mailbox?.messages ?? [];
   // Any session that shows keeps its project, its orchestrator too, and so does a takeover.
   const present = new Set(all.filter(({ shown }) => shown).map(({ project }) => project).concat([...takeovers.keys()]));
   const drawable = all.filter(({ project, orchestrates, shown }) => present.has(project) && (orchestrates || shown))

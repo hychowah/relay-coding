@@ -2,15 +2,17 @@ import { AGENT_NAMES, AgentMark, api, html, useEffect, useState } from './ui.js'
 import { agentTarget, recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 
-export function TrustFolder({ directory, disabled, approve }) {
+/** `inMode` names the permission mode on the button where nothing beside it does. */
+export function TrustFolder({ directory, inMode = '', disabled, approve }) {
   return html`<div class="trust" role="group" aria-label="Workspace trust">
     <p>Trust <code>${directory}</code> for Claude Code? This allows its project settings and hooks to run.
       For a Git repository, trust includes its linked worktrees.</p>
-    <button type="button" class="primary" disabled=${disabled} onClick=${approve}>Trust folder and start</button>
+    <button type="button" class="primary" disabled=${disabled} onClick=${approve}>${`Trust folder and start${inMode}`}</button>
   </div>`;
 }
 
-// The + and report forms submit exactly the choices they show. Only a confirmed start remembers them: the server keeps
+// The +, report and orchestrator forms submit exactly the choices they show. The orchestrator's are kept by the server for
+// its project (orchestrator.js), and never here. For the others only a confirmed start remembers them: the server keeps
 // each agent's model and effort for every workspace and browser (`last` in its choices), and this browser keeps the
 // workspace's worktree, agent and permission mode. `settings` holds a model or effort only once the user changes it
 // here, '' for Default; until then the form shows the server's.

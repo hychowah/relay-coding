@@ -115,6 +115,17 @@
 .context-bar { height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
 .context-bar span { display: block; height: 100%; background: var(--resting); }
 .context-bar.full span { background: var(--waiting); }
+.overlay-body .actions, .quiet-projects { display: flex; flex-wrap: wrap; gap: 8px; }
+.orchestrator textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.orchestrator label.check { display: flex; align-items: flex-start; gap: 8px; }
+.orchestrator label.check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.orchestrator label.message { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.orchestrator label.message textarea { color: var(--text); font-size: 14px; }
+.orchestrator .pills { padding-top: 0; border-top: 0; }
+.orchestrator summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.orchestrator details .receives { margin-top: 8px; }
+.orchestrator .now { padding: 14px 16px 16px; border-radius: 12px; background: var(--raised); display: flex; flex-direction: column; gap: 10px; }
+.orchestrator .now.needs > strong { color: var(--waiting); }
 .latest { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; margin: 0 -8px; padding: 6px 8px; border: 0; text-align: left; overflow-wrap: anywhere; }
 .latest:hover { background: var(--raised); }
 .latest small { grid-column: 1 / -1; }
@@ -169,6 +180,8 @@
   .waiting-card > header strong { flex: 1; }
   .waiting-card .from { order: 1; flex: 1 0 100%; }
   .waiting-card .actions button, .waiting-card .choices button { padding-block: 11px; }
+  .orchestrator .actions button, .orchestrator .trust button, .quiet-projects button { padding-block: 11px; }
+  .orchestrator .pill { height: 44px; }
   .chat-cards { padding-inline: 12px; }
   /* A card in Chat takes the room it needs, but some of the conversation always shows. Its buttons stay in
      sight while it scrolls, also over a keyboard. The folded composer's button has a row of its own below, clear of the card. */

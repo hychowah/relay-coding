@@ -6,6 +6,7 @@ import { deviceOf, LOCAL_DEVICE, placeKey, placeOf } from "./devices.ts";
 import { roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
 import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
+import type { TakeoverView } from "./orchestrator.ts";
 import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, GraphHideAfter, Stage } from "./store.ts";
 import type { Worktree } from "./workspace.ts";
 
@@ -50,6 +51,7 @@ export interface GraphProject {
   orchestrator?: GraphSession;
   sessions: GraphSession[]; // by when they started
   messagesWaiting?: number; // messages for its next orchestrator, while it has none
+  takeover?: TakeoverView; // its orchestrator starts, or hands over to a new session, and this app sees to it
 }
 
 type Sent = Pick<LoggedMessage, "from" | "to" | "kind" | "at" | "delivery" | "reason">;
@@ -65,12 +67,13 @@ export type GraphWaiting =
   | { kind: "question"; session: Side; at: number; id: string; text: string; choices: string[]; laterMessages: number;
       answering?: true } // the user's answer is on its way, or waits in this app's Antigravity queue
   | { kind: "request"; session: Side; at: number } // a prompt, approval or asking reply: its snapshot says what
+  | { kind: "handover"; session: Side; at: number } // the takeover of the project with this key goes no further without them
   | { kind: "halted"; session: Side; at: number };
 
 export interface Graph {
   projects: GraphProject[]; // in the workspace menu's saved order, then the others by name
   lines: GraphLine[];
-  waiting: GraphWaiting[]; // questions and requests, oldest first, then halted sessions, and what is only listed (`answering`)
+  waiting: GraphWaiting[]; // questions, requests and handovers, oldest first, then halted sessions, and what is only listed (`answering`)
   /** How much of `waiting` the user still has to deal with. Absent while `incomplete`, when nobody can say. */
   counts?: { asking: number; halted: number };
   hideAfterHours: number; // the user's setting: a session at rest for longer is not here
@@ -124,6 +127,7 @@ export interface GraphFacts {
   choiceOf(agent: Agent, id: string): GraphChoice | undefined;
   stands(questionId: string): Standing;
   hideAfterHours: number;
+  takeovers: Map<string, TakeoverView>; // by project
   /** The mailbox could not be read now, so nobody can say who waits for a reply. */
   incomplete?: boolean;
 }
@@ -164,7 +168,7 @@ const inReview = (mailbox: MailboxState | undefined, lead: Side | undefined, ses
   stage === "handed-back" && !!lead && !!mailbox?.reports.get(lead)?.reviewing.includes(session);
 
 /** The graph those facts make. */
-export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, hideAfterHours, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
+export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, hideAfterHours, takeovers, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
   const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
   for (const [project, session] of mailbox?.orchestrators ?? []) if (session) roleOf.set(session, project);
   const questions = new Map<Side, AskedQuestion[]>();
@@ -227,8 +231,8 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
   }
 
   const all = rows.map(sessionOf);
-  // An orchestrator alone keeps its project only while there is something to see: it works, asks or owes a reply.
-  const present = new Set(all.filter(({ shown, orchestrates, drawn }) => shown && (!orchestrates || drawn.state !== "asleep")).map(({ project }) => project));
+  // An orchestrator alone keeps its project only while there is something to see: it works, asks or owes a reply. A takeover keeps its project too.
+  const present = new Set(all.filter(({ shown, orchestrates, drawn }) => shown && (!orchestrates || drawn.state !== "asleep")).map(({ project }) => project).concat([...takeovers.keys()]));
   const shown = all.filter(({ project, orchestrates, shown }) => present.has(project) && (orchestrates || shown))
     .sort((a, b) => a.startedAt - b.startedAt || a.drawn.key.localeCompare(b.drawn.key));
 
@@ -239,6 +243,7 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
       const key = roleSide(project), orchestrator = shown.find((entry) => entry.project === project && entry.orchestrates)?.drawn;
       const messagesWaiting = messages.filter(({ to, from, delivery }) => to === key && from !== key && delivery === "waiting").length;
       return { key, name: nameOf(project), ...(orchestrator ? { orchestrator } : {}), ...(messagesWaiting ? { messagesWaiting } : {}),
+        ...(takeovers.has(project) ? { takeover: takeovers.get(project) } : {}),
         sessions: shown.filter((entry) => entry.project === project && !entry.orchestrates).map(({ drawn }) => drawn) };
     });
 
@@ -259,18 +264,20 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
       ...(request ? [{ kind: "request" as const, session, at: row.lastWriteAt }] : [])];
   });
   const byTime = (a: GraphWaiting, b: GraphWaiting) => a.at - b.at;
+  for (const [project, { needsUser, at }] of takeovers) if (needsUser) forUser.push({ kind: "handover", session: roleSide(project), at });
   const waiting = [...forUser.sort(byTime),
     ...shown.filter(({ drawn }) => drawn.state === "halted").map(({ drawn }): GraphWaiting => ({ kind: "halted", session: drawn.key, at: drawn.since })).sort(byTime)];
   const halted = waiting.filter(({ kind }) => kind === "halted").length;
-  const asking = waiting.filter((item) => item.kind === "request" || (item.kind === "question" && !item.answering)).length;
+  const asking = waiting.filter((item) => item.kind === "request" || item.kind === "handover" || (item.kind === "question" && !item.answering)).length;
   return { projects, lines: [...lines.values()], waiting, hideAfterHours, ...(incomplete ? {} : { counts: { asking, halted } }) };
 }
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */
-export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, hideAfter, places }: {
+export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, hideAfter, places, takeovers }: {
   listing: (wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) => Promise<{ rows: FullRow[]; warning?: string }>;
   mailbox: Pick<MailboxLog, "read">; records: Pick<ChangeRecords, "get" | "keep">;
   choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; hideAfter: Pick<GraphHideAfter, "hours">; places: () => Promise<Places>;
+  takeovers: () => Promise<Map<string, TakeoverView>>;
 }) {
   return {
     /** Whether `lead`, an orchestrator, has a change in review now; undefined while the mailbox cannot say. */
@@ -281,7 +288,7 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       return (log.reports.get(lead)?.reviewing ?? []).some((session) => inReview(log, lead, session, (records.get(session) ?? kept.get(session))?.stage));
     },
     async read(): Promise<Graph> {
-      const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), now = Date.now(), hideAfterHours = hideAfter.hours, incomplete = "unavailable" in found && !found.missing;
+      const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), under = await takeovers(), now = Date.now(), hideAfterHours = hideAfter.hours, incomplete = "unavailable" in found && !found.missing;
       // Every session a rule could show. What works or needs the user comes anyway.
       const named = new Set<Side>([...log?.reports.keys() ?? [], ...log?.questions.map(({ session }) => session) ?? [],
         ...[...log?.orchestrators.values() ?? []].flatMap((session) => session ?? []), ...log?.messages.flatMap(({ from, to }) => [from, to ?? from]) ?? []]);
@@ -290,7 +297,7 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       const records = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>();
       // Unsaved, it is worked out again from the messages at the next read, for as long as the mailbox has them.
       try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
-      return { ...graphOf({ rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, hideAfterHours, incomplete }),
+      return { ...graphOf({ rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, hideAfterHours, takeovers: under, incomplete }),
         ...("unavailable" in found ? { notice: found.unavailable } : {}), ...(incomplete ? { incomplete } : {}), ...(warning ? { warning } : {}) };
     },
   };

@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import type { BrowserContextOptions } from 'playwright';
+import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
+import { releaseRole } from '../../packages/coding-mailbox/src/roles.ts';
+import { TEXTS } from '../../src/orchestrator.ts';
+import { claudeAgents, said, transcript } from '../fixture.ts';
+import { PHONE, closed, graphScene, overlay } from './graph-scene.ts';
+
+const minute = 60_000;
+
+/** The graph's scene with Repo's orchestrator, 62% full, and what moves its handover on. */
+async function scene(t: TestContext, options?: BrowserContextOptions) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6_000 }); // past what the app keeps of Claude Code's list
+  const s = await graphScene(t, options), { page, dir, db, sides } = s, repo = join(dir, 'repo');
+  const wrote = (side: string, title: string, used: number) => {
+    const last: any = said('a1', 2, 'assistant', [{ type: 'text', text: 'The merge order is written down.' }]);
+    Object.assign(last.message, { model: 'claude-test', usage: { input_tokens: used * 100_000, output_tokens: 0, context_window: 100_000 } });
+    transcript(dir, 'claude', side.slice('claude:'.length), [{ type: 'ai-title', aiTitle: title, sessionId: 'x' }, said('u1', 1, 'user', 'Lead.'), last].map((line) => ({ ...line, cwd: repo, timestamp: new Date(Date.now() - minute).toISOString() })), Date.now() - minute);
+  };
+  wrote(sides.lead, 'Repo orchestrator', .62);
+  claudeAgents.ran();
+  const listed = () => JSON.parse(readFileSync(claudeAgents.list, 'utf8'));
+  const section = overlay(page).locator('.orchestrator'), hub = page.locator('.hub', { hasText: 'Repo' });
+  return { ...s, repo, wrote, section, hub, button: (name: string) => section.getByRole('button', { name, exact: true }),
+    /** The new sessions started since the last look, by their arguments, and how many were stopped. */
+    ran() { const calls = claudeAgents.ran().map(({ args }) => args); return { started: calls.filter((args) => args[0] === '--bg'), stopped: calls.filter((args) => args[0] === 'stop').length }; },
+    /** Every running session ends its turn. */
+    rest() { writeFileSync(claudeAgents.list, JSON.stringify(listed().map((agent: object) => ({ ...agent, status: 'idle', state: 'done' })))); },
+    later: (ms: number) => t.mock.timers.tick(ms),
+    async takeover() { return (await (await s.request(`/api/orchestrators?${new URLSearchParams({ project: repo })}`)).json()).takeover; },
+    hold(side: string) { db.prepare('UPDATE orchestrators SET session = ?, changed_at = ? WHERE project = ?').run(side, Date.now(), repo); },
+    /** The timer's turn, then the page's next reading. */
+    async on() { await s.check(); await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.keyboard.press('Escape'); await closed(page); },
+    settled: () => page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>('.waiting-list')].every((list) => !list.style.pointerEvents)) };
+}
+
+test('Hand over goes step by step in the panel, and a button that comes under the pointer takes no click for a second', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub } = s;
+  await s.openGraph();
+  await hub.click();
+  await section.getByText('Context is 62% full. This session has had the role since').waitFor();
+  await section.getByText('A new session starts as Claude Code, Accept edits.').waitFor();
+  await section.getByText('What the app sends').click();
+  await section.getByText(TEXTS.request).waitFor();
+
+  // Its choices are saved for this project. The form comes where the link was, so it settles too.
+  await s.settled();
+  await button('Change').click();
+  assert.equal(await page.locator('.waiting-list').evaluate((list: HTMLElement) => list.style.pointerEvents), 'none');
+  await section.getByRole('combobox', { name: 'Effort' }).selectOption('high');
+  await section.getByRole('textbox', { name: 'Start message' }).fill('/lead this repository');
+  await button('Save').click();
+  await section.getByText('A new session starts as Claude Code, high, Accept edits.').waitFor();
+
+  await s.settled();
+  await button('Hand over to a new session').click();
+  await section.getByText('It finishes its turn first.').waitFor();
+  const cancel = (await button('Cancel handover').boundingBox())!;
+  await page.mouse.click(cancel.x + 5, cancel.y + 5);
+  assert.equal((await s.takeover()).step, 'waiting', 'the click meant for the button before it');
+  await s.settled();
+  s.rest();
+  await s.on();
+  await hub.click();
+  await section.getByText('It finishes the review in hand first.').waitFor();
+  assert.equal(s.daemon.requests.length, 0);
+  await s.settled();
+  await button('Ask now').click();
+  await section.getByText('It is writing the handover.').waitFor();
+  assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), [TEXTS.request]);
+  await page.keyboard.press('Escape');
+  await hub.getByText('Handing over').waitFor();
+
+  releaseRole(s.db, s.sides.lead, 'Merge the totals first.');
+  await s.on();
+  const [args] = s.ran().started, next = (await s.takeover()).session;
+  assert.equal(args!.at(-1), `/lead this repository\n\n${TEXTS.claim}`);
+  s.wrote(next, 'The next orchestrator', .1);
+  // Nobody has the role: the project's own panel shows how it goes, and the old session's still does.
+  await page.waitForFunction(() => document.querySelector('.graph-canvas'));
+  await page.reload();
+  await page.locator('.graph-canvas').waitFor();
+  await hub.click();
+  await section.getByText('The new session is starting and takes the role next.').waitFor();
+  await page.keyboard.press('Escape');
+  await closed(page);
+  await page.locator('.graph .node', { hasText: /^Repo orchestrator/ }).click();
+  await section.getByText('The new session is starting and takes the role next.').waitFor();
+  s.hold(next);
+  s.rest();
+  await s.on();
+  assert.deepEqual([s.ran(), await s.takeover()], [{ started: [], stopped: 1 }, undefined]);
+  await page.reload();
+  await page.locator('.graph-canvas').waitFor();
+  await hub.click();
+  await section.getByText('Context is 10% full.').waitFor();
+  await button('the session before').waitFor();
+  assert.deepEqual(s.failures, []);
+});
+
+test('a project without an orchestrator gets one from its ring, and a quiet one from You; the + form keeps its own choices', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub, repo, dir } = s;
+  for (const name of ['quiet-one', 'led-one']) {
+    execFileSync('git', ['init', '-q', '-b', 'main', join(dir, name)]);
+    assert.equal((await s.post('/api/workspaces', { folder: join(dir, name) })).status, 200);
+  }
+  s.db.prepare('INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)').run(join(dir, 'led-one'), `claude:${randomUUID()}`);
+  s.db.prepare('DELETE FROM orchestrators WHERE project = ?').run(repo);
+  await s.openGraph();
+  const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  await page.locator('.hub', { hasText: 'atlas' }).click();
+  await section.getByText('No workspace here lists this project').waitFor();
+  await page.keyboard.press('Escape');
+  await hub.click();
+  assert.equal(await section.getByRole('textbox', { name: 'Start message' }).inputValue(), TEXTS.message);
+  await section.getByRole('combobox', { name: 'Permission' }).selectOption('auto');
+  await section.getByRole('combobox', { name: 'Effort' }).selectOption('high');
+  const last = async () => (await (await s.request('/api/choices/claude')).json()).last, before = await last();
+  // The folder is not trusted yet: the user says so here.
+  writeFileSync(join(repo, 'untrusted'), repo);
+  s.ran();
+  await button('Start orchestrator').click();
+  // It appears where a click may be on its way to something else.
+  const trust = (await button('Trust folder and start').boundingBox())!;
+  await page.mouse.click(trust.x + 5, trust.y + 5);
+  assert.deepEqual([s.ran().started.length, await s.takeover()], [1, undefined], 'only the press before it, refused for the folder');
+  await s.settled();
+  await button('Trust folder and start').click();
+  await section.getByText('The new session is starting and takes the role next.').waitFor();
+  const { started } = s.ran();
+  assert.deepEqual(started.at(-1), ['--bg', '--permission-mode', 'auto', '--effort', 'high', `${TEXTS.message}\n\n${TEXTS.claim}`]);
+  assert.deepEqual(await last(), before);
+  assert.equal(await page.evaluate(() => JSON.stringify({ ...localStorage })), kept);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^You, / }).click();
+  await overlay(page).getByRole('button', { name: 'quiet-one' }).waitFor();
+  assert.equal(await overlay(page).getByRole('button', { name: 'led-one' }).count(), 0, 'it has an orchestrator');
+  await overlay(page).getByRole('button', { name: 'quiet-one' }).click();
+  await button('Start orchestrator').waitFor();
+  assert.equal(await overlay(page).locator('h2').innerText(), 'quiet-one');
+  assert.deepEqual(s.failures, []);
+});
+
+test('while a handover is under way its choices can change and automatic goes off; trusting a folder names a mode that skips approvals', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub, repo } = s, automatic = section.getByRole('checkbox', { name: 'Hand over by itself' });
+  await s.openGraph();
+  // An orchestrator whose project no workspace lists still says how long it leads.
+  await page.locator('.hub', { hasText: 'ledger' }).click();
+  await section.getByText('This session has had the role since').waitFor();
+  await section.getByText('No workspace here lists this project').waitFor();
+  await page.keyboard.press('Escape');
+  await closed(page);
+
+  s.wrote(s.sides.lead, 'Repo orchestrator', .9);
+  assert.equal((await s.post('/api/orchestrators/settings', { project: repo, auto: true })).status, 200);
+  await s.on();
+  await hub.click();
+  await section.getByText('It finishes its turn first.').waitFor();
+  await button('Change').click();
+  await section.getByRole('combobox', { name: 'Permission' }).selectOption('bypassPermissions');
+  await button('Save').click();
+  await section.getByText('so the app asks you before it hands over').waitFor();
+  assert.equal(await automatic.isChecked(), true);
+  await s.settled();
+  await automatic.click();
+  await section.getByRole('button', { name: /^Hand over to a new session in / }).waitFor();
+  assert.equal(await s.takeover(), undefined);
+
+  s.rest();
+  await s.settled();
+  await section.getByRole('button', { name: /^Hand over to a new session in / }).click();
+  await section.getByText('It finishes the review in hand first.').waitFor();
+  await s.settled();
+  await button('Ask now').click();
+  await section.getByText('It is writing the handover.').waitFor();
+  writeFileSync(join(repo, 'untrusted'), repo);
+  releaseRole(s.db, s.sides.lead, 'Go on.');
+  await s.on();
+  await hub.click();
+  await section.getByRole('button', { name: /^Trust folder and start in Yolo$/ }).waitFor();
+  assert.deepEqual(await section.locator('.now .actions button').allInnerTexts(), ['Give the role back']);
+  assert.deepEqual(s.failures, []);
+});
+
+test('the section settles when it comes under a card of the orchestrator, and a failed first reading leaves no error behind', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub } = s;
+  askUser(s.db, s.sides.lead, { question: 'Which one merges first?', choices: ['Totals', 'Import'] });
+  let fails = true;
+  let open = () => {};
+  const gate = new Promise<void>((done) => { open = done; });
+  await page.route('**/api/orchestrators?*', async (route) => {
+    if (fails) return route.abort();
+    await gate;
+    await route.fallback();
+  });
+  await s.openGraph();
+  await hub.click();
+  await section.locator('.error').waitFor();
+  await s.settled();
+  fails = false;
+  await page.waitForRequest('**/api/orchestrators?*', { timeout: 20_000 }); // with the graph's next reading
+  open();
+  await button('Hand over to a new session').waitFor();
+  assert.equal(await page.locator('.waiting-list').evaluate((list: HTMLElement) => list.style.pointerEvents), 'none');
+  assert.equal(await section.locator('.error').count(), 0);
+  assert.deepEqual(s.failures, []);
+});
+
+test('on a phone a late handover needs the user, and Start fresh names a mode that skips approvals', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t, PHONE), { page, section, button, hub } = s;
+  assert.equal((await s.post('/api/orchestrators/settings', { project: s.repo, agent: 'claude', permissionMode: 'bypassPermissions', message: 'Lead.' })).status, 200);
+  s.rest();
+  await s.openGraph();
+  await hub.click();
+  await section.getByText('so the app asks you each time').waitFor();
+  await section.getByRole('button', { name: /^Hand over to a new session in / }).tap();
+  await section.getByText('It finishes the review in hand first.').waitFor();
+  await s.settled();
+  await button('Ask now').tap();
+  await section.getByText('It is writing the handover.').waitFor();
+  s.later(10 * minute);
+  await page.reload();
+  await page.locator('.graph-canvas').waitFor();
+  await hub.getByText('Handover needs you').waitFor();
+  await page.locator('.you-bar').tap();
+  const card = overlay(page).locator('.waiting-card', { hasText: 'Handover needs you' });
+  await card.getByText('No handover after 10 minutes.').waitFor();
+  await card.getByRole('button', { name: 'See session' }).tap();
+  const fresh = section.getByRole('button', { name: /^Start fresh in / });
+  await fresh.waitFor();
+  for (const item of await section.locator('.actions button, .trust button').all()) assert.ok((await item.boundingBox())!.height >= 40);
+  assert.equal(await page.evaluate(() => { const body = document.querySelector('.overlay-body')!; return body.scrollWidth <= body.clientWidth; }), true);
+  await s.settled();
+  await fresh.tap();
+  await section.getByText('The new session is starting').waitFor();
+  assert.deepEqual(s.ran().started.map((args) => [args[2], args.at(-1)]), [['bypassPermissions', `Lead.\n\n${TEXTS.replace}`]]);
+  assert.deepEqual(s.failures, []);
+});

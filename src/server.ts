@@ -36,7 +36,7 @@ import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
-import { isSide, mailboxLog } from "./mailbox-log.ts";
+import { isSide, mailboxLog, roleSide } from "./mailbox-log.ts";
 import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
@@ -668,7 +668,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
   } });
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, hideAfter,
-    places: async () => placesOf(await listings(workspaces()), existsSync) });
+    places: async () => placesOf(await listings(workspaces()), existsSync), takeovers: () => orchestrators.underWay() });
   app.get("/api/graph", async (c) => {
     try { return c.json(await graph.read()); }
     catch (error) { return c.json(failed("The graph could not be read", error), 502); }
@@ -1238,8 +1238,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The orchestrators this app starts and hands over (orchestrator.ts), by the same starts, sends and stops as the
   // screen's. A project is a Git repository on this computer that a workspace of the menu lists, by its main worktree.
+  const projectSpaces = async () => (await listings(workspaces().filter((target) => !target.device && target.agents.length))).filter(({ trees }) => trees.length);
   async function projectSpace(project: string) {
-    const spaces = (await listings(workspaces().filter((target) => !target.device && target.agents.length))).filter(({ trees }) => trees[0]?.folder === project);
+    const spaces = (await projectSpaces()).filter(({ trees }) => trees[0]!.folder === project);
     return spaces.find(({ target }) => target.directory === project) ?? spaces[0];
   }
   const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
@@ -1306,11 +1307,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return { agent, ...choice, permissionMode: choice.permissionMode ?? modeOf(target, agent), message };
   }
   app.get("/api/orchestrators", async (c) => {
-    const project = c.req.query("project") ?? "", space = await projectSpace(project);
+    const project = c.req.query("project");
+    // Without a project, every one without an orchestrator that can have one started here, also those not on the graph.
+    if (project === undefined) return c.json({ projects: placesOf(await projectSpaces(), existsSync).projects.filter(({ path }) => ["released", "never"].includes(mailbox.role(path).kind)).map(({ path, name }) => ({ key: roleSide(path), name })) });
+    const space = await projectSpace(project);
     const { choices, ...state } = await orchestrators.read(project);
     return c.json({ ...state, texts: ORCHESTRATOR_TEXTS, ...(orchestrators.unavailable ? { unavailable: orchestrators.unavailable } : {}),
       // Without a workspace there is nothing to start in.
       ...(space && choices ? { choices, skipsApprovals: MODES[choices.agent].skipsApprovals(choices.permissionMode),
+        permissionLabel: MODES[choices.agent].choices.find(({ id }) => id === choices.permissionMode)?.label ?? choices.permissionMode,
         workspace: { ...entry(space.target), folder: project, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
   });
   app.post("/api/orchestrators/:action{start|settings|handover}", async (c) => {

@@ -1,5 +1,6 @@
 // What waits for the user, as cards that answer it: a session's question, a prompt or approval, and a session that
-// stopped before it finished. Shared by You, Summary and Chat in the graph. An unsent answer is a draft
+// stopped before it finished; and a card for an orchestrator's handover that needs them, which only leads to its buttons.
+// Shared by You, Summary and Chat in the graph. An unsent answer is a draft
 // (answers.js): the conversation's own where it is the session's next message, else the card's.
 import { Markdown, api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
@@ -8,6 +9,7 @@ import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendin
 import { useAnswer } from './answers.js';
 import { showStatus } from './drafts.js';
 import { namesSessions } from './mentions.js';
+import { saysOf } from './takeover-words.js';
 
 /** The one message Continue sends. */
 const CONTINUE = 'Please continue from where you stopped. Finish the work that is left, or reply to the session that waits for you.';
@@ -21,11 +23,11 @@ function answerTo({ id, text }, answer) {
 // How long the cards take no click after a form among them left or came: the next one moves under a pointer that was
 // meant for the one that was there. As long as a new permission request waits.
 const SETTLE = PERMISSION_READ_TIME;
-// What a card's buttons stand in: its own row, an approval's, or a grouped or follow-up answer's form.
-const FORMS = '.actions, .approval, .composer';
+// What a card's buttons stand in: its own row, an approval's, a grouped or follow-up answer's form, or a folder's trust.
+const FORMS = '.actions, .approval, .composer, .trust';
 /**
  * The ref of the list. It watches the forms themselves, because a card may lose its own and stay. A form added after the
- * others moves none. Give a form that something may appear above a key: typing must not make it a new one.
+ * others moves none, except in the orchestrator's section, which has more below it and whose buttons come late. Give a form that something may appear above a key: typing must not make it a new one.
  */
 function useSettling() {
   const box = useRef(null);
@@ -33,7 +35,7 @@ function useSettling() {
     const list = box.current, forms = () => [...list.querySelectorAll(FORMS)];
     let before = forms(), timer;
     const observer = new MutationObserver(() => {
-      const now = forms(), moved = before.length ? before.some((form, index) => form !== now[index]) : now.length > 0;
+      const now = forms(), moved = before.length ? before.some((form, index) => form !== now[index]) || now.some((form) => form.closest('.orchestrator') && !before.includes(form)) : now.length > 0;
       before = now;
       if (!moved) return;
       // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
@@ -173,14 +175,24 @@ function RequestCard({ item, session, app, stamp, ...frame }) {
   return html`<${Card} kind="Needs your answer" ...${frame} when=${`Since ${time(item.at)}`}>${body}</${Card}>`;
 }
 
+// A start or handover of an orchestrator that goes no further without the user. Its buttons stand in the panel's own section.
+const HandoverCard = ({ takeover, see, ...frame }) => html`<${Card} kind=${takeover.from ? 'Handover needs you' : 'New orchestrator needs you'} ...${frame} see=${see}>
+  <p>${saysOf(takeover)}</p>${takeover.problem && html`<p class="asked">${takeover.problem}</p>`}
+</${Card}>`;
+
 const CARDS = { question: QuestionCard, request: RequestCard, halted: HaltedCard };
 /**
  * The cards for `items`, some of the graph's `waiting`, in its order. `sessions` gives each its session by key. `see`
- * opens a session from its card, for a list of several sessions. Keep it mounted with no items too, so that a card that
- * arrives settles. `stamp` changes with each reading of the graph.
+ * opens a card's session, or its project's panel, for a list of several sessions. Keep it mounted with no items too, so that a card that
+ * arrives settles. `stamp` changes with each reading of the graph. `takeovers` gives a handover's project by key, only
+ * where the list has cards of these. `children` stand under the cards and settle with them.
  */
-export function WaitingList({ items, sessions, app, stamp, see }) {
+export function WaitingList({ items, sessions, takeovers, app, stamp, see, children }) {
   const cards = items.flatMap((item) => {
+    if (item.kind === 'handover') {
+      const project = takeovers?.get(item.session);
+      return project ? [{ item, found: { name: project.name }, takeover: project.takeover, key: `handover:${project.takeover.id}` }] : [];
+    }
     const found = sessions.get(item.session);
     return found ? [{ item, found, key: `${item.kind}:${item.id ?? item.session}:${item.kind === 'halted' ? found.session.replyRevision : ''}` }] : [];
   });
@@ -191,6 +203,6 @@ export function WaitingList({ items, sessions, app, stamp, see }) {
     addEventListener('resize', keep);
     return () => removeEventListener('resize', keep);
   }, []);
-  return html`<div class="waiting-list" ref=${box}>${cards.map(({ item, found, key }) => html`<${CARDS[item.kind]} key=${key} item=${item} session=${found.session} app=${app} stamp=${stamp}
-    where=${see && found.name} see=${() => see(item.session)} />`)}</div>`;
+  return html`<div class="waiting-list" ref=${box}>${cards.map(({ item, found, takeover, key }) => html`<${takeover ? HandoverCard : CARDS[item.kind]} key=${key} item=${item} session=${found.session} takeover=${takeover} app=${app} stamp=${stamp}
+    where=${see && found.name} see=${() => see(item.session)} />`)}${children}</div>`;
 }

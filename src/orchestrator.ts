@@ -362,6 +362,16 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
         ...(previous && role.kind === "held" && role.by === previous.by ? { previous: previous.of } : {}) };
     },
 
+    /** Every takeover under way, by project. Starts nothing. */
+    async underWay(): Promise<Map<string, TakeoverView>> {
+      const views = await Promise.all(store.projects.map(async (project) => {
+        if (store.get(project).takeover) await choicesOf(project);
+        const { takeover } = store.get(project);
+        return takeover ? [[project, viewOf(takeover, factsNow(project))] as const] : [];
+      }));
+      return new Map(views.flat());
+    },
+
     /** Saves the choices new orchestrators of the project start with. */
     choose(project: string, choices: OrchestratorChoices): Refusal | undefined {
       if (store.unreadable) return UNREADABLE;

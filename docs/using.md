@@ -84,7 +84,7 @@ the running and unfinished sessions of all projects at once. The number on **Gra
 it is left out while it is not known. A session under **Finished**, by hand or by automatic cleanup (also an older one the
 sidebar no longer has room for), is not in the graph and does not count, until something brings it back to **Recent**.
 One that asks you something through the mailbox stays until you answer or dismiss the question. A finished orchestrator
-keeps its ring only while another session keeps its project there, and never shows as stopped.
+keeps its ring only while another session, a start or a handover keeps its project there, and never shows as stopped.
 
 **Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
 message. Press it and enter 1 to 720 whole hours; it holds for every screen of the app. It counts for every session
@@ -92,7 +92,7 @@ that is idle, waits for another session or was put off until tomorrow. A merged 
 after your number, whichever comes first. A session that works, asks you something or shows as stopped always stays, so
 the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator keeps its ring while its project shows. A project leaves with
 its last session; its orchestrator alone keeps it only while it works, asks or owes a reply. When nothing is left, the
-graph says so.
+graph says so, and **See the quiet projects** opens **You**, where a project gets its orchestrator.
 
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
 terminal. What Relay opens always shows in Workspace.
@@ -122,10 +122,46 @@ Choose **You** for everything that waits, in all projects:
   Antigravity's queue says so, and no longer counts as waiting for you unless that queue stops. If a send fails or is not confirmed, the question stays open: check Chat, then
   dismiss the question or send again.
 - **Needs your answer**: a prompt, an approval or a reply that asks, with the same controls as in the conversation.
+- **Handover needs you** or **New orchestrator needs you**: a handover or start (below) that goes no further without you.
+  **See session** opens the panel with its buttons.
 - **Stopped before it finished**: a session with work left that has been quiet for 15 minutes, asks nothing and waits for
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Close** stops counting it and takes it off the graph at most 12 hours later; the session itself does
   not change.
+
+Under the cards, **Quiet projects** lists the Git projects on this computer that have no orchestrator and nothing on the graph.
+
+A ring without an orchestrator, or a quiet project, opens **Start orchestrator**: the agent, model, effort, permission mode
+and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the
+session to take the role, shown under your message.
+
+An orchestrator's **Summary** says how full its context is and since when it has the role. **Hand over to a new session**
+does this, step by step, and the panel says where it is:
+
+1. The app waits until the session ends its turn and the review it has in hand (**Ask now** skips the review, and also an answer that its
+   last reply asks of you). It checks that a new session with the saved choices can start, then asks the old one to write down what the next one must know and to give up the role.
+2. Once the role is free, a new session starts with the project's saved choices and takes it, with the handover and the
+   messages that came meanwhile.
+3. Once the new session holds the role, the old one is stopped after its turn. **the session before** still opens it.
+
+**Cancel handover** works until the old session gave up the role; one that was already asked is told to keep it.
+**What the app sends** shows every text. **Hand over by itself when the context is 80% full** does the same without a press,
+for that project only. It asks you first each time when the saved permission mode skips approvals, and after a handover
+that you cancelled or that failed it leaves that session alone until you turn the setting on again. Turning it off stops
+it before the next step that starts or stops a session. Antigravity does not say how full its context is, so the setting
+is off for it.
+
+When a step fails, the panel says why, and nothing is done twice by itself:
+
+| What happened | What you can do |
+|---|---|
+| The old session is still in a turn after 10 minutes | Wait, or **Start fresh** if it no longer works on anything |
+| No handover after 10 minutes | **Try again**, or **Start fresh**: a new session takes the role without a handover |
+| The new session did not start | **Try again**, trust its folder, or **Give the role back** to the old one |
+| It has not taken the role after 5 minutes | **Ask it again**, **Give the role back** or **Stop waiting** |
+| Nobody can say whether it started | Look for it among the project's sessions. The app starts no other one for this handover |
+| The old session did not stop | **Stop the old session** or **Leave it running** |
+| Another session took the role | The handover ends, and the old session runs until you stop it |
 
 An unsent answer is kept like an unsent message. An answer to a session's own words is that conversation's unsent message,
 so it is the same in Chat and in Workspace; when that message has files or mentions, the card opens Chat to finish it. When

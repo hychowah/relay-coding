@@ -37,7 +37,7 @@ function world() {
       log.questions.push({ id, session: side, at, text: "Which one?", choices: ["A", "B"] });
       return id;
     },
-    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", hideAfterHours: 24, ...fields }),
+    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, takeovers: new Map(), mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", hideAfterHours: 24, ...fields }),
     find(side: string, fields: Partial<GraphFacts> = {}): GraphSession | undefined {
       return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
     } };
@@ -360,4 +360,12 @@ test("a folder belongs to its worktree's repository, and projects keep the menu'
   assert.deepEqual(found.projects, [{ path: "/srv/b", name: "Beta" }, { path: "/srv/a", name: "a" }]);
   assert.deepEqual([of("/srv/a"), of("/srv/a-fix/src"), of("/srv/b"), of("/srv/b/inside"), of("/srv/c/.claude/worktrees/x"), of("/srv/a/.claude/worktrees/new/src")],
     [["/srv/a", false], ["/srv/a", true], ["/srv/b", false], ["/srv/b/inside", false], ["/srv/c", true], ["/srv/a", true]]);
+});
+
+test("a takeover keeps its project on the graph, and counts as waiting only when it needs the user", () => {
+  const view = { id: "t", rev: 0, step: "asked" as const, by: "user" as const, at: 5, late: false, reviewing: false, oldBusy: null, offers: [], needsUser: false };
+  const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, places: { projects: [{ path: "/srv/example/quiet", name: "Quiet" }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
+    recordOf: () => undefined, choiceOf: () => undefined, stands: () => "open", takeovers: new Map([["/srv/example/quiet", { ...view, needsUser }]]) });
+  assert.deepEqual([read(false).projects.map(({ name, takeover }) => [name, takeover?.step]), read(false).waiting, read(false).counts], [[["Quiet", "asked"]], [], { asking: 0, halted: 0 }]);
+  assert.deepEqual([read(true).waiting, read(true).counts], [[{ kind: "handover", session: "orchestrator:/srv/example/quiet", at: 5 }], { asking: 1, halted: 0 }]);
 });

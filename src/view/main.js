@@ -34,7 +34,7 @@ const state = {
   newSessionNumber: 0, // Each explicit + remounts the form, clearing its error and trust prompt; its unstarted request returns.
   route: { view: 'home' }, // or {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
   // Workspace, or the graph of all projects. Both share the one open session, `route`. `panel` is what the user picked
-  // in the graph: {kind: 'you'}, {kind: 'pair', a, b}, or the open session as {kind: 'session', tab}.
+  // in the graph: {kind: 'you'}, {kind: 'pair', a, b}, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
   view: 'workspace', panel: null,
   graphWaiting: undefined, // how much waits in the graph; null when that could not be told
   snapshot: null, snapshotError: '', notice: '', text: '',

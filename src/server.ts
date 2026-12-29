@@ -45,8 +45,9 @@ import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskR
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
 import { createVisits } from "./visits.ts";
-import { createSessionGraph, hiddenIn, placesOf, startsOrchestrator } from "./session-graph.ts";
+import { createSessionGraph } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
+import { hiddenIn, placesOf, startsOrchestrator } from "./workspaces/places.ts";
 import { projectIn, relistFor, sessionFolders, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
 import { DeviceUnavailable, deviceOf, LOCAL_DEVICE, placeKey, placeOf as pathOf } from "./devices.ts";

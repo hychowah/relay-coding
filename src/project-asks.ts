@@ -67,7 +67,8 @@ export const WHY_LENGTH = 2_000; // characters the user may ask with
 const needId = (session: Side, { project, why }: NonNullable<Report["needsProject"]>) => createHash("sha256").update(JSON.stringify([session, project, why])).digest("hex");
 const folderName = (path: string) => path.split("/").filter(Boolean).at(-1);
 
-/** A project by its path, which records keep, and its main worktree's folder, which people name (KnownProject). */
+/** A project by its path, which records keep, and its main worktree's folder, which people name (KnownProject,
+    workspaces/places.ts). */
 interface Known { path: string; folder: string }
 /** The one project of `known` that `named` means, by its full path, as a folder or as it is called, or else its folder's name; a separate Git folder's path and name count too. */
 function match(named: string, known: Known[]): { project: string } | { problem: "unknown" | "several" } {

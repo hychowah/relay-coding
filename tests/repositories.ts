@@ -1,6 +1,6 @@
 // Repositories of every shape whose main worktree has to be told, made for one test. The app (src/workspaces/worktrees.ts) and the
 // coding mailbox (packages/coding-mailbox/src/roles.ts) each hold that rule, without shared code, so both are tested
-// with these same cases.
+// with these same cases. `atlas`, at the end, is no repository but a made-up listing of one, for the app's tests alone.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -82,3 +82,11 @@ export function repositories(root: string): Case[] {
     { name: "a moved separate Git folder, from itself", from: movedGit, project: movedGit, folder: movedGit },
   ];
 }
+
+export const separateGit = "/srv/atlas/.git-local";
+/** Workspaces of one repository whose Git data is at `git`: its working folder's, and a linked worktree's that may not know that folder. */
+export const atlas = (git = separateGit, linkedKnows = true) => {
+  const own = { target: { id: "atlas", name: "Atlas", directory: "/srv/atlas", agents: [] } as any, trees: [{ folder: "/srv/atlas", gitName: git }, { folder: "/srv/atlas-fix" }] as any };
+  const fix = { target: { id: "fix", name: "Atlas fix", directory: "/srv/atlas-fix", agents: [] } as any, trees: [linkedKnows ? own.trees[0] : { folder: git }, { folder: "/srv/atlas-fix" }] as any };
+  return { own, fix };
+};

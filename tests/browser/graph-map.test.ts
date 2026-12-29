@@ -241,3 +241,25 @@ test('without the mailbox the queue stays as it stood, and names go and stages c
   assert.equal(await page.locator('.node .stages').first().evaluate((element) => getComputedStyle(element).display), 'grid');
   assert.deepEqual(s.failures, []);
 });
+
+test('a press that is held moves nothing from under the pointer, and opens what it is on', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s;
+  // Names on both sides, a session under You, a project's ring and You: each is put in place in its own way.
+  for (const kind of ['.node[data-words="left"]', '.node[data-words="right"]:not([data-queued])', '.node[data-queued]', '.hub', '.you']) {
+    const place = page.locator(`.graph-map ${kind}`).first(), at = () => place.evaluate((element) => { const { left, right, top, bottom } = element.getBoundingClientRect(); return [left, right, top, bottom]; });
+    const rest = await at(), box = (await place.boundingBox())!;
+    // By the end of the name that is farthest from the dot.
+    await page.mouse.move(kind.includes('left') ? box.x + 8 : box.x + box.width - 8, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(250); // longer than the press takes to show
+    const held = await at();
+    assert.ok(held.every((edge, index) => Math.abs(edge - rest[index]!) <= 6), `${kind} stays: ${rest} became ${held}`);
+    assert.equal(await place.evaluate((element) => element.matches(':active')), true);
+    await page.mouse.up();
+    await overlay(page).waitFor();
+    await overlay(page).locator('.overlay-close').click();
+    await closed(page);
+    await s.settled();
+  }
+  assert.deepEqual(s.failures, []);
+});

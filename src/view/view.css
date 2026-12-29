@@ -533,15 +533,16 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
   @keyframes working-bars { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
   button, select, .session-row, .badge {
     transition: background-color var(--press) ease-out, color var(--press) ease-out, border-color var(--press) ease-out,
-      opacity var(--press) ease-out, transform var(--press) var(--ease-out);
+      opacity var(--press) ease-out, translate var(--press) var(--ease-out), scale var(--press) var(--ease-out);
   }
-  button:enabled:not([aria-disabled="true"], .step-line):active { transform: translateY(1px) scale(.985); }
+  /* Never `transform` here: it would replace the one that puts a button in its place, and move it from under the pointer. */
+  button:enabled:not([aria-disabled="true"], .step-line):active { translate: 0 1px; scale: .985; }
   .step-line[aria-expanded]:active { background-color: var(--raised); }
   .bar { transition: margin-left var(--slide) var(--ease-out); }
   .scrim { transition: opacity var(--slide) ease; }
   .chevron, .pin-session svg { transition: transform var(--reveal) var(--ease-out); }
   .usage .chevron { transition: transform .38s cubic-bezier(.34, 1.56, .64, 1); }
-  .usage > button:enabled:active { transform: scale(.97); }
+  .usage > button:enabled:active { translate: none; scale: .97; }
   .usage-in { animation: usage-in .32s cubic-bezier(.2, .9, .3, 1.15); }
   .usage-in > li { animation: usage-item .4s cubic-bezier(.22, 1.25, .36, 1) both; animation-delay: var(--d, 0s); }
   .usage-in > li:nth-child(2) { --d: .06s; }

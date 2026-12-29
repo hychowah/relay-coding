@@ -301,6 +301,8 @@
   .graph:not(.still) .light { display: inline; }
   .graph:not(.still) .light path { stroke-dashoffset: var(--from); animation: graph-light 3.4s linear infinite; }
   .graph :is(.node, .hub, .link) > * { transition: opacity .4s; }
+  /* The map's script writes these buttons' `translate`, `scale` and `opacity` for every frame. */
+  .graph-map > button { transition-property: background-color, color, border-color; }
   .graph-map .node[data-words="left"] .node-label { animation: words-left .45s var(--ease-out); }
   .graph-map .node[data-words="right"] .node-label { animation: words-right .45s var(--ease-out); }
   .graph-map .hub-dot.took { animation: graph-took .6s .3s var(--ease-out); }

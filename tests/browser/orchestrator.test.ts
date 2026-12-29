@@ -112,7 +112,9 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   s.db.prepare('INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)').run(join(dir, 'led-one'), `claude:${randomUUID()}`);
   s.db.prepare('DELETE FROM orchestrators WHERE project = ?').run(repo);
   await s.openGraph();
-  const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  // The app saves which sessions work at a moment of its own, so that is left out.
+  const stored = () => page.evaluate(() => JSON.stringify({ ...localStorage, 'coding.workspace-activity': undefined }));
+  const kept = await stored();
   await page.locator('.hub', { hasText: 'atlas' }).click();
   await section.getByText('No workspace here lists this project').waitFor();
   await page.keyboard.press('Escape');
@@ -135,7 +137,7 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   const { started } = s.ran();
   assert.deepEqual(started.at(-1), ['--bg', '--permission-mode', 'auto', '--effort', 'high', `${TEXTS.message}\n\n${TEXTS.claim}`]);
   assert.deepEqual(await last(), before);
-  assert.equal(await page.evaluate(() => JSON.stringify({ ...localStorage })), kept);
+  assert.equal(await stored(), kept);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /^You, / }).click();
   await overlay(page).getByRole('button', { name: 'quiet-one' }).waitFor();
@@ -208,6 +210,119 @@ test('the section settles when it comes under a card of the orchestrator, and a 
   await button('Hand over to a new session').waitFor();
   assert.equal(await page.locator('.waiting-list').evaluate((list: HTMLElement) => list.style.pointerEvents), 'none');
   assert.equal(await section.locator('.error').count(), 0);
+  assert.deepEqual(s.failures, []);
+});
+
+test('unsaved changes hold the presses that start a session, and outlast a handover that begins by itself and a new deployment', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub, repo } = s, message = section.getByRole('textbox', { name: 'Start message' });
+  await page.clock.install();
+  await s.openGraph();
+  await hub.click();
+  await button('Change').click();
+  await message.fill('Lead with care.');
+  assert.equal(await button('Hand over to a new session').isDisabled(), true);
+  await section.getByText('Save or cancel your changes first.').waitFor();
+
+  await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });
+  const reloaded = page.waitForEvent('load');
+  await page.clock.fastForward(16_000);
+  await reloaded;
+  await message.waitFor();
+  assert.equal(await message.inputValue(), 'Lead with care.', 'the form is open again, with the edits');
+
+  // Its mode skips approvals, so the handover that begins stands at Continue.
+  assert.equal((await s.post('/api/orchestrators/settings', { project: repo, agent: 'claude', permissionMode: 'bypassPermissions', message: 'Saved.' })).status, 200);
+  assert.equal((await s.post('/api/orchestrators/settings', { project: repo, auto: true })).status, 200);
+  s.wrote(s.sides.lead, 'Repo orchestrator', .9);
+  await s.check();
+  await page.clock.fastForward(16_000);
+  await button('Continue in Yolo').waitFor();
+  assert.equal(await message.inputValue(), 'Lead with care.');
+  assert.deepEqual([await button('Continue in Yolo').isDisabled(), await button('Cancel handover').isDisabled()], [true, false]);
+  await s.settled();
+  await button('Cancel').click();
+  assert.equal(await button('Continue in Yolo').isDisabled(), false);
+  assert.deepEqual(s.failures, []);
+});
+
+test('the first-start form stays while the mailbox cannot be read, and trusts a folder only with its choices loaded', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub, repo } = s, message = section.getByRole('textbox', { name: 'Start message' });
+  s.db.prepare('DELETE FROM orchestrators WHERE project = ?').run(repo);
+  await page.clock.install();
+  await s.openGraph();
+  await hub.click();
+  await message.fill('Lead with care.');
+  await section.getByRole('combobox', { name: 'Permission' }).selectOption('auto');
+  await page.route('**/api/orchestrators?*', async (route) => {
+    const response = await route.fetch({ url: s.local + new URL(route.request().url()).pathname + new URL(route.request().url()).search });
+    await route.fulfill({ json: { ...await response.json(), role: { kind: 'unreadable' } } });
+  }, { times: 1 });
+  await page.clock.fastForward(16_000);
+  await section.getByText('The coding mailbox could not be read just now').waitFor();
+  assert.deepEqual([await message.inputValue(), await section.getByRole('combobox', { name: 'Permission' }).inputValue(), await button('Start orchestrator').isDisabled()], ['Lead with care.', 'auto', true]);
+  await page.clock.fastForward(16_000);
+  await section.getByText('The coding mailbox could not be read just now').waitFor({ state: 'detached' });
+
+  writeFileSync(join(repo, 'untrusted'), repo);
+  await button('Start orchestrator').click();
+  await button('Trust folder and start').waitFor();
+  // The form comes anew when a reading fell into the start, and then loads its choices again.
+  let open = () => {};
+  const gate = new Promise<void>((done) => { open = done; });
+  await page.route('**/api/choices/claude', async (route) => { await gate; await route.fallback(); });
+  const state = async (takeover?: object) => {
+    await page.route('**/api/orchestrators?*', async (route) => {
+      const url = new URL(route.request().url()), body = await (await route.fetch({ url: s.local + url.pathname + url.search })).json();
+      await route.fulfill({ json: { ...body, takeover } });
+    }, { times: 1 });
+    await page.clock.fastForward(16_000);
+  };
+  await state({ id: 'x', rev: 1, step: 'claiming', by: 'user', at: 1, late: false, reviewing: false, oldBusy: null, offers: [], needsUser: false });
+  await section.getByText('The new session is starting').waitFor();
+  await page.clock.fastForward(16_000);
+  await button('Trust folder and start').waitFor();
+  assert.equal(await button('Trust folder and start').isDisabled(), true);
+  open();
+  await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('.orchestrator .trust button')!.disabled);
+  assert.deepEqual(s.failures, []);
+});
+
+test('a press in a mode that was changed elsewhere starts nothing, and its error goes once things moved on', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub, repo } = s, error = section.locator('.error');
+  await page.clock.install();
+  await s.openGraph();
+  await hub.click();
+  await button('Hand over to a new session').waitFor();
+  await s.settled();
+  assert.equal((await s.post('/api/orchestrators/settings', { project: repo, agent: 'claude', permissionMode: 'bypassPermissions', message: 'Lead.' })).status, 200);
+  await button('Hand over to a new session').click();
+  await error.getByText('The saved permission mode has changed meanwhile.').waitFor();
+  await button('Hand over to a new session in Yolo').waitFor();
+  assert.equal(await s.takeover(), undefined);
+  const reading = async () => { const read = page.waitForResponse('**/api/orchestrators?*'); await page.clock.fastForward(16_000); await read; };
+  await reading();
+  // One without the mailbox is no change either.
+  await page.route('**/api/orchestrators?*', async (route) => {
+    const url = new URL(route.request().url()), body = await (await route.fetch({ url: s.local + url.pathname + url.search })).json();
+    await route.fulfill({ json: { ...body, role: { kind: 'unreadable' } } });
+  }, { times: 1 });
+  await reading();
+  await section.getByText('The coding mailbox could not be read just now').waitFor();
+  await reading();
+  await button('Hand over to a new session in Yolo').waitFor();
+  assert.equal(await error.count(), 1, 'nothing changed since');
+  assert.equal((await s.post('/api/orchestrators/handover', { project: repo, session: s.sides.lead, permissionMode: 'bypassPermissions' })).status, 200);
+  await reading();
+  await section.getByText('It finishes its turn first.').waitFor();
+  assert.equal(await error.count(), 0);
+  // Where no workspace lists the project any more, only what starts nothing can be pressed.
+  await page.route('**/api/orchestrators?*', async (route) => {
+    const url = new URL(route.request().url()), { workspace: _, choices: _c, skipsApprovals: _s, permissionLabel: _p, takeover, ...body } = await (await route.fetch({ url: s.local + url.pathname + url.search })).json();
+    await route.fulfill({ json: { ...body, takeover: { ...takeover, offers: ['fresh', 'cancel'] } } });
+  }, { times: 1 });
+  await reading();
+  await section.getByText('No workspace here lists this project').waitFor();
+  assert.deepEqual([await button('Start fresh').isDisabled(), await button('Cancel handover').isDisabled()], [true, false]);
   assert.deepEqual(s.failures, []);
 });
 

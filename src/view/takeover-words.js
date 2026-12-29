@@ -11,11 +11,12 @@ export function saysOf({ step, from, session, late, reviewing, oldBusy, paused, 
   switch (step) {
     case 'waiting': return problem ? 'The app has not asked for the handover.' : oldBusy === 'asking' ? 'It waits for your answer first. Then the app asks for the handover.'
       : oldBusy === 'working' ? late ? 'It has not ended its turn yet. The app waits, or you start fresh if it no longer works on anything.' : 'It finishes its turn first. Then the app asks for the handover.'
+      : oldBusy === 'unknown' ? `The app cannot read what the session does now, so it waits.${late ? ' You can also start fresh.' : ''}`
       : reviewing ? 'It finishes the review in hand first. Then it writes the handover, and a new session takes the role.' : 'The app asks for the handover next.';
     case 'asked': return problem ? 'The app could not confirm that the request to hand over arrived.' : late ? 'No handover after 10 minutes. It still has the role. Chat may say why.' : 'It is writing the handover. A new session takes the role next.';
     case 'ready': return problem ? 'The new session did not start.' : 'The new session starts next.';
     case 'claiming': return !session && (problem || late) ? 'The app could not confirm that a new session started, so it will not start another. Check the sessions of this project.'
-      : problem ? 'The reminder did not reach the new session.' : late ? 'The new session has not taken the role after 5 minutes. It may be waiting for an approval.' : 'The new session is starting and takes the role next.';
+      : problem ? 'The app could not confirm that the reminder reached the new session.' : late ? 'The new session has not taken the role after 5 minutes. It may be waiting for an approval.' : 'The new session is starting and takes the role next.';
     case 'stopping': return problem ? 'The new session has the role. The old one did not stop.' : late ? 'The new session has the role. The old one still runs.' : 'The new session has the role. The old one stops once its turn ends.';
     case 'keeping': return problem ? 'The handover is off, but the app could not confirm that the session knows it.' : holder ? 'The handover is off. The app told the session to keep the role.'
       : late ? 'The handover is off, but the session has not taken the role back.' : 'The handover is off. The app asked the session to take the role back.';
@@ -36,3 +37,6 @@ export function labelOf(offer, { step }, inMode) {
   if (offer === 'leave' && step === 'ready') return 'End the handover';
   return `${OFFERS[offer].label}${OFFERS[offer].starts || (offer === 'retry' && step === 'ready') ? inMode : ''}`;
 }
+
+/** Whether the press leads to a new session, which starts with the saved choices. The server checks the mode for these (`startsOne`). */
+export const canStart = (offer, { step }) => !!OFFERS[offer].starts || (offer === 'retry' && step !== 'keeping');

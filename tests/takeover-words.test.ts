@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OFFERS, STEPS } from "../src/orchestrator.ts";
+import { OFFERS, STEPS, startsOne } from "../src/orchestrator.ts";
 
-const { labelOf, saysOf } = await import(new URL("../src/view/takeover-words.js", import.meta.url).href);
+const { canStart, labelOf, saysOf } = await import(new URL("../src/view/takeover-words.js", import.meta.url).href);
 
 test("each place a handover can stand in has its own words, and none says more than is known", () => {
   const from = "claude:old", session = "claude:new", says = (step: string, fields: object = {}) => saysOf({ step, from, ...fields });
@@ -13,13 +13,15 @@ test("each place a handover can stand in has its own words, and none says more t
     [says("waiting", { oldBusy: "asking" }), /your answer first/],
     [says("waiting", { oldBusy: "working" }), /finishes its turn first/],
     [says("waiting", { oldBusy: "working", late: true }), /or you start fresh/],
+    [says("waiting", { oldBusy: "unknown" }), /cannot read what the session does now, so it waits\.$/],
+    [says("waiting", { oldBusy: "unknown", late: true }), /You can also start fresh/],
     [says("waiting", { paused: "mode" }), /asks you before it hands over/],
     [says("ready", { paused: "off" }), /Automatic handover is off, and nobody has the role now/],
     [says("ready", { paused: "mode" }), /skips approvals, and nobody has the role now/],
     // A refused Start fresh: the old session never gave it up.
     [says("ready", { paused: "off", holder: from, problem: "x" }), /^The new session did not start\.$/],
     [says("claiming", { problem: "x" }), /could not confirm that a new session started, so it will not start another/],
-    [says("claiming", { session, problem: "x" }), /reminder did not reach/],
+    [says("claiming", { session, problem: "x" }), /could not confirm that the reminder reached the new session/],
     [says("claiming", { session, late: true }), /after 5 minutes/],
     [says("stopping", { session, holder: session, paused: "off" }), /Automatic handover is off, so the old one still runs/],
     [says("stopping", { session, holder: session, problem: "x" }), /did not stop/],
@@ -38,5 +40,6 @@ test("a button says what it does, and one that starts a session names a mode tha
   for (const offer of OFFERS) assert.ok(labelOf(offer, { step: "asked" }, ""), offer);
   for (const [offer, step] of [["continue", "waiting"], ["fresh", "waiting"], ["fresh", "asked"], ["retry", "ready"]]) assert.match(label(offer, step), / in Yolo$/);
   for (const [offer, step] of [["retry", "asked"], ["cancel", "waiting"], ["stop", "stopping"], ["give-back", "ready"]]) assert.doesNotMatch(label(offer, step), /Yolo/);
+  for (const offer of OFFERS) for (const step of STEPS) assert.equal(canStart(offer, { step }), startsOne(offer, { step }), `${offer} at ${step}, as the server has it`);
   assert.deepEqual(["stopping", "ended", "ready", "claiming"].map((step) => label("leave", step)), ["Leave it running", "Leave it running", "End the handover", "Stop waiting"]);
 });

@@ -22,14 +22,14 @@ function lifecycle(t: TestContext) {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
   t.mock.method(console, "warn", () => {});
   const world = {
-    role: { kind: "held", by: OLD, since: 1 } as Role, old: { folder: PROJECT, runs: "process", needsUser: false } as ConversationNow | undefined,
+    usual: choices,     role: { kind: "held", by: OLD, since: 1 } as Role, old: { folder: PROJECT, runs: "process", needsUser: false } as ConversationNow | undefined,
     reviewing: false as boolean | undefined, did: [] as string[], start: started as StartOutcome, startFails: false, tell: { kind: "sent" } as { kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string },
     stopFails: false, cannot: "", turnBegan: false, preparing: (() => {}) as () => unknown, looking: () => {}, crash: "" as "" | "tell" | "start" | "stop", during: () => {},
   };
   const never = new Promise<never>(() => {});
   const act = (what: "tell" | "start" | "stop", said: string) => { world.did.push(said); world.during(); return world.crash === what; };
   const build = () => createOrchestrators({ store: new OrchestratorStore(dir), mailbox: { role: () => world.role },
-    reviewing: () => world.reviewing, defaults: async () => choices, skipsApprovals: ({ permissionMode }) => permissionMode === "yolo",
+    reviewing: () => world.reviewing, defaults: async () => world.usual, skipsApprovals: ({ permissionMode }) => permissionMode === "yolo",
     sessions: {
       look: async () => { const old = world.old && { ...world.old }; world.looking(); return old; },
       prepare: async (_project, _folder, chosen) => {
@@ -46,8 +46,8 @@ function lifecycle(t: TestContext) {
   return { world, dir, hold, release: () => { world.role = { kind: "released" }; }, view,
     did: () => world.did.splice(0), pass: (ms: number) => t.mock.timers.tick(ms),
     app: () => app, restart: () => { world.crash = ""; app = build(); }, check: () => app.check(),
-    handOver: () => app.handOver(PROJECT, OLD),
-    async press(action: Offer, as: { id?: string; rev?: number } = {}) { const { id, rev } = (await view())!; return app.press(PROJECT, { id, rev, action, ...as }); },
+    handOver: async (as = OLD) => app.handOver(PROJECT, as, (await app.read(PROJECT)).choices?.permissionMode),
+    async press(action: Offer, as: { id?: string; rev?: number; permissionMode?: string } = {}) { const { choices, takeover } = await app.read(PROJECT); return app.press(PROJECT, { id: takeover!.id, rev: takeover!.rev, action, permissionMode: choices?.permissionMode, ...as }); },
     /** A crash leaves its action unanswered, so nothing waits for it. */
     async cut(work: () => unknown) { void work(); for (let turn = 0; turn < 30; turn++) await Promise.resolve(); } };
 }
@@ -559,7 +559,7 @@ test("a press counts once, and only for the handover, the state and the offer th
   assert.deepEqual([did(), (both[1] as { why?: string }).why], [["ask old"], stale]);
   const { rev } = (await view())!;
   assert.deepEqual([await why(press("retry", { id: "x" })), await why(press("retry", { rev: rev - 1 })), await why(press("remind")), did()], [stale, stale, stale, []]);
-  const twice = async (action: Offer) => { const seen = (await view())!, press = () => app().press(PROJECT, { id: seen.id, rev: seen.rev, action }); return (await Promise.all([press(), press()])).map((done) => (done as { why?: string }).why); };
+  const twice = async (action: Offer) => { const seen = (await view())!, press = () => app().press(PROJECT, { id: seen.id, rev: seen.rev, action, permissionMode: choices.permissionMode }); return (await Promise.all([press(), press()])).map((done) => (done as { why?: string }).why); };
   assert.deepEqual([await twice("retry"), did()], [[undefined, stale], ["ask old"]]);
   await press("cancel");
   did();
@@ -688,7 +688,7 @@ test("a handover that turning automatic off removed does not come back from a lo
     pass(10 * minute);
     const { id, rev } = (await view())!;
     world[during] = () => { world[during] = () => {}; app().automatic(PROJECT, false); };
-    const pressed = await app().press(PROJECT, { id, rev, action: "fresh" });
+    const pressed = await app().press(PROJECT, { id, rev, action: "fresh", permissionMode: choices.permissionMode });
     assert.deepEqual([did(), await view(), (pressed as { why?: string }).why], [[], undefined, "stale"], during);
   }
   // Also for a press that only changes what is saved.
@@ -701,7 +701,7 @@ test("a handover that turning automatic off removed does not come back from a lo
   assert.deepEqual(offers, ["retry", "cancel"]);
   world.cannot = "";
   world.looking = () => { world.looking = () => {}; app().automatic(PROJECT, false); app().automatic(PROJECT, true); };
-  assert.equal(((await app().press(PROJECT, { id, rev, action: "retry" })) as { why: string }).why, "stale");
+  assert.equal(((await app().press(PROJECT, { id, rev, action: "retry", permissionMode: choices.permissionMode })) as { why: string }).why, "stale");
   assert.deepEqual([did(), await view()], [[], undefined]);
   // Off and on again is another handover, which begins at the next check.
   world.preparing = () => { world.preparing = () => {}; app().automatic(PROJECT, false); app().automatic(PROJECT, true); };
@@ -722,4 +722,80 @@ test("after a refused Start fresh the user can end the handover without a word t
   await press("leave");
   await check();
   assert.deepEqual([did(), await view()], [[], undefined]);
+});
+
+test("a handover from a session that cannot be read waits, and offers Start fresh after 10 minutes without a card", async (t) => {
+  const { world, handOver, did, check, press, view, pass, hold } = lifecycle(t);
+  world.old!.runs = "turn";
+  await handOver();
+  world.old = undefined;
+  await check();
+  assert.deepEqual([(await view())!.oldBusy, (await view())!.offers], ["unknown", ["cancel"]]);
+  pass(10 * minute);
+  await check();
+  assert.deepEqual([did(), (await view())!.offers, (await view())!.needsUser], [[], ["fresh", "cancel"], false]);
+  await press("fresh");
+  assert.deepEqual([did(), (await view())!.step], [["start auto replace"], "claiming"]);
+  hold(NEW);
+  await check();
+  assert.deepEqual([did(), (await view())!.step, (await view())!.oldBusy], [[], "stopping", null], "nobody can say that it rests");
+});
+
+test("a press that leads to a start counts only while the saved mode is the one the user saw", async (t) => {
+  const { world, handOver, did, press, view, pass, app } = lifecycle(t), yolo = { ...choices, permissionMode: "yolo" };
+  const refused = async (done: Promise<unknown>, reason: RegExp) => { assert.match(((await done) as { refused: string }).refused, reason); assert.deepEqual(did(), []); };
+  const changed = /permission mode has changed/;
+  app().choose(PROJECT, yolo);
+  await refused(app().handOver(PROJECT, OLD, "auto"), changed);
+  await refused(app().handOver(PROJECT, OLD), /No workspace here lists/);
+  assert.equal(await view(), undefined);
+  app().choose(PROJECT, choices);
+  await handOver();
+  did();
+  pass(10 * minute);
+  app().choose(PROJECT, yolo);
+  for (const action of ["fresh", "retry"] as const) await refused(press(action, { permissionMode: "auto" }), changed);
+  await press("fresh");
+  assert.deepEqual(did(), ["start yolo replace"]);
+  // What starts nothing needs no mode, as the repeated message that the handover is off.
+  pass(5 * minute);
+  world.tell = { kind: "unconfirmed", reason: "No answer" };
+  await press("give-back", { permissionMode: undefined });
+  await press("retry", { permissionMode: undefined });
+  assert.deepEqual(did(), ["keep old", "keep old"]);
+});
+
+test("Continue counts only for the mode the user saw", async (t) => {
+  const { world, did, check, press, view, app } = lifecycle(t);
+  app().choose(PROJECT, { ...choices, permissionMode: "yolo" });
+  world.old!.contextUsed = .9;
+  app().automatic(PROJECT, true);
+  await check();
+  assert.equal(((await press("continue", { permissionMode: "auto" })) as { why: string }).why, "stale");
+  assert.deepEqual([did(), (await view())!.by, (await view())!.offers], [[], "auto", ["continue", "cancel"]]);
+});
+
+test("a handover starts with the choices the user saw at the press, also when the workspace's default changes before the start", async (t) => {
+  const { world, handOver, did, check, release, app, restart } = lifecycle(t);
+  world.old!.runs = "turn";
+  await handOver();
+  world.usual = { ...choices, permissionMode: "yolo" };
+  restart();
+  world.old!.runs = "process";
+  await check();
+  release();
+  await check();
+  assert.deepEqual(did(), ["ask old", "start auto"]);
+  assert.deepEqual((await app().read(PROJECT)).choices, choices);
+});
+
+test("a session not looked at yet, as after a restart, is not called unreadable", async (t) => {
+  const { world, handOver, view, pass, restart, check } = lifecycle(t);
+  world.reviewing = true;
+  await handOver();
+  pass(10 * minute);
+  restart();
+  assert.deepEqual([(await view())!.oldBusy, (await view())!.offers], [null, ["cancel"]]);
+  await check();
+  assert.deepEqual((await view())!.offers, ["ask-now", "cancel"]);
 });

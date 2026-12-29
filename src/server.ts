@@ -1327,14 +1327,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (listedOnly && !space) return c.json({ error: "Not a Git project on this computer that a workspace lists." }, 400);
     if (trustDirectory !== undefined && (typeof trustDirectory !== "string" || !isAbsolute(trustDirectory))) return c.json({ error: "Invalid trust directory." }, 400);
     if (action === "handover") {
-      const { session, id, rev, action: press } = input;
+      const { session, id, rev, action: press, permissionMode } = input;
+      if (permissionMode !== undefined && typeof permissionMode !== "string") return c.json({ error: "Not a permission mode." }, 400);
       if (session !== undefined) {
         if (!isSide(session) || session.startsWith("orchestrator:") || id !== undefined) return c.json({ error: "Not a session." }, 400);
-        const begun = await orchestrators.handOver(project, session);
+        const begun = await orchestrators.handOver(project, session, permissionMode);
         return "refused" in begun ? orchestratorRefused(c, begun) : c.json(begun);
       }
       if (typeof id !== "string" || !Number.isSafeInteger(rev) || !OFFERS.includes(press as Offer)) return c.json({ error: "Not a press on a handover." }, 400);
-      const done = await orchestrators.press(project, { id, rev: rev as number, action: press as Offer, trustDirectory });
+      const done = await orchestrators.press(project, { id, rev: rev as number, action: press as Offer, trustDirectory, permissionMode });
       return "refused" in done ? orchestratorRefused(c, done) : c.json(done);
     }
     if (action === "settings" && input.auto !== undefined) {

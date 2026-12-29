@@ -39,7 +39,9 @@ async function led(t: TestContext) {
     claim: (session: Address, replace = false) => claimRole(db, session, { repository: repo, replace }),
     later: (ms: number) => t.mock.timers.tick(ms),
     act: (action: string, body: object = {}, headers = {}) => post(`/api/orchestrators/${action}`, { project: repo, ...body }, headers),
-    async press(action: string, more: object = {}) { const { id, rev } = (await read()).takeover; return post("/api/orchestrators/handover", { project: repo, id, rev, action, ...more }); },
+    /** Hand over, as the screen that read the settings sends it. */
+    begin: async (session: string) => post("/api/orchestrators/handover", { project: repo, session, permissionMode: (await read()).choices?.permissionMode }),
+    async press(action: string, more: object = {}) { const { takeover: { id, rev }, choices } = await read(); return post("/api/orchestrators/handover", { project: repo, id, rev, action, permissionMode: choices?.permissionMode, ...more }); },
     /** The new sessions started since the last look, by their arguments, and the ones stopped. */
     ran() { const calls = claudeAgents.ran().map(({ args }) => args); return { started: calls.filter((args) => args[0] === "--bg" && !args.includes("--resume")), stopped: calls.filter((args) => args[0] === "stop").map((args) => args[1]) }; } };
 }
@@ -75,11 +77,11 @@ test("Start orchestrator starts one session with the project's own choices, and 
 });
 
 test("a handover wakes a sleeping orchestrator, and the new one gets its text and what came meanwhile", async (t) => {
-  const { act, ran, read, claim, db, old, oldId, daemon, check, idle, wrote, listed, restart } = await led(t);
+  const { begin, act, ran, read, claim, db, old, oldId, daemon, check, idle, wrote, listed, restart } = await led(t);
   await claim(old);
   await act("settings", { agent: "claude", permissionMode: "plan", message: "Lead." });
   for (const session of [`claude:${randomUUID()}`, "orchestrator:/x", 5]) assert.notEqual((await act("handover", { session })).status, 200);
-  assert.equal((await act("handover", { session: old })).status, 200);
+  assert.equal((await begin(old)).status, 200);
   assert.deepEqual([daemon.requests.map(({ text }) => text), (await read()).takeover.step], [[TEXTS.request], "asked"]);
   assert.ok(listed().find(({ sessionId }) => sessionId === oldId)!.pid, "it was woken");
   releaseRole(db, old, "Merge one before two.");
@@ -104,12 +106,12 @@ test("a handover wakes a sleeping orchestrator, and the new one gets its text an
 });
 
 test("a handover waits for the review its status names, unless that change moved on", async (t) => {
-  const { act, read, claim, db, old, daemon, check, repo, press } = await led(t);
+  const { begin, act, read, claim, db, old, daemon, check, repo, press } = await led(t);
   await claim(old);
   const worker = `claude:${randomUUID()}` as Address;
   record(db, { id: randomUUID(), from: worker, role: repo, to: old, kind: "hand-back", body: "Done." });
   postStatus(db, old, { reviewing: [worker] });
-  await act("handover", { session: old });
+  await begin(old);
   assert.deepEqual([daemon.requests.length, (await read()).takeover.reviewing, (await read()).takeover.offers], [0, true, ["ask-now", "cancel"]]);
   assert.equal((await press("stop")).status, 409);
   assert.equal((await press("explode")).status, 400);
@@ -142,9 +144,9 @@ test("automatic hands over a full orchestrator, and does nothing while Claude Co
 });
 
 test("Start fresh replaces an orchestrator that does not answer", async (t) => {
-  const { act, read, claim, wrote, old, oldId, check, later, ran, press, idle } = await led(t);
+  const { begin, act, read, claim, wrote, old, oldId, check, later, ran, press, idle } = await led(t);
   await claim(old);
-  await act("handover", { session: old });
+  await begin(old);
   later(10 * minute);
   ran();
   assert.equal((await press("fresh")).status, 200);
@@ -157,9 +159,9 @@ test("Start fresh replaces an orchestrator that does not answer", async (t) => {
 });
 
 test("an unclear start is never repeated, also after a restart", async (t) => {
-  const { act, read, claim, db, old, check, ran, restart, later } = await led(t);
+  const { begin, act, read, claim, db, old, check, ran, restart, later } = await led(t);
   await claim(old);
-  await act("handover", { session: old });
+  await begin(old);
   releaseRole(db, old, "Go on.");
   ran();
   // Claude Code names a new session that its list never shows.
@@ -178,13 +180,13 @@ test("an unclear start is never repeated, also after a restart", async (t) => {
 });
 
 test("a Codex orchestrator hands over to a Codex session, and nothing of it is stopped at rest", async (t) => {
-  const { act, read, codex, hold, db, dir, repo, check } = await led(t), id = "019f0000-0000-7000-8000-00000000abcd", old = `codex:${id}` as Address;
+  const { begin, act, read, codex, hold, db, dir, repo, check } = await led(t), id = "019f0000-0000-7000-8000-00000000abcd", old = `codex:${id}` as Address;
   transcript(dir, "codex", id, codexLines(id).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line)
     .concat({ timestamp: at(4), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } }));
   hold(old);
   assert.equal((await act("settings", { agent: "codex", message: "Lead." })).status, 200);
   assert.equal((await read()).choices.permissionMode, "default", "saved as the mode it means now");
-  assert.equal((await act("handover", { session: old })).status, 200);
+  assert.equal((await begin(old)).status, 200);
   const turns = () => codex.calls.filter(({ method }) => method === "turn/start").map(({ params }) => [params.threadId, params.input[0].text]);
   assert.deepEqual([(await read()).takeover.problem, turns()], [undefined, [[id, TEXTS.request]]]);
   releaseRole(db, old, "Go on.");
@@ -207,7 +209,7 @@ test("a Codex orchestrator hands over to a Codex session, and nothing of it is s
 });
 
 test("a turn that was left open long ago still counts, so nothing is sent into it", async (t) => {
-  const { act, read, codex, agy, hold, dir, repo, check, press } = await led(t), long = Date.now() - 40 * minute;
+  const { begin, act, read, codex, agy, hold, dir, repo, check, press } = await led(t), long = Date.now() - 40 * minute;
   const codexId = "019f0000-0000-7000-8000-00000000abcd", agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   const lines = codexLines(codexId).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line);
   const ended = { timestamp: at(4), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } };
@@ -217,7 +219,7 @@ test("a turn that was left open long ago still counts, so nothing is sent into i
     { old: `antigravity:${agyId}`, write: (open: boolean) => store.conversation(agyId, { workspace: repo, working: open, modified: long }), sent: () => agy.sent("session/prompt").length }]) {
     write(true);
     hold(old as Address);
-    assert.equal((await act("handover", { session: old })).status, 200);
+    assert.equal((await begin(old)).status, 200);
     await check();
     const { step, oldBusy } = (await read()).takeover;
     assert.deepEqual([step, oldBusy, sent()], ["waiting", "working", 0], old);
@@ -232,7 +234,7 @@ test("a turn that was left open long ago still counts, so nothing is sent into i
 });
 
 test("a handover waits for the answer to a sleeping orchestrator's question, and Ask now skips it", async (t) => {
-  const { act, read, codex, agy, daemon, hold, wrote, oldId, dir, repo, check, press } = await led(t), asked = Date.now() - 40 * minute, question = "Shall I merge the first?";
+  const { begin, act, read, codex, agy, daemon, hold, wrote, oldId, dir, repo, check, press } = await led(t), asked = Date.now() - 40 * minute, question = "Shall I merge the first?";
   const codexId = "019f0000-0000-7000-8000-00000000abce", agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   wrote(oldId, .5, question);
   transcript(dir, "codex", codexId, [...codexLines(codexId).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line),
@@ -243,7 +245,7 @@ test("a handover waits for the answer to a sleeping orchestrator's question, and
     { old: `codex:${codexId}`, sent: () => codex.calls.filter(({ method }) => method === "turn/start").length },
     { old: `antigravity:${agyId}`, sent: () => agy.sent("session/prompt").length }]) {
     hold(old as Address);
-    assert.equal((await act("handover", { session: old })).status, 200);
+    assert.equal((await begin(old)).status, 200);
     await check();
     const { step, oldBusy, offers } = (await read()).takeover;
     assert.deepEqual([step, oldBusy, offers, sent()], ["waiting", "asking", ["ask-now", "cancel"], 0], old);
@@ -257,13 +259,13 @@ test("a handover waits for the answer to a sleeping orchestrator's question, and
 });
 
 test("a request that waits in an Antigravity session's queue is not taken for sent", async (t) => {
-  const { act, read, agy, hold, dir, repo, press, later } = await led(t), id = randomUUID(), old = `antigravity:${id}` as Address, store = antigravityStore(join(dir, "antigravity"));
+  const { begin, act, read, agy, hold, dir, repo, press, later } = await led(t), id = randomUUID(), old = `antigravity:${id}` as Address, store = antigravityStore(join(dir, "antigravity"));
   store.conversation(id, { workspace: repo });
   store.steps(id, agyLines());
   hold(old);
   // agy has the first request and keeps its turn open, so a second one waits behind it.
   agy.answers["session/prompt"] = ({ sessionId, prompt }) => { agyTyped(join(dir, "antigravity"), sessionId, prompt[0].text); return HOLD; };
-  await act("handover", { session: old });
+  await begin(old);
   assert.deepEqual([(await read()).takeover.problem, (await read()).takeover.offers], [undefined, ["cancel"]]);
   later(10 * minute);
   assert.equal((await press("retry")).status, 200);
@@ -305,9 +307,9 @@ test("a handover of a project no workspace lists any more asks nothing, and can 
 });
 
 test("a stop the app makes by itself leaves a turn that began since its last look", async (t) => {
-  const { act, read, claim, db, old, oldId, check, idle, ran, wrote, listed } = await led(t);
+  const { begin, act, read, claim, db, old, oldId, check, idle, ran, wrote, listed } = await led(t);
   await claim(old);
-  await act("handover", { session: old });
+  await begin(old);
   releaseRole(db, old, "Go on.");
   await check();
   await claim(wrote((await read()).takeover.session.slice("claude:".length)));
@@ -325,9 +327,9 @@ test("a stop the app makes by itself leaves a turn that began since its last loo
 });
 
 test("an orchestrator that is just waking, listed without a process for a moment, counts as running", async (t) => {
-  const { act, read, claim, db, old, oldId, check, ran, wrote, listed, repo, request, idle } = await led(t);
+  const { begin, act, read, claim, db, old, oldId, check, ran, wrote, listed, repo, request, idle } = await led(t);
   await claim(old);
-  await act("handover", { session: old });
+  await begin(old);
   releaseRole(db, old, "Go on.");
   await check();
   await claim(wrote((await read()).takeover.session.slice("claude:".length)));
@@ -347,12 +349,12 @@ test("an orchestrator that is just waking, listed without a process for a moment
 });
 
 test("a saved permission mode the agent does not have counts as one that skips approvals, and starts nothing", async (t) => {
-  const { act, read, claim, old, daemon, dir, repo, restart } = await led(t);
+  const { begin, act, read, claim, old, daemon, dir, repo, restart } = await led(t);
   await claim(old);
   writeFileSync(join(dir, "data", "orchestrators.json"), JSON.stringify({ [repo]: { choices: { agent: "claude", permissionMode: "gone", message: "Lead." } } }));
   restart();
   assert.equal((await read()).skipsApprovals, true);
-  assert.equal((await act("handover", { session: old })).status, 200);
+  assert.equal((await begin(old)).status, 200);
   const { step, problem } = (await read()).takeover;
   assert.deepEqual([step, problem, daemon.requests.length], ["waiting", "The saved permission mode is not one of Claude Code's.", 0]);
 });

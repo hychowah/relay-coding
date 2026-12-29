@@ -144,18 +144,23 @@ does this, step by step, and the panel says where it is:
    messages that came meanwhile.
 3. Once the new session holds the role, the old one is stopped after its turn. **the session before** still opens it.
 
+While **Change** is open, save or cancel your changes before you hand over. If the saved permission mode was changed
+elsewhere since you looked, a press that would start a session does nothing but show the new mode. The first **Hand over** saves the choices it shows for
+the project, so a later change of the workspace's own mode does not change them.
+
 **Cancel handover** works until the old session gave up the role; one that was already asked is told to keep it.
 **What the app sends** shows every text. **Hand over by itself when the context is 80% full** does the same without a press,
 for that project only. It asks you first each time when the saved permission mode skips approvals, and after a handover
 that you cancelled or that failed it leaves that session alone until you turn the setting on again. Turning it off stops
-it before the next step that starts or stops a session. Antigravity does not say how full its context is, so the setting
-is off for it.
+it before the next step that starts or stops a session. Antigravity does not say how full its context is, so you cannot
+turn the setting on for an Antigravity orchestrator. If it was on already, it stays on and does nothing until another agent
+has the role.
 
 When a step fails, the panel says why, and nothing is done twice by itself:
 
 | What happened | What you can do |
 |---|---|
-| The old session is still in a turn after 10 minutes | Wait, or **Start fresh** if it no longer works on anything |
+| After 10 minutes the old session is still in a turn, or the app cannot read what it does | Wait, or **Start fresh** if it no longer works on anything |
 | No handover after 10 minutes | **Try again**, or **Start fresh**: a new session takes the role without a handover |
 | The new session did not start | **Try again**, trust its folder, or **Give the role back** to the old one |
 | It has not taken the role after 5 minutes | **Ask it again**, **Give the role back** or **Stop waiting** |

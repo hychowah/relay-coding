@@ -114,7 +114,7 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
         <button type="button" class="primary" disabled=${busy || !ready || !text.trim()} onClick=${() => start()}>${busy ? 'Starting…' : 'Start'}</button></div></div>
     ${retry}
     ${trust?.folder === folder && chosenAgent === 'claude'
-      ? html`<${TrustFolder} directory=${trust.directory} disabled=${busy || !text.trim()} approve=${() => start(trust.directory)} />`
+      ? html`<${TrustFolder} directory=${trust.directory} disabled=${busy || !ready || !text.trim()} approve=${() => start(trust.directory)} />`
       : error ? html`<p class="error" role="status">${error}</p>` : ''}
   </div>`;
 }

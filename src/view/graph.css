@@ -306,10 +306,12 @@
   .graph-map .hub-dot.took { animation: graph-took .6s .3s var(--ease-out); }
   .graph-map .you-disc.more { animation: graph-more .5s .4s var(--ease-out); }
   .overlay { animation: graph-open var(--reveal) var(--ease-out); }
+  .graph:not(.phone) .overlay { animation-name: graph-dock; }
 }
 /* A name that changes sides on the way comes back softly: each side has its own animation, so the change starts it. */
 @keyframes words-left { from { opacity: 0; } }
 @keyframes words-right { from { opacity: 0; } }
 @keyframes graph-took { 40% { scale: calc(var(--dot) * 1.45); } }
 @keyframes graph-more { 35% { scale: 1.13; } }
-@keyframes graph-open { from { opacity: 0; transform: translateX(24px); } }
+@keyframes graph-open { from { opacity: 0; transform: scale(.97); } }
+@keyframes graph-dock { from { opacity: 0; transform: translateX(24px); } }

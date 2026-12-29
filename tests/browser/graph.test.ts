@@ -296,6 +296,9 @@ test('on a phone the graph stands upright, You is under it, and a panel is a she
   await inside();
   await page.getByRole('button', { name: 'You, 1 waiting, 1 stopped' }).tap();
   await overlay(page).getByText('Should a file without a version count').waitFor();
+  // The slide from the right is the docked panel's; here it would reach past the screen. Nothing else here is the map's.
+  assert.equal(await overlay(page).evaluate((sheet) => getComputedStyle(sheet).animationName), 'graph-open');
+  assert.deepEqual(await page.locator('.graph').evaluate((graph) => [...new Set([graph, ...graph.querySelectorAll('*')].map((element) => getComputedStyle(element).animationName))].filter((name) => /^(words-|graph-(took|more|dock))/.test(name))), []);
   await overlay(page).evaluate((sheet) => Promise.all(sheet.getAnimations().map(({ finished }) => finished)));
   const { y, height } = (await overlay(page).boundingBox())!;
   assert.ok(Math.abs(y + height - 844) <= 2, `the sheet ends at ${y + height}`);

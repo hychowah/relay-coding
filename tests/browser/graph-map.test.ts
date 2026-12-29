@@ -108,6 +108,7 @@ test('what asks outside the view has a label at the edge that leads there, an or
 test('a panel docks at the right: the map moves aside and back, but not once the user moved it', { timeout: 60_000 }, async (t) => {
   const s = await mapScene(t), { page } = s, coast = 'Draw the coast lines', start = await s.place(coast), level = await page.locator('[data-zoom=level]').innerText();
   await s.settled(() => s.node(coast).click());
+  assert.equal(await overlay(page).evaluate((panel) => getComputedStyle(panel).animationName), 'graph-dock');
   const panel = (await overlay(page).boundingBox())!, beside = (await s.node(coast).boundingBox())!;
   assert.ok(Math.abs(panel.x + panel.width - 1424) <= 2 && beside.x + beside.width <= panel.x, `${beside.x + beside.width} is clear of ${panel.x}`);
   assert.equal(await page.locator('[data-zoom=level]').innerText(), level, 'nothing zooms');

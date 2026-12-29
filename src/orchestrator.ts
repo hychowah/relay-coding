@@ -66,7 +66,7 @@ export interface OrchestratorSessions {
 
 const FULL = .8; // how full its context is when automatic hands an orchestrator over
 const MINUTE = 60_000;
-const LATE: Record<Step, number> = { waiting: Infinity, asked: 10 * MINUTE, ready: Infinity, claiming: 5 * MINUTE, stopping: 5 * MINUTE, keeping: 10 * MINUTE, ended: Infinity };
+const LATE: Record<Step, number> = { waiting: 10 * MINUTE, asked: 10 * MINUTE, ready: Infinity, claiming: 5 * MINUTE, stopping: 5 * MINUTE, keeping: 10 * MINUTE, ended: Infinity };
 const KEPT = MINUTE; // how long the old session must have held the role after it was told to keep it
 const CONTEXT_EVERY = MINUTE; // how often automatic reads how full an orchestrator is
 
@@ -94,7 +94,7 @@ const permitted = ({ by, step }: Takeover, { auto, skipsApprovals }: Facts) => b
 const late = ({ step, at }: Takeover, now: number) => now - at >= LATE[step];
 
 /** `end`: the takeover goes. `done`: its session has the role. `kept`: it came to nothing, so automatic leaves the old session alone.
-    `dropped`: automatic has no more reason for it. */
+    `dropped`: automatic has no more reason for it, and nothing of it failed. */
 type Next = { kind: "wait" } | { kind: "step"; step: Step } | { kind: "act"; act: "ask" | "start" | "stop" } | { kind: "end"; how: "done" | "kept" | "dropped" };
 
 /** What follows for a takeover, without the user. */
@@ -109,7 +109,7 @@ function next(takeover: Takeover, facts: Facts): Next {
   switch (step) {
     case "waiting":
       if (!holder) return { kind: "step", step: "ready" };
-      if (takeover.by === "auto" && (!facts.auto || (old?.contextUsed !== undefined && old.contextUsed < FULL))) return { kind: "end", how: "dropped" };
+      if (takeover.by === "auto" && (!facts.auto || (old?.contextUsed !== undefined && old.contextUsed < FULL))) return { kind: "end", how: problem ? "kept" : "dropped" };
       return !old || old.runs === "turn" || (!takeover.askNow && (old.needsUser || facts.reviewing !== false)) ? wait : act("ask");
     case "asked": return holder ? wait : { kind: "step", step: "ready" };
     case "ready": return holder && !fresh ? { kind: "step", step: "ended" } : act("start");
@@ -142,9 +142,13 @@ function offers(takeover: Takeover, facts: Facts): Offer[] {
   if (role.kind === "unreadable" || (role.kind === "never" && from)) return ["leave"];
   switch (step) {
     case "waiting": return [...(!allowed ? ["continue" as const] : problem ? ["retry" as const] : []),
-      ...(allowed && !problem && !takeover.askNow && old && old.runs !== "turn" && (old.needsUser || facts.reviewing) ? ["ask-now" as const] : []), "cancel"];
+      ...(allowed && !problem && !takeover.askNow && old && old.runs !== "turn" && (old.needsUser || facts.reviewing) ? ["ask-now" as const] : []),
+      // A turn that a dead process left open never ends, and nobody can tell it from a long one but the user.
+      ...(passed && old?.runs === "turn" ? ["fresh" as const] : []), "cancel"];
     case "asked": return holder !== from ? [] : [...(passed || problem ? ["retry" as const, "fresh" as const] : []), "cancel"];
-    case "ready": return !allowed && !problem ? ["continue", "give-back"] : problem ? ["retry", from ? "give-back" : "dismiss"] : [];
+    case "ready": return !allowed && !problem ? ["continue", "give-back"] : problem ? ["retry", from ? "give-back" : "dismiss",
+      // A refused Start fresh: the old session kept the role, and may never have been asked, so it need not hear of it.
+      ...(from && holder === from ? ["leave" as const] : [])] : [];
     case "claiming": return passed || problem ? [...(session ? ["remind" as const] : []), ...(from ? ["give-back" as const] : []), "leave"] : [];
     case "stopping": return !allowed || takeover.tried || passed ? [...(holder === session ? ["stop" as const] : []), "leave"] : [];
     case "keeping": return passed || problem ? ["retry", "leave"] : [];
@@ -152,7 +156,7 @@ function offers(takeover: Takeover, facts: Facts): Offer[] {
   }
 }
 
-/** A takeover as the screen shows it. `needsUser`: it goes no further without them. */
+/** A takeover as the screen shows it. `needsUser`: it goes no further without them. A long turn is normal, so what is offered for one asks nothing of them. */
 export interface TakeoverView {
   id: string; rev: number; step: Step; by: "user" | "auto"; at: number; from?: Side; session?: Side; fresh?: true; holder?: Side;
   problem?: string; trustDirectory?: string;
@@ -167,7 +171,7 @@ function viewOf(takeover: Takeover, facts: Facts): TakeoverView {
   const { id, rev, step, by, at, from, session, fresh, problem, trustDirectory } = takeover, { role, old } = facts, offered = offers(takeover, facts);
   const unknown = role.kind === "unreadable" || (role.kind === "never" && !!from);
   return { id, rev, step, by, at, late: late(takeover, facts.now), reviewing: !!facts.reviewing, oldBusy: old?.needsUser ? "asking" : old?.runs === "turn" ? "working" : null,
-    offers: offered, needsUser: offered.some((offer) => offer !== "cancel" && offer !== "ask-now") && !unknown,
+    offers: offered, needsUser: offered.some((offer) => offer !== "cancel" && offer !== "ask-now" && !(offer === "fresh" && step === "waiting")) && !unknown,
     ...(from ? { from } : {}), ...(session ? { session } : {}), ...(fresh ? { fresh } : {}), ...(role.kind === "held" ? { holder: role.by } : {}),
     ...(problem ? { problem: `${problem}.` } : {}), ...(trustDirectory ? { trustDirectory } : {}), ...(unknown ? { unknown: true as const } : {}),
     ...(permitted(takeover, facts) || !["waiting", "ready", "stopping"].includes(step) ? {} : { paused: facts.auto ? "mode" as const : "off" as const }) };
@@ -221,6 +225,8 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
     const choices = choicesNow(project);
     return { now: Date.now(), role: mailbox.role(project), ...seen.get(project), auto: !!store.get(project).auto, skipsApprovals: !choices || skipsApprovals(choices) };
   }
+  /** Whether it is still the saved one: turning automatic off removes one at any moment, and it must not come back. */
+  const stands = (project: string, { id, rev }: Takeover) => { const now = store.get(project).takeover; return now?.id === id && now.rev === rev; };
   const change = (project: string, takeover: Takeover, fields: Partial<Takeover>) => {
     const changed = { ...takeover, ...fields, rev: takeover.rev + 1 };
     store.set(project, { takeover: changed });
@@ -249,6 +255,7 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
   async function ask(project: string, takeover: Takeover, pressed = false) {
     const ready = await prepared(project, takeover);
     const facts = pressed ? factsNow(project) : await factsOf(project, takeover);
+    if (!stands(project, takeover)) return;
     // The role, the session or automatic may have changed meanwhile.
     if (pressed) { if (facts.role.kind !== "held" || facts.role.by !== takeover.from) return; }
     else { const then = next(takeover, facts); if (then.kind !== "act" || then.act !== "ask") return; }
@@ -258,9 +265,11 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
     const told = await sessions.tell(takeover.from!, TEXTS.request);
     if (told.kind !== "sent") change(project, asked, { ...(first && told.kind === "refused" ? { step: "waiting" } : {}), problem: told.reason });
   }
-  /** `pressed`: the user's word for this one start, with the folder they trust; `fresh` when it replaces a holder. */
-  async function start(project: string, takeover: Takeover, pressed?: { trustDirectory?: string; fresh?: true }): Promise<StartOutcome> {
+  /** `pressed`: the user's word for this one start, with the folder they trust; `fresh` when it replaces a holder, `first`
+      when it replaces none and is not saved yet. */
+  async function start(project: string, takeover: Takeover, pressed?: { trustDirectory?: string; fresh?: true; first?: true }): Promise<StartOutcome> {
     const ready = await prepared(project, takeover), fresh = takeover.fresh ?? pressed?.fresh;
+    if (!pressed?.first && !stands(project, takeover)) return { kind: "refused", reason: CHANGED };
     if ("refused" in ready) {
       toStep(project, takeover, "ready", { problem: ready.refused, ...(fresh ? { fresh } : {}) });
       return { kind: "refused", reason: ready.refused };
@@ -298,6 +307,7 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
       const takeover = store.get(project).takeover;
       if (!takeover) return;
       const facts = await factsOf(project, takeover), then = next(takeover, facts);
+      if (!stands(project, takeover)) return;
       if (then.kind === "wait") return;
       if (then.kind === "end") return end(project, takeover, then.how);
       if (then.kind === "step") toStep(project, takeover, then.step);
@@ -373,8 +383,9 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
       if (role.kind === "unreadable") return NO_MAILBOX;
       if (role.kind === "held") return { ...STALE, refused: "This project already has an orchestrator." };
       const takeover: Takeover = { id: randomUUID(), rev: 0, by: "user", step: "ready", at: Date.now() };
-      store.set(project, { choices, takeover });
-      const outcome = await start(project, takeover, { trustDirectory });
+      // Saved only as it goes out: one that never did would go out later by itself.
+      store.set(project, { choices });
+      const outcome = await start(project, takeover, { trustDirectory, first: true });
       if (outcome.kind === "refused") store.set(project, { takeover: undefined });
       return outcome;
     })),
@@ -404,6 +415,7 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
         return { ok: true };
       }
       const facts = await factsOf(project, takeover), then = next(takeover, facts);
+      if (!stands(project, takeover)) return STALE;
       // The mailbox or the session moved it on before the page or the timer saw it: the press was meant for what was.
       if (then.kind === "step" || then.kind === "end") {
         await advance(project);
@@ -423,7 +435,10 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
           else if (step === "ready") await start(project, takeover, { trustDirectory });
           else await keep(project, takeover);
           break;
-        case "fresh": await start(project, takeover, { fresh: true }); break;
+        case "fresh":
+          await start(project, takeover, { fresh: true });
+          if (!store.get(project).takeover) return STALE; // automatic was turned off meanwhile, which removed it
+          break;
         case "remind": {
           const reminded = toStep(project, takeover, "claiming"), told = await sessions.tell(takeover.session!, takeover.fresh ? REPLACE : CLAIM);
           if (told.kind !== "sent") change(project, reminded, { problem: told.reason });

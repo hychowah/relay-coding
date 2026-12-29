@@ -270,7 +270,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
     // Its own fresh list says what runs, and without it nobody can say; a session it does not name has no process.
     async now(id) {
-      const running = await claudeCode.roster(claudePath, true).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); });
+      const running = await claudeCode.rosterFor(claudePath, id).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); });
       const file = await claudeTranscript.newest(id), about = file && await describe(file);
       if (!file || !about) return;
       const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot)), listed = conversation(file, about, running, newest);

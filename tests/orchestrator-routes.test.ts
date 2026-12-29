@@ -298,3 +298,36 @@ test("a stop the app makes by itself leaves a turn that began since its last loo
   await check();
   assert.deepEqual([ran().stopped, (await read()).takeover], [[oldId.slice(0, 8)], undefined]);
 });
+
+test("an orchestrator that is just waking, listed without a process for a moment, counts as running", async (t) => {
+  const { act, read, claim, db, old, oldId, check, ran, wrote, listed, repo, request, idle } = await led(t);
+  await claim(old);
+  await act("handover", { session: old });
+  releaseRole(db, old, "Go on.");
+  await check();
+  await claim(wrote((await read()).takeover.session.slice("claude:".length)));
+  idle();
+  ran();
+  const waking = (status: string) => {
+    const others = listed().filter(({ sessionId }) => sessionId !== oldId), entry = { id: oldId.slice(0, 8), sessionId: oldId, kind: "background", cwd: repo };
+    writeFileSync(claudeAgents.list, JSON.stringify([...others, entry]));
+    writeFileSync(`${claudeAgents.list}.next`, JSON.stringify([...others, { ...entry, pid: process.pid, status }]));
+  };
+  waking("busy");
+  await check();
+  assert.deepEqual([ran().stopped, (await read()).takeover?.step], [[], "stopping"], "it works on, so its handover is not over");
+  waking("idle");
+  assert.equal((await request(`/api/conversations/claude/${oldId}/stop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 200);
+  assert.deepEqual(ran().stopped, [oldId.slice(0, 8)], "a pressed Stop stops it");
+});
+
+test("a saved permission mode the agent does not have counts as one that skips approvals, and starts nothing", async (t) => {
+  const { act, read, claim, old, daemon, dir, repo, restart } = await led(t);
+  await claim(old);
+  writeFileSync(join(dir, "data", "orchestrators.json"), JSON.stringify({ [repo]: { choices: { agent: "claude", permissionMode: "gone", message: "Lead." } } }));
+  restart();
+  assert.equal((await read()).skipsApprovals, true);
+  assert.equal((await act("handover", { session: old })).status, 200);
+  const { step, problem } = (await read()).takeover;
+  assert.deepEqual([step, problem, daemon.requests.length], ["waiting", "The saved permission mode is not one of Claude Code's.", 0]);
+});

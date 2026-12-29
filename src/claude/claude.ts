@@ -261,7 +261,7 @@ export async function start(claudePath: string, folder: string, text: string,
     : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
 }
 const LIST_WAIT = 5_000; // ms
-const RECHECK = 1_000; // ms, before resuming a conversation listed without a process
+const RECHECK = 1_000; // ms, before a conversation listed without a process counts as not running
 
 // The worker can join the list with its process id a moment after the command returns.
 async function waitForBackground(claudePath: string, short: string, conversationId?: string) {
@@ -270,6 +270,15 @@ async function waitForBackground(claudePath: string, short: string, conversation
     const found = [...listed].find(([id, running]) => !running.terminal && running.id === short && (!conversationId || id === conversationId));
     if (found || Date.now() >= end) return found;
   }
+}
+
+/** Claude Code's fresh list, to say whether this conversation runs. A starting worker is listed without a process id for
+    a moment, so when it stands there like that, the list after RECHECK decides. */
+export async function rosterFor(claudePath: string, conversationId: string): Promise<Roster> {
+  const { running, withoutProcess } = await listing(claudePath, true);
+  if (running.has(conversationId) || !withoutProcess.has(conversationId)) return running;
+  await new Promise((done) => setTimeout(done, RECHECK));
+  return roster(claudePath, true);
 }
 
 /**
@@ -288,12 +297,7 @@ async function waitForBackground(claudePath: string, short: string, conversation
  */
 export async function resume(claudePath: string, conversationId: string, folder: string,
   { clearStaleClaim = false, onResumed }: { clearStaleClaim?: boolean; onResumed?: () => void } = {}): Promise<Running> {
-  let { running, withoutProcess } = await listing(claudePath, true);
-  if (!running.has(conversationId) && withoutProcess.has(conversationId)) {
-    await new Promise((done) => setTimeout(done, RECHECK));
-    ({ running } = await listing(claudePath, true));
-  }
-  const listed = running.get(conversationId);
+  const listed = (await rosterFor(claudePath, conversationId)).get(conversationId);
   if (listed) return listed;
   await settleStaleRecords(claudePath, conversationId, clearStaleClaim);
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
@@ -507,7 +511,7 @@ export async function restartOnCurrentBuild(claudePath: string, conversationId: 
 /** Stops a conversation's background session; its transcript remains readable. `idleOnly`: not one that works or stands
     at a prompt by now, which is `working`. */
 export async function stop(claudePath: string, conversationId: string, idleOnly = false): Promise<"stopped" | "working"> {
-  const running = (await roster(claudePath, true)).get(conversationId);
+  const running = (await rosterFor(claudePath, conversationId)).get(conversationId);
   if (running?.terminal) throw new Error("it runs in a terminal; stop it there");
   if (idleOnly && (running?.busy || running?.blocked)) return "working";
   if (running) await halt(claudePath, running.id);

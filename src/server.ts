@@ -216,7 +216,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Each agent's permission modes: which names are its own, its default, the choices the screen offers, and which of
   // its own modes skip approvals.
   const labelled = (table: Record<string, { label: string }>) => Object.entries(table).map(([id, { label }]) => ({ id, label }));
-  const skipping = (table: Record<string, { skipsPermissions: boolean }>) => (mode: string) => table[mode].skipsPermissions;
+  const skipping = (table: Record<string, { skipsPermissions: boolean }>) => (mode: string) => table[mode]?.skipsPermissions ?? true; // a saved name may be none of these by now
   const MODES = {
     claude: { is: claudeCode.isPermissionMode, default: claudeCode.DEFAULT_MODE, choices: labelled(claudeCode.PERMISSION_MODES), skipsApprovals: skipping(claudeCode.PERMISSION_MODES) },
     codex: { is: isCodexMode, default: CODEX_DEFAULT_MODE, choices: CODEX_MODE_CHOICES, skipsApprovals: skipping(CODEX_MODES) },
@@ -1258,6 +1258,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       async prepare(project, folder, { agent, message: _, ...choice }) {
         const target = (await projectSpace(project))?.target;
         if (!target?.agents.includes(agent)) return { refused: target ? `${target.name} allows ${target.agents.join(" or ")}` : "No workspace here lists this project" };
+        if (!MODES[agent].is(choice.permissionMode)) return { refused: `The saved permission mode is not one of ${agentNames[agent]}'s` };
         let trees: Worktree[];
         try { trees = await treesOf(target); } catch { return { refused: "The worktrees could not be listed" }; }
         const main = trees[0]?.folder;

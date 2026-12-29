@@ -37,7 +37,7 @@ function world() {
       log.questions.push({ id, session: side, at, text: "Which one?", choices: ["A", "B"] });
       return id;
     },
-    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, takeovers: new Map(), mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", hideAfterHours: 24, ...fields }),
+    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, takeovers: new Map(), mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", hideAfterHours: 24, hidden: new Set(), ...fields }),
     find(side: string, fields: Partial<GraphFacts> = {}): GraphSession | undefined {
       return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
     } };
@@ -364,8 +364,53 @@ test("a folder belongs to its worktree's repository, and projects keep the menu'
 
 test("a takeover keeps its project on the graph, and counts as waiting only when it needs the user", () => {
   const view = { id: "t", rev: 0, step: "asked" as const, by: "user" as const, at: 5, late: false, reviewing: false, oldBusy: null, offers: [], needsUser: false };
-  const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, places: { projects: [{ path: "/srv/example/quiet", name: "Quiet" }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
+  const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, hidden: new Set(), places: { projects: [{ path: "/srv/example/quiet", name: "Quiet" }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
     recordOf: () => undefined, choiceOf: () => undefined, stands: () => "open", takeovers: new Map([["/srv/example/quiet", { ...view, needsUser }]]) });
   assert.deepEqual([read(false).projects.map(({ name, takeover }) => [name, takeover?.step]), read(false).waiting, read(false).counts], [[["Quiet", "asked"]], [], { asking: 0, halted: 0 }]);
   assert.deepEqual([read(true).waiting, read(true).counts], [[{ kind: "handover", session: "orchestrator:/srv/example/quiet", at: 5 }], { asking: 1, halted: 0 }]);
+});
+
+test("a hidden workspace leaves the graph whole, and only its entry says what waits there", () => {
+  const other = "/srv/example/atlas", otherRole = `orchestrator:${other}`, w = world(), view = { id: "t", rev: 0, step: "asked" as const, by: "user" as const, at: 5, late: false, reviewing: false, oldBusy: null, offers: [], needsUser: true };
+  const lead = w.orchestrator({ status: "running" }), asks = w.session(), halted = w.session(), prompt = w.session({ status: "waiting" });
+  const there = w.session({ folder: other, title: "Draw the coast", lastWriteAt: now - minute });
+  w.ask(asks);
+  w.say(role, asks, "brief");
+  w.say(there, role, "request", { replyDue: true });
+  const takeovers = new Map([[project, view]]), graph = (...hidden: string[]) => w.graph({ takeovers, hidden: new Set(hidden) });
+
+  const all = graph();
+  assert.deepEqual(all.workspaces, [{ project, name: "Relay" }, { project: other, name: "atlas" }], "all show until the user hides one");
+  assert.deepEqual([all.projects.length, all.lines.length, all.counts], [2, 2, { asking: 3, halted: 1 }]);
+  assert.equal(w.find(there)?.waitsForName, undefined, "the graph names it itself");
+
+  const without = graph(project);
+  assert.deepEqual(without.workspaces, [{ project, name: "Relay", hidden: true, waiting: 4 }, { project: other, name: "atlas" }]);
+  assert.deepEqual([without.projects.map(({ key }) => key), without.lines, without.waiting, without.counts], [[otherRole], [], [], { asking: 0, halted: 0 }]);
+  const { waitsFor, waitsForName, state } = without.projects[0]!.sessions[0]!;
+  assert.deepEqual([state, waitsFor, waitsForName], ["waiting", role, "Relay orchestrator"]);
+  assert.equal([lead, asks, halted, prompt].some((side) => JSON.stringify(without).includes(side)), false);
+
+  const none = graph(project, other);
+  assert.deepEqual([none.projects, none.workspaces.map(({ hidden, waiting }) => [hidden, waiting])], [[], [[true, 4], [true, undefined]]]);
+  assert.deepEqual(graph(other).counts, all.counts, "what another workspace waits for counts as before");
+  // An answer on its way waits for nobody, and what the mailbox alone knows is missing while it cannot be read.
+  assert.equal(w.graph({ hidden: new Set([project]), stands: () => "answering" }).workspaces[0]!.waiting, 2);
+  assert.equal(w.graph({ hidden: new Set([project]), mailbox: undefined, incomplete: true }).workspaces[0]!.waiting, 1);
+});
+
+test("a session that waits for another session in a hidden workspace names that session", () => {
+  const w = world(), other = "/srv/example/atlas", there = w.session({ folder: other, title: "Draw the coast" }), one = w.session({ lastWriteAt: now - minute });
+  w.say(one, there, "question", { replyDue: true });
+  assert.equal(w.find(one, { hidden: new Set([other]) })?.waitsForName, "Draw the coast");
+});
+
+test("the list has every workspace of the menu, what else is on the graph, and hidden ones no workspace lists", () => {
+  const w = world(), names = (...hidden: string[]) => w.graph({ hidden: new Set(hidden), places: placesOf([
+    { target: { id: "b", name: "Beta", directory: "/srv/b" } as any, trees: [{ folder: "/srv/b" }] as any },
+    { target: { id: "fix", name: "Beta fix", directory: "/srv/b-fix" } as any, trees: [{ folder: "/srv/b" }, { folder: "/srv/b-fix" }] as any },
+    { target: { id: "a", name: "Alpha", directory: "/srv/a" } as any, trees: [] }], () => true) }).workspaces.map(({ name, hidden }) => [name, !!hidden]);
+  w.session({ folder: "/srv/new", lastWriteAt: now - minute });
+  assert.deepEqual(names(), [["Beta", false], ["Alpha", false], ["new", false]], "two workspaces of one repository are one");
+  assert.deepEqual(names("/srv/gone", "/srv/b"), [["Beta", true], ["Alpha", false], ["gone", true], ["new", false]]);
 });

@@ -122,7 +122,10 @@ test("a handover waits for the review its status names, unless that change moved
 });
 
 test("automatic hands over a full orchestrator, and does nothing while Claude Code cannot say what runs", async (t) => {
-  const { act, read, claim, wrote, old, oldId, daemon, check, later, ran, press, db } = await led(t);
+  const { act, read, claim, wrote, old, oldId, daemon, check, later, ran, press, db, repo, post, request } = await led(t);
+  // Hidden from the graph all the while, which changes only what is drawn.
+  assert.equal((await post("/api/graph/hidden", { project: repo, hidden: true })).status, 200);
+  const hidden = async () => { const { projects, workspaces } = await (await request("/api/graph")).json(), { waiting } = workspaces.find(({ project }: any) => project === repo); return [projects.length, waiting]; };
   wrote(oldId, .85);
   await claim(old);
   await check();
@@ -139,6 +142,7 @@ test("automatic hands over a full orchestrator, and does nothing while Claude Co
   releaseRole(db, old, "Go on.");
   await check();
   assert.deepEqual([ran().started, (await read()).takeover.paused], [[], "off"]);
+  assert.deepEqual(await hidden(), [0, 1], "its handover needs the user, and the list says so");
   assert.equal((await press("continue")).status, 200);
   assert.equal(ran().started.length, 1);
 });

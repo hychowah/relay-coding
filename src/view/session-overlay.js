@@ -4,6 +4,7 @@
 import { api, duration, html, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { WaitingList } from './waiting.js';
 import { OrchestratorSection } from './orchestrator.js';
+import { hiddenWords } from './shown-workspaces.js';
 
 export const KIND_LABELS = { request: 'Request', brief: 'Brief', 'hand-back': 'Hand-back', findings: 'Findings', question: 'Question',
   answer: 'Answer', wait: 'Wait', merged: 'Merged', note: 'Note' };
@@ -33,9 +34,9 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
   let title, sub, body;
   if (panel.kind === 'you') {
     title = 'Waiting for you';
-    sub = graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : 'Nothing is waiting';
+    sub = graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : hiddenWords(graph.workspaces).waiting ? 'Nothing is waiting in the workspaces that show' : 'Nothing is waiting';
     body = html`<div class="overlay-body"><${WaitingList} items=${graph.waiting} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
-      <${OtherProjects} shown=${graph.projects} app=${app} /></div>`;
+      <${OtherProjects} graph=${graph} app=${app} /></div>`;
   } else if (panel.kind === 'project') {
     const project = graph.projects.find(({ key }) => key === panel.key), waits = project?.messagesWaiting;
     title = project?.name ?? panel.name;
@@ -100,15 +101,16 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {
   </div>`;
 }
 
-// The projects without an orchestrator that are not on the graph: from here they get one.
-function OtherProjects({ shown, app }) {
+// The projects without an orchestrator that are not on the graph, but for the hidden ones: from here they get one.
+function OtherProjects({ graph, app }) {
   const [projects, setProjects] = useState([]);
   useEffect(() => {
     let here = true;
     api('/api/orchestrators').then(({ ok, body }) => { if (here && ok) setProjects(body.projects); });
     return () => { here = false; };
   }, []);
-  const quiet = projects.filter(({ key }) => !shown.some((project) => project.key === key));
+  const quiet = projects.filter(({ key }) => !graph.projects.some((project) => project.key === key)
+    && !graph.workspaces.some(({ project, hidden }) => hidden && key === `orchestrator:${project}`));
   return quiet.length > 0 && html`<section><h3>Quiet projects</h3><p class="quiet">Nothing runs there. Choose one to start its orchestrator.</p>
     <div class="quiet-projects">${quiet.map(({ key, name }) => html`<button type="button" key=${key} onClick=${() => app.pick({ kind: 'project', key, name })}>${name}</button>`)}</div></section>`;
 }

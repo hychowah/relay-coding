@@ -3,6 +3,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, 
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
+import { placeOf } from "./devices.ts";
 import { DRIVEN_AGENTS, isDriven, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
@@ -316,6 +317,38 @@ export class GraphHideAfter {
   set(hours: number) {
     save(this.file, { hours });
     this.saved = hours;
+  }
+}
+
+/** The projects the user hides from the graph (session-graph.ts), by main worktree's folder or place key: only what is
+    drawn, apart from the menu's hidden targets. A file that cannot be read, or says anything else, counts as none hidden. */
+export class GraphHidden {
+  /** Whether it has the form of a project; one no workspace lists any more can still be hidden or shown again. */
+  static valid(project: unknown): project is string {
+    return typeof project === "string" && project.length <= 4096 && !/[\x00-\x1f]/.test(project) && placeOf(project).folder.startsWith("/");
+  }
+  private readonly file: string;
+  private saved: ReadonlySet<string> = new Set();
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "graph-hidden.json");
+    try {
+      const projects: unknown = JSON.parse(readFileSync(this.file, "utf8"));
+      if (Array.isArray(projects) && projects.every(GraphHidden.valid)) this.saved = new Set(projects);
+    } catch { /* No file, or one that cannot be read. */ }
+  }
+
+  get projects() { return this.saved; }
+
+  /** Throws, with nothing changed, when it cannot be saved. */
+  set(project: string, hidden: boolean) {
+    if (this.saved.has(project) === hidden) return;
+    const projects = new Set(this.saved);
+    if (hidden) projects.add(project);
+    else projects.delete(project);
+    save(this.file, [...projects]);
+    this.saved = projects;
   }
 }
 

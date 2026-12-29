@@ -134,6 +134,51 @@ test("the user's hours decide what the graph shows, from the last message, and a
   }
 });
 
+test("the workspaces the user hides are off the graph for every screen, and are kept over a restart", async (t) => {
+  const { claude, repo, db, dir, graph, post, request, restart } = await graphed(t), path = "/api/graph/hidden", notes = "/srv/example/notes";
+  askUser(db, claude(repo, hour).side, { question: "Which?", choices: [] });
+  claude(notes, hour);
+  const hide = (project: unknown, hidden: unknown = true, headers = {}) => post(path, { project, hidden }, headers);
+  const shown = async () => { const { projects, workspaces } = await graph(); return [projects.map(({ name }: any) => name), workspaces.filter(({ hidden }: any) => hidden).map(({ project, waiting }: any) => [project, waiting])]; };
+  const count = async () => (await (await request("/api/graph/waiting")).json()).count;
+  assert.deepEqual([await shown(), await count()], [[["Notes site", "Repo"], []], 1]);
+  assert.equal((await hide(repo)).status, 200);
+  assert.deepEqual([await shown(), await count()], [[["Notes site"], [[repo, 1]]], 0]);
+  restart();
+  assert.deepEqual(await shown(), [["Notes site"], [[repo, 1]]]);
+  claude("/srv/example/new", hour);
+  assert.deepEqual((await shown())[0], ["Notes site", "new"], "a new project shows by itself");
+
+  // The menu's own hiding is another thing, and a workspace gone from it can still be shown again.
+  const { id } = (await (await request("/api/workspaces")).json()).workspaces.find(({ name }: any) => name === "Repo");
+  assert.equal((await post(`/api/workspaces/${id}/remove`, {})).status, 200);
+  assert.deepEqual((await shown())[1], [[repo, 1]]);
+  assert.equal((await hide(repo, false)).status, 200);
+  assert.deepEqual(await shown(), [["Notes site", "new", "repo"], []]);
+
+  // One on another device, by its place key.
+  assert.equal((await hide("lab:/srv/example/far")).status, 200);
+  assert.equal((await hide("lab:/srv/example/far", false)).status, 200);
+  for (const [project, hidden] of [[undefined, true], ["", true], ["notes", true], ["lab:notes", true], [`/${"x".repeat(4096)}`, true], ["/srv/\n", true], [[notes], true], [notes, undefined], [notes, "true"]]) {
+    const refused = await post(path, { project, hidden });
+    assert.deepEqual([refused.status, (await refused.json()).error], [400, "Choose a workspace, and whether to hide it."]);
+  }
+  assert.equal((await hide(notes, true, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.deepEqual((await shown())[1], []);
+
+  assert.equal((await hide(notes)).status, 200);
+  const saved = join(dir, "data", "graph-hidden.json");
+  mkdirSync(`${saved}.tmp`);
+  const failed = await hide(repo);
+  assert.deepEqual([failed.status, (await failed.json()).error, await shown()], [500, "The setting could not be saved.", [["new", "repo"], [[notes, undefined]]]]);
+  rmSync(`${saved}.tmp`, { recursive: true });
+  for (const text of ["[\"/srv", "[5]", "{}", "null"]) {
+    writeFileSync(saved, text);
+    restart();
+    assert.deepEqual((await shown())[1], [], "a file that cannot be read hides nothing and stops nothing");
+  }
+});
+
 test("a session under Finished in the sidebar is not in the graph, at once and until something brings it back", async (t) => {
   const { claude, linked, running, db, graph, post, request } = await graphed(t);
   const one = claude(linked, 3 * hour), other = claude(linked, hour);

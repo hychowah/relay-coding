@@ -13,6 +13,8 @@ export const ORIGIN = 'https://coding.example.test';
 export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 export const overlay = (page: Page) => page.getByRole('dialog');
 export const tab = (page: Page, name: string) => page.getByRole('group', { name: 'Session view' }).getByRole('button', { name });
+/** The header's button for the hidden workspaces, and on a phone also for the hours. */
+export const settings = (page: Page) => page.locator('.shown-workspaces-label');
 export const closed = (page: Page) => overlay(page).waitFor({ state: 'detached' });
 export const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 
@@ -83,7 +85,7 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
     await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
   });
-  return { ...app, page, local, failures, db, daemon, question, session, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
+  return { ...app, page, local, failures, db, daemon, question, session, say, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
     open: () => page.goto(`${direct ? local : ORIGIN}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`),
     /** Opens the screen in Workspace, on a phone in its first workspace, then the graph. */
     async openGraph() {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright';
-import { graphScene, PHONE } from './graph-scene.ts';
+import { graphScene, PHONE, settings } from './graph-scene.ts';
 
 const hour = 60; // minutes, as the scene's ages
 const control = (page: Page) => ({ label: page.getByRole('button', { name: /^Hide after \d+ h$/ }), field: page.getByRole('spinbutton', { name: 'Hours without a message' }),
@@ -18,16 +18,18 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await s.openGraph();
     await s.node('Sort the shells').waitFor();
     assert.equal(await s.node('Name the tides').count(), 0);
+    // On a phone one button holds both settings of the graph, and says this one too.
+    if (options) { await settings(page).getByText('Hide after 24 h').waitFor(); await settings(page).tap(); }
     assert.equal(await label.innerText(), 'Hide after 24 h');
     const top = async () => (await page.locator('.graph').boundingBox())!.y, closedTop = await top();
-    const [across, button] = await Promise.all([page.locator('.graph-view .view-switch').boundingBox(), label.boundingBox()]);
+    const [across, button] = await Promise.all([page.locator('.graph-view .view-switch').boundingBox(), (options ? settings(page) : label).boundingBox()]);
     assert.ok(button!.x >= across!.x + across!.width && button!.y < across!.y + across!.height, 'on the right of the switch, in its row');
 
     await press(label);
     assert.equal(await field.inputValue(), '24');
     assert.equal(await field.evaluate((input) => input === document.activeElement), true);
     assert.ok(await fits(page));
-    assert.ok(await top() - closedTop <= (options ? 80 : 40), 'the open field pushes the graph little');
+    assert.ok(await top() - closedTop <= (options ? 0 : 40), 'the open field pushes the graph little, and on a phone not at all');
     await field.fill('5');
     await press(save);
     await s.node('Sort the shells').waitFor({ state: 'detached' });
@@ -53,6 +55,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await s.node('Name the tides').waitFor();
     assert.deepEqual([saves, s.failures], [[{ hours: 5 }, { hours: 48 }, { hours: 48 }], []]);
     await page.reload();
+    if (options) await settings(page).tap();
     await label.getByText('Hide after 48 h').waitFor();
   });
 
@@ -61,6 +64,7 @@ test('the keyboard opens, saves and leaves the field, and a number out of bounds
   page.on('request', (request) => { if (request.url().endsWith('/hide-after')) saves.push(request.postDataJSON()); });
   await s.openGraph();
   await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: /^Graph/ }).focus();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   for (const text of ['0', '721', '1.5', '', '1e']) {
@@ -82,8 +86,8 @@ test('a graph the setting leaves empty says so and names the setting', { timeout
   const s = await graphScene(t), { page } = s, { label, field } = control(page);
   await page.route('**/api/graph', async (route) => {
     // The scene's sessions work or ask, so they would stay: only the setting is the server's here.
-    const { hideAfterHours } = await (await s.request('/api/graph')).json();
-    await route.fulfill({ json: { projects: [], lines: [], waiting: [], hideAfterHours, counts: { asking: 0, halted: 0 } } });
+    const { hideAfterHours, workspaces } = await (await s.request('/api/graph')).json();
+    await route.fulfill({ json: { projects: [], lines: [], waiting: [], hideAfterHours, workspaces, counts: { asking: 0, halted: 0 } } });
   });
   await s.open();
   await s.show('Graph');

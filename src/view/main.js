@@ -19,6 +19,7 @@ import { connectUpdates } from './updates.js';
 import { keepForReload, restored, takeReloadValue, watchVersion } from './refresh.js';
 import { ViewSwitch, rememberView, rememberedView } from './view-switch.js';
 import { HideAfter } from './hide-after.js';
+import { ShownWorkspaces } from './shown-workspaces.js';
 
 if (new URLSearchParams(location.search).has('reportForm')) {
   const { mountReportForm } = await import('./report-form.js');
@@ -196,7 +197,7 @@ const loadBar = () => {
   fullBarRequested = true;
   return readBar();
 };
-// How much waits in all projects, for the switch above the sidebar, or nothing while that is not known. It is asked for
+// How much waits in the projects the graph shows, for the switch above the sidebar, or nothing while that is not known. It is asked for
 // apart and after the sidebar's first answer, so a slow or failing graph holds up nothing here.
 const readWaiting = oneAtATime(async () => {
   const { ok, body } = await api('/api/graph/waiting', undefined, AbortSignal.timeout(60_000));
@@ -460,12 +461,19 @@ function App() {
 }
 // The graph under its switch, which works whatever becomes of the graph.
 function GraphView({ chat }) {
-  const [failure, retry] = useErrorBoundary((error) => console.error(error)), [hours, setHours] = useState();
+  const [failure, retry] = useErrorBoundary((error) => console.error(error)), [graph, setGraph] = useState();
+  const hours = graph?.hideAfterHours, phone = narrow.matches;
+  const hideAfter = html`<${HideAfter} hours=${hours} saved=${(hours) => { setGraph((graph) => ({ ...graph, hideAfterHours: hours })); readGraph(); }} />`;
+  const saved = (project, hidden) => {
+    setGraph((graph) => ({ ...graph, workspaces: graph.workspaces.map((workspace) => workspace.project === project ? { ...workspace, hidden } : workspace) }));
+    return readGraph();
+  };
   return html`<section class="graph-view" aria-label="All projects">
     <header><${ViewSwitch} view="graph" choose=${app.chooseView} />
-      <${HideAfter} hours=${hours} saved=${(hours) => { setHours(hours); readGraph(); }} /></header>
+      <div class="graph-settings"><${ShownWorkspaces} graph=${graph} saved=${saved} note=${phone && `Hide after ${hours ?? 24} h`}>${phone && hideAfter}</${ShownWorkspaces}>
+        ${!phone && hideAfter}</div></header>
     ${failure ? html`<div class="graph-empty"><p class="error" role="status">The graph could not be shown.</p><button type="button" onClick=${retry}>Try again</button></div>`
-      : html`<${Graph} app=${app} phone=${narrow.matches} panel=${state.panel} open=${onScreen()} snapshot=${state.snapshot} chat=${chat} onHours=${setHours} />`}
+      : html`<${Graph} app=${app} phone=${phone} panel=${state.panel} open=${onScreen()} snapshot=${state.snapshot} chat=${chat} onRead=${setGraph} />`}
   </section>`;
 }
 narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));

@@ -6,6 +6,7 @@ import { useMemo } from './preact.js';
 import { showStatus } from './drafts.js';
 import { crosses, curveOf, layoutOf, YOU } from './graph-layout.js';
 import { KIND_LABELS, Overlay } from './session-overlay.js';
+import { hiddenWords } from './shown-workspaces.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
 const READ_LIMIT = 60_000; // a read that never settles must not hold up the next one
@@ -23,7 +24,7 @@ function saying(session, names, failed) {
   if (state === 'closed') return 'Closed';
   if (state === 'merged') return 'Merged';
   if (failed) return 'Message not delivered';
-  if (state === 'waiting') return session.waitsFor ? `Waiting for ${names.get(session.waitsFor) ?? 'another session'}` : 'Told to wait';
+  if (state === 'waiting') return session.waitsFor ? `Waiting for ${names.get(session.waitsFor) ?? session.waitsForName ?? 'another session'}` : 'Told to wait';
   return report?.now || lastReply || (state === 'working' ? 'Working' : 'Idle');
 }
 function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
@@ -36,8 +37,8 @@ function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
 
 /** `phone`: whether the style sheet's condition for a phone holds; a width measured here would change with the scrollbar
  * each layout brings or takes. `panel`: what the user picked, `open`: the open session's conversation while the panel shows it, with its `snapshot`
- * and `chat(cards)`, which draws it. `onHours` hears the hide-after setting of each reading. All are main.js's. */
-export function Graph({ app, phone, panel, open, snapshot, chat, onHours }) {
+ * and `chat(cards)`, which draws it. `onRead` hears each reading, for the settings in the header. All are main.js's. */
+export function Graph({ app, phone, panel, open, snapshot, chat, onRead }) {
   const [graph, setGraph] = useState(null), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
   const load = useRef(null);
   load.current ??= oneAtATime(async () => {
@@ -45,7 +46,7 @@ export function Graph({ app, phone, panel, open, snapshot, chat, onHours }) {
     if (ok) {
       // A stop seen while a card shows the session's draft keeps it, also when this reading takes the card away.
       if (!body.warning) for (const { orchestrator, sessions } of body.projects) for (const session of [orchestrator, ...sessions]) if (session) showStatus(pathOf(session), session.status);
-      setGraph(body); onHours(body.hideAfterHours); setError(''); setStamp((count) => count + 1);
+      setGraph(body); onRead(body); setError(''); setStamp((count) => count + 1);
     } else setError(body.error || 'The graph could not be read.');
   });
   useEffect(() => {
@@ -98,13 +99,20 @@ export function Graph({ app, phone, panel, open, snapshot, chat, onHours }) {
       ${graph?.warning && html`<p class="quiet" role="status">${graph.warning}</p>`}</div>`}
     <div class="graph-space" ref=${space} inert=${!!panel}>
       ${!graph && !error && html`<p class="graph-empty quiet" role="status">Loading the graph…</p>`}
-      ${empty && html`<p class="graph-empty quiet">No session to show. Those at rest for more than ${graph.hideAfterHours === 1 ? 'an hour' : `${graph.hideAfterHours} hours`} are hidden. To see older ones, change “Hide after ${graph.hideAfterHours} h” above. <button type="button" class="link" data-place=${YOU} onClick=${() => app.pick({ kind: 'you' })}>See the quiet projects</button></p>`}
+      ${empty && html`<${Empty} ...${graph} phone=${phone} quiet=${() => app.pick({ kind: 'you' })} />`}
       ${layout && !empty && html`<${Canvas} graph=${graph} layout=${layout} names=${names} sessions=${sessions} picked=${picked} panel=${panel} app=${app} />`}
     </div>
     ${layout?.phone && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel} />`}
     ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} stamp=${stamp} snapshot=${snapshot} chat=${chat} app=${app}
       style=${beside(layout, layout?.at.get(found?.session.key ?? panel.key), space.current, size)} />`}
   </div>`;
+}
+
+// Why the graph is empty, and which setting in the header changes that.
+function Empty({ workspaces, hideAfterHours: hours, phone, quiet }) {
+  const count = workspaces.filter(({ hidden }) => hidden).length, { hidden: label, waiting } = hiddenWords(workspaces);
+  if (count && count === workspaces.length) return html`<p class="graph-empty quiet">All workspaces are hidden. To show one, choose “${label}” above.</p>`;
+  return html`<p class="graph-empty quiet">No session to show. ${count > 0 && `${count === 1 ? 'One workspace is' : `${count} workspaces are`} hidden. To show ${count === 1 ? 'it' : 'them'}, choose “${label}” above. `}${count ? 'Sessions' : 'Those'} at rest for more than ${hours === 1 ? 'an hour' : `${hours} hours`} are hidden${count ? ' too' : ''}. To see older ones, change “Hide after ${hours} h” ${phone && waiting ? `under “${label}”` : 'above'}. <button type="button" class="link" data-place=${YOU} onClick=${quiet}>See the quiet projects</button></p>`;
 }
 
 // The panel opens beside the session that was picked, so that session stays in sight; anything else takes the middle.
@@ -177,11 +185,12 @@ function Canvas({ graph, layout, names, sessions, picked, panel, app }) {
 function You({ graph, sessions, app, at, phone, inert }) {
   const { asking: asks, halted: stopped } = graph.counts ?? { asking: 0, halted: 0 };
   // With the mailbox unread, what is here is not all, so no number and no all clear.
-  const unknown = !graph.counts, label = unknown ? 'You, not known just now' : `You, ${asks || 'nothing'} waiting, ${stopped || 'nothing'} stopped`;
+  const unknown = !graph.counts, elsewhere = !!hiddenWords(graph.workspaces).waiting; // in a hidden workspace, so no all clear either
+  const label = unknown ? 'You, not known just now' : `You, ${asks || 'nothing'} waiting, ${stopped || 'nothing'} stopped`;
   const props = { type: 'button', 'aria-label': label, 'data-place': YOU, onClick: () => app.pick({ kind: 'you' }) };
   if (!phone) return html`<button ...${props} class="you ${asks ? 'asks' : ''}" style=${{ '--x': `${at.x}px`, '--y': `${at.y}px` }}><strong>You</strong>
-    <span>${unknown ? 'not known' : asks ? `${asks} waiting` : stopped ? '' : 'all clear'}</span>${stopped > 0 && html`<small>${stopped} stopped</small>`}</button>`;
+    <span>${unknown ? 'not known' : asks ? `${asks} waiting` : stopped ? '' : elsewhere ? 'none here' : 'all clear'}</span>${stopped > 0 && html`<small>${stopped} stopped</small>`}</button>`;
   const who = waitingKeys(graph, sessions, 'asking', 'halted').map((key) => sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key).name).join(', ');
   return html`<button ...${props} class="you-bar ${asks ? 'asks' : ''}" inert=${inert}><span class="you-dot">You</span>
-    <span class="you-text"><strong>${unknown ? 'What waits is not known' : [asks && `${asks} waiting for you`, stopped && `${stopped} stopped`].filter(Boolean).join(', ') || 'Nothing is waiting'}</strong><small>${who || (unknown ? 'The mailbox could not be read' : 'You are all caught up')}</small></span></button>`;
+    <span class="you-text"><strong>${unknown ? 'What waits is not known' : [asks && `${asks} waiting for you`, stopped && `${stopped} stopped`].filter(Boolean).join(', ') || 'Nothing is waiting'}</strong><small>${who || (unknown ? 'The mailbox could not be read' : elsewhere ? 'Not counting the hidden workspaces' : 'You are all caught up')}</small></span></button>`;
 }

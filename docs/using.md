@@ -94,6 +94,16 @@ the number on **Graph** does not change. A question you marked as not waiting ke
 its last session; its orchestrator alone keeps it only while it works, asks or owes a reply. When nothing is left, the
 graph says so, and **See the quiet projects** opens **You**, where a project gets its orchestrator.
 
+**All workspaces**, beside it, opens the list of workspaces: clear a checkbox to hide that workspace from the graph, and
+check it again to bring it back. Each change applies at once and holds for every screen of the app. The list has one entry
+per project, also when several workspaces belong to one repository, and also the quiet ones and hidden ones that are no
+longer in the workspace menu. A new workspace shows by itself. A hidden workspace leaves with its ring, sessions, lines and
+cards, its share of the number on **Graph** and its place under **Quiet projects**. Only the graph changes: its sessions,
+a handover and automatic handover go on, and **Workspace** and its menu stay as they are. The button then says how many are
+hidden and how much waits for you there, such as **2 hidden, 1 waiting**, and the list says in which workspace. A session
+in the graph that waits for one in a hidden workspace still names it. When all are hidden, the graph says so. On a phone
+one button holds both settings, with **Hide after** above the list. **Escape** or a press outside closes the list.
+
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
 terminal. What Relay opens always shows in Workspace.
 
@@ -115,7 +125,7 @@ own list of steps, what you decided and its latest messages. **Chat** is the con
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
 sessions. **Escape**, **✕** or a click beside the panel closes it.
 
-Choose **You** for everything that waits, in all projects:
+Choose **You** for everything that waits, in all projects the graph shows:
 
 - **Question**: a session asked through the mailbox. Choose or write an answer; the card shows the whole message before
   you send it. **Dismiss** takes the question off your list and sends nothing. A question whose answer waits in
@@ -129,7 +139,7 @@ Choose **You** for everything that waits, in all projects:
   the next midnight. **Close** stops counting it and takes it off the graph at most 12 hours later; the session itself does
   not change.
 
-Under the cards, **Quiet projects** lists the Git projects on this computer that have no orchestrator and nothing on the graph.
+Under the cards, **Quiet projects** lists the Git projects on this computer that have no orchestrator and nothing on the graph, without the hidden ones.
 
 A ring without an orchestrator, or a quiet project, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the

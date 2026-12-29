@@ -15,8 +15,22 @@
 
 .graph-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .graph-view > header { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 10px 24px; }
-.hide-after-label { margin-left: auto; min-height: 38px; color: var(--muted); white-space: nowrap; }
-.hide-after { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.graph-settings { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 8px; }
+.shown-workspaces { position: relative; }
+.shown-workspaces-label { min-height: 38px; color: var(--muted); white-space: nowrap; }
+.shown-workspaces-label strong, .shown-list strong { color: var(--waiting); font-weight: 600; }
+/* Over the graph, so opening it moves nothing. */
+.shown-list { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; width: 320px; max-height: min(60vh, 520px); overflow-y: auto; scrollbar-width: thin; outline: none; display: flex; flex-direction: column; padding: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .25); }
+.shown-list > * { flex: none; }
+.shown-list > p { margin: 0; padding: 4px 8px 8px; font-size: 13px; }
+.shown-list > label { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.shown-list > label input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.shown-list > label strong { flex: none; font-size: 13px; }
+.shown-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.shown-name small { display: block; font-size: 12px; color: var(--muted); }
+.hidden-workspace .shown-name { color: var(--muted); }
+.hide-after-label { min-height: 38px; color: var(--muted); white-space: nowrap; }
+.hide-after { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .hide-after label { min-height: 38px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .hide-after input { width: 68px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
 .hide-after p { order: -1; margin: 0; font-size: 13px; }
@@ -159,8 +173,17 @@
 @media (max-width: 760px) {
   .graph-view > header { padding: 10px 12px; }
   .graph-view > header .view-switch { flex: 1; }
-  .hide-after-label { min-height: 46px; }
-  /* A row of its own under the switch, only while it is open. */
+  /* One button for both settings: its list covers the graph from edge to edge, and starts with the other setting. */
+  .graph-view > header { position: relative; }
+  .graph-view > header .graph-settings { flex: none; }
+  .shown-workspaces { position: static; }
+  .shown-workspaces-label { height: 46px; padding-block: 0; font-size: 14px; line-height: 18px; }
+  .shown-workspaces-label small { display: block; font-size: 12px; line-height: 16px; }
+  .shown-list { left: 12px; right: 12px; top: calc(100% - 4px); width: auto; max-height: 70dvh; }
+  .shown-list > label { min-height: 44px; }
+  .shown-list > label input { width: 20px; height: 20px; }
+  .shown-list .hide-after-label { align-self: flex-start; min-height: 44px; margin: 6px 8px 8px; }
+  .shown-list .hide-after { padding: 6px 8px 8px; }
   .hide-after { width: 100%; }
   .hide-after label { flex: 1; }
   .hide-after input { min-height: 44px; }

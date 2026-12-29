@@ -14,7 +14,7 @@
 // The mailbox alone says who holds the role, and the app never writes it: it asks sessions to release or claim. What is
 // not known moves nothing. This module knows no agent: server.ts gives it what it may do to sessions.
 import { randomUUID } from "node:crypto";
-import type { DrivenAgent, StartOutcome } from "./config.ts";
+import { phraseOf, type DrivenAgent, type StartOutcome } from "./config.ts";
 import type { MailboxState, Role, Side } from "./mailbox-log.ts";
 import type { OrchestratorStore } from "./store.ts";
 
@@ -42,7 +42,7 @@ export interface Takeover {
   session?: Side; // the new session, only once its start was confirmed
   anyReview?: true; // the user said not to wait for a review
   tried?: true; // the stop of the old session went out
-  problem?: string; // why the last action did not work, a sentence for the screen
+  problem?: string; // why the last action did not work, a phrase as StartOutcome's reasons are
   trustDirectory?: string; // the folder the user would have to trust for the start
 }
 
@@ -166,7 +166,7 @@ function viewOf(takeover: Takeover, facts: Facts): TakeoverView {
   return { id, step, by, at, late: late(takeover, facts.now), reviewing: facts.reviewing, oldBusy: old?.needsUser ? "asking" : old?.working ? "working" : null,
     offers: offered, needsUser: offered.some((offer) => offer !== "cancel" && offer !== "ask-now") && !unknown,
     ...(from ? { from } : {}), ...(session ? { session } : {}), ...(fresh ? { fresh } : {}), ...(role.kind === "held" ? { holder: role.by } : {}),
-    ...(problem ? { problem } : {}), ...(trustDirectory ? { trustDirectory } : {}), ...(unknown ? { unknown: true as const } : {}),
+    ...(problem ? { problem: `${problem}.` } : {}), ...(trustDirectory ? { trustDirectory } : {}), ...(unknown ? { unknown: true as const } : {}),
     ...(permitted(takeover, facts) || !["waiting", "ready", "stopping"].includes(step) ? {} : { paused: facts.auto ? "mode" as const : "off" as const }) };
 }
 
@@ -248,20 +248,20 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
     const choices = choicesNow(project);
     if (!choices) {
       const reason = "No workspace here lists this project";
-      change(project, takeover, { problem: `${reason}.` });
+      change(project, takeover, { problem: reason });
       return { kind: "refused", reason };
     }
     const starting = toStep(project, takeover, "claiming");
     const outcome = await sessions.start(project, takeover.folder, choices, `${choices.message}\n\n${takeover.fresh ? REPLACE : CLAIM}`, trustDirectory);
     if (outcome.kind === "started") change(project, starting, { session: `${choices.agent}:${outcome.conversationId}` });
-    else change(project, starting, { problem: `${outcome.reason}.`, ...(outcome.kind === "refused" ? { step: "ready", trustDirectory: outcome.trustDirectory } : {}) });
+    else change(project, starting, { problem: outcome.reason, ...(outcome.kind === "refused" ? { step: "ready", trustDirectory: outcome.trustDirectory } : {}) });
     return outcome;
   }
   async function stop(project: string, takeover: Takeover) {
     const trying = change(project, takeover, { tried: true, problem: undefined });
     // At rest there is nothing to stop, and an agent may refuse a stop then.
     try { if (!seen.get(project)?.old?.atRest) await sessions.stop(takeover.from!); return true; }
-    catch (error) { change(project, trying, { problem: `${(error as Error).message.replace(/\.$/, "")}.` }); return false; }
+    catch (error) { change(project, trying, { problem: phraseOf(error) }); return false; }
   }
   async function keep(project: string, takeover: Takeover) {
     const keeping = toStep(project, takeover, "keeping"), told = await sessions.tell(takeover.from!, TEXTS.keep);

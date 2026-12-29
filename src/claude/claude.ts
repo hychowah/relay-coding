@@ -378,7 +378,7 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
     if ((prompt?.question?.id ?? prompt?.group?.id) !== answerTo)
       throw new Error("The question changed. Check the current prompt before replying");
     if (submittedQuestions.get(conversationId) === answerTo)
-      throw new QuestionAlreadySubmitted("A reply to this question was already submitted. Check the conversation.");
+      throw new QuestionAlreadySubmitted("A reply to this question was already submitted. Check the conversation");
   }
   return running;
 }

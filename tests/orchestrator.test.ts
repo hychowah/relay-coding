@@ -145,14 +145,14 @@ test("no release: after 10 minutes the user may ask again or start fresh, and a 
 
 test("a refused request or start says why and waits for the user", async (t) => {
   const { world, handOver, did, check, press, view, release, hold } = lifecycle(t);
-  world.tell = { kind: "refused", reason: "Not reached." };
+  world.tell = { kind: "refused", reason: "Not reached" };
   await handOver();
   await check();
   assert.deepEqual([did(), (await view())!.step, (await view())!.problem, (await view())!.offers], [["ask old"], "waiting", "Not reached.", ["retry", "cancel"]]);
-  world.tell = { kind: "unconfirmed", reason: "No answer." };
+  world.tell = { kind: "unconfirmed", reason: "No answer" };
   await press("retry");
   assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [["ask old"], "asked", ["retry", "fresh", "cancel"]]);
-  world.tell = { kind: "refused", reason: "Not reached." };
+  world.tell = { kind: "refused", reason: "Not reached" };
   await press("retry");
   assert.deepEqual([did(), (await view())!.step], [["ask old"], "asked"], "the first request may still have arrived");
   world.start = { kind: "refused", reason: "Not trusted", trustDirectory: PROJECT };
@@ -190,7 +190,7 @@ test("a new session that does not claim is reminded or given up, never started a
   await press("remind");
   assert.deepEqual([did(), (await view())!.late], [["remind new"], false]);
   pass(5 * minute);
-  world.tell = { kind: "refused", reason: "Not reached." };
+  world.tell = { kind: "refused", reason: "Not reached" };
   await press("remind");
   assert.deepEqual([did(), (await view())!.problem, (await view())!.offers, (await view())!.needsUser], [["remind new"], "Not reached.", ["remind", "give-back", "leave"], true]);
   world.tell = { kind: "sent" };

@@ -20,7 +20,7 @@ export interface Draft {
   reason?: string;
 }
 
-export const unknownOutcome = "a session may or may not have been created. Check the sessions before asking for this again.";
+export const unknownOutcome = "a session may or may not have been created. Check the sessions before asking for this again";
 
 /** Drafts in one small JSON file. Writes are synchronous so a status change is saved before any await. */
 export class DraftStore {
@@ -34,7 +34,7 @@ export class DraftStore {
       for (const draft of JSON.parse(readFileSync(this.file, "utf8")) as Draft[]) {
         // A stop between the create call and its answer leaves the outcome unknown.
         if (draft.status === "starting")
-          Object.assign(draft, { status: "failed", reason: `The coding app stopped while starting, so ${unknownOutcome}` });
+          Object.assign(draft, { status: "failed", reason: `The coding app stopped while starting, so ${unknownOutcome}.` });
         this.drafts.set(draft.id, draft);
       }
     }

@@ -155,14 +155,14 @@ export function catalogOf(listed: AgyModel[]): AgyCatalog {
       const current = recorded === undefined ? undefined : partsOf.get(recorded);
       let chosen: string | undefined;
       if (model !== undefined) {
-        if (!models.has(model)) return { refused: "Not one of Antigravity's models." };
+        if (!models.has(model)) return { refused: "Not one of Antigravity's models" };
         chosen = effort === undefined ? change(model, current?.effort) : entry(model, effort);
       } else {
-        if (recorded === undefined) return { refused: "Choose an Antigravity model first: agy keeps the effort of its own model." };
-        if (!current) return { refused: "Antigravity no longer lists this conversation's model. Choose a model first." };
+        if (recorded === undefined) return { refused: "Choose an Antigravity model first: agy keeps the effort of its own model" };
+        if (!current) return { refused: "Antigravity no longer lists this conversation's model. Choose a model first" };
         chosen = entry(current.model, effort);
       }
-      return chosen === undefined ? { refused: "Not one of this Antigravity model's efforts." } : { entry: chosen };
+      return chosen === undefined ? { refused: "Not one of this Antigravity model's efforts" } : { entry: chosen };
     },
   };
 }

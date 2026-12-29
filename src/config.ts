@@ -23,6 +23,9 @@ export type StartOutcome =
   | { kind: "unknown"; reason: string } // a session may or may not exist
   | { kind: "started"; conversationId: string };
 
+/** An error's message as such a reason. */
+export const phraseOf = (error: unknown) => (error as Error).message.replace(/\.$/, "");
+
 /** A session's model, reasoning effort and permission mode, as the screen chose them. */
 export interface SessionSettings { model?: string; effort?: string; permissionMode?: string }
 

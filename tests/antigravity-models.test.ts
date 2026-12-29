@@ -299,7 +299,7 @@ test("a model change keeps the effort the new model has, else takes the first ef
 
 test("a choice becomes one of agy's entries by one rule for + and settings, else the refusal the screen shows", () => {
   const { choose } = catalogOf(OBSERVED);
-  const NOT_MODEL = { refused: "Not one of Antigravity's models." }, NOT_EFFORT = { refused: "Not one of this Antigravity model's efforts." };
+  const NOT_MODEL = { refused: "Not one of Antigravity's models" }, NOT_EFFORT = { refused: "Not one of this Antigravity model's efforts" };
   // + : nothing is recorded, so a model alone takes the first effort agy lists for it.
   assert.deepEqual([choose({ model: "gemini-4-neon" }), choose({ model: "gemini-4-carbon", effort: "high" }),
     choose({ model: "gemini-pro-orchestrator" }), choose({ model: "gemini-4-carbon", effort: "xhigh" }),
@@ -319,8 +319,8 @@ test("a choice becomes one of agy's entries by one rule for + and settings, else
   assert.deepEqual([choose({ effort: "low" }, recorded), choose({ effort: "max" }, "gemini-4-carbon-medium"),
     choose({ effort: "high" }, "gemini-pro-orchestrator"), choose({ effort: "high" }), choose({ effort: "low" }, "gemini-9-high")],
     [{ entry: "gemini-4-neon-low" }, NOT_EFFORT, NOT_EFFORT,
-      { refused: "Choose an Antigravity model first: agy keeps the effort of its own model." },
-      { refused: "Antigravity no longer lists this conversation's model. Choose a model first." }]);
+      { refused: "Choose an Antigravity model first: agy keeps the effort of its own model" },
+      { refused: "Antigravity no longer lists this conversation's model. Choose a model first" }]);
 });
 
 test("a model id that is itself one of agy's entries keeps its suffixed entries as whole models, and a label naming another effort is kept", () => {

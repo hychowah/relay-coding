@@ -29,7 +29,7 @@ import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityMo
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
-import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
+import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityKept, AntigravityRuns, AppStarts, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHideAfter, LastModels, OrchestratorStore, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
@@ -89,11 +89,13 @@ const whileUploading = bodyLimit({ maxSize: ATTACHMENT_LIMITS.fileBytes,
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // Claude Code puts a repository's worktrees in <repository>/.claude/worktrees/<name>.
 const projectOf = (path: string) => path.replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
-const failed = (what: string, error: unknown) => ({ error: `${what}: ${(error as Error).message.replace(/\.$/, "")}.` });
+// A reason is a phrase without a final full stop, as StartOutcome's (config.ts) are; only what answers the screen adds it.
+const failure = (what: string, error: unknown) => `${what}: ${phraseOf(error)}`;
+const failed = (what: string, error: unknown) => ({ error: `${failure(what, error)}.` });
 // The agent may have taken the message (Codex keeps every copy; agy may yet type it), so the user checks before
 // sending it again.
 const unconfirmed = (agent: DrivenAgent, error: Error) =>
-  ({ error: `${agentNames[agent]} did not confirm the message (${error.message}). Check the conversation before sending it again.` });
+  `${agentNames[agent]} did not confirm the message (${error.message}). Check the conversation before sending it again`;
 // Nothing started: the screen offers to clear the stale Claude Code record, and only the user's next press does.
 const staleClaim = (c: Context, what: string, error: unknown) =>
   error instanceof StaleClaim ? c.json({ ...failed(what, error), staleClaim: true }, 409) : undefined;
@@ -240,7 +242,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
   // in the chosen mode, then gets the text; a new `agy acp` process creates one in the chosen mode, then gets the text.
   // Files from "+" go with the first message as each agent's send stages them.
-  // Each reason is a sentence the screen shows.
   async function start(target: Target, agent: DrivenAgent, directory: string, text: string,
     choice: SessionSettings & { name?: string; acceptedDirectory?: string; suggestTitle?: boolean } = {}, files: MessageFile[] = []) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
@@ -253,7 +254,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model, files }); break;
       default: return noCase(agent);
     }
-    if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}.` };
+    if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}` };
     if (outcome.kind === "unknown") return { kind: outcome.kind,
       reason: `${agentNames[agent]}'s answer was unclear (${outcome.reason}), so ${unknownOutcome}` };
     return { kind: outcome.kind, conversationId: outcome.conversationId };
@@ -261,14 +262,16 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Text the user typed on the screen: the body limit bounds it, so only blank text is refused.
   const typed = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
   // agy runs a message that starts with / as one of its commands, so no such text is sent to Antigravity.
-  const AGY_COMMAND = "Type Antigravity's commands in agy itself.";
+  const AGY_COMMAND = "Type Antigravity's commands in agy itself";
   const agyCommand = (agent: DrivenAgent, text: string) => agent === "antigravity" && text.trimStart().startsWith("/");
   // agy's list as it is now, split into models and their efforts (antigravity-models.ts): a model is one of its models,
   // an effort one of that model's, and what is sent to agy is always one of agy's own entries.
-  type Refused = { refused: string; status: 400 | 502 };
+  // `choice`: the agent does not have what was chosen; `unread`: its list, which would say, could not be read.
+  type Refused = { refused: string; why: "choice" | "unread" };
+  const refusedChoice = (c: Context, { refused, why }: Refused) => c.json({ error: `${refused}.` }, why === "choice" ? 400 : 502);
   async function agyCatalog(): Promise<AgyCatalog | Refused> {
     try { return catalogOf(await antigravityModels.list()); }
-    catch { return { refused: "Antigravity's models could not be listed.", status: 502 }; }
+    catch { return { refused: "Antigravity's models could not be listed", why: "unread" }; }
   }
   // A name the user typed on the screen: this app's title for a session, or Claude Code's name for a new one, which
   // other Claude Code sessions use to reach it. One trimmed line of 1 to 200 characters without control characters.
@@ -291,9 +294,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // A new session's settings as the screen names them, checked but for what only its agent's own list can say.
   function chosenFor(agent: DrivenAgent, input: Record<string, unknown>): SessionSettings | Refused {
     const choice = chosen(input, ["model", "effort", "permissionMode"]);
-    if (!choice) return { refused: "Not a model, effort or permission mode.", status: 400 };
+    if (!choice) return { refused: "Not a model, effort or permission mode", why: "choice" };
     if (choice.permissionMode !== undefined && !MODES[agent].is(choice.permissionMode))
-      return { refused: `Not one of ${agentNames[agent]}'s permission modes.`, status: 400 };
+      return { refused: `Not one of ${agentNames[agent]}'s permission modes`, why: "choice" };
     return choice;
   }
   // Those settings as the agent's start takes them now.
@@ -302,15 +305,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "claude": case "codex": return choice; // each takes the model and effort its own start checks, and a default mode
       case "antigravity": {
         // The screen always sends one; without it, the target's mode would apply, Always proceed included.
-        if (choice.permissionMode === undefined) return { refused: "Choose an Antigravity permission mode.", status: 400 };
+        if (choice.permissionMode === undefined) return { refused: "Choose an Antigravity permission mode", why: "choice" };
         if (choice.model === undefined)
-          return choice.effort === undefined ? choice : { refused: "Choose an Antigravity model for this effort.", status: 400 };
+          return choice.effort === undefined ? choice : { refused: "Choose an Antigravity model for this effort", why: "choice" };
         // agy's entry for the model and effort (`choose`). A new conversation has no recorded entry, so a model alone takes
         // the first effort agy lists for it.
         const catalog = await agyCatalog();
         if ("refused" in catalog) return catalog;
         const pick = catalog.choose(choice);
-        return "refused" in pick ? { refused: pick.refused, status: 400 } : { ...choice, model: pick.entry, effort: undefined };
+        return "refused" in pick ? { refused: pick.refused, why: "choice" } : { ...choice, model: pick.entry, effort: undefined };
       }
       default: return noCase(agent);
     }
@@ -328,7 +331,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     const request = typed(input.text);
     if (!request) return c.json({ error: "The request is empty.", draft: view(draft) }, 400);
-    if (agyCommand(draft.agent, request)) return c.json({ error: AGY_COMMAND, draft: view(draft) }, 400);
+    if (agyCommand(draft.agent, request)) return c.json({ error: `${AGY_COMMAND}.`, draft: view(draft) }, 400);
     const target = findTarget(draft.targetId);
     if (!target) return c.json({ error: "This repository is no longer configured.", draft: view(draft) }, 409);
     const accepted = input.trustDirectory;
@@ -340,10 +343,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (result.kind === "refused") {
       // Nothing was created, so the draft is ready to start again.
       store.update(draft, { status: "draft" });
-      return c.json({ error: `${result.reason} You can press Start again.`, trustDirectory: result.trustDirectory, draft: view(draft) }, 502);
+      return c.json({ error: `${result.reason}. You can press Start again.`, trustDirectory: result.trustDirectory, draft: view(draft) }, 502);
     }
     if (result.kind === "started") store.update(draft, { status: "started", startedAt: new Date().toISOString(), conversationId: result.conversationId });
-    else store.update(draft, { status: "failed", reason: result.reason });
+    else store.update(draft, { status: "failed", reason: `${result.reason}.` });
     return c.json({ draft: view(draft) });
   });
 
@@ -360,7 +363,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
-    if (agyCommand(agent, text)) return c.json({ error: AGY_COMMAND }, 400);
+    if (agyCommand(agent, text)) return c.json({ error: `${AGY_COMMAND}.` }, 400);
     // The request's files, checked as a message's are. None goes to another device yet.
     let files: MessageFile[] = [];
     if (input.files !== undefined) {
@@ -376,7 +379,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (input.name !== undefined && agent !== "claude") return c.json({ error: "Only a Claude Code session takes a name here." }, 400);
     if (input.name !== undefined && !name) return c.json({ error: nameRule }, 400);
     const shown = chosenFor(agent, input); // as the form names them, before agy's own entry replaces them
-    if ("refused" in shown) return c.json({ error: shown.refused }, shown.status);
+    if ("refused" in shown) return refusedChoice(c, shown);
     const caller = input.caller;
     if (caller !== undefined) {
       if (typeof caller !== "string" || !target.startApps?.includes(caller))
@@ -389,7 +392,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return c.json({ error: "Only this app's own screen can trust a folder or ask for a title." }, 400);
     }
     const choice = await asSent(agent, shown);
-    if ("refused" in choice) return c.json({ error: choice.refused }, choice.status);
+    if ("refused" in choice) return refusedChoice(c, choice);
     let places: string[];
     try { places = foldersOf(target, await treesOf(target)); }
     catch (error) { return c.json(unreachable(error) ?? failed("The worktrees could not be listed", error), 502); }
@@ -408,7 +411,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       }
       return c.json({ agent, id: result.conversationId });
     }
-    return c.json({ error: result.reason, ...(result.kind === "unknown" ? { uncertain: true } : {}), trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
+    return c.json({ error: `${result.reason}.`, ...(result.kind === "unknown" ? { uncertain: true } : {}), trustDirectory: result.kind === "refused" ? result.trustDirectory : undefined }, 502);
   });
 
   const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir);
@@ -926,9 +929,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return { text: text ?? "", files };
   }
 
-  /** How a send ended. `refused`: the conversation has nothing of it. `unconfirmed`: it may have it, so it is not sent again unasked. */
+  /** How a send ended. `refused`: the conversation has nothing of it. `unconfirmed`: it may have it, so it is not sent again unasked.
+      `why` names the refusals the user can act on: the question was answered already, or a stale record is in the way. */
   type Delivery = { kind: "sent"; answer: object } | { kind: "queued" }
-    | { kind: "refused" | "unconfirmed"; error: string; status: 409 | 502; staleClaim?: true };
+    | { kind: "refused" | "unconfirmed"; reason: string; why?: "question-closed" | "stale-claim" };
   type Outgoing = { text: string; files: MessageFile[]; requestId: string; answerTo?: string; resume?: ResumeRule; clearStaleClaim?: boolean };
   // Sends a checked message to its conversation. `delivered` is called once the agent has it, which for Antigravity can
   // be after the answer to this request: for one that waits in its queue, or that agy confirms late.
@@ -950,9 +954,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (method === "codex") reopen(agent, id);
         return { kind: "sent", answer: {} };
       } catch (error) {
-        if (error instanceof RpcUnconfirmed) return { kind: "unconfirmed", ...unconfirmed(agent, error), status: 502 };
+        if (error instanceof RpcUnconfirmed) return { kind: "unconfirmed", reason: unconfirmed(agent, error) };
         receipt.outcome = "refused";
-        return { kind: "refused", ...failed(files.length ? "Attachment send failed" : "The message was not sent", error), status: 502 };
+        return { kind: "refused", reason: failure(files.length ? "Attachment send failed" : "The message was not sent", error) };
       }
     });
     switch (agent) {
@@ -964,10 +968,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         try {
           const result = await claudeConversations.send(id, requestId, message);
           if (result.kind === "accepted") { delivered(); return { kind: "sent", answer: result.delivery }; }
-          return { kind: result.kind === "unconfirmed" ? "unconfirmed" : "refused", error: result.reason, status: result.kind === "question-closed" ? 409 : 502 };
+          return result.kind === "unconfirmed" ? { kind: "unconfirmed", reason: result.reason } : { kind: "refused", reason: result.reason, why: "question-closed" };
         } catch (error) {
-          const stale = error instanceof StaleClaim;
-          return { kind: "refused", ...failed("The message was not sent", error), status: stale ? 409 : 502, ...(stale ? { staleClaim: true } : {}) };
+          return { kind: "refused", reason: failure("The message was not sent", error), ...(error instanceof StaleClaim ? { why: "stale-claim" } : {}) };
         }
       default: return noCase(agent);
     }
@@ -980,7 +983,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "antigravity":
         if (answerTo !== undefined || resume !== undefined || clearStaleClaim !== undefined)
           return { refused: "Antigravity messages cannot answer a question or request a resume." };
-        return agyCommand(agent, text) ? { refused: AGY_COMMAND } : {};
+        return agyCommand(agent, text) ? { refused: `${AGY_COMMAND}.` } : {};
       case "claude":
         if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo))) return { refused: "Invalid question." };
         if (files.length && answerTo) return { refused: "Send attachments as a follow-up to Claude Code." };
@@ -1008,7 +1011,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const sent = await deliverTo(agent, id, { text, files, requestId, ...options }, delivered);
       if (sent.kind === "sent") return c.json(sent.answer);
       if (sent.kind === "queued") return c.json({ status: "queued" });
-      return c.json({ error: sent.error, ...(sent.staleClaim ? { staleClaim: true } : {}) }, sent.status);
+      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}) }, sent.why ? 409 : 502);
     };
     const question = input.mailboxQuestion;
     if (question === undefined) return send(() => {});
@@ -1088,7 +1091,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           // message in Codex's own reply form, which never interrupts the turn.
           const answered = await codexConversations.answerFollowUp(id, requestId, dismiss ? { dismiss: true } : { text: text! });
           return answered === "done" ? c.json({ ok: true }) : gone();
-        } catch (error) { return c.json(error instanceof RpcUnconfirmed ? unconfirmed(agent, error) : failed("The question could not be updated", error), 502); }
+        } catch (error) { return c.json(error instanceof RpcUnconfirmed ? { error: `${unconfirmed(agent, error)}.` } : failed("The question could not be updated", error), 502); }
       case "antigravity": {
         // A question agy asks this app's process: the user's reply, or Dismiss, which declines it.
         const answered = CONVERSATION_ID.test(requestId) ? antigravity.reply(id, requestId, dismiss ? { decline: true } : { text: text! }) : "gone";
@@ -1198,10 +1201,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         let change: AgySettingsChange = permissionMode !== undefined ? { mode: permissionMode as AgyMode } : { model: null };
         if (typeof model === "string" || effort !== undefined) {
           const catalog = await agyCatalog();
-          if ("refused" in catalog) return c.json({ error: catalog.refused }, catalog.status);
+          if ("refused" in catalog) return refusedChoice(c, catalog);
           // agy's entry for the model or effort (`choose`), worked out from the entry the next prompt runs with now.
           const recorded = antigravity.next(id).model, pick = catalog.choose({ model: settings.model, effort }, recorded);
-          if ("refused" in pick) return c.json({ error: pick.refused }, 400);
+          if ("refused" in pick) return c.json({ error: `${pick.refused}.` }, 400);
           change = { model: pick.entry, over: recorded };
         }
         try {
@@ -1259,17 +1262,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const main = trees[0]?.folder;
         if (main !== project) return refused("Git does not list this project's main worktree");
         const sent = await asSent(agent, choice);
-        if ("refused" in sent) return refused(sent.refused.replace(/\.$/, ""));
+        if ("refused" in sent) return refused(sent.refused);
         return start(target, agent, trees.some((tree) => tree.folder === folder) ? folder! : main, text, { ...sent, acceptedDirectory: agent === "claude" ? trustDirectory : undefined })
-          .then((outcome) => outcome.kind === "started" ? outcome : { ...outcome, reason: outcome.reason.replace(/\.$/, "") }, (error) => ({ kind: "unknown" as const, reason: (error as Error).message.replace(/\.$/, "") }));
+          .catch((error) => ({ kind: "unknown" as const, reason: phraseOf(error) }));
       },
       async tell(side, text) {
         const to = drivenOf(side);
-        if (!to) return { kind: "refused", reason: "This app does not send to this agent." };
+        if (!to) return { kind: "refused", reason: "This app does not send to this agent" };
         const sent = await deliverTo(to.agent, to.id, { text, files: [], requestId: randomUUID(), resume: "if-stopped" });
         if (sent.kind === "sent") return { kind: "sent" };
-        if (sent.kind === "queued") return { kind: "unconfirmed", reason: "The message waits in the session’s queue, which a restart of this app clears." };
-        return { kind: sent.kind, reason: sent.staleClaim ? `${sent.error} Open the session and resume it, then try again.` : sent.error };
+        if (sent.kind === "queued") return { kind: "unconfirmed", reason: "The message waits in the session’s queue, which a restart of this app clears" };
+        return { kind: sent.kind, reason: sent.why === "stale-claim" ? `${sent.reason}. Open the session and resume it, then try again` : sent.reason };
       },
       async stop(side) {
         const to = drivenOf(side);
@@ -1279,14 +1282,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     } });
   const orchestratorRefused = (c: Context, { refused, why }: OrchestratorRefusal) => c.json({ error: refused }, why === "stale" ? 409 : 502);
   // The choices the user gives a project's orchestrators, checked but for what only the agent's own list can say.
-  function orchestratorChoices(target: Target, input: Record<string, unknown>): OrchestratorChoices | { refused: string } {
+  function orchestratorChoices(target: Target, input: Record<string, unknown>): OrchestratorChoices | Refused {
     const agent = input.agent as DrivenAgent, message = typed(input.message);
-    if (!target.agents.includes(agent)) return { refused: `${target.name} allows ${target.agents.join(" or ")}.` };
-    if (!message) return { refused: "The start message is empty." };
-    if (agyCommand(agent, message)) return { refused: AGY_COMMAND };
+    if (!target.agents.includes(agent)) return { refused: `${target.name} allows ${target.agents.join(" or ")}`, why: "choice" };
+    if (!message) return { refused: "The start message is empty", why: "choice" };
+    if (agyCommand(agent, message)) return { refused: AGY_COMMAND, why: "choice" };
     const choice = chosenFor(agent, input);
     if ("refused" in choice) return choice;
-    if ([choice.model, choice.effort].some((value) => value !== undefined && value.length > 200)) return { refused: "Not a model, effort or permission mode." };
+    if ([choice.model, choice.effort].some((value) => value !== undefined && value.length > 200)) return { refused: "Not a model, effort or permission mode", why: "choice" };
     // Always explicit: a start hours later runs in the mode the user saw, whatever the workspace's has become.
     return { agent, ...choice, permissionMode: choice.permissionMode ?? modeOf(target, agent), message };
   }
@@ -1322,11 +1325,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       } catch { return c.json({ error: "The setting could not be saved." }, 500); }
     }
     const choices = orchestratorChoices(space.target, input);
-    if ("refused" in choices) return c.json({ error: choices.refused }, 400);
+    if ("refused" in choices) return refusedChoice(c, choices);
     // A choice the agent does not have is refused now, not once the old session gave up the role. When its list cannot be
     // read, only the start can tell.
     const known = await asSent(choices.agent, choices);
-    if ("refused" in known && known.status === 400) return c.json({ error: known.refused }, 400);
+    if ("refused" in known && known.why === "choice") return refusedChoice(c, known);
     if (action === "settings") {
       try {
         const kept = orchestrators.choose(project, choices);

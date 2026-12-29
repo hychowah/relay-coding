@@ -44,11 +44,8 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     assert.equal(await focused(label), true);
     await page.reload();
     await label.getByText('2 waiting').waitFor();
-    // Not under the quiet projects either, and back at once.
-    await page.route('**/api/orchestrators', (route) => route.fulfill({ json: { projects: ['atlas', 'tides'].map((name) => ({ key: `orchestrator:/srv/example/${name}`, name })) } }));
+    // Back at once.
     await page.getByRole('button', { name: /^You/ }).click();
-    await overlay(page).getByRole('button', { name: 'tides' }).waitFor();
-    assert.equal(await overlay(page).getByRole('button', { name: 'atlas' }).count(), 0);
     await overlay(page).getByText('Nothing is waiting in the workspaces that show').waitFor();
     await overlay(page).getByRole('button', { name: 'Close' }).click();
     await press(label);
@@ -146,7 +143,8 @@ test('Escape works after a press between the rows, and a save that fails once th
 test('two workspaces of one name show their folders, and an empty graph says how many are hidden', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t, PHONE), { page } = s;
   await page.route('**/api/graph', (route) => route.fulfill({ json: { projects: [], lines: [], waiting: [], hideAfterHours: 24, incomplete: true,
-    workspaces: [{ project: '/srv/example/one/app', name: 'app', hidden: true, waiting: 1 }, { project: '/srv/example/two/app', name: 'app' }] } }));
+    quiet: [],
+    workspaces: ['one', 'two'].map((name) => ({ key: `orchestrator:/srv/example/${name}/app`, project: `/srv/example/${name}/app`, name: 'app', ...(name === 'one' ? { hidden: true, waiting: 1 } : {}) })) } }));
   await s.open();
   await page.locator('.show-bar').tap();
   await s.show('Graph');

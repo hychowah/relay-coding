@@ -1,7 +1,7 @@
-// The panel over the graph: what waits for the user with the projects that have no orchestrator, one session as its summary
+// The panel over the graph: what waits for the user with the quiet projects, one session as its summary
 // or its chat, a project without an orchestrator, a feature that sessions share, or the messages between two sessions. It draws the graph's answer and
 // the open session's snapshot, and changes neither.
-import { api, html, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { html, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { WaitingList } from './waiting.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
@@ -34,7 +34,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
     title = 'Waiting for you';
     sub = graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : hiddenWords(graph.workspaces).waiting ? 'Nothing is waiting in the workspaces that show' : 'Nothing is waiting';
     body = html`<div class="overlay-body"><${WaitingList} items=${graph.waiting} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
-      <${OtherProjects} graph=${graph} app=${app} /></div>`;
+      <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
   } else if (panel.kind === 'project') {
     const project = graph.projects.find(({ key }) => key === panel.key), waits = project?.messagesWaiting;
     title = project?.name ?? panel.name;
@@ -103,18 +103,12 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {
   </div>`;
 }
 
-// The projects without an orchestrator that are not on the graph, but for the hidden ones: from here they get one.
-function OtherProjects({ graph, app }) {
-  const [projects, setProjects] = useState([]);
-  useEffect(() => {
-    let here = true;
-    api('/api/orchestrators').then(({ ok, body }) => { if (here && ok) setProjects(body.projects); });
-    return () => { here = false; };
-  }, []);
-  const quiet = projects.filter(({ key }) => !graph.projects.some((project) => project.key === key)
-    && !graph.workspaces.some((workspace) => workspace.hidden && workspace.key === key));
-  return quiet.length > 0 && html`<section><h3>Quiet projects</h3><p class="quiet">Nothing runs there. Choose one to start its orchestrator.</p>
-    <div class="quiet-projects">${quiet.map(({ key, name }) => html`<button type="button" key=${key} onClick=${() => app.pick({ kind: 'project', key, name })}>${name}</button>`)}</div></section>`;
+// The projects that are not on the graph: from here one opens its orchestrator, or gets one.
+function QuietProjects({ quiet, app }) {
+  return quiet.length > 0 && html`<section><h3>Quiet projects</h3><p class="quiet">None of these has a session on the graph. Choose one to open its orchestrator, or to start one.</p>
+    <div class="quiet-projects">${quiet.map(({ key, name, led, orchestrator }) => html`<button type="button" key=${key}
+      onClick=${() => orchestrator ? app.pick({ kind: 'session', tab: 'summary' }, orchestrator.conversation) : app.pick({ kind: 'project', key, name })}>
+      <strong>${name}</strong><small>${led ? 'Has an orchestrator' : 'No orchestrator'}</small></button>`)}</div></section>`;
 }
 
 function Pair({ a, b, names, stamp }) {

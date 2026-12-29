@@ -65,6 +65,10 @@ export interface GraphWorkspace {
   waiting?: number; // how much waits for the user in a hidden one; at least that much while the graph is `incomplete`
 }
 
+/** A project that is neither on the graph nor hidden, and has an orchestrator or can get one here. `led`: a session holds
+    its role, and `orchestrator` is that session where it is found. */
+export interface QuietProject { key: Side; name: string; led?: true; orchestrator?: GraphSession }
+
 type Sent = Pick<LoggedMessage, "from" | "to" | "kind" | "at" | "delivery" | "reason">;
 /** Two sides that exchanged messages, both on the graph. */
 export interface GraphLine {
@@ -103,7 +107,8 @@ export interface Graph {
   /** How much of `waiting` the user still has to deal with. Absent while `incomplete`, when nobody can say. */
   counts?: { asking: number; halted: number };
   hideAfterHours: number; // the user's setting: a session at rest for longer is not here
-  workspaces: GraphWorkspace[]; // in the order of `projects`; nothing of a hidden one is anywhere else here, but in `waitsForName` and a half's `name`
+  quiet: QuietProject[]; // in the order of `projects`; empty while `incomplete`, when nobody can say who holds a role
+  workspaces: GraphWorkspace[]; // in the order of `projects`, with the quiet ones; nothing of a hidden one is anywhere else here, but in `waitsForName` and a half's `name`
   notice?: string; // why there are no lines
   /** The mailbox could not be read now, so `waiting` lacks its questions and the halted sessions. */
   incomplete?: true;
@@ -111,8 +116,11 @@ export interface Graph {
 }
 
 /** A project the app knows. `path` is what it is called by wherever something is kept by project (`projectIn`), and
-    `folder` its main worktree's folder, which is another one when its Git data is in a folder of its own. */
-export interface KnownProject { path: string; folder: string; name: string }
+    `folder` its main worktree's folder, which is another one when its Git data is in a folder of its own.
+    `canStart`: one of its workspaces `startsOrchestrator`. */
+export interface KnownProject { path: string; folder: string; name: string; canStart?: true }
+/** Whether an orchestrator can start in a workspace: a Git repository on this computer, with an agent it allows. */
+export const startsOrchestrator = ({ target, trees }: { target: Target; trees: Worktree[] }) => deviceOf(target) === LOCAL_DEVICE && target.agents.length > 0 && trees.length > 0;
 /** Where a session's folder is. `listed`: in a worktree or folder some workspace lists, so its project is certain.
     `linked`: a linked worktree that still exists. */
 export interface Place { project: string; listed: boolean; linked: boolean; onDevice?: boolean }
@@ -128,6 +136,7 @@ export interface Places { projects: KnownProject[]; placeOf(folder: string): Pla
  */
 export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists: (folder: string) => boolean): Places {
   const names = new Map<string, string>(), folders = new Map<string, string>(), trees: { folder: string; root: string; project: string; whole: boolean }[] = [];
+  const starts = new Set(listed.filter(startsOrchestrator).map(({ trees }) => projectIn(trees)));
   const spaces = listed.map(({ target, trees }) => {
     const directory = placeKey(deviceOf(target), target.directory);
     return { directory, name: target.name, trees, project: projectIn(trees) ?? directory };
@@ -149,7 +158,7 @@ export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists
     const project = tree?.project ?? nested?.[1] ?? folder;
     return { project, listed: !!tree || !!nested, linked: root !== (folders.get(project) ?? project) && (onDevice || exists(root)), ...(onDevice ? { onDevice } : {}) };
   };
-  return { projects: [...names].map(([path, name]) => ({ path, folder: folders.get(path)!, name })),
+  return { projects: [...names].map(([path, name]) => ({ path, folder: folders.get(path)!, name, ...(starts.has(path) ? { canStart: true } : {}) })),
     placeOf(folder) {
       const place = known.get(folder) ?? find(folder);
       known.set(folder, place);
@@ -249,7 +258,9 @@ function claimsOf(reports: Map<Side, Report>) {
 /** The graph those facts make. */
 export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, hidden: saved, takeovers, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
   const hidden = hiddenIn(saved, places), messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
-  for (const [project, session] of mailbox?.orchestrators ?? []) if (session) roleOf.set(session, project);
+  // A role stored under what is now another project's folder, from before its Git data moved out of it, is out of date.
+  const moved = new Set(places.projects.flatMap(({ path, folder }) => path === folder ? [] : [folder]));
+  for (const [project, session] of mailbox?.orchestrators ?? []) if (session && !moved.has(project)) roleOf.set(session, project);
   const questions = new Map<Side, AskedQuestion[]>();
   for (const question of mailbox?.questions ?? [])
     if (stands(question.id) !== "settled") questions.set(question.session, [...questions.get(question.session) ?? [], question]);
@@ -314,8 +325,8 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
   }
 
   const all = rows.map(sessionOf);
-  // An orchestrator alone keeps its project only while there is something to see: it works, asks or owes a reply. A takeover keeps its project too.
-  const present = new Set(all.filter(({ shown, orchestrates, drawn }) => shown && (!orchestrates || drawn.state !== "asleep")).map(({ project }) => project).concat([...takeovers.keys()]));
+  // Any session that shows keeps its project, its orchestrator too, and so does a takeover.
+  const present = new Set(all.filter(({ shown }) => shown).map(({ project }) => project).concat([...takeovers.keys()]));
   const drawable = all.filter(({ project, orchestrates, shown }) => present.has(project) && (orchestrates || shown))
     .sort((a, b) => a.startedAt - b.startedAt || a.drawn.key.localeCompare(b.drawn.key));
   const shown = drawable.filter(({ project }) => !hidden.has(project));
@@ -331,6 +342,8 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
         ...(takeovers.has(project) ? { takeover: takeovers.get(project) } : {}),
         sessions: shown.filter((entry) => entry.project === project && !entry.orchestrates).map(({ drawn }) => drawn) };
     });
+
+  const quiet = incomplete ? [] : inOrder([...roleOf.values(), ...places.projects.filter(({ canStart }) => canStart).map(({ path }) => path)]).filter((project) => !present.has(project) && !hidden.has(project));
 
   const ends = new Set(projects.flatMap(({ key, sessions }) => [key, ...sessions.map((session) => session.key)]));
   const hiddenName = ({ drawn, project, orchestrates }: typeof all[number]) => orchestrates ? `${nameOf(project)} orchestrator` : drawn.title || "Untitled session";
@@ -382,13 +395,17 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
   }
   const { waiting, counts } = waitingIn(shown, (project) => !hidden.has(project));
   const folders = new Map(places.projects.map(({ path, folder }) => [path, folder]));
-  const workspaces = inOrder([...menu.keys(), ...present, ...hidden]).map((project): GraphWorkspace => {
+  const workspaces = inOrder([...menu.keys(), ...present, ...quiet, ...hidden]).map((project): GraphWorkspace => {
     const entry = { key: roleSide(project), project: folders.get(project) ?? project, name: nameOf(project) };
     if (!hidden.has(project)) return entry;
     const { asking, halted } = waitingIn(drawable.filter((entry) => entry.project === project), (own) => own === project).counts;
     return { ...entry, hidden: true, ...(asking + halted ? { waiting: asking + halted } : {}) };
   });
-  return { projects, lines: [...lines.values()], features, waiting, hideAfterHours, workspaces, ...(incomplete ? {} : { counts }) };
+  const quietOf = (project: string): QuietProject => {
+    const orchestrator = all.find((entry) => entry.project === project && entry.orchestrates)?.drawn;
+    return { key: roleSide(project), name: nameOf(project), ...(mailbox?.orchestrators.get(project) ? { led: true } : {}), ...(orchestrator ? { orchestrator } : {}) };
+  };
+  return { projects, lines: [...lines.values()], features, waiting, hideAfterHours, quiet: quiet.map(quietOf), workspaces, ...(incomplete ? {} : { counts }) };
 }
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */

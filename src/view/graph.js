@@ -82,7 +82,12 @@ export function Graph({ app, phone, panel, open, snapshot, chat, onRead }) {
     return { names, sessions };
   }, [graph]);
   // A picked session is its conversation, so it stays picked when its key changes, as after a handover.
-  const found = panel?.kind === 'session' ? [...sessions.values()].find(({ session }) => session.conversation.id === open?.id) : undefined;
+  // The orchestrator of a quiet project opens from You, and stays open when its project leaves the graph.
+  const led = () => (graph?.quiet ?? []).flatMap(({ name, orchestrator }) => orchestrator ? [{ session: orchestrator, project: name, name: `${name} orchestrator`, orchestrates: true }] : []);
+  const ofOpen = (entry) => panel?.kind === 'session' && entry?.session.conversation.id === open?.id, seen = useRef(null);
+  // A reading without the mailbox knows no quiet projects, so an open one stays as last read, with what is typed there.
+  const found = [...sessions.values(), ...led()].find(ofOpen) ?? (graph?.incomplete && ofOpen(seen.current) ? seen.current : undefined);
+  seen.current = found;
   // Closing the panel gives the keyboard back to what it was opened from.
   const picked = panel?.kind === 'you' ? YOU : panel?.kind === 'project' ? panel.key : panel?.kind === 'feature' ? panel.from : panel?.kind === 'pair' ? `${panel.a}|${panel.b}` : found?.session.key;
   const last = useRef(null);

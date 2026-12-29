@@ -130,6 +130,8 @@
 .context-bar span { display: block; height: 100%; background: var(--resting); }
 .context-bar.full span { background: var(--waiting); }
 .overlay-body .actions, .quiet-projects { display: flex; flex-wrap: wrap; gap: 8px; }
+.quiet-projects button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.quiet-projects small { display: block; font-size: 13px; color: var(--muted); }
 .orchestrator textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .orchestrator label.check { display: flex; align-items: flex-start; gap: 8px; }
 .orchestrator label.check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }

@@ -86,14 +86,16 @@ sidebar no longer has room for), is not in the graph and does not count, until s
 One that asks you something through the mailbox stays until you answer or dismiss the question, and one that needs another project until both sessions are told, you
 dismiss it, or it takes the need out of its status before you asked. A finished orchestrator
 keeps its ring only while another session, a start or a handover keeps its project there, and never shows as stopped.
+Otherwise its project is one of the **Quiet projects**, from where it opens.
 
 **Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
 message. Press it and enter 1 to 720 whole hours; it holds for every screen of the app. It counts for every session
 that is idle, waits for another session or was put off until tomorrow. A merged or closed one leaves after 12 hours or
 after your number, whichever comes first. A session that works, asks you something or shows as stopped always stays, so
-the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator keeps its ring while its project shows. A project leaves with
-its last session; its orchestrator alone keeps it only while it works, asks or owes a reply. When nothing is left, the
-graph says so, and **See the quiet projects** opens **You**, where a project gets its orchestrator.
+the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator counts like any other
+session, and also keeps its ring for as long as its project shows. A project leaves with the last of them. One that
+has an orchestrator or can get one is then among the **Quiet projects** (below). When nothing is left, the graph says so, and **See the quiet projects** opens **You**,
+where they are listed.
 
 **All workspaces**, beside it, opens the list of workspaces: clear a checkbox to hide that workspace from the graph, and
 check it again to bring it back. Each change applies at once and holds for every screen of the app. The list has one entry
@@ -164,9 +166,13 @@ messages, then press **Ask \<project>**. Once the orchestrator has the request, 
 you changed it meanwhile. A request that reached that orchestrator does not go again in the same words; the form says when
 you last asked, and other words can be asked. It is not offered with files attached or for a session on another device.
 
-Under the cards, **Quiet projects** lists the Git projects on this computer that have no orchestrator and nothing on the graph, without the hidden ones.
+Under the cards, **Quiet projects** lists the projects with nothing on the graph, without the hidden ones: each that has an
+orchestrator, and each Git project of the workspace menu on this computer that can get one. Each says which it is. One with
+an orchestrator opens it, with its **Summary**, **Chat** and handover, however long ago it last wrote. When
+that session is not found here, the panel says since when it has had the role. While the mailbox
+cannot be read, nobody can say who has an orchestrator, so the list is left out.
 
-A ring without an orchestrator, or a quiet project, opens **Start orchestrator**: the agent, model, effort, permission mode
+A ring without an orchestrator, or a quiet project without one, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the
 session to take the role, shown under your message.
 

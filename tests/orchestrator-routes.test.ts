@@ -389,6 +389,7 @@ test("a saved permission mode the agent does not have counts as one that skips a
 
 test("a repository whose Git data is in a folder of its own works in its working folder, with the role and records of that folder's path", async (t) => {
   const { request, post, act, begin, read, hold, wrote, claim, check, ran, restart, db, old, repo, project, dir } = await led(t, ".git-local");
+  assert.equal((await request("/api/orchestrators")).status, 400, "no project named");
   // As they stand from before: the role, the saved choices and the hidden choice all by the Git folder's path.
   hold(old);
   const choices = { agent: "claude", permissionMode: "plan", message: "Lead." };

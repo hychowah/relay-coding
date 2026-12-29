@@ -9,7 +9,7 @@ import type { ChangeRecord, GraphChoice } from "../src/store.ts";
 
 const now = new Date(2026, 11, 28, 12).getTime(), minute = 60_000, hour = 60 * minute, day = 24 * hour;
 const project = "/srv/relay", role = `orchestrator:${project}`;
-const places = placesOf([{ target: { id: "relay", name: "Relay", directory: project } as any,
+const places = placesOf([{ target: { id: "relay", name: "Relay", directory: project, agents: [] } as any,
   trees: ["", "/.claude/worktrees/one", "/.claude/worktrees/gone"].map((end) => ({ folder: project + end }) as any) }], (folder) => !folder.endsWith("gone"));
 const linked = `${project}/.claude/worktrees/one`;
 
@@ -141,9 +141,9 @@ test("finished sessions leave by age, and a project with its last one", () => {
   w.say(role, one, "merged", { at: now - 11 * hour });
   assert.deepEqual([w.find(one)?.state, w.find(one)?.since], ["merged", now - 11 * hour]);
   assert.equal(w.graph().projects.length, 1);
-  assert.deepEqual(w.graph({ now: now + 2 * hour }).projects, [], "its sleeping orchestrator does not keep it");
-  w.rows.at(-1)!.status = "running";
-  assert.equal(w.graph({ now: now + 2 * hour }).projects[0]!.orchestrator?.state, "working");
+  const later = w.graph({ now: now + 2 * hour }).projects;
+  assert.deepEqual([later[0]!.orchestrator?.state, later[0]!.sessions], ["asleep", []], "its orchestrator at rest keeps it for its own hours");
+  assert.deepEqual(w.graph({ now: now + 23 * hour }).projects, []);
 });
 
 /** One session in each state at rest, the last message of each `age` ago, in a project that a working session keeps. */
@@ -203,10 +203,13 @@ test("what works, asks or stopped before it finished always stays", () => {
   assert.equal(find(halted), "idle");
 });
 
-test("a project leaves with its last shown session, unless its orchestrator works, asks or owes a reply", () => {
+test("a project leaves with its last shown session, its orchestrator included", () => {
   const w = world(), hideAfterHours = 5, lead = w.orchestrator({ lastWriteAt: now - 6 * hour }), one = w.session({ folder: project, lastWriteAt: now - 6 * hour });
   const projects = () => w.graph({ hideAfterHours }).projects.map(({ orchestrator, sessions }) => [orchestrator?.state, sessions.length]);
   assert.deepEqual([w.graph().projects.length, projects()], [1, []]);
+  w.rows[0]!.lastEntryAt = w.rows[0]!.lastWriteAt = now - 5 * hour + minute;
+  assert.deepEqual(projects(), [["asleep", 0]], "an orchestrator alone stays for its hours");
+  w.rows[0]!.lastEntryAt = w.rows[0]!.lastWriteAt = now - 6 * hour;
   w.rows[0]!.status = "running";
   assert.deepEqual(projects(), [["working", 0]]);
   w.rows[0]!.status = "idle";
@@ -215,6 +218,33 @@ test("a project leaves with its last shown session, unless its orchestrator work
   w.settled.add(question);
   w.say(one, role, "question", { replyDue: true });
   assert.deepEqual(projects(), [["halted", 0]]);
+});
+
+test("a project off the graph is a quiet one when it has an orchestrator or can get one, and hiding it takes it from there too", () => {
+  const w = world(), old = now - 25 * hour, git = (id: string, fields = {}) => ({ target: { id, name: id, directory: `/srv/${id}`, agents: ["claude"], ...fields } as any, trees: [{ folder: fields && "device" in fields ? `box:/srv/${id}` : `/srv/${id}`, branch: "main" }] });
+  const places = placesOf([git("led"), git("free"), git("busy"), git("read", { agents: [] }), git("away", { device: "box" }), { ...git("plain"), trees: [] }], () => true);
+  const hold = (id: string, fields: object) => { const side = w.session({ folder: `/srv/${id}`, ...fields }); w.log.orchestrators.set(`/srv/${id}`, side); return side; };
+  const led = hold("led", { lastWriteAt: old }), finished = hold("done", { finished: true });
+  w.session({ folder: "/srv/busy" });
+  w.log.orchestrators.set("/srv/gone", "claude:gone");
+  w.log.orchestrators.set("/srv/released", undefined);
+  const graph = (fields: Partial<GraphFacts> = {}) => w.graph({ places, ...fields });
+  const quiet = (fields?: Partial<GraphFacts>) => graph(fields).quiet.map(({ key, name, led, orchestrator }) => [key, name, !!led, orchestrator && `claude:${orchestrator.conversation.id}`]);
+  // In menu order, then those no workspace lists: `done` has a finished orchestrator, and that of `gone` is nowhere.
+  assert.deepEqual(quiet(), [["orchestrator:/srv/led", "led", true, led], ["orchestrator:/srv/free", "free", false, undefined],
+    ["orchestrator:/srv/done", "done", true, finished], ["orchestrator:/srv/gone", "gone", true, undefined]]);
+  assert.deepEqual(graph().projects.map(({ name }) => name), ["busy"]);
+  assert.ok(["done", "gone"].every((id) => graph().workspaces.some(({ name }) => name === id)), "so they can be hidden");
+  assert.deepEqual(quiet({ hidden: new Set(["/srv/led", "/srv/free", "/srv/gone"]) }).map(([, name]) => name), ["done"]);
+  assert.deepEqual(quiet({ incomplete: true, mailbox: undefined }), [], "nobody can say who holds a role");
+  // A role from before its Git data moved out of the folder makes no second project.
+  const own = { ...atlas().own, target: { ...atlas().own.target, agents: ["claude"] } }, stale = world(), side = stale.session({ folder: "/srv/atlas", lastWriteAt: old });
+  stale.log.orchestrators.set("/srv/atlas", side);
+  const movedOut = stale.graph({ places: placesOf([own], () => true) });
+  assert.deepEqual([movedOut.quiet, movedOut.workspaces.length], [[{ key: atlasRole, name: "Atlas" }], 1]);
+  // Within its hours the orchestrator is on the graph instead.
+  w.rows[0]!.lastEntryAt = w.rows[0]!.lastWriteAt = now - hour;
+  assert.deepEqual([graph().projects.map(({ name, orchestrator }) => [name, orchestrator?.state]), quiet().map(([, name]) => name)], [[["led", "asleep"], ["busy", undefined]], ["free", "done", "gone"]]);
 });
 
 test("the hours count from the last message or step, not from what an agent adds to an idle transcript", () => {
@@ -310,8 +340,7 @@ test("a change keeps its project once git no longer lists its worktree", () => {
   const w = world(), one = w.session({ folder: "/srv/relay-fix-x" });
   w.orchestrator();
   w.report(one);
-  assert.equal(w.graph().projects.length, 1);
-  assert.equal(w.graph().projects[0]!.name, "relay-fix-x");
+  assert.deepEqual(w.graph().projects.map(({ name }) => name), ["Relay", "relay-fix-x"]);
   w.say(role, one, "merged", { delivery: "failed" });
   assert.deepEqual([w.find(one)?.stage, w.graph().projects.map(({ name }) => name)], ["merged", ["Relay"]]);
 });
@@ -326,15 +355,13 @@ test("a wait that failed tells nobody to wait", () => {
   assert.equal(w.find(two)?.state, "waiting");
 });
 
-test("an orchestrator whose own change was merged is asleep, and alone keeps no project", () => {
+test("an orchestrator whose own change was merged is asleep, and stays like any orchestrator at rest", () => {
   const w = world(), lead = w.session({ lastWriteAt: now - 2 * hour });
   w.say(role, lead, "merged", { at: now - hour });
   assert.equal(w.find(lead)?.state, "merged");
   w.log.orchestrators.set(project, lead);
   w.log.messages.length = 0;
   w.kept.set(lead, { project, stage: "merged", at: now - hour });
-  assert.deepEqual(w.graph().projects, []);
-  w.session();
   assert.deepEqual([w.find(role)?.state, w.find(role)?.stage], ["asleep", undefined]);
 });
 
@@ -355,8 +382,8 @@ test("while the mailbox cannot be read no session counts as halted, and an answe
 });
 
 test("a folder belongs to its worktree's repository, and projects keep the menu's order", () => {
-  const listed = [{ target: { id: "b", name: "Beta", directory: "/srv/b" } as any, trees: [] },
-    { target: { id: "a", name: "Alpha fix", directory: "/srv/a-fix" } as any, trees: [{ folder: "/srv/a" }, { folder: "/srv/a-fix" }] as any }];
+  const listed = [{ target: { id: "b", name: "Beta", directory: "/srv/b", agents: [] } as any, trees: [] },
+    { target: { id: "a", name: "Alpha fix", directory: "/srv/a-fix", agents: [] } as any, trees: [{ folder: "/srv/a" }, { folder: "/srv/a-fix" }] as any }];
   const found = placesOf(listed, () => true), of = (folder: string) => { const { project, linked } = found.placeOf(folder); return [project, linked]; };
   assert.deepEqual(found.projects, [{ path: "/srv/b", folder: "/srv/b", name: "Beta" }, { path: "/srv/a", folder: "/srv/a", name: "a" }]);
   assert.deepEqual([of("/srv/a"), of("/srv/a-fix/src"), of("/srv/b"), of("/srv/b/inside"), of("/srv/c/.claude/worktrees/x"), of("/srv/a/.claude/worktrees/new/src")],
@@ -366,8 +393,8 @@ test("a folder belongs to its worktree's repository, and projects keep the menu'
 /** Workspaces of one repository whose Git data is at `git`: its working folder's, and a linked worktree's that may not know that folder. */
 const separateGit = "/srv/atlas/.git-local", atlasRole = `orchestrator:${separateGit}`;
 const atlas = (git = separateGit, linkedKnows = true) => {
-  const own = { target: { id: "atlas", name: "Atlas", directory: "/srv/atlas" } as any, trees: [{ folder: "/srv/atlas", gitName: git }, { folder: "/srv/atlas-fix" }] as any };
-  const fix = { target: { id: "fix", name: "Atlas fix", directory: "/srv/atlas-fix" } as any, trees: [linkedKnows ? own.trees[0] : { folder: git }, { folder: "/srv/atlas-fix" }] as any };
+  const own = { target: { id: "atlas", name: "Atlas", directory: "/srv/atlas", agents: [] } as any, trees: [{ folder: "/srv/atlas", gitName: git }, { folder: "/srv/atlas-fix" }] as any };
+  const fix = { target: { id: "fix", name: "Atlas fix", directory: "/srv/atlas-fix", agents: [] } as any, trees: [linkedKnows ? own.trees[0] : { folder: git }, { folder: "/srv/atlas-fix" }] as any };
   return { own, fix };
 };
 
@@ -442,9 +469,9 @@ test("a session that waits for another session in a hidden workspace names that 
 
 test("the list has every workspace of the menu, what else is on the graph, and hidden ones no workspace lists", () => {
   const w = world(), names = (...hidden: string[]) => w.graph({ hidden: new Set(hidden), places: placesOf([
-    { target: { id: "b", name: "Beta", directory: "/srv/b" } as any, trees: [{ folder: "/srv/b" }] as any },
-    { target: { id: "fix", name: "Beta fix", directory: "/srv/b-fix" } as any, trees: [{ folder: "/srv/b" }, { folder: "/srv/b-fix" }] as any },
-    { target: { id: "a", name: "Alpha", directory: "/srv/a" } as any, trees: [] }], () => true) }).workspaces.map(({ name, hidden }) => [name, !!hidden]);
+    { target: { id: "b", name: "Beta", directory: "/srv/b", agents: [] } as any, trees: [{ folder: "/srv/b" }] as any },
+    { target: { id: "fix", name: "Beta fix", directory: "/srv/b-fix", agents: [] } as any, trees: [{ folder: "/srv/b" }, { folder: "/srv/b-fix" }] as any },
+    { target: { id: "a", name: "Alpha", directory: "/srv/a", agents: [] } as any, trees: [] }], () => true) }).workspaces.map(({ name, hidden }) => [name, !!hidden]);
   w.session({ folder: "/srv/new", lastWriteAt: now - minute });
   assert.deepEqual(names(), [["Beta", false], ["Alpha", false], ["new", false]], "two workspaces of one repository are one");
   assert.deepEqual(names("/srv/gone", "/srv/b"), [["Beta", true], ["Alpha", false], ["gone", true], ["new", false]]);

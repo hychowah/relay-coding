@@ -36,12 +36,12 @@ import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
-import { isSide, mailboxLog, roleSide } from "./mailbox-log.ts";
+import { isSide, mailboxLog } from "./mailbox-log.ts";
 import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
 import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
-import { createSessionGraph, placesOf } from "./session-graph.ts";
+import { createSessionGraph, placesOf, startsOrchestrator } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { projectIn, relistFor, sessionFolders, treeOf, type Change, type Worktree } from "./workspace.ts";
 import { localHost } from "./workspace-host.ts";
@@ -1294,9 +1294,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The orchestrators this app starts and hands over (orchestrator.ts), by the same starts, sends and stops as the
   // screen's. A project is a Git repository on this computer that a workspace of the menu lists (`projectIn`).
-  const projectSpaces = async () => (await listings(workspaces().filter((target) => !target.device && target.agents.length))).filter(({ trees }) => trees.length);
   async function projectSpace(project: string) {
-    const spaces = (await projectSpaces()).filter(({ trees }) => projectIn(trees) === project), folder = placesOf(spaces, existsSync).projects[0]?.folder;
+    const spaces = (await listings(workspaces())).filter((space) => startsOrchestrator(space) && projectIn(space.trees) === project), folder = placesOf(spaces, existsSync).projects[0]?.folder;
     return spaces.find(({ target }) => target.directory === folder) ?? spaces.find(({ trees }) => trees[0]!.folder === folder);
   }
   const drivenOf = (side: string) => { const { agent, id } = conversationOf(side); return isDriven(agent) ? { agent, id } : undefined; };
@@ -1363,8 +1362,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   }
   app.get("/api/orchestrators", async (c) => {
     const project = c.req.query("project");
-    // Without a project, every one without an orchestrator that can have one started here, also those not on the graph.
-    if (project === undefined) return c.json({ projects: placesOf(await projectSpaces(), existsSync).projects.filter(({ path }) => ["released", "never"].includes(mailbox.role(path).kind)).map(({ path, name }) => ({ key: roleSide(path), name })) });
+    if (project === undefined) return c.json({ error: "Not a project" }, 400);
     const space = await projectSpace(project);
     const { choices, ...state } = await orchestrators.read(project);
     return c.json({ ...state, texts: ORCHESTRATOR_TEXTS, ...(orchestrators.unavailable ? { unavailable: orchestrators.unavailable } : {}),

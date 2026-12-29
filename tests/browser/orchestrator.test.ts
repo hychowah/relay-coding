@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -9,7 +8,7 @@ import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { releaseRole } from '../../packages/coding-mailbox/src/roles.ts';
 import { TEXTS } from '../../src/orchestrator.ts';
 import { claudeAgents, said, transcript } from '../fixture.ts';
-import { PHONE, closed, graphScene, overlay } from './graph-scene.ts';
+import { PHONE, closed, graphScene, overlay, tab } from './graph-scene.ts';
 
 const minute = 60_000;
 
@@ -104,13 +103,14 @@ test('Hand over goes step by step in the panel, and a button that comes under th
   assert.deepEqual(s.failures, []);
 });
 
-test('a project without an orchestrator gets one from its ring, and a quiet one from You; the + form keeps its own choices', { timeout: 60_000 }, async (t) => {
+test('a project without an orchestrator gets one from its ring, and a quiet one from You, where one with an orchestrator opens it; the + form keeps its own choices', { timeout: 60_000 }, async (t) => {
   const s = await scene(t), { page, section, button, hub, repo, dir } = s;
   for (const name of ['quiet-one', 'led-one']) {
     execFileSync('git', ['init', '-q', '-b', 'main', join(dir, name)]);
     assert.equal((await s.post('/api/workspaces', { folder: join(dir, name) })).status, 200);
   }
-  s.db.prepare('INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)').run(join(dir, 'led-one'), `claude:${randomUUID()}`);
+  const rests = s.session('Led one orchestrator', join(dir, 'led-one'), 25 * 60);
+  s.db.prepare('INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)').run(join(dir, 'led-one'), rests);
   s.db.prepare('DELETE FROM orchestrators WHERE project = ?').run(repo);
   await s.openGraph();
   // The app saves which sessions work at a moment of its own, so that is left out.
@@ -142,8 +142,23 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /^You, / }).click();
   await overlay(page).getByRole('button', { name: 'quiet-one' }).waitFor();
-  assert.equal(await overlay(page).getByRole('button', { name: 'led-one' }).count(), 0, 'it has an orchestrator');
-  await overlay(page).getByRole('button', { name: 'quiet-one' }).click();
+  // One whose orchestrator is at rest for longer than the graph shows it opens that orchestrator, with all its panel has.
+  await overlay(page).getByRole('button', { name: 'led-one Has an orchestrator' }).click();
+  await button('Hand over to a new session').waitFor();
+  assert.match(await overlay(page).locator('.overlay-title').innerText(), /Led one orchestrator\s+led-one · Orchestrator · Claude Code/);
+  // A reading without the mailbox knows no quiet projects, and what is typed here stays.
+  await button('Change').click();
+  await section.getByRole('textbox', { name: 'Start message' }).fill('Lead it.');
+  await page.route('**/api/graph', async (route) => route.fulfill({ json: { ...await (await s.request('/api/graph')).json(), incomplete: true, quiet: [], counts: undefined } }), { times: 1 });
+  await page.waitForResponse('**/api/graph', { timeout: 20_000 }); // the graph's next reading
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await section.getByRole('textbox', { name: 'Start message' }).inputValue(), 'Lead it.');
+  await tab(page, 'Chat').click();
+  await overlay(page).getByText('The parser reads the new format.').waitFor();
+  await page.keyboard.press('Escape');
+  await closed(page);
+  await page.getByRole('button', { name: /^You, / }).click();
+  await overlay(page).getByRole('button', { name: 'quiet-one No orchestrator' }).click({ timeout: 20_000 }); // with the next reading
   await button('Start orchestrator').waitFor();
   assert.equal(await overlay(page).locator('h2').innerText(), 'quiet-one');
   assert.deepEqual(s.failures, []);

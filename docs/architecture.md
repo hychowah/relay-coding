@@ -82,6 +82,37 @@ Codex's commands and its daemon still run with `agentEnvironment()` alone, so th
 the markers of whatever launched this server, which the user's terminal and agy drop (`userEnvironment`). Passing
 Codex's through `userEnvironment` too is a change of its own, with Codex's tests.
 
+## Area check
+
+Should a part become a module of its own? Checked at `ecc8f3b` (2026-12-29). Raise a part again only when its reason
+no longer holds.
+
+- **Projects and places: proposed.** Which workspaces exist, their worktrees, and which project a folder belongs to
+  are decided in `src/workspace.ts`, `src/session-graph.ts` (`placesOf`, `hiddenIn`, `startsOrchestrator`) and
+  closures in `src/server.ts`. `6bc2a44` had to change one such rule in all three, and `src/server.ts` takes the rules
+  for asks, orchestrator starts and the page assistant from the graph's module. The proposal: one module,
+  `src/workspaces/`, that imports neither the graph nor an agent. All projects groups by `projectOf`, the graph by
+  `placesOf`: a linked worktree outside `.claude/worktrees` is a project of its own in the first and part of its
+  repository in the second.
+- **Saved records: proposed.** One helper for reading and saving a record, with the rule for a damaged file, and each
+  feature keeps the check of its own record beside its rules; no new folder. Today `src/store.ts` imports from
+  `orchestrator.ts`, `project-asks.ts`, `assistant.ts` and `visits.ts`, which import their store's type back, and four
+  stores each write the rule that a damaged file is not taken for empty.
+- Start, send and stop in `src/server.ts`: fine. They are apart from the routes, and no fix had to be repeated there.
+- HTTP routes in `src/server.ts`: fine. The file is large and changes often, because it checks input and connects the
+  parts.
+- Page assistant, orchestrator lifecycle, project asks, visits: fine. Each has its rules in one place, gets its
+  actions passed in and is tested alone.
+- Session graph: fine once the places rules leave it.
+- Mailbox reader, session listings, reply questions, transcripts, code reads, design history: fine. Each has one
+  owner.
+- Account usage: fine. `codexWeeklyUsage` speaks Codex's protocol; move it to `src/codex/` when usage code next
+  changes.
+- Agent folders, devices, the JSON-RPC peer, PTY hosts, the permission hook, the coding mailbox: fine. Import rules
+  guard them.
+- Graph, design, code and approval parts of the screen: fine. They are split by what they own and used as whole
+  components.
+
 ## Checks
 
 The pre-commit hook runs `python3 tools/check_structure.py --staged`. It checks

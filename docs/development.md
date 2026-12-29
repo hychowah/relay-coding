@@ -241,8 +241,16 @@ not measured, and a card over a phone's keyboard was tried only as a shorter win
 
 Files that a session shows the user are tested with synthetic files and mailboxes: what may be shown, the copy and how
 long it is kept in `packages/coding-mailbox/tests/session-files.test.ts`, and reading and serving it in
-`tests/shown-files.test.ts`. No real agent has called `show_file`. Not verified: which folder Codex's shared daemon and
+`tests/shown-files.test.ts`. The cards and the viewer are tested in headless Chromium, in a frame sandboxed as Relay's
+(`tests/browser/file-viewer.test.ts`): hostile HTML and PDF files against a local server that counts what reaches it, a
+broken, a huge and a 99-page PDF, and a pinch from synthetic touches. Scrolling 60 scanned pages (200 dpi) at a phone's size, all of
+Chromium's processes levelled off near 800 MB, from 290 MB at the first page (measured by hand on 2026-12-29). Not verified: a real phone, Relay's own app, what
+Android's Back does while a file is open, Safari and Firefox. No real agent has called `show_file`. Not verified: which folder Codex's shared daemon and
 `agy acp` start the mailbox in, and whether Codex's sandbox lets a command write to the session's own folder under `/tmp`.
+
+pdf.js (`pdfjs-dist`, Apache-2.0) loads only when a PDF is opened: 0.5 MB and a worker of 1.3 MB before compression. Its
+npm package brings an optional native canvas for Node (35 MB on Linux), which this app never loads. It is not left out,
+because `--omit=optional` would also leave out esbuild's own program.
 
 The coding mailbox's delivery is verified only against the stand-ins, in `packages/coding-mailbox/tests/`: for
 Claude Code, through the app's own `deliver` with the stand-in `claude` command and daemon (a running worker, live-only

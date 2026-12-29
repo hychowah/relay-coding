@@ -1,7 +1,7 @@
 // Bundles the screen into the ignored build/view; rebuild after screen changes.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,7 +25,19 @@ const LIBRARIES: Record<string, string> = {
   "markdown-it": "markdown-it/index.mjs",
   "xterm": "@xterm/xterm/lib/xterm.mjs",
   "addon-fit": "@xterm/addon-fit/lib/addon-fit.mjs",
+  "pdfjs": "pdfjs-dist/legacy/build/pdf.min.mjs",
 };
+// What pdf.js asks for by name while it reads a PDF: its worker, the maps that Asian text needs when its font is not in
+// the file, and the decoders of scanned pages, as JavaScript, because the screen's policy runs no WebAssembly. They sit
+// in one folder named by a hash of them all. Without a map or a decoder, pdf.js leaves that text or picture out.
+// Its standard fonts are not here: the policy loads no font, and the device's own stand in.
+const pdfPackage = resolve(here, "node_modules/pdfjs-dist");
+const pdfFiles: [name: string, from: string][] = [["worker.js", "legacy/build/pdf.worker.min.mjs"],
+  ...["jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js"].map((name): [string, string] => [name, `wasm/${name}`]),
+  ...readdirSync(resolve(pdfPackage, "cmaps")).filter((name) => name.endsWith(".bcmap")).sort().map((name): [string, string] => [name, `cmaps/${name}`])];
+const pdfHash = createHash("sha256");
+for (const [name, from] of pdfFiles) pdfHash.update(name).update(readFileSync(resolve(pdfPackage, from)));
+const pdfFolder = `pdf-${pdfHash.digest("hex").slice(0, 12)}`;
 const CODE_LIBRARY = `
   export { EditorState } from '@codemirror/state';
   export { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
@@ -42,12 +54,13 @@ const CODE_LIBRARY = `
   export { rust } from '@codemirror/lang-rust';
 `;
 // In the order the page applies them.
-const stylesheets = { xterm: "node_modules/@xterm/xterm/css/xterm.css", view: "src/view/view.css", code: "src/view/code.css", graph: "src/view/graph.css", away: "src/view/away.css", assistant: "src/view/assistant.css", newSession: "src/view/new-session.css" };
+const stylesheets = { xterm: "node_modules/@xterm/xterm/css/xterm.css", view: "src/view/view.css", code: "src/view/code.css", graph: "src/view/graph.css", away: "src/view/away.css", assistant: "src/view/assistant.css", newSession: "src/view/new-session.css", files: "src/view/files.css" };
 rmSync(view, { recursive: true, force: true });
 const { metafile } = await build({
   entryPoints: { main: resolve(here, "src/view/main.js"),
     ...Object.fromEntries(Object.entries(stylesheets).map(([name, path]) => [name, resolve(here, path)])) },
-  define: { "import.meta.designFrame": JSON.stringify({ source: frameScript, hash: frameScriptHash }) },
+  define: { "import.meta.designFrame": JSON.stringify({ source: frameScript, hash: frameScriptHash }),
+    "import.meta.pdfFolder": JSON.stringify(`/view/${pdfFolder}/`) },
   bundle: true, splitting: true, format: "esm", platform: "browser", target: "es2022", minify: true, sourcemap: "linked",
   outdir: view, entryNames: "[name]-[hash]", chunkNames: "[name]-[hash]", metafile: true, logLevel: "warning",
   plugins: [{ name: "screen-libraries", setup: (build) => {
@@ -58,6 +71,8 @@ const { metafile } = await build({
     build.onLoad({ filter: /.*/, namespace: "code-library" }, () => ({ contents: CODE_LIBRARY, resolveDir: here, loader: "js" }));
   } }],
 });
+mkdirSync(resolve(view, pdfFolder));
+for (const [name, from] of pdfFiles) copyFileSync(resolve(pdfPackage, from), resolve(view, pdfFolder, name));
 const outputs = Object.entries(metafile.outputs).map(([path, output]) => ({ ...output, name: basename(path) }));
 // An entry point's output is named for its key in `entryPoints`.
 const entryOf = (key: string, extension: string) =>

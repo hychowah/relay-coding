@@ -1,11 +1,13 @@
-// What the wheel and a trackpad's pinch mean on everything the user can zoom: the design canvas and the graph.
+// What the wheel and a trackpad's pinch mean on everything the user can zoom: the design canvas, the graph and a file a session showed.
 
 /**
  * Listens on `element` until the answered function is called. The wheel, a pinch on a trackpad and Safari's gesture call
  * `zoomBy(factor, clientX, clientY)`, the point staying under the pointer; a wheel that goes sideways calls `panBy(dx)`.
+ * Without `panBy` the plain wheel is the element's own scroll, and only a pinch or the wheel with Ctrl zooms.
  */
 export function onZoomGestures(element, { zoomBy, panBy }) {
   const wheel = (event) => {
+    if (!panBy && !event.ctrlKey) return;
     event.preventDefault();
     if (!event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY)) return panBy(event.deltaX);
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;

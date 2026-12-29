@@ -1,9 +1,10 @@
 // Files a session showed the user, over the real routes and a synthetic mailbox that its own package wrote.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmodSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { build } from "esbuild";
 import { openLog, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { KEPT_DAYS } from "../packages/coding-mailbox/src/session-files.ts";
@@ -106,4 +107,37 @@ test("a file can be opened as long as the mailbox promises, also while no mailbo
   assert.equal(files.length, 100);
   assert.deepEqual(files.filter(({ gone }: any) => !gone).map(({ id }: any) => id).sort(), opens.sort());
   assert.deepEqual(files.map(({ at }: any) => at), files.map(({ at }: any) => at).sort((a: number, b: number) => a - b));
+});
+
+test("the card and the guides tell the time a file is kept", () => {
+  assert.equal(KEPT_DAYS, 1, "say the new time in src/view/shown-files.js, docs/using.md and the mailbox's README");
+});
+
+test("a file's card stands before the first message written after it, and waits while earlier messages are not loaded", async () => {
+  // Node cannot resolve the screen's library names, and placing a card needs none of them.
+  const { outputFiles } = await build({ entryPoints: ["src/view/shown-files.js"], bundle: true, write: false, format: "esm", logLevel: "silent",
+    plugins: [{ name: "alone", setup: (build) => {
+      build.onResolve({ filter: /ui\.js$/ }, () => ({ path: "ui", namespace: "none" }));
+      build.onResolve({ filter: /file-viewer\.js$/ }, () => ({ path: "./file-viewer.js", external: true }));
+      build.onLoad({ filter: /.*/, namespace: "none" }, () => ({ contents: "export const html = null, useState = null;" }));
+    } }] });
+  const { placeFiles } = await import(`data:text/javascript,${encodeURIComponent(outputFiles[0]!.text)}`);
+  const place = (blocks: object[], files: object[], complete: boolean) => placeFiles(blocks, files, complete).map(({ id }: any) => id);
+  const blocks = [{ id: "a", at: 10 }, { id: "undated" }, { id: "b", at: 20 }], file = (id: string, at: number) => ({ id, at });
+  const files = [file("early", 5), file("same", 10), file("between", 15), file("late", 30), file("later", 31)];
+  assert.deepEqual(place(blocks, files, true), ["file-early", "a", "undated", "file-same", "file-between", "b", "file-late", "file-later"]);
+  assert.deepEqual(place(blocks, files, false), ["a", "undated", "file-same", "file-between", "b", "file-late", "file-later"]);
+  assert.equal(place([], files, true).length, 5);
+  assert.equal(placeFiles(blocks, undefined, true), blocks, "a snapshot without files");
+});
+
+test("what pdf.js loads is served from this app, with a policy that keeps its worker to this app's own files", async (t) => {
+  const { request } = await setup(t), screen = readdirSync(new URL("../build/view/", import.meta.url), { recursive: true, encoding: "utf8" });
+  for (const [name, type] of [["worker.js", "text/javascript; charset=utf-8"], ["openjpeg_nowasm_fallback.js", "text/javascript; charset=utf-8"], ["GBK-EUC-H.bcmap", "application/octet-stream"]]) {
+    const path = screen.find((file) => file.startsWith("pdf-") && file.endsWith(name!))!, answer = await request(`/view/${path}`);
+    assert.deepEqual([answer.status, answer.headers.get("Content-Type"), answer.headers.get("Content-Security-Policy")], [200, type, "default-src 'none'; script-src 'self'"]);
+  }
+  for (const path of ["pdf-0/worker.js", "..%2Fmanifest.json", "%2E%2E/%2E%2E/package.json", "manifest.json"]) assert.equal((await request(`/view/${path}`)).status, 404, path);
+  const { preload, entry } = JSON.parse(readFileSync(new URL("../build/view/manifest.json", import.meta.url), "utf8"));
+  for (const name of [entry, ...preload]) assert.doesNotMatch(readFileSync(new URL(`../build/view/${name}`, import.meta.url), "utf8"), /PasswordException/, "pdf.js is not in what the page loads at first");
 });

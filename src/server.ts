@@ -173,10 +173,12 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
 ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // A file's name carries a hash of its contents, so the browser keeps it for good.
-  app.get("/view/:file", (c) => {
+  app.get("/view/:file{.+}", (c) => {
     const file = screen.file(c.req.param("file"), /\bgzip\b/.test(c.req.header("Accept-Encoding") ?? ""));
     if (!file) return c.notFound();
     return c.body(file.body, 200, { "Content-Type": file.type, "Cache-Control": "public, max-age=31536000, immutable",
+      // A worker takes its policy from its own file, not from the page: pdf.js's reads files that agents made.
+      "Content-Security-Policy": "default-src 'none'; script-src 'self'",
       Vary: "Accept-Encoding", ...(file.gzip ? { "Content-Encoding": "gzip" } : {}) });
   });
 

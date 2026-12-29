@@ -1,9 +1,11 @@
 // The scrollable session history, including tool steps and their approval controls.
+import { useMemo } from './preact.js';
 import { AgentMark, Counts, DiffView, Fold, Markdown, WorkingMark, ago, api, duration, html, pathOf, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { useSessionHistory } from './session-history.js';
 import { useSwipeScrollRescue } from './swipe-scroll.js';
 import { FollowUp } from './composer.js';
+import { FileCard, placeFiles } from './shown-files.js';
 import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
 
 const HISTORY_BATCH = 20;
@@ -30,10 +32,12 @@ function restoreAnchor(scroller, history, anchor) {
 }
 
 export function Conversation({ snapshot, app }) {
-  const { session, blocks: latest } = snapshot;
+  const { session, files } = snapshot;
   const path = pathOf(session), key = `${path}:scroll`;
   const pages = useSessionHistory(path, snapshot);
-  const { blocks } = pages;
+  // The files the session showed stand among its messages. `latest` is what a reload would show again.
+  const latest = useMemo(() => placeFiles(snapshot.blocks, files, !snapshot.before), [snapshot]);
+  const blocks = useMemo(() => placeFiles(pages.blocks, files, !pages.before), [pages.blocks, files, pages.before]);
   const [position] = useState(() => takeReloadValue(key, () => null));
   // Old deployment checkpoints measured scrollTop in a fully mounted transcript.
   const [count, setCount] = useState(position?.count ?? (position?.stick === false ? Infinity : HISTORY_BATCH));
@@ -163,7 +167,8 @@ export function Conversation({ snapshot, app }) {
     <div ref=${history}>${shown.map(({ block, index }, i) => html`<div key=${block.id} data-id=${block.id} tabindex="-1">
       <${Block} arriving=${appended && index > boundary} block=${block} previous=${shown[i - 1]?.index === index - 1 ? items[index - 1] : undefined} session=${session} app=${app} />
     </div>`)}</div>
-    <${Activity} session=${session} blocks=${latest} />
+    ${snapshot.filesUnavailable && html`<p class="quiet" role="status">The files this session showed could not be read just now.</p>`}
+    <${Activity} session=${session} blocks=${snapshot.blocks} />
     ${pendingFollowUps(latest).map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${session} app=${app} dismissed=${noteDismissed} />`)}
     ${dismissed && html`<p class="quiet" role="status">${dismissed.notice}</p>`}
     ${session.permissionRequest && html`<${PermissionRequest} key=${pathOf(session)} request=${session.permissionRequest} session=${session} app=${app} />`}
@@ -280,6 +285,7 @@ function Block({ block, previous, session, app, arriving }) {
     if (block.type === 'thinking') return html`<details class="note thinking"><summary>Thinking</summary><p>${block.text}</p></details>`;
     return html`<p class="note ${block.type}">${block.text}</p>`;
   }
+  if (block.kind === 'file') return html`<${FileCard} file=${block.file} from=${session.title} />`;
   if (block.kind === 'group') return html`<${Step} step=${{ ...block.members[0], detail: `${block.members[0].detail} and ${block.members.length - 1} more`,
     durationMs: block.members.reduce((sum, member) => sum + (member.durationMs ?? 0), 0), output: undefined, steps: block.members }} session=${session} app=${app} />`;
   return html`<${Step} step=${block} session=${session} app=${app} />`;

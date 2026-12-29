@@ -1,0 +1,33 @@
+/* A file a session showed: its card in the conversation (shown-files.js), and the viewer over the screen. */
+.shown-file { display: grid; grid-template-columns: 1fr auto; gap: 0 16px; width: fit-content; min-width: min(320px, 100%); max-width: 100%; margin: 0 0 12px;
+  padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
+.shown-file > * { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
+.shown-file .quiet { font-size: 12.5px; }
+.shown-file .shown-file-open { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--accent); font-weight: 600; }
+.shown-file.gone { background: none; border-style: dashed; }
+.shown-file.gone strong { color: var(--muted); font-weight: 500; }
+@media (hover: hover) { button.shown-file:enabled:hover { border-color: var(--accent); } }
+
+.file-viewer { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: none; background: var(--bg); color: var(--text); }
+.file-viewer[open] { display: flex; flex-direction: column; }
+.file-viewer > header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.file-viewer > header > div { flex: 1; min-width: 0; display: grid; }
+.file-viewer > header strong, .file-viewer > header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-viewer > header span { font-size: 12.5px; }
+.file-viewer > header button { min-height: 40px; }
+.file-state { margin: auto; padding: 24px; text-align: center; }
+.file-viewer iframe { flex: 1; min-height: 0; width: 100%; border: none; background: #fff; }
+.file-text { flex: 1; min-height: 0; overflow: auto; padding: 20px max(16px, calc(50% - 40ch)); }
+.file-text pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+
+.pages { flex: 1; min-height: 0; position: relative; display: flex; }
+/* The scrollbar always has its place: one that comes and goes would change the width that Fit measures, without end. */
+.pages-area { flex: 1; min-width: 0; overflow: auto scroll; padding: 12px; background: var(--raised); touch-action: pan-x pan-y; overflow-anchor: none; }
+.sheet { position: relative; margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 6px #0004; }
+.sheet:last-child { margin-bottom: 64px; }
+.sheet img, .sheet canvas, .sheet-drawing { display: block; width: 100%; height: 100%; }
+.sheet .error { position: absolute; inset: 12px 12px auto; margin: 0; color: #b3261e; }
+.pages-tools { position: absolute; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 4px; padding: 4px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 2px 12px #0004; }
+.pages-tools .quiet { padding: 0 8px; font-size: 12.5px; }
+.pages-tools button { min-width: 40px; min-height: 40px; border: none; }

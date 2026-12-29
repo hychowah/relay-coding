@@ -31,7 +31,7 @@ unclear, a conversation may exist. `agent` in `sessions.draft` may be `claude`,
 `codex` or `antigravity`; only the user's Start on the screen starts a draft.
 
 The screen's files are `GET /view/:file`: the names `build/view/manifest.json` lists, the chunks they load and
-their source maps. A name carries a hash of the file's contents, so the browser may keep it for good; any other name
+their source maps, and the `pdf-…/` folder that the PDF viewer reads from. A name carries a hash of the file's contents, so the browser may keep it for good; any other name
 is 404. Scripts, stylesheets and the routes' JSON answers are gzipped when the browser accepts gzip; source maps,
 event streams and terminal output are not.
 

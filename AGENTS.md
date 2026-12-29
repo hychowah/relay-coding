@@ -13,7 +13,7 @@ hosts). The coding mailbox follows its own section.
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, resumes or stops a run, saves a design version
   or changes a setting. No Relay operation and no presentation intent may do any
-  of these. Two exceptions: the orchestrator handover below; and another app of
+  of these. Three exceptions: the page assistant and the orchestrator handover below; and another app of
   the user's, listed by name for one workspace in the targets file, may start a
   session in that workspace for something the user marked in that app, even
   hours later, and may stop a session it started. It never starts one in a mode
@@ -35,6 +35,16 @@ hosts). The coding mailbox follows its own section.
   second session. The start message is the user's saved text; the app adds only
   its fixed texts, which the screen shows. The rules are in
   `src/orchestrator.ts`. No Relay operation or view context reaches them.
+- Turning the page assistant on is the user's permission for the app to start,
+  message, stop and replace this one read-only session on a timer. Every other
+  start, send and answer still needs the user's own action on the screen. These
+  count as the user's start, send, resume and stop wherever a rule here names
+  one. It is off until the user turns it on, and Pause stops it at once. One
+  session and one check at a time: a check is saved before it is sent, and one
+  whose outcome is not known is never sent again. The session has no tools: no
+  MCP server, shell, file or messaging tool, and no hooks. Its answer is
+  untrusted text that is only shown and never leads to an action. No Relay
+  operation or view context reaches it.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
   a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts
@@ -63,7 +73,9 @@ hosts). The coding mailbox follows its own section.
   Code background job it also reads the model and effort saved in that job's
   state, checked as for the pin and only on a Claude Code version whose format
   was read (or, for a build whose code cannot be read, observed by hand); nothing
-  else of that file leaves `src/claude/claude-retention.ts`. For any Claude Code
+  else of that file leaves `src/claude/claude-retention.ts`. For the page assistant's
+  session it also answers whether that job still holds the no-tools settings it was
+  started with, yes or no. For any Claude Code
   conversation it also reads the plan Claude Code keeps for it, one file by fixed
   name under the checked id, only in `src/claude/claude-plan.ts`, which never lists
   that folder or reads the agent's other drafts there. Only the
@@ -80,6 +92,11 @@ hosts). The coding mailbox follows its own section.
   never asked anything else. A send loads a conversation no Codex program has
   loaded in an explicit policy (below) and joins a loaded one with its own
   settings. Codex keeps every copy of a message, so a send is never repeated.
+  The page assistant's Codex conversation is the one exception: it runs only in a
+  private `codex app-server` of this app's own, started with the user's MCP servers,
+  the shell, web search, apps, plugins, hooks, other agents and `notify` off and with
+  no environment to run or edit in; while Codex's own answers do not show the settings
+  and features off, nothing is sent.
   Only a local Codex **+** start whose form showed the app's fixed title
   prompt may send one `thread/sample` with that prompt for the confirmed
   first turn. Never repeat it or request it for a read, listing, draft,
@@ -324,6 +341,9 @@ hosts). The coding mailbox follows its own section.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
   Only the report form above may include unseen Relay text and files.
+  The page assistant's check is the other exception: it carries text of the
+  user's sessions, statuses and messages that they may not have seen, only to
+  the assistant's own session.
   Preview a worktree's HTML file only in an isolated iframe, never in the
   screen's own document. Keep the sandbox empty except in the desktop and
   phone canvas for picking an element of a working file here or on a
@@ -362,10 +382,12 @@ hosts). The coding mailbox follows its own section.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.
-  No folder is ever shown to the agent.
+  No folder is ever shown to the agent. The page assistant's session is the one
+  exception: it runs in an empty folder of this app's own in the data folder.
 - The app reads the mailbox log and never writes it. Reading starts and sends
   nothing, and only an orchestrator's start or handover the user allowed (above)
-  acts on what it says. Only `src/mailbox-log.ts` reads it, by the tables' contract (Coding
+  acts on what it says. The page assistant's check (above) may also be sent because
+  of what it says. Only `src/mailbox-log.ts` reads it, by the tables' contract (Coding
   mailbox, below), and bounds its text. What the user answered, dismissed or put
   off in the graph is kept in this app's own data.
 - Every good account usage reading is logged for good in `usage-log.jsonl` in

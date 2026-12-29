@@ -809,7 +809,7 @@ test("a followed conversation's watches start in order, report its changes and s
     changes.push(onChange);
     return () => { watching.delete(name); };
   } };
-  const claude = createClaudeConversations(claudeAgents.command, join(dir, "data", "claude-attachments"), noQuestions, { get: () => undefined, set: () => {} }, permissions);
+  const claude = createClaudeConversations(claudeAgents.command, join(dir, "data", "claude-attachments"), noQuestions, { get: () => undefined, set: () => {} }, permissions, join(dir, "data", "assistant"));
   let changed = 0;
   const following = createFollow(({ id }: { agent: string; id: string }, onChange) => claude.watch(id, onChange), () => { changed++; });
   await following.follow({ agent: "claude", id: a });

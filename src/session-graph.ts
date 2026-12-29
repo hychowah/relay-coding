@@ -184,7 +184,7 @@ const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice
  * The projects the user hides, from the folders that were saved. A separate Git folder saved from the time when a
  * project went by it hides nothing: the user hid what that name said, and not the project.
  */
-function hiddenIn(saved: ReadonlySet<string>, { projects }: Places): ReadonlySet<string> {
+export function hiddenIn(saved: ReadonlySet<string>, { projects }: Places): ReadonlySet<string> {
   const byFolder = new Map(projects.map(({ path, folder }) => [folder, path])), separate = new Set(projects.flatMap(({ path, folder }) => path === folder ? [] : [path]));
   return new Set([...saved].filter((folder) => !separate.has(folder)).map((folder) => byFolder.get(folder) ?? folder));
 }

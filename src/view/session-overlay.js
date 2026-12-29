@@ -5,6 +5,7 @@ import { html, since, time, useEffect, useLayoutEffect, useRef, useState } from 
 import { WaitingList } from './waiting.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
+import { Assistant } from './assistant.js';
 import { AwayChanges, AwayLeft, RecapLink, awayTitle } from './away.js';
 import { KIND_LABELS, MessageList, deliveryNote } from './messages.js';
 import { StageBar } from './change-progress.js';
@@ -37,6 +38,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
     sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : hiddenWords(graph.workspaces).waiting ? 'Nothing is waiting in the workspaces that show' : 'Nothing is waiting';
     body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
       <${WaitingList} key="waiting" items=${graph.waiting} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
+      <${Assistant} key="assistant" app=${app} stamp=${stamp} />
       ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}
       <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
   } else if (panel.kind === 'project') {

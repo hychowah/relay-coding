@@ -67,7 +67,7 @@ export type Role = { kind: "held"; by: Side; since: number } | { kind: "released
 
 const BUSY_MS = 200; // a write under way makes a read wait this long, then the read says the mailbox is unavailable
 const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts as unconfirmed
-const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, QUESTIONS_SHOWN = 500;
+const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, NEWEST_SHOWN = 300, QUESTIONS_SHOWN = 500;
 
 const text = (value: unknown, max: number) => typeof value === "string" ? oneLine(value.slice(0, 4 * max), max) : "";
 const texts = (value: unknown, count: number, max: number) =>
@@ -113,6 +113,11 @@ export function mailboxLog(directory: string) {
       return [{ seq: Number(row.seq), id: String(row.id), at, from, ...(to ? { to } : {}), kind,
         replyDue: row.reply_due === 1, delivery, ...(row.reason ? { reason: text(row.reason, REASON) } : {}) }];
     });
+  }
+
+  function withTexts(db: DatabaseSync, messages: LoggedMessage[]) {
+    const body = db.prepare(`SELECT substr(body, 1, ${BODY}) AS body FROM session_messages WHERE seq = ?`);
+    return { messages: messages.map((message) => ({ ...message, text: String(body.get(message.seq)?.body ?? "") })) };
   }
 
   function orchestratorsIn(db: DatabaseSync): MailboxState["orchestrators"] {
@@ -172,9 +177,12 @@ export function mailboxLog(directory: string) {
     between: (sides: Side[]): { messages: (LoggedMessage & { text: string })[] } | Unavailable => reading((db) => {
       const among = messagesIn(db, holdersOf(orchestratorsIn(db)))
         .filter(({ from, to }) => to && from !== to && sides.includes(from) && sides.includes(to)).slice(-PAIR_SHOWN);
-      const body = db.prepare(`SELECT substr(body, 1, ${BODY}) AS body FROM session_messages WHERE seq = ?`);
-      return { messages: among.map((message) => ({ ...message, text: String(body.get(message.seq)?.body ?? "") })) };
+      return withTexts(db, among);
     }),
+
+    /** The newest messages sent after `at` (ms), at most NEWEST_SHOWN, oldest first, each with its text (up to 32,000 characters). */
+    newest: (at: number): { messages: (LoggedMessage & { text: string })[] } | Unavailable => reading((db) =>
+      withTexts(db, messagesIn(db, holdersOf(orchestratorsIn(db))).filter((message) => message.at > at).slice(-NEWEST_SHOWN))),
 
     /** Calls `onChange` once it watches and after each write to the mailbox, also one created later, until the stop. */
     watch: (onChange: () => void): Promise<() => void> => watchTranscript(async () => file, onChange),

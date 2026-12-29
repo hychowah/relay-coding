@@ -198,6 +198,28 @@ go on; only the cards do. It lists 12 sessions and counts the rest. A hidden wor
 It opens on one screen only, once, and never over an open session, an unsent request or the **+** form. Later, and on your other
 screens, the button with its times at the top of **You** opens it, until you are away again. No agent or model is used for it.
 
+**Assistant**, in **You** under the cards, reads what your sessions write and tells you what you may have missed: a question
+that newer messages buried, a possible problem such as two sessions that wait for each other, why a session stopped and
+what comes next, and what changed. It is off until you press **Turn on**, and you choose its agent (Claude Code or Codex), model,
+effort and how often it looks. The text of all shown sessions goes to the chosen agent; nothing of a hidden workspace does.
+
+- It is one session without tools. Session text can hold instructions, but the assistant can run and send nothing, and
+  its answer is only shown as text. Each finding quotes the words it is about, with the session they are from; one whose
+  words are not there is left out. **Dismiss** takes it away, also from later checks.
+- It looks every 5 minutes unless you change that, and only when a session wrote something, or changed while one worked. The first look
+  comes as soon as you turn it on. One look sends at most 60 KB of text, the newest and what is still open first.
+- **Ask** opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
+- **Pause** stops it at once, and what it last said stays with its time. At half of its context, or for another agent, model or effort, a
+  new session takes over at the next look and gets the last recap and findings. After you hide a workspace it was told of, a
+  new one takes over too, without that recap.
+- When it cannot be shown to have no tools, nothing is sent and the panel says why. This happens after an update of Claude
+  Code or Codex to a version this app was not checked with.
+- When a start or a check may or may not have arrived, it is not sent again. **Start again** tries a new start.
+
+Its sessions are not on the graph and count nowhere. The recent sessions of all projects show them as **Assistant**, and so does the
+workspace that holds this app's data folder, if one does. With Claude Code the assistant works only on Linux, and it may ask you once to trust
+its empty folder.
+
 A ring without an orchestrator, or a quiet project without one, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the
 session to take the role, shown under your message.

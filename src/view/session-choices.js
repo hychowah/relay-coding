@@ -11,12 +11,13 @@ export function TrustFolder({ directory, inMode = '', disabled, approve }) {
   </div>`;
 }
 
-// The +, report and orchestrator forms submit exactly the choices they show. The orchestrator's are kept by the server for
-// its project (orchestrator.js), and never here. For the others only a confirmed start remembers them: the server keeps
+// The +, report, orchestrator and assistant forms submit exactly the choices they show. The orchestrator's and the
+// assistant's are kept by the server (orchestrator.js, assistant.js), and never here. The
+// assistant's is `bare`: no permission mode, and another agent begins at Default instead of the server's last. For the others only a confirmed start remembers them: the server keeps
 // each agent's model and effort for every workspace and browser (`last` in its choices), and this browser keeps the
 // workspace's worktree, agent and permission mode. `settings` holds a model or effort only once the user changes it
 // here, '' for Default; until then the form shows the server's.
-export function useSessionChoices(targetId, workspace, { settings: keptSettings, report = false } = {}) {
+export function useSessionChoices(targetId, workspace, { settings: keptSettings, report = false, bare = false } = {}) {
   const storageKey = `coding-sessions:new-session:${targetId}`;
   const [settings, setSettings] = useReloadState(`new:${targetId}:settings`, () => {
     if (keptSettings) return keptSettings;
@@ -46,7 +47,7 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
   // always sends the effort it shows.
   const list = choices[chosenAgent] ?? { models: [], efforts: [], last: {} };
   const agentSettings = settings.agent === chosenAgent ? settings : {};
-  const { model = list.last.model, effort = list.last.effort } = agentSettings;
+  const { model = bare ? '' : list.last.model, effort = bare ? '' : list.last.effort } = agentSettings;
   const chosenModel = list.models.find((entry) => entry.id === model);
   const efforts = chosenModel?.efforts ?? list.efforts;
   const chosenEffort = efforts.includes(effort) ? effort : chosenModel?.effort ?? '';
@@ -91,7 +92,7 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
         ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
         ${efforts.length ? select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'),
           chosenModel?.effort ? '' : 'Default') : ''}
-        ${list.permissionModes ? select('Permission', chosenPermission, list.permissionModes,
+        ${!bare && list.permissionModes ? select('Permission', chosenPermission, list.permissionModes,
           report ? (event) => setReportMode(event.target.value) : change('permissionMode'),
           !report && chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
       </div>`;

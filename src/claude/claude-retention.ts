@@ -86,6 +86,13 @@ export async function savedSelections(claudePath: string, id: string): Promise<S
   } catch { /* Unavailable job metadata must not prevent reading the conversation. */ }
 }
 
+/** Whether the conversation's saved job holds the flags `holds` looks for, which a resume starts it with again. Throws when
+    the job cannot be read. The caller checks the version (claude-sealed.ts). */
+export async function holdsFlags(id: string, holds: (flags: string[]) => boolean): Promise<boolean> {
+  const flags = (await matchedJob(jobsRoot(), id))?.respawnFlags;
+  return Array.isArray(flags) && flags.every((flag) => typeof flag === "string") && holds(flags);
+}
+
 // As Claude Code's restart reader takes them: `--model` and `--effort` with `=value` or the next token, the last one
 // of each counting. It drops `-m` and tokens that are not flags, so those count for nothing here either.
 function flagSelections(flags: unknown): SavedSelections | undefined {

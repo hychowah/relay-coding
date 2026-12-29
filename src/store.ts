@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
 import { HOWS, SENDS, type AskRecord } from "./project-asks.ts";
 import { placeOf } from "./devices.ts";
+import type { AssistantRecord } from "./assistant.ts";
 import type { VisitRecord } from "./visits.ts";
 import { DRIVEN_AGENTS, isDriven, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
@@ -202,6 +203,12 @@ export class ClaudeAsked extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "claude-asked.json"); }
 }
 
+/** The Codex conversations of the page assistant, each with its folder: they run without tools, in an app-server of their
+    own only (codex-sealed.ts). */
+export class SealedCodexConversations extends ConversationValues {
+  constructor(dataDir: string) { super(dataDir, "assistant-codex.json"); }
+}
+
 /** For a conversation another app of the user's started (`Target.startApps`), that app's name: what it may stop. */
 export class AppStarts extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "app-starts.json"); }
@@ -343,6 +350,37 @@ export class VisitStore {
   }
 
   save(record: VisitRecord) { save(this.file, record); }
+}
+
+/** The page assistant's one record (assistant.ts). While its file exists and cannot be read, nobody knows whether a check
+    or a start is under way, so nothing is written and nothing runs. */
+export class AssistantStore {
+  private readonly file: string;
+  private record: AssistantRecord = {};
+  readonly unreadable: boolean = false;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "assistant.json");
+    if (!existsSync(this.file)) return;
+    try {
+      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, answer, last, dismissed, ids } = saved;
+      const named = (value: any) => value === undefined || (typeof value?.agent === "string" && typeof value.id === "string");
+      if ((on !== undefined && typeof on !== "boolean") || (settings !== undefined && (typeof settings?.agent !== "string" || !Number.isSafeInteger(settings.minutes))) || !named(session)
+        || (check !== undefined && (typeof check?.id !== "string" || !Array.isArray(check.sources) || !Array.isArray(check.sessions))) || (answer !== undefined && (typeof answer?.recap !== "string" || !Array.isArray(answer.items) || !Array.isArray(answer.projects)))
+        || (last !== undefined && (!Number.isFinite(last?.at) || !last.mark?.texts)) || (dismissed !== undefined && !Array.isArray(dismissed)) || (ids !== undefined && !Array.isArray(ids))) throw new Error("Not the assistant's record.");
+      this.record = saved;
+    } catch { this.unreadable = true; }
+  }
+
+  read(): AssistantRecord { return this.record; }
+
+  /** Saved before it returns, and with nothing changed when it throws. */
+  save(record: AssistantRecord) {
+    if (this.unreadable) throw new Error("assistant.json could not be read");
+    save(this.file, record);
+    this.record = record;
+  }
 }
 
 /** The projects the user hides from the graph (session-graph.ts), by main worktree's folder or place key: only what is

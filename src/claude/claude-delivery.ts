@@ -39,6 +39,7 @@ export interface DeliveryRequest {
   clearStaleClaim?: boolean; // the user confirmed clearing a stale record that would turn the resume into a copy
   answerTo?: string; // the id of the question it answers, as the screen showed it
   attachments?: { root: string; files: MessageFile[] };
+  wanted?: () => boolean; // asked right before a resume and before the message is written: false delivers nothing
   receipt?: SendReceipt; // the screen's send record, filled in as delivery goes
 }
 
@@ -58,13 +59,16 @@ export async function conversationContext(id: string, answering: boolean) {
  * or another error whose message says why.
  */
 export async function deliver(claudePath: string, id: string, request: DeliveryRequest) {
-  const { text, resume, clearStaleClaim = false, answerTo, attachments } = request;
+  const { text, resume, clearStaleClaim = false, answerTo, attachments, wanted = () => true } = request;
   const receipt: SendReceipt = request.receipt ?? { method: "none", resultingSessionId: null, outcome: "refused" };
   const context = await conversationContext(id, !!answerTo);
   if (!context) throw new NoTranscript("this conversation has no transcript here");
   const send = (confirmed?: claudeCode.Running) =>
-    claudeCode.send(claudePath, id, receipt, { text, answerTo, questionTurn: context.questionTurn, attachments, confirmed });
-  const resumed = () => claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim });
+    claudeCode.send(claudePath, id, receipt, { text, answerTo, questionTurn: context.questionTurn, attachments, confirmed, wanted });
+  const resumed = async () => {
+    if (!wanted()) throw new Error(claudeCode.NOT_WANTED);
+    return claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim });
+  };
   try {
     if (resume === "first") return await send(await resumed());
     if (resume === "never") return await send();

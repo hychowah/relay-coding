@@ -135,7 +135,8 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
   // every workspace's grouped, this one first. The open session itself is never listed.
   const query = open?.query.toLowerCase() ?? '';
   const matches = (row, place) => !query || row.title.toLowerCase().includes(query) || !!place?.toLowerCase().includes(query);
-  const notSelf = (row) => !sameConversation(row.conversation, self);
+  // Nor is the page assistant's, which no session is to write to.
+  const notSelf = (row) => !row.assistant && !sameConversation(row.conversation, self);
   const workspaceName = (targetId && app.workspaceName(targetId)) || '';
   const here = Array.isArray(lists.workspace) ? lists.workspace.filter(notSelf) : [];
   const hereKeys = new Set(here.map(keyOf));

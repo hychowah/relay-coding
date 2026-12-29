@@ -6,6 +6,7 @@ import type { BrowserContextOptions, Page } from 'playwright';
 import { Undelivered, delivered, openLog, postStatus, record, type Address } from '../../packages/coding-mailbox/src/message-log.ts';
 import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
+import { standInSealedCodex } from '../sealed-codex-stand-in.ts';
 import { servedPage } from './served-page.ts';
 
 const minute = 60_000;
@@ -31,13 +32,15 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
     const hash = createHash('sha256').update(title).digest('hex');
     return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
   };
+  let sealed!: ReturnType<typeof standInSealedCodex>; // Codex as the page assistant runs it
   const app = await setup(t, (dir) => {
     if (awayFor) {
       mkdirSync(join(dir, 'data'), { recursive: true });
       writeFileSync(join(dir, 'data', 'visits.json'), JSON.stringify({ seenAt: Date.now() - awayFor * minute, ...(at ? { last: { conversation: { agent: 'claude', id: idOf(at) }, was: 'working' } } : {}) }));
     }
+    sealed = standInSealedCodex(dir);
     return [gitTarget(dir)];
-  }), { dir } = app;
+  }, { deviceCodexPath: () => sealed.command }), { dir } = app;
   const repo = join(dir, 'repo'), linked = join(dir, 'repo-fix-x'), config = join(dir, 'claude');
   const db = openLog(join(dir, 'mailbox'));
   t.after(() => db.close());
@@ -96,7 +99,7 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
     await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
   });
-  return { ...app, page, local, failures, db, daemon, question, session, say, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
+  return { ...app, sealed, page, local, failures, db, daemon, question, session, say, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
     open: () => page.goto(`${direct ? local : ORIGIN}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`),
     /** Opens the screen in Workspace, on a phone in its first workspace, then the graph. */
     async openGraph() {

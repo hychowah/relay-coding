@@ -8,7 +8,9 @@ import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { sessionPlan, type SessionPlan } from "./claude-plan.ts";
 import { keepRunningState, savedSelections, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import * as claudeTranscript from "./claude-transcript.ts";
-import type { MessageFile } from "../config.ts";
+import { confirmSealed, startSealed } from "./claude-sealed.ts";
+import { ASSISTANT, readyAssistantFolder } from "../assistant-folder.ts";
+import type { MessageFile, StartOutcome } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import { replyQuestion, type ReplyQuestions } from "../reply-questions.ts";
 import type { ClaudeAsked } from "../store.ts";
@@ -86,11 +88,11 @@ function claudeSettings({ saved, lastUsedModel }: { saved?: SavedSelections; las
 /**
  * Claude Code conversations for one app instance, for the agents table (agent-conversations.ts): the listing, snapshot,
  * history and watch from Claude Code's own transcripts and list of running sessions, and the checked screen actions on
- * them. `questions` says whether a reply asks; `asked` keeps what Claude Code said of one; `permissions` holds the tool
+ * them. `assistantFolder` holds the page assistant's, which have no tools. `questions` says whether a reply asks; `asked` keeps what Claude Code said of one; `permissions` holds the tool
  * permission requests for the screen.
  */
 export function createClaudeConversations(claudePath: string, attachmentRoot: string, questions: ReplyQuestions, asked: Pick<ClaudeAsked, "get" | "set">,
-  permissions: Pick<ClaudePermissions, "held" | "watch">, onWork?: (id: string) => void) {
+  permissions: Pick<ClaudePermissions, "held" | "watch">, assistantFolder: string, onWork?: (id: string) => void) {
   // A sidebar refresh can pass many older transcripts looking for one workspace. Keep only their display metadata
   // between listings. Claude Code's list of running sessions is applied anew on every listing.
   const listing = listingCache<About>();
@@ -111,14 +113,19 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   // `resume` says when a stopped conversation runs again first, without the message. `deliver` (claude-delivery.ts)
   // decides the rest, also the restart of an idle worker left on an earlier Claude Code build.
   // `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
-  function send(id: string, requestId: string, { text, answerTo, files, resume = "never", clearStaleClaim }:
-    { text: string; answerTo?: string; files: MessageFile[]; resume?: ResumeRule; clearStaleClaim?: boolean }): Promise<SendOutcome> {
+  function send(id: string, requestId: string, { text, answerTo, files, resume = "never", clearStaleClaim, wanted }:
+    { wanted?: () => boolean; text: string; answerTo?: string; files: MessageFile[]; resume?: ResumeRule; clearStaleClaim?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
-    const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, (receipt) => deliver(claudePath, id, { text, answerTo,
-      resume, clearStaleClaim, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt },
-    ))).then<SendOutcome, SendOutcome>(
+    const sending: Promise<SendOutcome> = inTurn(id, async () => {
+      if (await isAssistant(id)) {
+        if (files.length) throw new Error("The assistant takes no files");
+        await confirmSealed(claudePath, id);
+      }
+      return withSendLog(id, (receipt) => deliver(claudePath, id, { text, answerTo,
+        resume, clearStaleClaim, wanted, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt }));
+    }).then<SendOutcome, SendOutcome>(
       (delivery) => { onWork?.(id); return { kind: "accepted", delivery }; },
       (error) => {
         if (error instanceof claudeCode.UnconfirmedSend) return { kind: "unconfirmed", reason: error.message };
@@ -139,6 +146,15 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       }
     }, () => {});
     return sending;
+  }
+
+  /** Whether it is a session of the page assistant, which has no tools: nothing reaches one that may have some. */
+  const isAssistant = async (id: string) => (await conversationContext(id, false))?.folder === assistantFolder;
+
+  /** Starts the page assistant's session, which has no tools. */
+  async function startAssistant(text: string, choice: { model?: string; effort?: string; acceptedDirectory?: string; wanted: () => boolean }): Promise<StartOutcome> {
+    try { readyAssistantFolder(assistantFolder); } catch (error) { return { kind: "refused", reason: (error as Error).message }; }
+    return startSealed(claudePath, assistantFolder, text, { ...choice, name: ASSISTANT });
   }
 
   /**
@@ -168,6 +184,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     return inTurn(id, async () => {
       const context = await conversationContext(id, false);
       if (!context) return { kind: "missing" };
+      if (context.folder === assistantFolder) return { kind: "unavailable", reason: "The assistant's settings are in You." };
       const worker = await claudeCode.resume(claudePath, id, context.folder, { onResumed: () => onWork?.(id) });
       // `claude attach` takes the short id, so it must reach this conversation's own worker, as a send does.
       const how = claudeCode.standing(worker, id);
@@ -304,5 +321,5 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       () => watchTranscript(async () => (await claudeTranscript.newest(id))?.path, onChange)]),
   };
 
-  return { ...conversations, send, resume, stop, setSetting };
+  return { ...conversations, startAssistant, send, resume, stop, setSetting };
 }

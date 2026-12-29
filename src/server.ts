@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountUsage, codexWeeklyUsage } from "./usage.ts";
 import { readScreenFiles } from "./screen-files.ts";
+import { ASSISTANT, assistantFolder } from "./assistant-folder.ts";
 import type { AgentConversations } from "./agent-conversations.ts";
 import { Unreadable } from "./agent-shared.ts";
 import * as claudeCode from "./claude/claude.ts";
@@ -31,18 +32,20 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
-import { isSide, mailboxLog } from "./mailbox-log.ts";
+import { isSide, mailboxLog, roleSide } from "./mailbox-log.ts";
+import { ASSISTANT_AGENTS, createAssistant, MINUTES } from "./assistant.ts";
+import { createAssistantFacts } from "./assistant-facts.ts";
 import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
 import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
 import { createVisits } from "./visits.ts";
-import { createSessionGraph, placesOf, startsOrchestrator } from "./session-graph.ts";
+import { createSessionGraph, hiddenIn, placesOf, startsOrchestrator } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { projectIn, relistFor, sessionFolders, treeOf, type Change, type Worktree } from "./workspace.ts";
 import { localHost } from "./workspace-host.ts";
@@ -134,7 +137,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
   const hostOf = (target: Target) => target.device ? remote.host(target.device)! : here;
   // A device that cannot be reached answers with its own reason and how it stands now.
   const unreachable = (error: unknown) => error instanceof DeviceUnavailable ? { error: `${error.message}.`, device: remote.view(error.device) } : undefined;
-  const attachmentRoot = agentAttachmentRoot(dataDir, "claude");
+  const attachmentRoot = agentAttachmentRoot(dataDir, "claude"), assistantDir = assistantFolder(dataDir);
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
   const allWorkspaces = () => [...targets, ...folders.list()];
@@ -419,7 +422,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir), graphChoices = new GraphChoices(dataDir), cleanup = new SessionCleanup(dataDir);
   const replyQuestions = createReplyQuestions({ dismissed, cleanup, closed: graphChoices, pins });
-  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, replyQuestions, new ClaudeAsked(dataDir), claudePermissions, (id) => reopen("claude", id));
+  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, replyQuestions, new ClaudeAsked(dataDir), claudePermissions, assistantDir, (id) => reopen("claude", id));
   // The workspace's own Codex mode, which a conversation whose rollout records no settings loads in.
   const codexConversations = createCodexConversations(codex, dismissedFollowUps, dismissed, replyQuestions, async (folder) => {
     const mode = (await placeOf(folder))?.target.permissionMode;
@@ -508,11 +511,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const trees = await treesOf(target, rowsOnly);
       const branches = new Map(sessionFoldersOf(target, trees).map((folder) =>
         [folder, treeOf(trees, folder)?.branch || lastName(treeOf(trees, folder)?.folder ?? folder)]));
+      // The page assistant's sessions show in the workspace that holds this app's data folder.
+      const around = trees.filter(({ folder }) => assistantDir.startsWith(`${folder}/`)).sort((a, b) => b.folder.length - a.folder.length)[0];
+      if (around) branches.set(assistantDir, around.branch || lastName(around.folder));
       const sessionRows = async () => {
         const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar((folder) => branches.has(folder));
         // `branch` only for a worktree on a branch: a mention's reference names no folder (mentions.js).
         const branchOf = (folder: string) => treeOf(trees, folder)?.branch;
-        const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: treeOf(trees, row.folder)?.folder ?? row.folder,
+        const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: (row.assistant ? around : treeOf(trees, row.folder))?.folder ?? row.folder,
           ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) });
         return { sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
           ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder,
@@ -662,7 +668,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     await relistFor(allWorkspaces().filter((target) => !target.device), sessionFolders.filter((folder) => pathOf(folder).device === LOCAL_DEVICE));
     const listed = await listings(workspaces());
     return listed.map(({ target, trees }) => ({ id: target.id, folders: sessionFoldersOf(target, trees) }));
-  });
+  }, assistantDir);
   const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
@@ -681,6 +687,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
     places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
   // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
+  // The assistant's own chat, or an earlier one, is not where they left off.
+  const userAt = (conversation: { agent: Agent; id: string }) => { if (!assistant.owns(conversation.id)) visits.at(conversation); };
+  const assistantWatchers = new Set<() => void>(); // each update stream's
   const visits = createVisits({ store: new VisitStore(dataDir), look: ({ agent, id }) => agents[agent].now(id), happened: graph.happened });
   app.get("/api/graph", async (c) => {
     try { return c.json(await graph.read()); }
@@ -816,7 +825,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const place = placeIn(await listings(workspaces()), listed.folder), where = pathOf(listed.folder);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
-      replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
+      replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || (listed.folder === assistantDir ? ASSISTANT : listed.title) || lastName(listed.folder),
       agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
@@ -872,7 +881,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
   // It opens with {type: "ready", streamId}, then carries `conversation-changed` for the conversation the screen
-  // follows, `graph-changed` after the mailbox changed, for a screen that shows the graph, and `away` with the id of an
+  // follows, `graph-changed` after the mailbox or the page assistant changed, for a screen that shows the graph, and `away` with the id of an
   // absence whose recap no screen has opened yet. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
   type Followed = { agent: Agent; id: string };
   const updateStreams = new Map<string, (conversation: Followed | undefined, graph: boolean) => Promise<unknown>>();
@@ -885,11 +894,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // held for the screen, Codex's status and approvals, or a generated Codex title saved here.
     const following = createFollow(watch, () => { void send({ type: "conversation-changed" }); });
     // Several messages at once are one change.
-    let pending: NodeJS.Timeout | undefined;
-    const watching = createFollow<true>((_, onChange) => mailbox.watch(onChange), () => {
-      pending ??= setTimeout(() => { pending = undefined; void send({ type: "graph-changed" }); }, 250);
-    });
-    let showsGraph = false;
+    let pending: NodeJS.Timeout | undefined, showsGraph = false;
+    const graphChanged = () => { pending ??= setTimeout(() => { pending = undefined; void send({ type: "graph-changed" }); }, 250); };
+    const watching = createFollow<true>((_, onChange) => mailbox.watch(onChange), graphChanged);
+    const assistantChanged = () => { if (showsGraph) graphChanged(); };
+    assistantWatchers.add(assistantChanged);
     // The stream stays open until the screen closes it. A comment line every 25 seconds makes a screen that left
     // without closing it fail a write, which closes it, and keeps a proxy's idle timeout from cutting a quiet stream.
     const closed = new Promise<void>((done) => stream.onAbort(done));
@@ -906,6 +915,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       await closed;
     } finally {
       left();
+      assistantWatchers.delete(assistantChanged);
       clearInterval(alive);
       updateStreams.delete(streamId);
       await Promise.all([following.close(), watching.close()]);
@@ -920,7 +930,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { agent, id, graph } = await body(c);
     if (graph !== undefined && typeof graph !== "boolean") return c.json({ error: "Expected whether the graph shows." }, 400);
     if ((agent !== undefined || id !== undefined) && !isConversation(agent, id)) return c.json({ error: "Not a conversation." }, 400);
-    if (agent !== undefined) visits.at({ agent: agent as Agent, id: id as string });
+    if (agent !== undefined) userAt({ agent: agent as Agent, id: id as string });
     await follow(agent === undefined ? undefined : { agent: agent as Agent, id: id as string }, graph === true);
     return c.json({ ok: true });
   });
@@ -964,8 +974,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   /** How a send ended. `refused`: the conversation has nothing of it. `unconfirmed`: it may have it, so it is not sent again unasked.
       `why` names the refusals the user can act on: the question was answered already, or a stale record is in the way. */
   type Delivery = { kind: "sent"; answer: object } | { kind: "queued" }
-    | { kind: "refused" | "unconfirmed"; reason: string; why?: "question-closed" | "stale-claim" };
-  type Outgoing = { text: string; files: MessageFile[]; requestId: string; answerTo?: string; resume?: ResumeRule; clearStaleClaim?: boolean };
+    | { kind: "refused" | "unconfirmed"; reason: string; why?: "question-closed" | "stale-claim" | "cannot-continue" };
+  type Outgoing = { text: string; files: MessageFile[]; requestId: string; answerTo?: string; resume?: ResumeRule; clearStaleClaim?: boolean; wanted?: () => boolean }; // `wanted`: false right before it is written sends nothing
   // Sends a checked message to its conversation. `delivered` is called once the agent has it, which for Antigravity can
   // be after the answer to this request: for one that waits in its queue, or that agy confirms late.
   async function deliverTo(agent: DrivenAgent, id: string, message: Outgoing, delivered: () => void = () => {}): Promise<Delivery> {
@@ -993,7 +1003,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     });
     switch (agent) {
       case "codex":
-        return confirmed("codex", () => codexConversations.send(id, { text, files, requestId }));
+        return confirmed("codex", () => codexConversations.send(id, { text, files, requestId, wanted: message.wanted }));
       case "antigravity":
         return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id), onDelivered: delivered }));
       case "claude":
@@ -1002,7 +1012,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           if (result.kind === "accepted") { delivered(); return { kind: "sent", answer: result.delivery }; }
           return result.kind === "unconfirmed" ? { kind: "unconfirmed", reason: result.reason } : { kind: "refused", reason: result.reason, why: "question-closed" };
         } catch (error) {
-          return { kind: "refused", reason: failure("The message was not sent", error), ...(error instanceof StaleClaim ? { why: "stale-claim" } : {}) };
+          return { kind: "refused", reason: failure("The message was not sent", error), ...(error instanceof StaleClaim ? { why: "stale-claim" } : error instanceof claudeCode.CannotContinue ? { why: "cannot-continue" } : {}) };
         }
       default: return noCase(agent);
     }
@@ -1041,10 +1051,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const send = (request: string, delivered?: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, delivered);
     // `more`: what the answer also says, whatever became of the message.
     const answer = (sent: Delivery, more: object = {}) => {
-      if (sent.kind === "sent" || sent.kind === "queued") visits.at({ agent, id });
+      if (sent.kind === "sent" || sent.kind === "queued") userAt({ agent, id });
       if (sent.kind === "sent") return c.json({ ...sent.answer, ...more });
       if (sent.kind === "queued") return c.json({ status: "queued", ...more });
-      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why ? 409 : 502);
+      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why && sent.why !== "cannot-continue" ? 409 : 502);
     };
     const question = input.mailboxQuestion;
     if (input.projectAsk !== undefined) {
@@ -1431,6 +1441,74 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return c.json({ error: `${started.reason}.`, ...(started.kind === "unknown" ? { uncertain: true } : { trustDirectory: started.trustDirectory }) }, 502);
   });
 
+  // The page assistant (assistant.ts), one session without tools, by its agents' own starts and the sends and stops of the
+  // screen's. Off until the user turns it on; only the screen's routes below change it, and the server's timer runs it.
+  const readFacts = createAssistantFacts({ graph: graph.read, mailbox, read: ({ agent, id }) => agents[agent].read(id) });
+  const assistant = createAssistant({ store: new AssistantStore(dataDir), look: readFacts, hidden: async () => new Set([...hiddenIn(graphHidden.projects, await places())].map(roleSide)), changed: () => { for (const tell of assistantWatchers) tell(); }, sessions: {
+    async start({ agent, model, effort }, text, wanted, acceptedDirectory) {
+      const choice = { model, effort, wanted };
+      switch (agent) {
+        case "claude": return claudeConversations.startAssistant(text, { ...choice, acceptedDirectory });
+        case "codex": return codex.startSealed(text, choice);
+        default: return noCase(agent);
+      }
+    },
+    async tell({ agent, id }, text, wanted) {
+      const sent = await deliverTo(agent, id, { text, files: [], requestId: randomUUID(), resume: "if-stopped", wanted });
+      if (sent.kind === "sent") return { kind: "sent" };
+      if (sent.kind === "queued") return { kind: "unconfirmed", reason: "it waits in a queue" };
+      return { kind: sent.kind, reason: sent.reason, ...(sent.why === "stale-claim" || sent.why === "cannot-continue" ? { lost: true } : {}) };
+    },
+    stop: ({ agent, id }) => stopSession(agent, id),
+    async look({ agent, id }) {
+      const now = await agents[agent].now(id);
+      if (!now) return;
+      // Codex runs it only in this app's own process, so without one an open turn in its rollout is over.
+      const live = agent === "codex" ? codex.live(id) : undefined;
+      return { turn: agent === "codex" ? !!live && live.status !== "idle" : now.runs === "turn", contextUsed: now.contextUsed };
+    },
+    async reply({ agent, id }, check) {
+      const blocks = (await agents[agent].read(id))?.page.blocks ?? [], from = blocks.findLastIndex((block) => block.kind === "user" && block.text.includes(check));
+      if (from < 0) return { arrived: false };
+      const next = blocks.findIndex((block, index) => index > from && block.kind === "user"), after = blocks.slice(from + 1, next < 0 ? undefined : next);
+      // A Claude Code reply that names a command's tag reads as a note; one that names the check is its answer.
+      const text = (after.findLast((block) => block.kind === "agent") ?? after.findLast((block) => block.kind === "note" && !!block.text?.includes(check)) as { text?: string } | undefined)?.text;
+      return { arrived: true, ...(text !== undefined ? { text } : {}) };
+    },
+  } });
+  app.get("/api/assistant", async (c) => {
+    return c.json({ ...await assistant.view(), agents: ASSISTANT_AGENTS, ...(assistant.unavailable ? { unavailable: assistant.unavailable } : {}) });
+  });
+  app.post("/api/assistant/:action{on|pause|settings|dismiss}", async (c) => {
+    const input = await body(c), action = c.req.param("action");
+    if (assistant.unavailable) return c.json({ error: assistant.unavailable }, 409);
+    try {
+      switch (action) {
+        case "on": {
+          const { trustDirectory } = input;
+          if (trustDirectory !== undefined && (typeof trustDirectory !== "string" || !isAbsolute(trustDirectory) || assistant.settings.agent !== "claude")) return c.json({ error: "Invalid trust directory." }, 400);
+          await assistant.on(trustDirectory);
+          return c.json({ ok: true }); // how a start ended is in what the screen reads next
+        }
+        case "pause": await assistant.pause(); return c.json({ ok: true });
+        case "dismiss":
+          if (typeof input.id !== "string" || !/^[0-9a-f]{32}$/.test(input.id)) return c.json({ error: "Not a finding." }, 400);
+          return assistant.dismiss(input.id) ? c.json({ ok: true }) : c.json({ error: "The assistant no longer says this." }, 409);
+        default: {
+          const { minutes } = input, agent = ASSISTANT_AGENTS.find((known) => known === input.agent);
+          if (!agent) return c.json({ error: "The assistant runs on Claude Code or Codex." }, 400);
+          if (!Number.isSafeInteger(minutes) || (minutes as number) < 1 || (minutes as number) > MINUTES.most) return c.json({ error: `Enter a whole number of minutes from 1 to ${MINUTES.most}.` }, 400);
+          const choice = chosenFor(agent, { model: input.model, effort: input.effort });
+          if ("refused" in choice) return refusedChoice(c, choice);
+          const known = await asSaved(agent, choice);
+          if ("refused" in known) return refusedChoice(c, known);
+          assistant.set({ agent, ...(choice.model ? { model: choice.model } : {}), ...(choice.effort ? { effort: choice.effort } : {}), minutes: minutes as number });
+          return c.json({ ok: true });
+        }
+      }
+    } catch { return c.json({ error: action === "pause" ? "The assistant is paused, but that could not be saved, so it may go on after a restart of this app." : "This could not be saved." }, 500); }
+  });
+
   // The Terminal dock: the user's login shell in the worktree the code pane shows, for the user on this screen only.
   // No operation or view context reaches these terminals. Opening one answers a stream of JSON lines: the terminal's
   // id, then its output, then why it closed. The shell lives as long as that response; keys and sizes find it by id.
@@ -1481,8 +1559,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // The reads at server start: agy's model list and usage, each only when due, as a page would start them. They answer
   // nothing and touch no conversation; one that fails or hangs changes only what is kept.
-  // From then on the timer moves the orchestrators' handovers on and notes the user's visits, with or without a screen (`check`).
-  const check = async () => { await Promise.all([orchestrators.check(), visits.check()]); };
+  // From then on the timer moves the orchestrators' handovers on, runs the page assistant's checks and notes the user's visits, with or without a screen (`check`).
+  const check = async () => { await Promise.all([orchestrators.check(), visits.check(), assistant.check()]); };
   return Object.assign(app, { check,
     warm() { antigravityModels.kept(); usage.start(); void check(); setInterval(() => { void check(); }, TIMER).unref(); } });
 }

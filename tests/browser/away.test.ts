@@ -11,7 +11,7 @@ for (const [device, options] of [['a computer', { viewport }], ['a phone', PHONE
     const s = await graphScene(t, options, true, { awayFor: 60, at: 'Speed up the import' }), { page } = s, panel = overlay(page);
     await s.open();
     await panel.getByRole('heading', { name: 'While you were away' }).waitFor();
-    assert.deepEqual(await panel.getByRole('heading', { level: 3 }).allTextContents().then((all) => all.slice(0, 3)), ['Where you left off', 'Still waiting for you', 'What changed']);
+    assert.deepEqual(await panel.getByRole('heading', { level: 3 }).allTextContents().then((all) => all.slice(0, 4)), ['Where you left off', 'Still waiting for you', 'Assistant', 'What changed']);
     await panel.getByText('You were at Speed up the import in Repo. It was working.').waitFor();
     await panel.locator('.waiting-card', { hasText: 'Should a file without a version' }).waitFor();
     const changed = await panel.locator('.away-changes li > span').allTextContents();

@@ -1,0 +1,20 @@
+/* The page assistant's part of You (assistant.js), in the panel over the graph. */
+.assistant { padding-top: 18px; border-top: 1px solid var(--line); }
+.assistant-recap { font-size: 16px; line-height: 1.5; text-wrap: pretty; }
+.assistant > ul { display: flex; flex-direction: column; gap: 14px; margin-block: 6px; padding: 0; list-style: none; }
+.assistant li { display: flex; flex-direction: column; gap: 4px; }
+.assistant li > strong { font-size: 13px; color: var(--muted); }
+.assistant blockquote { margin: 0; padding-left: 12px; border-left: 2px solid var(--line); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.assistant .foot { display: flex; align-items: baseline; gap: 4px 10px; font-size: 13px; }
+.assistant .foot .link { min-width: 0; padding: 0; text-align: left; overflow-wrap: anywhere; }
+.assistant .foot > span { color: var(--muted); overflow-wrap: anywhere; }
+.assistant .foot .ghost { flex: none; margin-left: auto; }
+.assistant-settings { display: flex; flex-direction: column; gap: 12px; }
+.assistant .pills { padding-top: 0; border-top: 0; }
+.assistant .every input { width: 72px; margin-inline: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+@media (max-width: 760px) {
+  .assistant .actions button, .assistant .foot button, .assistant .trust button { padding-block: 11px; }
+  .assistant .foot { align-items: center; }
+  .assistant .pill, .assistant .every input { height: 44px; }
+  .assistant .every input { font-size: 16px; }
+}

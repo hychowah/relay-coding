@@ -16,7 +16,7 @@ import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTran
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
-  send(id: string, message: { text: string; files: MessageFile[]; requestId: string }): Promise<void>;
+  send(id: string, message: Parameters<Codex["send"]>[1]): Promise<void>;
   /** Replies to an open follow-up question in Codex's own reply form, or sets it aside here; "gone" when none is open by that id. */
   answerFollowUp(id: string, questionId: string, answer: { text: string } | { dismiss: true }): Promise<"done" | "gone">;
   setSettings(id: string, settings: { model?: string; effort?: string; permissionMode?: PermissionMode }): Promise<void>;

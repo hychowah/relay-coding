@@ -1,4 +1,4 @@
-// What this app's own private app-servers (a device's in codex-remote.ts) share: starting one with what the user's Codex
+// What this app's own private app-servers (a device's in codex-remote.ts, the page assistant's in codex-sealed.ts) share: starting one with what the user's Codex
 // settings would run on this computer switched off, and asking Codex what is still on.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";

@@ -236,7 +236,7 @@ async function recordTrust(command: string, cwd: string, directory: string) {
 
 /** Starts a background session in `folder` and answers its conversation id once Claude Code's list shows it. */
 export async function start(claudePath: string, folder: string, text: string,
-  { permissionMode, model, effort, name, acceptedDirectory, attachments }: { permissionMode: string; model?: string; effort?: string; name?: string;
+  { permissionMode, model, effort, name, acceptedDirectory, attachments, flags = [] }: { permissionMode: string; model?: string; effort?: string; name?: string; flags?: string[]; // more of Claude Code's own
     acceptedDirectory?: string; attachments?: { root: string; files: MessageFile[] } }): Promise<StartOutcome> {
   if (acceptedDirectory !== undefined) {
     if (await trustScope(claudePath, folder) !== acceptedDirectory)
@@ -252,7 +252,7 @@ export async function start(claudePath: string, folder: string, text: string,
     catch { return { kind: "refused", reason: "The attached files could not be saved for Claude Code" }; }
   }
   const ran = await background(claudePath, folder, ["--permission-mode", permissionMode, ...(model ? ["--model", model] : []),
-    ...(effort ? ["--effort", effort] : []), ...(name ? ["--name", name] : [])], staged?.text ?? text);
+    ...(effort ? ["--effort", effort] : []), ...(name ? ["--name", name] : []), ...flags], staged?.text ?? text);
   const refused = async (outcome: StartOutcome) => { if (staged) await discardAttachments(staged.directory); return outcome; };
   if (!ran.late && ran.said.startsWith("Workspace not trusted. Run `claude` in "))
     return refused({ kind: "refused", reason: phrase(ran.said), trustDirectory: await trustScope(claudePath, folder) });
@@ -308,7 +308,7 @@ export async function resume(claudePath: string, conversationId: string, folder:
     catch (error) {
       throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation, and did not stop it: ${(error as Error).message}`);
     }
-    throw new Error("Claude Code started a copy instead of continuing this conversation, so the app stopped the copy before anything "
+    throw new CannotContinue("Claude Code started a copy instead of continuing this conversation, so the app stopped the copy before anything "
       + "reached it. Trying again is likely to do the same: Claude Code has done this for every resume of a conversation that "
       + "was running when the computer restarted");
   }
@@ -354,6 +354,8 @@ export async function pendingPrompt(id: string, running: Running | undefined, qu
 }
 
 export class UnconfirmedSend extends Error {}
+/** This conversation cannot go on, now or later: Claude Code starts a copy of it instead. */
+export class CannotContinue extends Error {}
 /** Claude Code's fresh list shows no worker for the conversation; nothing was written. */
 export class NoWorker extends Error {}
 /**
@@ -388,13 +390,15 @@ async function workerForSend(claudePath: string, conversationId: string, answerT
   return running;
 }
 
+export const NOT_WANTED = "It was paused before anything was sent";
+
 /**
  * A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume with the user's
  * message is safe, so this never resumes: the user's Resume and send calls `resume` first and passes the worker it
  * confirmed as `confirmed`, and delivery goes only to that worker.
  */
 export async function send(claudePath: string, conversationId: string, receipt: SendReceipt,
-  { text, answerTo, questionTurn, attachments, confirmed }: { text: string; answerTo?: string; questionTurn?: string;
+  { text, answerTo, questionTurn, attachments, confirmed, wanted = () => true }: { text: string; answerTo?: string; questionTurn?: string; wanted?: () => boolean;
     attachments?: { root: string; files: MessageFile[] }; confirmed?: Running }) {
   const running = await workerForSend(claudePath, conversationId, answerTo, questionTurn);
   if (confirmed && running.pid !== confirmed.pid)
@@ -403,8 +407,9 @@ export async function send(claudePath: string, conversationId: string, receipt: 
   receipt.method = "socket";
   const stillCurrent = async () => {
     const current = await workerForSend(claudePath, conversationId).catch(() => undefined);
-    return current?.pid === running.pid;
+    return current?.pid === running.pid && wanted();
   };
+  if (!wanted()) throw new Error(NOT_WANTED);
   // The job may have changed while the file was being saved.
   const reply = staged && !await stillCurrent() ? "unavailable"
     : await steer(running.id, staged?.text ?? text, !!answerTo, stillCurrent);

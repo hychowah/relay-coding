@@ -31,7 +31,8 @@ conversations go through `agy acp`, one process per conversation.
 
 The agent never acts on its own: only your clicks on this app's screen start,
 send, resume or stop anything. You can also let another app of yours start
-sessions in one workspace, and stop the ones it started.
+sessions in one workspace, and stop the ones it started, and turn on automatic
+handover or an assistant that only reads.
 
 ## Quick start
 

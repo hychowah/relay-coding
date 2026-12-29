@@ -17,12 +17,14 @@
 // A conversation's device is recorded (store.ts) before its first message, and `createCodexes` sends every action on a
 // conversation to its device's client and no other: one bound to a device that is not configured or not reachable is
 // refused, never run here instead, and so is one whose rollout says it ran on a device this app has no record of.
+// The page assistant's conversations go to their own client, which has no tools (codex-sealed.ts).
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
+import { assistantFolder } from "../assistant-folder.ts";
 import { agentEnvironment, userEnvironment } from "../config.ts";
 import { LOCAL_DEVICE, placeKey, placeOf, UNKNOWN_DEVICE } from "../devices.ts";
 import { RpcRefused, RpcUnavailable, type Handlers } from "../json-rpc.ts";
@@ -32,7 +34,8 @@ import { DeviceBindings } from "../store.ts";
 import { createCodex, type Codex, type CodexRuntime } from "./codex.ts";
 import { ranOnDevice } from "./codex-conversations.ts";
 import { openSwitchedOff, reachOf, switchedOff } from "./codex-private.ts";
-import { openDeviceCodex, type CodexChannel } from "./codex-rpc.ts";
+import { openPrivateCodex, type CodexChannel } from "./codex-rpc.ts";
+import { createSealedCodex, type SealedCodex } from "./codex-sealed.ts";
 
 const ENVIRONMENT = "remote"; // the id Codex gives the environment CODEX_EXEC_SERVER_URL names
 const MESSAGE_LIMIT = 64 * 1024 * 1024; // bytes; the largest message Codex's executor protocol carries
@@ -83,6 +86,8 @@ export interface Codexes extends Codex {
    * its rollout says it ran on one (`onDevice`) and it has no record; else this computer's.
    */
   place(id: string, folder: string, onDevice: boolean): string;
+  /** Starts a conversation without tools for the page assistant (codex-sealed.ts), which every later action keeps so. */
+  startSealed: SealedCodex["start"];
 }
 
 export interface CodexesOptions {
@@ -110,6 +115,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
       throw new RpcUnavailable(`${folder} is not a folder of this user's alone, so Codex for devices does not start in it`);
     return folder;
   };
+  const sealed = createSealedCodex({ codexPath, folder: assistantFolder(dataDir), dataDir, codexHome });
   const clients = new Map<string, Codex>(), bridges = new Map<string, Promise<Bridge>>();
 
   function deviceRuntime(device: string): CodexRuntime | undefined {
@@ -135,7 +141,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
       // The user's environment as their own programs get it (config.ts): without this app's settings, its launcher's
       // markers or any CODEX_ variable but CODEX_HOME, one of which could point the executor elsewhere
       // (CODEX_EXEC_SERVER_*) or record another originator (CODEX_INTERNAL_ORIGINATOR_OVERRIDE).
-      return openDeviceCodex(codexPath, switchedOff([...disabled], LOCAL_FEATURES), { ...userEnvironment(agentEnvironment()), CODEX_EXEC_SERVER_URL: url },
+      return openPrivateCodex(codexPath, switchedOff([...disabled], LOCAL_FEATURES), { ...userEnvironment(agentEnvironment()), CODEX_EXEC_SERVER_URL: url },
         emptyFolder(), {
           onNotification(method, params) {
             if (method === "thread/status/changed" && typeof params?.threadId === "string") {
@@ -145,7 +151,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
             handlers.onNotification(method, params);
           },
           onRequest: (id, method, params) => handlers.onRequest(id, method, params),
-        });
+        }, true);
     };
     // Every request that starts, loads or continues a conversation is checked first, against the conversation's folder;
     // nothing of it is written until the check passes, so a check that fails refuses it. A server added to the user's
@@ -232,9 +238,11 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
     return made;
   }
 
-  // Where a conversation runs, decided here only: the device it is recorded to run on, else this computer. One recorded
-  // to a device that is no longer configured, or no longer allows Codex, is refused.
-  function recorded(id: string) {
+  // Where a conversation runs, decided here only: the assistant's own app-server for one of its conversations, the device
+  // it is recorded to run on, else this computer. One recorded to a device that is no longer configured, or no longer
+  // allows Codex, is refused.
+  function recorded(id: string): Pick<Codex, "send" | "stop" | "answer" | "live" | "watch"> {
+    if (sealed.has(id)) return sealed;
     const bound = bindings.get(id);
     if (!bound) return local;
     const codex = deviceClient(bound.device);
@@ -263,7 +271,12 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
     },
     send: async (id, message, policy) => (await placed(id)).send(id, message, policy),
     stop: async (id) => (await placed(id)).stop(id),
-    setSettings: async (id, settings, policy) => (await placed(id)).setSettings(id, settings, policy),
+    startSealed: sealed.start,
+    async setSettings(id, settings, policy) {
+      const codex = await placed(id);
+      if (!("setSettings" in codex)) throw new RpcUnavailable("The assistant's settings are in You");
+      return (codex as Codex).setSettings(id, settings, policy);
+    },
     answer: (id, requestId, decision) => held(id)?.answer(id, requestId, decision) ?? "gone",
     live: (id) => held(id)?.live(id),
     watch: (id, onChange) => held(id)?.watch(id, onChange) ?? (() => {}),
@@ -273,6 +286,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
     },
     close() {
       local.close();
+      sealed.close();
       for (const codex of clients.values()) codex.close();
       for (const bridge of bridges.values()) void bridge.then((open) => open.close(), () => {});
     },

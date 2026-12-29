@@ -371,8 +371,8 @@ hosts). The coding mailbox follows its own section.
   list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
   own interactive login shell, and `src/claude/claude-picker.ts` spawns
   `src/claude/claude-picker-host.ts`, which starts `claude attach`, each with an
-  argument list; and `agy acp` (above), a device's `ssh` connections to its executor and a device's private
-  `codex app-server` (above), each spawned with an argument list because a
+  argument list; and `agy acp` (above), a device's `ssh` connections to its executor and a device's or the
+  page assistant's private `codex app-server` (above), each spawned with an argument list because a
   long-lived stream cannot go through `execFile`, which buffers its output.
   A command that may start an agent's daemon (Claude Code's `--bg`, with `stop`
   through the same runner, and Codex's `daemon start`) goes through `inOwnScope`

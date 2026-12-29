@@ -203,6 +203,26 @@ test("a session under Finished in the sidebar is not in the graph, at once and u
   assert.deepEqual([await shown(), await count()], [both, 2]);
   assert.equal((await post(`/api/graph/questions/${question}/dismiss`, {})).status, 200);
   assert.deepEqual(await shown(), [other.id]);
+
+  // Finished without an answer, in one step, and taken back with its question.
+  await finish(false);
+  const open = askUser(db, one.side, { question: "Which one?", choices: [] }), strange = askUser(db, other.side, { question: "Whose?", choices: [] });
+  const waits = async () => (await graph()).waiting.flatMap(({ kind, id }: any) => kind === "question" ? [id] : []);
+  const session = async () => (await graph()).projects.flatMap(({ sessions }: any) => sessions).find(({ conversation }: any) => conversation.id === one.id);
+  const { lastUsedAt } = await session();
+  assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt: lastUsedAt - 1, questions: [open] })).status, 409);
+  for (const questions of ["x", ["x"], [5]]) assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt, questions })).status, 400);
+  assert.deepEqual(await waits(), [open, strange], "a refusal sets nothing aside");
+  assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt, questions: [open, strange, question] })).status, 200);
+  assert.deepEqual([await shown(), await waits()], [[other.id], [strange]], "only its own question goes with it");
+  assert.equal((await post(`${one.path}/finish`, { finished: false, lastUsedAt, questions: [open, question] })).status, 200);
+  assert.deepEqual([await shown(), await waits()], [both, [open, strange]], "one the user dismissed before stays dismissed");
+  // Taken back after the session wrote, which ended the finish by itself: its question comes back all the same.
+  assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt, questions: [open] })).status, 200);
+  assert.equal((await post(`${one.path}/finish`, { finished: false, lastUsedAt: lastUsedAt - 1, questions: [open] })).status, 409);
+  assert.deepEqual(await waits(), [open, strange]);
+  for (const id of [open, strange]) assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {})).status, 200);
+  await finish(true);
   // It works: the finish by hand holds once its turn ends without a message.
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: one.id.slice(0, 8), kind: "background", sessionId: one.id, pid: process.pid, status: "busy", state: "working" }]));
   t.mock.timers.tick(5_000);

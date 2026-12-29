@@ -11,6 +11,7 @@ import { Overlay } from './session-overlay.js';
 import { KIND_LABELS } from './messages.js';
 import { featureOf } from './shared-feature.js';
 import { hiddenWords } from './shown-workspaces.js';
+import { FinishedNotes } from './finish.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
 const READ_LIMIT = 60_000; // a read that never settles must not hold up the next one
@@ -45,9 +46,10 @@ function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
 
 /** `phone`: whether the style sheet's condition for a phone holds; a width measured here would change with the scrollbar
  * each layout brings or takes. `panel`: what the user picked, `open`: the open session's conversation while the panel shows it, with its `snapshot`
- * and `chat(cards)`, which draws it. `onRead` hears each reading, for the settings in the header. All are main.js's. */
-export function Graph({ app, phone, panel, open, snapshot, chat, onRead }) {
-  const [graph, setGraph] = useState(null), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
+ * and `chat(cards)`, which draws it. `finished` holds the bars about what the user finished here, and `leaving` the paths of sessions that
+ * go before a reading says so. `onRead` hears each reading, for the settings in the header. All are main.js's. */
+export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, onRead }) {
+  const [read, setGraph] = useState(null), graph = useMemo(() => read && without(read, leaving), [read, leaving]), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
   const load = useRef(null);
   load.current ??= oneAtATime(async () => {
     const { ok, body } = await api('/api/graph', undefined, AbortSignal.timeout(READ_LIMIT));
@@ -122,7 +124,17 @@ export function Graph({ app, phone, panel, open, snapshot, chat, onRead }) {
     ${phone && graph && size && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel} />`}
     ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} stamp=${stamp} snapshot=${snapshot} chat=${chat} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
+    <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
   </div>`;
+}
+
+/** The graph without these sessions, as the next reading will most likely be. */
+function without(graph, paths) {
+  const keys = new Set(graph.projects.flatMap(({ sessions }) => sessions.filter((session) => paths.has(pathOf(session))).map(({ key }) => key)));
+  if (!keys.size) return graph;
+  const gone = graph.waiting.filter(({ session }) => keys.has(session)), halted = gone.filter(({ kind }) => kind === 'halted').length, asking = gone.filter(({ kind, answering }) => kind !== 'halted' && !answering).length;
+  return { ...graph, projects: graph.projects.map((project) => ({ ...project, sessions: project.sessions.filter(({ key }) => !keys.has(key)) })), waiting: graph.waiting.filter(({ session }) => !keys.has(session)),
+    ...(graph.counts ? { counts: { asking: graph.counts.asking - asking, halted: graph.counts.halted - halted } } : {}) };
 }
 
 // Why the graph is empty, and which setting in the header changes that.

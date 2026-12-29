@@ -122,7 +122,7 @@ test('a reply that asks is answered on its card, or stops counting with Not wait
   assert.deepEqual(s.failures, []);
 });
 
-test('a failed Continue keeps its reason and repeats its request after the list was closed; Close takes the session off the list', { timeout: 60_000 }, async (t) => {
+test('a failed Continue keeps its reason and repeats its request after the list was closed; Mark as finished takes the session off the graph, and Undo brings it back', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, sent: any[] = [];
   await page.route('**/messages', (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 502, json: { error: 'Not confirmed. Check the conversation.' } }); });
   await s.openGraph();
@@ -138,10 +138,15 @@ test('a failed Continue keeps its reason and repeats its request after the list 
   for (let tries = 0; tries < 100 && sent.length < 2; tries++) await page.waitForTimeout(20);
   assert.equal(sent.length, 2);
   assert.equal(sent[1].requestId, sent[0].requestId);
-  await card.getByRole('button', { name: 'Close' }).click();
+  await card.getByRole('button', { name: 'Continue' }).waitFor();
+  assert.deepEqual(await card.locator('.actions button').allInnerTexts(), ['Continue', 'Remind me tomorrow', 'Mark as finished']);
+  await card.getByRole('button', { name: 'Mark as finished' }).click();
   await card.waitFor({ state: 'detached' });
+  assert.equal(await page.getByText('Clean up the date helpers is finished').count(), 0, 'not under a panel');
   await page.keyboard.press('Escape');
-  await s.node('Clean up the date helpers').getByText('Closed').waitFor();
+  await s.node('Clean up the date helpers').waitFor({ state: 'detached' });
+  await page.getByRole('status').filter({ hasText: 'Clean up the date helpers is finished' }).getByRole('button', { name: 'Undo' }).click();
+  await s.node('Clean up the date helpers').getByText('Stopped').waitFor();
   assert.deepEqual([s.failures, s.daemon.requests], [[], []]);
 });
 

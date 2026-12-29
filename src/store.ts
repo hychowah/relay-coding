@@ -445,11 +445,14 @@ export class SettledQuestions {
 
   has(id: string) { return this.ids.has(id); }
 
-  /** The user dismissed it. Throws, with nothing changed, when that cannot be saved. */
-  add(id: string) {
-    if (this.ids.has(id)) return;
-    save(this.file, [...this.ids, id]);
-    this.ids = new Set([...this.ids, id]);
+  /** The user dismissed these. Throws, with nothing changed, when that cannot be saved. */
+  add(...ids: string[]) { this.change(new Set([...this.ids, ...ids])); }
+  /** The user took their dismissal back. Throws as `add` does. */
+  remove(...ids: string[]) { this.change(new Set([...this.ids].filter((id) => !ids.includes(id)))); }
+  private change(ids: Set<string>) {
+    if (ids.size === this.ids.size) return;
+    save(this.file, [...ids]);
+    this.ids = ids;
   }
 
   /** The session has the user's answer, which no failed save undoes: it counts from now on, else a second press would

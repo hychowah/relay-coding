@@ -39,6 +39,9 @@ const state = {
   // Workspace, or the graph of all projects. Both share the one open session, `route`. `panel` is what the user picked
   // in the graph: {kind: 'you'}, with `away` for the recap of their absence, {kind: 'pair', a, b}, {kind: 'feature', key, name, from} for one that sessions share, opened from the session `from`, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
   view: 'workspace', panel: null,
+  // The bars about what the user finished in the graph (finish.js): the last one, {session, name, questions, saved}, for its
+  // Undo, and {name, reason} for each that failed. And the paths of the sessions that leave the graph with a finish it has not read yet.
+  finished: [], leaving: new Set(),
   graphWaiting: undefined, // how much waits in the graph; null when that could not be told
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches, browserRoot: null, alignedPath: '', folderPickerOpen: false,
@@ -68,6 +71,9 @@ function markRead(session) {
 }
 window.addEventListener('storage', (event) => { if (event.key?.startsWith(readPrefix)) draw(); });
 const update = (patch) => { Object.assign(state, patch); draw(); };
+/** Puts `next` in the place of a bar about a finish, or takes it away. A failure shows also when its bar is gone. */
+const changeNote = (note, next) => update({ finished: state.finished.includes(note)
+  ? state.finished.flatMap((other) => other !== note ? [other] : next ? [next] : []) : [...state.finished, ...(next?.reason ? [next] : [])] });
 // The conversation the right side shows. A started draft shows its conversation.
 function showing() {
   const { route } = state;
@@ -281,6 +287,7 @@ const app = {
   // open session.
   pick(panel, conversation) {
     const opens = !!conversation && pathOf({ conversation }) !== opened();
+    if (panel) state.finished = []; // the user went on
     show({ view: 'graph', panel, ...(opens ? { route: { view: 'conversation', agent: conversation.agent, id: conversation.id } } : {}) });
     if (opens) recordActivity('conversation.open', { phase: 'succeeded', target: agentTarget(conversation.agent) });
     bridge?.updateContext(context());
@@ -339,12 +346,38 @@ const app = {
     if (state.space === id) app.chooseSpace(state.workspaces[0]?.id ?? 'all');
     else draw();
   },
-  async finishSession(session, finished) {
-    const space = state.space;
-    const { ok, body } = await api(`${pathOf(session)}/finish`, { finished, lastUsedAt: session.lastUsedAt });
-    if (ok) await readBar();
-    else if (space === state.space) update({ barError: body.error || 'The session list could not be updated.' });
+  // Finish a session or take that back, with the mailbox `questions` that are set aside with it. Gives why it could not be
+  // saved, else ''.
+  async finishSession(session, finished, questions = []) {
+    const { ok, body } = await api(`${pathOf(session)}/finish`, { finished, lastUsedAt: session.lastUsedAt, ...(questions.length ? { questions } : {}) });
+    if (state.view === 'graph') await readGraph(); // also after no answer, which may have counted
+    else if (ok) await readBar();
+    return ok ? '' : body.error || 'The session list could not be updated.';
   },
+  async finishFromRow(session, finished) {
+    const space = state.space, barError = await app.finishSession(session, finished);
+    if (barError && space === state.space) update({ barError });
+  },
+  // The same from the graph, which the session leaves at once with its panel. A refusal brings it back with the reason.
+  async finishInGraph({ session, name, questions = [] }) {
+    const path = pathOf(session), note = { session, name, questions, saved: false };
+    state.finished = [...state.finished.filter(({ reason }) => reason), note];
+    state.leaving = new Set(state.leaving).add(path);
+    if (state.panel?.kind === 'session' && path === opened()) { show({ panel: null }); bridge?.updateContext(context()); }
+    else draw();
+    const reason = await app.finishSession(session, true, questions);
+    state.leaving = new Set([...state.leaving].filter((other) => other !== path));
+    changeNote(note, reason ? { name, reason } : { ...note, saved: true });
+  },
+  async undoFinished(note) {
+    const { session, name, questions } = note, waits = { ...note, saved: false };
+    changeNote(note, waits);
+    const reason = await app.finishSession(session, false, questions);
+    changeNote(waits, reason ? { name, reason } : undefined);
+    // Undo took the keyboard with it, and the session is back.
+    if ([null, document.body].includes(document.activeElement)) document.querySelector(`.graph [data-place="${CSS.escape(session.key)}"]`)?.focus({ preventScroll: true });
+  },
+  closeFinished: (note) => changeNote(note),
   // Set aside what the session asks, as its row or header showed it (`asked`). Its latest reply then counts as read in
   // this browser, so the row goes quiet instead of turning to Unread reply. Gives why it could not be saved, else ''.
   async notWaiting(session) {
@@ -479,7 +512,7 @@ function GraphView({ chat, usage }) {
       <div class="graph-settings"><${UsageMenu} usage=${usage} /><${ShownWorkspaces} graph=${graph} saved=${saved} brief=${phone && `Hide after ${hours ?? 24} h`}>${phone && hideAfter}</${ShownWorkspaces}>
         ${!phone && hideAfter}</div></header>
     ${failure ? html`<div class="graph-empty"><p class="error" role="status">The graph could not be shown.</p><button type="button" onClick=${retry}>Try again</button></div>`
-      : html`<${Graph} app=${app} phone=${phone} panel=${state.panel} open=${onScreen()} snapshot=${state.snapshot} chat=${chat} onRead=${setGraph} />`}
+      : html`<${Graph} app=${app} phone=${phone} panel=${state.panel} open=${onScreen()} finished=${state.finished} leaving=${state.leaving} snapshot=${state.snapshot} chat=${chat} onRead=${setGraph} />`}
   </section>`;
 }
 narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));

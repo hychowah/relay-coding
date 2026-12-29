@@ -83,7 +83,8 @@ The switch above the sidebar changes between **Workspace**, the screen described
 the running and unfinished sessions of all projects at once. The number on **Graph** is how much waits for you there;
 it is left out while it is not known. A session under **Finished**, by hand or by automatic cleanup (also an older one the
 sidebar no longer has room for), is not in the graph and does not count, until something brings it back to **Recent**.
-One that asks you something through the mailbox stays until you answer or dismiss the question, and one that needs another project until both sessions are told, you
+One under **Finished** that still asks you something through the mailbox stays until you answer or dismiss the question
+(**Mark as finished** in the graph dismisses it), and one that needs another project until both sessions are told, you
 dismiss it, or it takes the need out of its status before you asked. A finished orchestrator
 keeps its ring only while another session, a start or a handover keeps its project there, and never shows as stopped.
 Otherwise its project is one of the **Quiet projects**, from where it opens.
@@ -181,8 +182,8 @@ Choose **You** for everything that waits, in all projects the graph shows:
   **See session** opens the panel with its buttons.
 - **Stopped before it finished**: a session with work left that has been quiet for 15 minutes, asks nothing and waits for
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
-  the next midnight. **Close** stops counting it and takes it off the graph at most 12 hours later; the session itself does
-  not change.
+  the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
+  sidebar does. An orchestrator has **Close** instead: it stops counting. The session itself does not change.
 
 **Ask a project** in any session's message box does the same with what you wrote there: choose the project, read both
 messages, then press **Ask \<project>**. Once the orchestrator has the request, the text leaves the message box, unless
@@ -588,6 +589,15 @@ A message whose answer did not come back is not sent again: check the conversati
   alone. Finishing a session by hand frees a spot in the 30 most recent
   sessions. Pins stay visible beyond that limit. **Finished** shows up to
   30 sessions. The session's age still shows the last transcript write.
+  In the graph, use **Mark as finished** beside **Open in Workspace** on the
+  panel of an idle or stopped session that is no orchestrator, or on the card
+  of one that stopped. If it still asks you something, you confirm first, and
+  its open mailbox questions are dismissed with it. If it still needs another
+  project, or your message is on its way, it says to deal with that first. The
+  session leaves the graph at once. The bar that says so has **Undo**, which
+  also brings back the questions it dismissed (not after a restart of the app),
+  until you open something else. If the finish is refused, the session comes
+  back and a bar says why.
 - **Automatic cleanup** starts off. Click the sliders beside **Finished**,
   enter the number of days without activity and choose **Save**. On each
   refresh, idle and stopped sessions that old move to **Finished** across
@@ -879,7 +889,7 @@ A message whose answer did not come back is not sent again: check the conversati
   then shows as idle in the header, the sidebar and the workspace menu, its
   latest reply counts as read in this browser, and the choice is kept in the
   data folder. The choice is for that one question: the next one counts again.
-  The check mark that finishes a session ends the question of its latest reply too. So does an earlier
+  The check mark that finishes a session, and **Mark as finished** in the graph, end the question of its latest reply too. So does an earlier
   **Close** on its card in the graph, which a session that asks no longer offers. Restoring a finished session brings its question back.
 - **Antigravity conversations** (`agy`, started here or in a terminal on this
   machine). The sidebar lists each one whose workspace matches, under agy's own

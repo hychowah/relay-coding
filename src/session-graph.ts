@@ -37,6 +37,7 @@ export interface GraphSession {
   status: FullRow["status"]; // its process, which decides how a message is sent; draw `state`
   state: GraphState;
   since: number; // when it last wrote, or for `merged` and `closed` when that was (ms)
+  lastUsedAt: number; // when it last wrote, which a finish names as the state the user saw
   stage?: Stage; // none for an orchestrator, and for a session that is no change
   waitsFor?: Side;
   waitsForName?: string; // when that session is in a hidden workspace
@@ -266,7 +267,7 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const shown = !finished && (stays || now - restsSince < restShown);
     const { reviewing: _, needsProject: __, feature: ___, ...summary } = report ?? { reviewing: [] };
     const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, agentName: agentNames[row.agent],
-      status: row.status, state, since, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
+      status: row.status, state, since, lastUsedAt: row.lastWriteAt, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
       ...(row.asked ? { asked: row.asked } : {}), ...(row.lastReply ? { lastReply: row.lastReply } : {}), replyRevision: row.replyRevision,
       ...(report ? { report: summary as Omit<Report, "reviewing" | "needsProject" | "feature"> } : {}), ...(place.onDevice ? { onDevice: true as const } : {}) };
     return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, needs, request, own, restedAt, stoppedAt: halted ? Math.max(restedAt, ...otherSigns) + QUIET : undefined, mergedAt: merged ? record!.at : undefined };

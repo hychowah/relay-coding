@@ -1,4 +1,5 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
+import { canFinish } from './finish.js';
 import { Explorer } from './code-browser.js';
 import { recordActivity } from './bridge.js';
 import { AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useArmed, useEffect, useNumberSetting, useRef, useState } from './ui.js';
@@ -150,7 +151,7 @@ function Row({ session, current, app, finished }) {
   const title = session.title || session.folder || 'Untitled session';
   const pinLabel = `${session.pinned ? 'Unpin' : 'Pin'} ${title}`;
   const finishLabel = `${finished ? 'Restore' : 'Mark as finished'} ${title}`;
-  const canFinish = ['idle', 'stopped'].includes(session.status);
+  const rests = canFinish(session.status);
   async function change(event, action) {
     if (saving) return;
     const button = event.currentTarget, row = button.parentElement;
@@ -160,7 +161,7 @@ function Row({ session, current, app, finished }) {
     // Keep the keyboard's place: on the button, or on its row once the button is gone.
     if (document.activeElement === document.body) (button.isConnected ? button : row.querySelector('.session')).focus({ preventScroll: true });
   }
-  return html`<div class="session-row ${canFinish ? 'can-finish' : ''} ${pathOf(session) === current ? 'current' : ''}">
+  return html`<div class="session-row ${rests ? 'can-finish' : ''} ${pathOf(session) === current ? 'current' : ''}">
     <button type="button" class="session" aria-current=${pathOf(session) === current ? 'page' : undefined} onClick=${open}>
       <${AgentMark} agent=${session.conversation.agent} />
       <span class="title" title=${title}>${title}</span>
@@ -169,8 +170,8 @@ function Row({ session, current, app, finished }) {
     </button>
     ${session.asked && html`<${NotWaitingLabel} key=${`asked:${session.asked}`} session=${session} title=${title} saving=${saving}
       act=${(event) => change(event, () => app.notWaitingFromRow(session))} />`}
-    ${canFinish && html`<button type="button" class="finish-session" aria-label=${finishLabel} title=${finished ? 'Restore to Recent' : 'Mark as finished'}
-      aria-disabled=${saving} onClick=${(event) => change(event, () => app.finishSession(session, !finished))}>
+    ${rests && html`<button type="button" class="finish-session" aria-label=${finishLabel} title=${finished ? 'Restore to Recent' : 'Mark as finished'}
+      aria-disabled=${saving} onClick=${(event) => change(event, () => app.finishFromRow(session, !finished))}>
       <${BarIcon} name=${finished ? 'restore' : 'finish'} /></button>`}
     ${!finished && html`<button type="button" class="pin-session" aria-label=${pinLabel} title=${pinLabel} aria-disabled=${saving}
       data-pinned=${!!session.pinned} onClick=${(event) => change(event, () => app.pinSession(session))}>

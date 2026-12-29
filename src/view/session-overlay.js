@@ -9,6 +9,7 @@ import { Assistant } from './assistant.js';
 import { AwayChanges, AwayLeft, RecapLink, awayTitle } from './away.js';
 import { KIND_LABELS, MessageList, deliveryNote } from './messages.js';
 import { StageBar } from './change-progress.js';
+import { FinishLink } from './finish.js';
 import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shared-feature.js';
 
 
@@ -68,7 +69,8 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
       <section class="overlay" ref=${box} role="dialog" aria-label=${title} tabindex="-1">
         <header class="overlay-head">
           <div class="overlay-title"><h2 title=${title}>${title}</h2><p><span>${sub}</span>
-            ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}</p></div>
+            ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}
+            ${panel.kind === 'session' && found && !found.orchestrates && html`<${FinishLink} key=${id} found=${found} own=${own} status=${snapshot?.session.status} app=${app} />`}</p></div>
           ${panel.kind === 'session' && html`<div class="view-switch" role="group" aria-label="Session view">
             ${['summary', 'chat'].map((tab) => html`<button type="button" aria-pressed=${panel.tab === tab} onClick=${() => app.pick({ ...panel, tab })}>${tab === 'chat' ? 'Chat' : 'Summary'}</button>`)}</div>`}
           <button type="button" class="icon overlay-close" aria-label="Close" onClick=${() => app.pick(null)}>✕</button>

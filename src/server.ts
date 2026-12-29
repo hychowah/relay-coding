@@ -1084,9 +1084,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   app.post(`${CONVERSATION}/finish`, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id")!;
-    const { finished, lastUsedAt } = await body(c);
+    const { finished, lastUsedAt, questions: about = [] } = await body(c);
     if (typeof finished !== "boolean" || typeof lastUsedAt !== "number" || !Number.isFinite(lastUsedAt))
       return c.json({ error: "Expected a finish choice and the session’s last write time." }, 400);
+    // The session's open mailbox questions the user finishes it without answering, which would keep it in the graph.
+    if (!Array.isArray(about) || about.length > 100 || !about.every((question) => typeof question === "string" && CONVERSATION_ID.test(question)))
+      return c.json({ error: "Not the session’s questions." }, 400);
+    // Taking a finish back starts with its questions, also when the session wrote since, which ended the finish by itself.
+    if (!finished) try { questions.putBack(about); } catch { return c.json({ error: "The questions could not be put back." }, 500); }
     const { candidates, warning } = await agents[agent].candidates();
     if (warning) return c.json({ error: warning }, 502);
     const candidate = candidates.find((entry) => entry.id === id);
@@ -1094,8 +1099,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!current) return c.json({ error: "This session could not be found." }, 404);
     if (current.row.lastWriteAt !== lastUsedAt || !canFinish(current.row.activity) || !current.messages)
       return c.json({ error: "The session changed or is busy. Check the session and try again." }, 409);
-    try { cleanup.set(agent, id, finished ? current.messages.end : undefined); }
-    catch { return c.json({ error: "The session’s finish status could not be saved." }, 500); }
+    try {
+      // Both or neither: a session finished with its question open stays in the graph.
+      const kept = finished && questions.setAside(about, { agent, id });
+      if (kept) return questionRefused(c, kept.refused);
+      try { cleanup.set(agent, id, finished ? current.messages.end : undefined); }
+      catch (error) { if (finished) questions.putBack(about); throw error; }
+    } catch { return c.json({ error: "The session’s finish status could not be saved." }, 500); }
     return c.json({ ok: true });
   });
   app.post(`${CONVERSATION}/pin`, async (c) => {

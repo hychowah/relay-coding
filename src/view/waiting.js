@@ -104,7 +104,7 @@ function QuestionCard({ item, session, app, ...frame }) {
 const ProjectCard = ({ item: { ask, answering }, session, app, stamp: _, ...frame }) => html`<${Card} kind=${answering ? 'Your request is on its way' : 'Needs another project'} ...${frame}
   when=${`${ask.rev ? 'You answered' : 'In its status, written'} ${time(ask.at)}`}><${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${app.reloadBar} /></${Card}>`;
 
-function HaltedCard({ item, session, app, ...frame }) {
+function HaltedCard({ item, session, name, orchestrates, app, ...frame }) {
   // Kept per stop: a retry repeats its request, and the next stop's Continue is a new message.
   const go = useAnswer(`continue:${session.key}:${session.replyRevision}`, { post: (payload) => postMessage(session, payload), done: app.reloadBar }), [saving, setSaving] = useState(false);
   const next = session.report?.next ?? [], busy = go.sending || saving;
@@ -120,7 +120,8 @@ function HaltedCard({ item, session, app, ...frame }) {
     ${go.sent ? '' : html`<div class="receives"><span>Continue sends:</span><pre>${CONTINUE}</pre></div>
       <div class="actions" key="actions"><button type="button" class="primary" disabled=${busy} onClick=${() => go.send(CONTINUE)}>${go.sending ? 'Sending…' : 'Continue'}</button>
         <button type="button" disabled=${busy} title="Hide it from this list until tomorrow" onClick=${() => choose('later')}>Remind me tomorrow</button>
-        <button type="button" disabled=${busy} title="Take it off the graph. The session and its worktree stay as they are." onClick=${() => choose('closed')}>Close</button></div>`}
+        ${orchestrates ? html`<button type="button" disabled=${busy} title="Take it off the graph. The session and its worktree stay as they are." onClick=${() => choose('closed')}>Close</button>`
+          : html`<button type="button" disabled=${busy} title="Move it to Finished. The session and its worktree stay as they are." onClick=${() => app.finishInGraph({ session, name })}>Mark as finished</button>`}</div>`}
     <${Outcome} error=${go.error} sent=${go.sent} />
   </${Card}>`;
 }
@@ -214,6 +215,6 @@ export function WaitingList({ items, sessions, takeovers, app, stamp, see, child
     addEventListener('resize', keep);
     return () => removeEventListener('resize', keep);
   }, []);
-  return html`<div class="waiting-list" ref=${box}>${cards.map(({ item, found, takeover, key }) => html`<${takeover ? HandoverCard : CARDS[item.kind]} key=${key} item=${item} session=${found.session} takeover=${takeover} app=${app} stamp=${stamp}
+  return html`<div class="waiting-list" ref=${box}>${cards.map(({ item, found, takeover, key }) => html`<${takeover ? HandoverCard : CARDS[item.kind]} key=${key} item=${item} session=${found.session} name=${found.name} orchestrates=${found.orchestrates} takeover=${takeover} app=${app} stamp=${stamp}
     where=${see && found.name} see=${() => see(item.session)} />`)}${children}</div>`;
 }

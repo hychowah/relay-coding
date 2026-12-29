@@ -14,10 +14,12 @@ export type Refusal = Exclude<Standing, "open"> | "gone" | "unreadable";
 
 /** `queued`: whether the conversation's queue in this app still holds the request and will send it. */
 export function createMailboxQuestions({ mailbox, settled, queued }: { mailbox: Pick<MailboxLog, "question">;
-  settled: Pick<SettledQuestions, "has" | "add" | "addDelivered">; queued: (conversation: Conversation, requestId: string) => boolean }) {
+  settled: Pick<SettledQuestions, "has" | "add" | "remove" | "addDelivered">; queued: (conversation: Conversation, requestId: string) => boolean }) {
   // The request that carries a question's answer. One no longer under way or queued has failed, been withdrawn or halted, or not
   // been confirmed, and the question is open again: the user checks the chat, as after any message.
   const answers = new Map<string, { conversation: Conversation; requestId: string; sending: boolean }>();
+  // What a finish set aside, which its Undo may put back: never a question whose answer arrived, however late, or it could be answered twice.
+  const setAside = new Set<string>();
 
   function stands(id: string): Standing {
     if (settled.has(id)) return "settled";
@@ -47,7 +49,7 @@ export function createMailboxQuestions({ mailbox, settled, queued }: { mailbox: 
       if (refused && !(refused === "answering" && !under!.sending && under!.requestId === requestId)) return { refused };
       const answer = { conversation, requestId, sending: true };
       answers.set(id, answer);
-      try { return { sent: await send(() => { answers.delete(id); settled.addDelivered(id); }) }; }
+      try { return { sent: await send(() => { answers.delete(id); setAside.delete(id); settled.addDelivered(id); }) }; }
       finally { answer.sending = false; }
     },
     /** Takes the question off the user's list and sends nothing. Throws when that cannot be saved. */
@@ -55,6 +57,24 @@ export function createMailboxQuestions({ mailbox, settled, queued }: { mailbox: 
       const refused = refusal(id);
       if (refused) return { refused };
       settled.add(id);
+    },
+    /** Dismisses these questions of a conversation the user finishes, or none and answers why. One that is over already does
+        not matter. Throws when that cannot be saved. */
+    setAside(ids: string[], conversation: Conversation): { refused: Refusal } | undefined {
+      const open: string[] = [];
+      for (const id of ids) {
+        const refused = refusal(id, conversation);
+        if (refused === "answering" || refused === "unreadable") return { refused };
+        if (!refused) open.push(id);
+      }
+      settled.add(...open);
+      for (const id of open) setAside.add(id);
+    },
+    /** Takes `setAside` back for those of these questions it dismissed since this app started. Throws when that cannot be saved. */
+    putBack(ids: string[]) {
+      const back = ids.filter((id) => setAside.has(id));
+      settled.remove(...back);
+      for (const id of back) setAside.delete(id);
     },
   };
 }

@@ -25,3 +25,23 @@ test("a delivered answer settles its question though it cannot be saved, and a d
   questions.dismiss("b"); // saves what could not be saved before too
   assert.deepEqual(["a", "b"].map((id) => new SettledQuestions(dir).has(id)), [true, true]);
 });
+
+test("a question a finish set aside comes back with its Undo, but not once its answer arrived after all", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "questions-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const one = { agent: "claude" as const, id: randomUUID() };
+  const questions = createMailboxQuestions({ settled: new SettledQuestions(dir), queued: () => false,
+    mailbox: { question: (id) => ({ id, session: `claude:${one.id}`, at: 1, text: "Which?", choices: [] }) } });
+  let late = () => {};
+  await questions.answer("a", one, "r1", async (delivered) => { late = delivered; }); // not confirmed
+  assert.equal(questions.setAside(["a", "b"], one), undefined);
+  late();
+  questions.putBack(["a", "b"]);
+  assert.deepEqual(["a", "b"].map(questions.stands), ["settled", "open"]);
+  let sent = () => {};
+  const answering = questions.answer("a", one, "r2", async () => {}), under = questions.answer("b", one, "r3", () => new Promise<void>((done) => { sent = done; }));
+  assert.deepEqual(await answering, { refused: "settled" });
+  assert.deepEqual(questions.setAside(["b"], one), { refused: "answering" });
+  sent();
+  await under;
+});

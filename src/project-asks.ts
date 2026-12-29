@@ -45,19 +45,20 @@ export interface AskRecord {
 /** Why the user cannot ask: no project the app knows has that name, or several have; it is the session's own; or it has no orchestrator now, or one whose session is not found here. */
 export type AskProblem = "unknown" | "several" | "own" | "no-orchestrator" | "no-session";
 /** An ask that is not over, for the screen. */
-export interface AskView extends Pick<AskRecord, "id" | "rev" | "step" | "how" | "named" | "why" | "reason"> {
+export interface AskView extends Pick<AskRecord, "id" | "own" | "rev" | "step" | "how" | "named" | "why" | "reason"> {
   at: number; // when its status was written, or when the user first pressed
   project?: string;
   holder?: Side; // the session to ask, or to name to the asking one
   problem?: AskProblem;
   offers: (AskStep | Settle)[]; // none while a message is on its way
-  askedBefore?: number; // when this session's last ask of that project ended with both told
+  askedBefore?: number; // when this session's last ask of that project that its orchestrator got was over
 }
 
 export interface Known { path: string; name: string }
 /** Something the user can press on: `rev` as they saw it. `own`: what a message box asks, which no status says. */
 export interface AskPress { id: string; session: Side; rev: number; own?: { project: string; why: string } }
-export interface AskRefusal { refused: string; why?: "unreadable" | "unsaved" }
+/** `askedBefore`: when the same words were asked before, which is why they do not go again. */
+export interface AskRefusal { refused: string; why?: "unreadable" | "unsaved"; askedBefore?: number }
 type Ended = { kind: "sent" | "queued" } | { kind: "refused" | "unconfirmed"; reason: string };
 
 /** What only the caller knows of an asking session: its own project, and whether another session is found here. */
@@ -92,11 +93,15 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
     const offers: AskView["offers"] = how === "unconfirmed" ? ["arrived", "missed"] : how === "sending" || how === "queued" || how === "done" ? []
       // Only a session that said it needs the project can be told to do without it.
       : step === "tell" ? ["tell", "dismiss"] : [...problem ? [] : ["ask" as const], ...record.own ? [] : ["keep" as const], ...record.own && !rev ? [] : ["dismiss" as const]];
-    return { id, rev, step, how, named, why, at, offers, ...(reason && how !== "open" ? { reason } : {}), ...(project !== undefined ? { project } : {}),
+    return { id, ...(record.own ? { own: true } : {}), rev, step, how, named, why, at, offers, ...(reason && how !== "open" ? { reason } : {}), ...(project !== undefined ? { project } : {}),
       ...(holder ?? record.to ? { holder: holder ?? record.to } : {}), ...(problem ? { problem } : {}) };
   }
   const fresh = (id: string, session: Side, named: string, why: string, own?: { project: string }): AskRecord =>
     ({ id, session, named, why, ...(own ? { own: true, project: own.project } : {}), step: "ask", how: "open", rev: 0, requestId: randomUUID(), at: Date.now() });
+
+  /** The last ask of `project` for `session` that is over and that its orchestrator got, with the words `why` when given. */
+  const askedBefore = (session: Side, project: string | undefined, why?: string) => project === undefined ? undefined
+    : store.all().findLast((record) => record.session === session && record.project === project && record.step === "tell" && record.how === "done" && (why === undefined || record.why === why))?.endedAt;
 
   /** The record a press is about, or why it does not count. Nothing is awaited between this and saving what it does. */
   function pressed({ id, session, rev, own }: AskPress, action: AskStep | Settle, known: string[], log: MailboxState): { record: AskRecord; holder?: Side } | AskRefusal {
@@ -115,6 +120,9 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
     if (record.session !== session || record.rev !== rev || !view.offers.includes(action)) return stale;
     if (action === "ask" && store.all().some((other) => other.id !== id && other.session === session && other.project === view.project && other.how !== "done"))
       return { refused: "You already asked this project for this session, and that is not finished. Nothing was sent." };
+    // A status in the same words is the same need, by its id. The user's own words have a new id at every form.
+    const before = action === "ask" && record.own ? askedBefore(session, view.project, record.why) : undefined;
+    if (before !== undefined) return { refused: "You already asked this project for this session in these words. Nothing was sent. You can ask in other words.", askedBefore: before };
     return { record: { ...record, how: view.how, ...(view.project !== undefined ? { project: view.project } : {}) }, holder: view.holder };
   }
   const over = (record: AskRecord): AskRecord => ({ ...record, how: "done", rev: record.rev + 1, reason: undefined, endedAt: Date.now() });
@@ -132,7 +140,10 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
     /** An ask of each project but its own that the user could begin for `session` in its message box, without words yet. */
     possible: (session: Side, log: MailboxState, projects: Known[], around: Around): (AskView & { project: string })[] => {
       const known = askable(projects, log);
-      return known.filter((path) => path !== around.own).map((path) => ({ ...viewOf(fresh("", session, folderName(path) ?? path, "", { project: path }), log, known, 0, around), project: path }));
+      return known.filter((path) => path !== around.own).map((path) => {
+        const before = askedBefore(session, path);
+        return { ...viewOf(fresh("", session, folderName(path) ?? path, "", { project: path }), log, known, 0, around), project: path, ...(before !== undefined ? { askedBefore: before } : {}) };
+      });
     },
     /** The asks of `session` that are not over, and what its status needs now. */
     of(session: Side, log: MailboxState, projects: Known[], around: Around = {}): AskView[] {
@@ -142,8 +153,8 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
       const view = viewOf(fresh(needId(session, need), session, need.project, need.why), log, known, log.reports.get(session)!.at, around);
       // The same project in other words is the ask that is not over yet.
       if (view.project !== undefined && open.some(({ project }) => project === view.project)) return open;
-      const before = records.findLast(({ project, step, how }) => view.project !== undefined && project === view.project && step === "tell" && how === "done");
-      return [...open, { ...view, ...(before ? { askedBefore: before.endedAt } : {}) }];
+      const before = askedBefore(session, view.project);
+      return [...open, { ...view, ...(before !== undefined ? { askedBefore: before } : {}) }];
     },
     /** The sessions with an ask that is not over. */
     sessions: (): Side[] => store.all().filter(({ how }) => how !== "done").map(({ session }) => session),

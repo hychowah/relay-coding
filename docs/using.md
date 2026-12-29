@@ -131,8 +131,10 @@ When sessions of several projects say in their status that they build one featur
 **Part of a shared feature**. It shows every session with its project, stage and current step, who waits for whose reply,
 what was decided in each, which merges first (or that they do not agree) and their messages with each other. A session in a
 hidden workspace shows its name only. **Message both sessions** sends your text to each one that shows, as a message of its
-own, and says for each how it went. **Send again** sends it only to a session that does not have it, also after a reload;
-when a send is not confirmed, check that chat first.
+own, and says for each how it went. **Send again** sends it only to a session that is not known to have it, also after a reload.
+When a send is not confirmed, check that chat first: **Send again** then sends the message once more, except
+to an Antigravity session that may still receive the first one. One that is **Queued** is not offered again, so look in its
+chat if that queue stopped.
 
 Choose **You** for everything that waits, in all projects the graph shows:
 
@@ -141,7 +143,7 @@ Choose **You** for everything that waits, in all projects the graph shows:
   Antigravity's queue says so, and no longer counts as waiting for you unless that queue stops. If a send fails or is not confirmed, the question stays open: check Chat, then
   dismiss the question or send again.
 - **Needs another project**: a session wrote in its status that another project must change too. The card shows every
-  message before you send it. **Ask \<project>** tells that project's orchestrator that you approve one change session for
+  message before you send it. **Ask \<project>** tells that project's orchestrator, in your name, that you approve one change session for
   this request, and nothing else, and then tells the session whom to talk to. A sleeping orchestrator wakes. If the first
   message fails, the second is not sent; if only the second fails, **Send it again** sends that one alone. When nobody can
   say whether a message arrived, look in the chat and choose **It arrived** or **It did not arrive**; nothing is sent again
@@ -158,7 +160,9 @@ Choose **You** for everything that waits, in all projects the graph shows:
   not change.
 
 **Ask a project** in any session's message box does the same with what you wrote there: choose the project, read both
-messages, then press **Ask \<project>**. It is not offered with files attached or for a session on another device.
+messages, then press **Ask \<project>**. Once the orchestrator has the request, the text leaves the message box, unless
+you changed it meanwhile. A request that reached that orchestrator does not go again in the same words; the form says when
+you last asked, and other words can be asked. It is not offered with files attached or for a session on another device.
 
 Under the cards, **Quiet projects** lists the Git projects on this computer that have no orchestrator and nothing on the graph, without the hidden ones.
 

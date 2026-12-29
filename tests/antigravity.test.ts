@@ -350,7 +350,7 @@ test("a send is confirmed, refused or unconfirmed with the draft kept; invalid f
   agy.answers["session/prompt"] = () => HOLD;
   const unclear = await send(id, "Did this arrive?");
   assert.deepEqual([unclear.status, await unclear.json()], [502, { error: "Antigravity did not confirm the message (Antigravity did not confirm it "
-    + "within 0.5 seconds). Check the conversation before sending it again." }]);
+    + "within 0.5 seconds). Check the conversation before sending it again.", unconfirmed: true }]);
   const busy = await send(id, "Another one.");
   assert.equal(busy.status, 502);
   assert.equal((await busy.json()).error, "The message was not sent: Antigravity is still on this conversation's last message. "

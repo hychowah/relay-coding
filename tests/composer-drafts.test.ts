@@ -196,3 +196,22 @@ test('a stop seen while a form shows the draft keeps it after the form closes, a
   drafts.noteStatus(path, 'stopped');
   assert.equal(stored(path), null);
 });
+
+test("a text that another form sent leaves the draft, shown or not, unless it changed or its own send is out", () => {
+  const path = "/dropped", list: any[] = [{ name: "a.txt" }], gone: string[] = [], settled = () => {}, is = (wanted: string) => (text: string) => text === wanted;
+  drafts.openDraft(path, "idle", settled, (text: string) => gone.push(text));
+  drafts.editDraft(path, { text: "Publish it.", draftQuestion: undefined, files: list });
+  drafts.dropText(path, is("Something else."));
+  assert.deepEqual([gone, drafts.openDraft(path, "idle", settled, (text: string) => gone.push(text)).text], [[], "Publish it."]);
+  drafts.dropText(path, is("Publish it."));
+  assert.deepEqual(gone, ["Publish it."]);
+  drafts.closeDraft(path, settled, { text: "Publish it.", draftQuestion: undefined, files: list });
+  drafts.dropText(path, is("Publish it."));
+  const again = drafts.openDraft(path, "idle", settled);
+  assert.deepEqual([gone.length, again.text, again.files], [1, "", list]);
+  drafts.editDraft(path, { text: "Publish it.", draftQuestion: undefined, files: list });
+  drafts.startSend(path, { text: "Publish it." });
+  drafts.dropText(path, is("Publish it."));
+  drafts.settleSend(path, { ok: false, body: { error: "Closing." } }, { text: "Publish it.", files: list });
+  assert.equal(drafts.openDraft(path, "idle", settled).text, "Publish it.");
+});

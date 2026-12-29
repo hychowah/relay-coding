@@ -23,7 +23,7 @@ async function needing(t: TestContext, project = 'ledger', options?: BrowserCont
     openYou: async () => { await s.openGraph(); await you(s.page).click(); },
     sent: () => s.daemon.requests.map(({ text, short }) => [short, text]),
     posts: () => { const posts: string[] = []; s.page.on('request', (request) => { if (request.method() === 'POST' && !/events|activity/.test(request.url())) posts.push(new URL(request.url()).pathname); }); return posts; },
-    ask: [id(other).slice(0, 8), `The user approves one change session in ledger for this request from a session in Repo:
+    ask: [id(other).slice(0, 8), `I approve one change session in ledger for this request from a session in Repo:
 
 > ${why}
 
@@ -31,7 +31,7 @@ This approves starting that one session and nothing else: no merge, push, deploy
 
 @${TITLE} = ${works} · Repo
 ${MAILBOX}`],
-    tell: [id(works).slice(0, 8), `The user asked the orchestrator of ledger to start one change session for this request:
+    tell: [id(works).slice(0, 8), `I asked the orchestrator of ledger to start one change session for this request:
 
 > ${why}
 
@@ -39,7 +39,23 @@ Work out the details with that orchestrator. If your status has needsProject for
 
 @ledger orchestrator = ${other} · ledger
 ${MAILBOX}`],
-    keep: [id(works).slice(0, 8), 'The user wants this change to stay in Repo. Do not ask ledger for a change. Take needsProject out of your status and go on in Repo.'] };
+    keep: [id(works).slice(0, 8), 'Keep this change in Repo. Do not ask ledger for a change. Take needsProject out of your status and go on in Repo.'] };
+}
+
+/** Waits until that many messages went: the message box's card closes once the first arrived. */
+async function went(s: { page: Page; sent: () => unknown[] }, count: number) {
+  for (let tries = 0; s.sent().length < count && tries < 100; tries++) await s.page.waitForTimeout(50);
+  assert.equal(s.sent().length, count);
+}
+/** A second screen on the same app. */
+async function another(s: { page: Page; local: string }) {
+  const second = await s.page.context().browser()!.newPage();
+  await second.route('https://coding.example.test/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
+    await route.fulfill({ response: await route.fetch({ url: s.local + url.pathname + url.search }) });
+  });
+  return second;
 }
 
 test('Ask tells the orchestrator and then the session, word for word as the card shows, and nothing goes without the press', { timeout: 60_000 }, async (t) => {
@@ -128,12 +144,7 @@ test('a message of unknown outcome is said to be so, and goes no second time by 
 });
 
 test('two screens that press at once ask once', { timeout: 60_000 }, async (t) => {
-  const s = await needing(t), second = await s.page.context().browser()!.newPage();
-  await second.route('https://coding.example.test/**', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    await route.fulfill({ response: await route.fetch({ url: s.local + url.pathname + url.search }) });
-  });
+  const s = await needing(t), second = await another(s);
   await s.openYou();
   await second.goto(s.page.url());
   await second.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: /^Graph/ }).click();
@@ -195,6 +206,7 @@ test('Ask a project in the message box asks with what was typed, then tells the 
   assert.match(texts[0]!, /\n> Publish the schema\n> as its own file\.\n/);
   assert.equal(s.sent().length, 0);
   await group.getByRole('button', { name: 'Ask ledger' }).click();
+  await went(s, 2);
   await group.locator('.waiting-card').waitFor({ state: 'detached' });
   assert.deepEqual(s.sent().map(([, text]) => text), texts);
   assert.equal(await message(page).inputValue(), '');
@@ -211,6 +223,7 @@ test('Ask a project in the message box asks with what was typed, then tells the 
     await group.locator('.waiting-card').waitFor({ state: 'detached' });
     assert.equal(await message(page).inputValue(), end === 'Dismiss' ? 'Rename the field.' : '');
   }
+  await went(s, 6);
   // One on its way moves on in the open panel.
   await message(page).fill('Once more.');
   let asked = 0;
@@ -236,4 +249,77 @@ test('on a phone the card fits the screen and asks', { timeout: 60_000 }, async 
   await s.press('Ask ledger');
   await s.card.waitFor({ state: 'detached' });
   assert.deepEqual([s.sent(), s.failures], [[s.ask, s.tell], []]);
+});
+
+test('what was typed leaves the message box once the orchestrator has it, also when the box did not show, and never goes again from another screen', { timeout: 60_000 }, async (t) => {
+  const s = await needing(t), { page } = s, group = (on: Page) => on.getByRole('group', { name: 'Ask a project' });
+  s.need();
+  const type = async (on: Page, text: string) => {
+    await message(on).fill(text);
+    if (!await group(on).count()) await on.getByRole('button', { name: 'Ask a project' }).click();
+    await group(on).getByRole('button', { name: 'ledger', exact: true }).click();
+  };
+  const chat = async (on: Page) => { await on.locator('.graph-canvas').waitFor(); await overlay(on).count() || await s.node(TITLE).click(); await tab(on, 'Chat').click(); };
+  await s.openGraph();
+  await s.node(TITLE).click();
+  await tab(page, 'Chat').click();
+  await type(page, 'Publish the schema.');
+  const other = await another(s);
+  other.setDefaultTimeout(5_000);
+  await other.goto(page.url());
+  await other.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: /^Graph/ }).click();
+  await other.locator('.graph .node', { hasText: TITLE }).click();
+  await tab(other, 'Chat').click();
+  await type(other, 'Publish the schema.');
+  // The panel shows Summary when the answer comes.
+  let go = () => {};
+  const held = new Promise<void>((done) => { go = done; });
+  await page.route(new RegExp(`${s.sides.works.split(':')[1]}/messages$`), async (route) => { await held; await route.fallback(); });
+  await group(page).getByRole('button', { name: 'Ask ledger' }).click();
+  await tab(page, 'Summary').click();
+  await page.waitForFunction(() => !Object.keys(localStorage).some((key) => key.startsWith('coding.draft:') && localStorage.getItem(key)!.includes('Publish the schema.')));
+  assert.equal(s.sent().length, 1, 'gone although the second message is still out');
+  await chat(page);
+  assert.equal(await message(page).inputValue(), '');
+  go();
+  await went(s, 2);
+  await group(other).getByRole('button', { name: 'Ask ledger' }).click();
+  await group(other).getByText(/You asked ledger in these words .* Nothing was sent\. You can ask in other words\./).waitFor();
+  await group(other).getByText(/You already asked ledger for this session/).waitFor();
+  assert.equal(s.sent().length, 2);
+  await other.close();
+  // One that names a session, whose reference goes along.
+  await message(page).fill('');
+  await message(page).pressSequentially('Work with @coast');
+  await page.getByRole('option', { name: /Draw the coast lines/ }).click();
+  await page.getByRole('button', { name: 'Ask a project' }).click();
+  await group(page).getByRole('button', { name: 'ledger', exact: true }).click();
+  await group(page).getByRole('button', { name: 'Ask ledger' }).click();
+  await went(s, 4);
+  await group(page).locator('.waiting-card').waitFor({ state: 'detached' });
+  assert.equal(await message(page).inputValue(), '');
+  assert.ok(s.sent()[2]![1]!.includes(`> @Draw the coast lines = ${s.sides.atlas}`));
+  // One that waits in the orchestrator's queue is not there yet, so its words stay.
+  await page.route(/\/messages$/, (route) => route.fulfill({ json: { status: 'queued', ask: { step: 'ask', how: 'queued', rev: 2 } } }), { times: 1 });
+  await type(page, 'Publish the keys.');
+  const answered = page.waitForResponse((response) => response.url().endsWith('/asks'));
+  await group(page).getByRole('button', { name: 'Ask ledger' }).click();
+  await answered;
+  assert.equal(await message(page).inputValue(), 'Publish the keys.');
+  // One of unknown outcome, settled on the card under You.
+  s.daemon.answer(null);
+  await type(page, 'Publish the index.');
+  await group(page).getByRole('button', { name: 'Ask ledger' }).click();
+  await group(page).getByRole('button', { name: 'It arrived' }).waitFor();
+  assert.equal(await message(page).inputValue(), 'Publish the index.');
+  await page.keyboard.press('Escape');
+  await you(page).click();
+  await s.card.getByRole('button', { name: 'It arrived' }).waitFor();
+  await page.waitForTimeout(1_100); // the buttons that came take no click for a second
+  await s.press('It arrived');
+  await s.card.getByRole('button', { name: 'Tell this session' }).waitFor();
+  await page.keyboard.press('Escape');
+  await chat(page);
+  assert.equal(await message(page).inputValue(), '');
+  assert.deepEqual(s.failures, []);
 });

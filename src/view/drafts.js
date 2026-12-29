@@ -16,7 +16,7 @@ const unconfirmed = 'The send could not be confirmed. Check the conversation bef
 /** Why a send failed, for the user. One that got no answer, for example cut off by a reload, may have been delivered. */
 export const sendError = ({ body, unanswered }) => unanswered ? unconfirmed : body.error || unconfirmed;
 const files = new Map(), records = keptRecords('coding.draft:', (path) => files.delete(path)), { read, drop } = records;
-// The composer that shows a conversation now (its status and the callback a settled send reaches), and this tab's
+// The composer that shows a conversation now (its status, the callback a settled send reaches and `dropped`), and this tab's
 // sends that are still out. A composer opened while one is out waits for it, so this tab never sends a message twice.
 // `out` gives each what it answers (startSend's `about`).
 const shown = new Map(), out = new Map();
@@ -40,11 +40,12 @@ export const { unstored: unstoredDrafts, restore: restoreDrafts } = records;
  * A composer starts showing the conversation at `path`. `status` is its page's status, which only a new record takes:
  * the page cannot tell when Claude Code's list failed, so later changes come from `noteStatus`. `settled(outcome,
  * error, text, delivered, about)` is called when a send from this conversation settles while this composer shows it.
+ * `dropped(text)` is called when that text left the draft (dropText) while this composer shows it.
  * Answers the draft as {exists, text, draftQuestion, files, error, sending}. A send this tab did not see settle (from before a reload or
  * in another tab) may have been delivered, so it becomes that error.
  */
-export function openDraft(path, status, settled) {
-  shown.set(path, { status, settled });
+export function openDraft(path, status, settled, dropped) {
+  shown.set(path, { status, settled, dropped });
   const record = read(path);
   if (record?.sending && !out.has(path)) {
     delete record.sending;
@@ -96,6 +97,18 @@ export function editDraft(path, { text, draftQuestion, files: list }) {
     if (filesChanged || next.attempt?.text !== text) next.attempt = null;
   }
   store(path, next);
+}
+
+/**
+ * The typed text goes from the draft when `went(text)` says that it is what another form of this conversation sent, also
+ * from the composer that shows it. Files stay, and so does a text whose own send from here is out.
+ */
+export function dropText(path, went) {
+  const record = read(path);
+  if (!record?.text || out.has(path) || !went(record.text)) return;
+  const { text, draftQuestion } = record;
+  editDraft(path, { text: '', draftQuestion, files: files.get(path) ?? [] });
+  shown.get(path)?.dropped?.(text);
 }
 
 /**

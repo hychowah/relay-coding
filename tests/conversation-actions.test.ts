@@ -115,13 +115,13 @@ test("a send to a Codex conversation loads it in Default, its workspace's mode h
   // A refusal keeps the draft with Codex's reason; a send without its request id is refused before Codex.
   codex.answers["turn/start"] = () => { throw new StandInError("thread is archived"); };
   const refused = await post(`/api/conversations/codex/${codexId}/messages`, { text, requestId: randomUUID() });
-  assert.deepEqual([refused.status, (await refused.json()).error], [502, "The message was not sent: thread is archived."]);
+  assert.deepEqual([refused.status, await refused.json()], [502, { error: "The message was not sent: thread is archived." }]);
   assert.equal((await post(`/api/conversations/codex/${codexId}/messages`, { text })).status, 400);
   // A send Codex may have taken without confirming it is never reported as not sent: Codex would keep a second copy.
   codex.answers["turn/start"] = () => { throw "close"; };
   const unclear = await post(`/api/conversations/codex/${codexId}/messages`, { text, requestId: randomUUID() });
-  assert.deepEqual([unclear.status, (await unclear.json()).error],
-    [502, "Codex did not confirm the message (the connection to Codex closed). Check the conversation before sending it again."]);
+  assert.deepEqual([unclear.status, await unclear.json()],
+    [502, { error: "Codex did not confirm the message (the connection to Codex closed). Check the conversation before sending it again.", unconfirmed: true }]);
 });
 
 test("a conversation snapshot has its header and blocks, and an unknown one is not found", async (t) => {

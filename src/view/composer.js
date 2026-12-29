@@ -112,7 +112,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   // The kept draft (drafts.js), unless the page opened this conversation with text or files of its own. A send
   // that settles while this composer shows the conversation reaches `settle`, whichever composer started it.
   const settle = useRef(null), settled = useRef((...outcome) => settle.current(...outcome)).current;
-  const [opened] = useState(() => openDraft(path, session.status, settled));
+  const [opened] = useState(() => openDraft(path, session.status, settled, (gone) => setDraft((current) => current.text === gone ? { ...current, text: '' } : current)));
   const kept = initial || initialFiles?.length || !opened.exists ? undefined : opened;
   const [files, setFiles] = useState(() => initialFiles?.length ? initialFiles : kept?.files ?? []);
   const mounted = useRef(true);
@@ -188,8 +188,6 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const attachments = useAttachments({ files, setFiles, limits: session.attachmentLimits, disabled: sending, setError });
   // Sessions named with @: the message a send carries adds their references under the typed text (mentions.js).
   const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
-  const latestMessage = useRef(''); // what a send would carry now
-  latestMessage.current = mentions.message;
   const canSend = !!files.length || !!text.trim();
   // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with.
   const canAsk = !session.device && !files.length, [asking, setAsking] = useState(false);
@@ -276,8 +274,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     </div>`}
     ${blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
-    ${asking && canAsk && !session.cannotSend && html`<${AskAProject} key=${path} session=${session} text=${mentions.message} app=${app}
-      sent=${(sent) => setDraft((current) => latestMessage.current === sent ? { ...current, text: '' } : current)} />`}
+    ${asking && canAsk && !session.cannotSend && html`<${AskAProject} key=${path} session=${session} text=${mentions.message} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
       ${mentions.picker}
       ${attachments.tray}

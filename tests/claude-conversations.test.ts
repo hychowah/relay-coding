@@ -176,8 +176,9 @@ test("a running Claude Code background session is steered through its daemon's c
   listed("busy");
   daemon.requests.splice(0);
   daemon.answer({ ok: false, code: "ESKEW" }, ok);
-  const [skewed, { error: skewReason }] = await send("After the update.");
+  const [skewed, { error: skewReason, unconfirmed: skewUnconfirmed }] = await send("After the update.");
   assert.equal(skewed, 502);
+  assert.equal(skewUnconfirmed, undefined);
   assert.match(skewReason, /earlier Claude Code build.*Send again when it is idle/);
   assert.equal(daemon.requests.splice(0).length, 1);
   assert.equal(receipts().at(-1).outcome, "refused");
@@ -199,6 +200,7 @@ test("a running Claude Code background session is steered through its daemon's c
     assert.equal(daemon.requests.length, 1);
     assert.equal(result[0], 502);
     assert.match(result[1].error, /did not confirm/);
+    assert.equal(result[1].unconfirmed, true);
     assert.equal(receipts().at(-1).outcome, "unconfirmed");
     assert.deepEqual(await send("No replay.", requestId), result);
     assert.equal(daemon.requests.splice(0).length, 1);

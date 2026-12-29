@@ -25,10 +25,10 @@ function world(t: TestContext, agent = "claude") {
   const of = () => asks.of(session, log, projects, { own: "/srv/repo" }), one = (): AskView => { const [view, ...rest] = of(); assert.equal(rest.length, 0); return view!; };
   return { dir, session, lead, log, need, start, queue, sent, unreadable: () => { readable = false; },
     file: join(dir, "project-asks.json"),
-    of, one,
+    of, one, possible: () => asks.possible(session, log, projects, { own: "/srv/repo" }),
     covers: (question: { text: string; at: number; choices: string[] }) => asks.covers(session, question, of()),
     press(step: AskStep, to: string, end: () => any = () => ({ kind: "sent" }), view: AskPress | AskView = one()) {
-      const { id, rev } = view, own = "own" in view ? view.own : undefined;
+      const { id, rev } = view, own = typeof view.own === "object" ? view.own : undefined;
       return asks.press({ id, rev, session, own }, step, to, async (requestId, delivered) => { sent.push({ to, requestId }); const how = await end(); if (how.kind === "sent") delivered(); else if (how.late) how.late(delivered); return how; });
     },
     settle: (action: "arrived" | "missed" | "dismiss", { id, rev }: AskView) => asks.settle({ id, rev, session }, action) };
@@ -148,6 +148,30 @@ test("the user's own words ask a project once at a time, and are never told to s
   assert.equal(it.one().why, "Please publish it.", "the need waits for the ask that is not over");
   await it.settle("dismiss", it.one());
   assert.equal(it.one().why, why);
+});
+
+test("the user's own words never go twice to a project whose orchestrator has them, and the message box says so first", async (t) => {
+  const it = world(t), own = (why = "Please publish it.") => ({ id: randomUUID(), session: it.session, rev: 0, own: { project: "/srv/ledger", why } });
+  const possible = () => it.possible().find(({ project }) => project === "/srv/ledger")!;
+  it.log.reports.clear();
+  // Two tabs hold the form open, each with its own id.
+  const [first, second] = [own(), own()];
+  assert.equal(possible().askedBefore, undefined);
+  await it.press("ask", it.lead, () => ({ kind: "refused", reason: "Gone" }), first);
+  await it.settle("dismiss", it.one());
+  assert.equal(possible().askedBefore, undefined, "that one never went");
+  await it.press("ask", it.lead, undefined, own());
+  await it.press("tell", it.session);
+  const refused = await it.press("ask", it.lead, undefined, second);
+  assert.ok("refused" in refused && refused.askedBefore && /Nothing was sent.*other words/.test(refused.refused));
+  assert.equal(possible().askedBefore, refused.askedBefore);
+  assert.deepEqual(it.sent.map(({ to }) => to), [it.lead, it.lead, it.session]);
+  // The orchestrator also has one that the user dismissed before the session was told.
+  await it.press("ask", it.lead, undefined, own("And its index."));
+  await it.settle("dismiss", it.one());
+  it.start();
+  assert.ok("refused" in await it.press("ask", it.lead, undefined, own("And its index.")));
+  assert.ok("sent" in await it.press("ask", it.lead, undefined, own("And its keys.")));
 });
 
 test("only a question that is word for word the need counts as the same", async (t) => {

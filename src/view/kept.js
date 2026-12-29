@@ -21,7 +21,11 @@ export function keptRecords(prefix, gone = () => {}) {
     },
     write(key, record) {
       try { localStorage.setItem(prefix + key, JSON.stringify(record)); memory.delete(key); }
-      catch { memory.set(key, record); }
+      catch {
+        // An older copy would tell another tab, or this browser later, that a message which went is still unsent.
+        try { localStorage.removeItem(prefix + key); } catch { /* memory only */ }
+        memory.set(key, record);
+      }
     },
     drop(key) {
       try { localStorage.removeItem(prefix + key); } catch { /* memory only */ }

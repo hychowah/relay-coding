@@ -16,7 +16,8 @@ const NO_FILES = [];
  */
 export function useAnswer(key, { post, message = (text) => text, done = () => {}, question, about = question, status }) {
   const settle = useRef(null), settled = useRef((...outcome) => settle.current(...outcome)).current;
-  const [opened] = useState(() => openDraft(key, status, settled));
+  const drop = useRef(null), dropped = useRef((text) => drop.current(text)).current;
+  const [opened] = useState(() => openDraft(key, status, settled, dropped));
   const [draft, setDraft] = useState({ text: opened.text, draftQuestion: opened.draftQuestion, files: opened.files });
   const [error, setError] = useState(opened.error), [sending, setSending] = useState(opened.sending);
   const [settledSend, setSent] = useReloadState(`${key}:sent`, () => null), sent = settledSend?.about === about ? settledSend?.how : undefined;
@@ -31,6 +32,7 @@ export function useAnswer(key, { post, message = (text) => text, done = () => {}
     if (ok) { write('', NO_FILES); setSent({ about: answered, how: body.status === 'queued' ? 'queued' : 'sent' }); }
     setError(ok ? '' : body.staleClaim ? `${body.error} Open the session in Workspace to resume it.` : failure);
   };
+  drop.current = (text) => { if (latest.current.text === text) write('', latest.current.files); };
   useLayoutEffect(() => showStatus(key, status), [status]);
   useLayoutEffect(() => () => closeDraft(key, settled, latest.current), []);
   const edit = (text) => {

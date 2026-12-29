@@ -64,6 +64,9 @@ const referenceLine = ({ token, agent, id, workspace, branch }) =>
 export const compose = (text, mentions) => mentions.length
   ? `${text.trimEnd()}\n\n${mentions.map(referenceLine).join('\n')}\n${MAILBOX_LINE}` : text;
 
+/** The message a send of the draft `text` of the conversation at `path` would carry, as its composer makes it. */
+export const messageOf = (path, text) => compose(text, inText(readKept(path), text));
+
 const sameConversation = (a, b) => a.agent === b.agent && a.id === b.id;
 const keyOf = (row) => `${row.conversation.agent}:${row.conversation.id}`;
 

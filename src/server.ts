@@ -1027,7 +1027,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const answer = (sent: Delivery, more: object = {}) => {
       if (sent.kind === "sent") return c.json({ ...sent.answer, ...more });
       if (sent.kind === "queued") return c.json({ status: "queued", ...more });
-      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...more }, sent.why ? 409 : 502);
+      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why ? 409 : 502);
     };
     const question = input.mailboxQuestion;
     if (input.projectAsk !== undefined) {
@@ -1042,7 +1042,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const answered = await questions.answer(question, { agent, id }, requestId, (delivered) => send(requestId, delivered));
     return "refused" in answered ? questionRefused(c, answered.refused) : answer(answered.sent);
   });
-  const askRefused = (c: Context, { refused, why }: AskRefusal) => c.json({ error: refused }, why === "unreadable" ? 502 : why === "unsaved" ? 500 : 409);
+  const askRefused = (c: Context, { refused, why, askedBefore }: AskRefusal) => c.json({ error: refused, ...(askedBefore !== undefined ? { askedBefore } : {}) }, why === "unreadable" ? 502 : why === "unsaved" ? 500 : 409);
   /** The press on an ask of another project that a request holds, with its `step`, if it has the form of one. The message
       to that project's orchestrator goes to another conversation than the asking one, so it names that (`session`). */
   function askPress(value: unknown, to: string): (AskPress & { step?: unknown }) | undefined {

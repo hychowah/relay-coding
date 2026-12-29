@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
-import type { Target } from "./config.ts";
-import { readFailure } from "./devices.ts";
-import { fromPatch, MAX_LINES, type Diff } from "./diff.ts";
+import type { Target } from "../config.ts";
+import { readFailure } from "../devices.ts";
+import { fromPatch, MAX_LINES, type Diff } from "../diff.ts";
 
 const run = promisify(execFile);
 /** git's arguments for a read in `folder`. No optional locks: reading a worktree's state must not take the index lock

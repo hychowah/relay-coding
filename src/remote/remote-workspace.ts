@@ -7,7 +7,7 @@ import { posix } from "node:path";
 import type { BrowserFiles, EntryKind } from "../code-browser.ts";
 import * as codeBrowser from "../code-browser.ts";
 import { placeKey, placeOf, readFailure, UNKNOWN_DEVICE, type Device } from "../devices.ts";
-import { changes, fileDiff, gitOver, lastChange, listWorktrees, type Git, type Worktree } from "../workspace.ts";
+import { changes, fileDiff, gitOver, lastChange, listWorktrees, type Git, type Worktree } from "../workspaces/worktrees.ts";
 import type { WorkspaceHost } from "../workspace-host.ts";
 import { createWorker, type DeviceStatus, type RemoteMetadata, type Worker, type WorkerChannel, type WorkerContext } from "./worker.ts";
 

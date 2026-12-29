@@ -1,6 +1,6 @@
 // The machine a workspace's folders are on: this computer (`localHost`), or another device (remote/remote-workspace.ts).
 // Each answers the same reads by the same rules, on its own file system and with its own git: worktrees, changes and
-// diffs through workspace.ts, and the code browser through code-browser.ts. A route picks a workspace's host once and
+// diffs through workspaces/worktrees.ts, and the code browser through code-browser.ts. A route picks a workspace's host once and
 // asks it. Folders are place keys (devices.ts), and a host is given only its own. A device that cannot be reached
 // throws its own reason (`DeviceUnavailable`); no host stands in for another.
 import { realpath, stat } from "node:fs/promises";
@@ -9,7 +9,7 @@ import * as codeBrowser from "./code-browser.ts";
 import { saveLocalVersion } from "./design-versions.ts";
 import type { Target } from "./config.ts";
 import type { Diff } from "./diff.ts";
-import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspace.ts";
+import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspaces/worktrees.ts";
 
 export interface WorkspaceHost {
   /** The device's id; none for this computer. */

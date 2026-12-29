@@ -1,4 +1,4 @@
-// Repositories of every shape whose main worktree has to be told, made for one test. The app (src/workspace.ts) and the
+// Repositories of every shape whose main worktree has to be told, made for one test. The app (src/workspaces/worktrees.ts) and the
 // coding mailbox (packages/coding-mailbox/src/roles.ts) each hold that rule, without shared code, so both are tested
 // with these same cases.
 import { execFileSync } from "node:child_process";

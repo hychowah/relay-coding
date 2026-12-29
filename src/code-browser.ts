@@ -8,7 +8,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { DeviceUnavailable, readFailure } from "./devices.ts";
-import { localGit, type Git } from "./workspace.ts";
+import { localGit, type Git } from "./workspaces/worktrees.ts";
 
 export const ENTRY_LIMIT = 2_000, FILE_BYTES = 512 * 1024;
 const PREVIEW_BYTES = 8 * 1024 * 1024;

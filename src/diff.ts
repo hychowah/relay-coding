@@ -10,7 +10,7 @@ export interface Diff {
 
 // Above this many lines on either side, or when the diff takes longer than this many milliseconds, only the
 // line counts of the two sides are kept: a whole-file write would otherwise fill the snapshot and memory.
-// workspace.ts applies the same line limit to a git patch.
+// workspaces/worktrees.ts applies the same line limit to a git patch.
 export const MAX_LINES = 2_000;
 const MAX_MS = 50;
 

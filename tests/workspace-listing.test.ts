@@ -5,7 +5,7 @@ import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { listWorktrees, localGit, projectIn, sessionFolders, treeOf, type Git } from "../src/workspace.ts";
+import { listWorktrees, localGit, projectIn, sessionFolders, treeOf, type Git } from "../src/workspaces/worktrees.ts";
 import { repositories } from "./repositories.ts";
 
 const exists = (path: string) => stat(path).then(() => true, () => false);

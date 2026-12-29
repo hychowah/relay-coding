@@ -10,7 +10,7 @@ import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.t
 import type { TakeoverView } from "./orchestrator.ts";
 import type { Absence, LastSession } from "./visits.ts";
 import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, GraphHidden, GraphHideAfter, Stage } from "./store.ts";
-import { projectIn, sessionFolders, type Worktree } from "./workspace.ts";
+import { projectIn, sessionFolders, type Worktree } from "./workspaces/worktrees.ts";
 
 const HOUR = 60 * 60_000;
 const QUIET = HOUR / 4; // ms a session writes nothing before it can count as halted

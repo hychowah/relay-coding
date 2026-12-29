@@ -47,7 +47,7 @@ import { createReplyQuestions } from "./reply-questions.ts";
 import { createVisits } from "./visits.ts";
 import { createSessionGraph, hiddenIn, placesOf, startsOrchestrator } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
-import { projectIn, relistFor, sessionFolders, treeOf, type Change, type Worktree } from "./workspace.ts";
+import { projectIn, relistFor, sessionFolders, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
 import { DeviceUnavailable, deviceOf, LOCAL_DEVICE, placeKey, placeOf as pathOf } from "./devices.ts";
 import { createRemoteWorkspaces, type RemoteWorkspaces } from "./remote/remote-workspace.ts";

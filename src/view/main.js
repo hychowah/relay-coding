@@ -13,7 +13,7 @@ import { observe } from './workspace-activity.js';
 import { restoreGroupMessages, unstoredGroupMessages } from './group-message.js';
 import { noteStatus, restoreDrafts, unstoredDrafts } from './drafts.js';
 import { GraphNew, placeOf, placeToStart } from './graph-new.js';
-import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
+import { DraftView, NewSession, SessionBox, SessionView, ShowBar } from './session.js';
 import { SessionHeading, useSessionStop } from './session-controls.js';
 import { FolderPicker } from './folders.js';
 import { agentTarget, connectBridge, recordActivity } from './bridge.js';
@@ -264,6 +264,8 @@ let readGraph = () => {};
 
 /** What the views may do. */
 const app = {
+  /** Whether the phone's layout shows. */
+  get phone() { return narrow.matches; },
   unread: (row) => row.replyRevision > readPosition(pathOf(row)),
   markRead,
   // `notice` is a reason to show on the opened session, such as a request that did not reach it, and `text`
@@ -484,6 +486,7 @@ function App() {
   const inGraph = state.view === 'graph';
   const chat = (children) => path && html`<${SessionView} key=${path} app=${app} snapshot=${snapshot} barOpen=${true} text=${text} files=${state.files}
     notice=${notice} busy=${busy} stop=${stop} stopError=${inGraph && stopError} error=${snapshotError}>${children}</${SessionView}>`;
+  const write = (panel) => path && html`<${SessionBox} key=${path} app=${app} snapshot=${snapshot} error=${snapshotError || stopError} busy=${busy} stop=${stop} panel=${panel} />`;
   let main;
   if (path) main = inGraph ? '' : chat();
   else if (route.view === 'draft') main = route.draft ? html`<${DraftView} key=${route.draftId} app=${app} draft=${route.draft} barOpen=${true} />`
@@ -503,13 +506,13 @@ function App() {
       destinations=${root && space === root.targetId ? (bar?.sessions ?? []).filter((row) => row.worktreeFolder === root.folder) : []}
       opened=${path} snapshotError=${snapshotError} special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     </div>
-    ${inGraph && html`<${GraphView} chat=${chat} usage=${usage} />`}
+    ${inGraph && html`<${GraphView} chat=${chat} write=${write} usage=${usage} />`}
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
     ${stopConfirmation}
   </div>`;
 }
 // The graph under its switch, which works whatever becomes of the graph.
-function GraphView({ chat, usage }) {
+function GraphView({ chat, write, usage }) {
   const [failure, retry] = useErrorBoundary((error) => console.error(error)), [graph, setGraph] = useState();
   const hours = graph?.hideAfterHours, phone = narrow.matches;
   const hideAfter = html`<${HideAfter} hours=${hours} saved=${(hours) => { setGraph((graph) => ({ ...graph, hideAfterHours: hours })); readGraph(); }} />`;
@@ -521,12 +524,12 @@ function GraphView({ chat, usage }) {
   const adding = state.panel?.kind === 'new' ? state.panel : null, button = useRef(null);
   const closeNew = () => { app.pick(null); button.current?.focus({ preventScroll: true }); };
   return html`<section class="graph-view" aria-label="All projects">
-    <header><${ViewSwitch} view="graph" choose=${app.chooseView} />
+    <header inert=${phone && !!graph && !failure && state.panel?.kind === 'session' && state.panel.tab === 'chat'}><${ViewSwitch} view="graph" choose=${app.chooseView} />
       <div class="graph-settings"><${UsageMenu} usage=${usage} /><${ShownWorkspaces} graph=${graph} saved=${saved} brief=${phone && `Hide after ${hours ?? 24} h`}>${phone && hideAfter}</${ShownWorkspaces}>
         ${!phone && hideAfter}
         <button type="button" class="new-button" ref=${button} aria-label=${phone ? 'New session' : undefined} onClick=${() => app.newInGraph(placeToStart(state.workspaces, graph, onScreen(), state.space))}>${phone ? '+' : 'New session'}</button></div></header>
     ${failure ? html`<div class="graph-empty"><p class="error" role="status">The graph could not be shown.</p><button type="button" onClick=${retry}>Try again</button></div>`
-      : html`<${Graph} app=${app} phone=${phone} panel=${adding ? null : state.panel} open=${onScreen()} finished=${state.finished} leaving=${state.leaving} snapshot=${state.snapshot} chat=${chat} startIn=${(key) => placeOf(state.workspaces, graph, key)} onRead=${setGraph}>
+      : html`<${Graph} app=${app} phone=${phone} panel=${adding ? null : state.panel} open=${onScreen()} finished=${state.finished} leaving=${state.leaving} snapshot=${state.snapshot} chat=${chat} write=${write} startIn=${(key) => placeOf(state.workspaces, graph, key)} onRead=${setGraph}>
         ${adding && html`<${GraphNew} app=${app} targetId=${adding.targetId} workspaces=${state.workspaces} graph=${graph} choose=${(targetId) => update({ panel: { kind: 'new', targetId } })} close=${closeNew} />`}</${Graph}>`}
   </section>`;
 }

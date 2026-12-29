@@ -41,7 +41,7 @@ for (const [device, options] of [['a computer', { viewport }], ['a phone', PHONE
     await overlay(page).getByRole('heading', { name: 'Read the new export format' }).waitFor();
     await overlay(page).getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: /^You/ }).click();
-    await part.getByRole('button', { name: 'Ask', exact: true }).click();
+    await part.getByRole('button', { name: device === 'a phone' ? 'Open chat' : 'Ask', exact: true }).click();
     await overlay(page).getByRole('heading', { name: 'Assistant' }).waitFor();
     await overlay(page).getByRole(device === 'a phone' ? 'button' : 'textbox', { name: 'Message', exact: true }).waitFor();
     await overlay(page).getByRole('button', { name: 'Close' }).click();

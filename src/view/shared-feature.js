@@ -22,6 +22,7 @@ export function SharedFeature({ feature, graph, sessions, stamp, app }) {
   const due = graph.lines.flatMap(({ due }) => due && names.has(due.from) && names.has(due.to) ? [due] : []);
   const decided = here.filter(({ session }) => session.report?.decided.length);
   const first = halves.find(({ key }) => key === feature.first), then = halves.filter((half) => half !== first).map(({ name }) => name);
+  const messageAll = here.length > 1 && html`<${MessageAll} members=${feature.key.split('|')} halves=${here} whole=${here.length === halves.length} app=${app} />`;
   return html`<div class="overlay-body">
     <div class="halves">${halves.map(({ key, name, project, session, away }) => session ? html`<button type="button" class="half" key=${key} onClick=${() => app.pick({ kind: 'session', tab: 'summary' }, session.conversation)}>
         <span class="half-place"><span>${project}</span>${session.stage && html`<span>${stageLabel(session.stage)}</span>`}</span><strong>${name}</strong>
@@ -34,8 +35,8 @@ export function SharedFeature({ feature, graph, sessions, stamp, app }) {
     <section><h3>Merge order</h3><p>${feature.first === 'disagree' ? 'The sessions name different ones to merge first. Ask them to agree before either merges.'
       : first ? `${first.name} merges first, then ${listOf(then)}.` : 'No session has said which merges first.'}</p></section>
     <section><h3>Messages between them</h3>${here.length > 1 ? html`<${MessageList} sides=${here.map(({ key }) => key)} names=${names} stamp=${stamp} />` : html`<p class="quiet">Only one of them shows here.</p>`}</section>
-    ${here.length > 1 && html`<${MessageAll} members=${feature.key.split('|')} halves=${here} whole=${here.length === halves.length} app=${app} />`}
-  </div>`;
+    ${!app.phone && messageAll}
+  </div>${app.phone && messageAll}`;
 }
 
 const conversationOf = ({ session: { conversation } }) => `${conversation.agent}:${conversation.id}`;
@@ -50,9 +51,15 @@ function MessageAll({ members, halves, whole, app }) {
   };
   const all = !whole ? `the ${halves.length} sessions that show` : halves.length === 2 ? 'both sessions' : `all ${halves.length} sessions`;
   const sending = halves.some((half) => sentTo(message, conversationOf(half))?.how === 'sending');
-  return html`<section class="message-all"><h3>Message ${all}</h3>
+  const field = (rows, placeholder) => html`<textarea aria-label=${`Message ${all}`} placeholder=${placeholder} rows=${rows} value=${message.text} onInput=${(event) => setMessage(editGroupMessage(message, members, event.target.value))}></textarea>`;
+  const button = (label) => html`<button type="button" class="primary" aria-label=${`Send to ${all}`} disabled=${!message.text.trim()} onClick=${() => send(halves)}>${label}</button>`;
+  // On a phone it is the panel's box at the bottom. Who gets the message stands beside its button, and once it is sent how it went for each.
+  if (app.phone && !message.sent) return html`<section class="message-all in-panel"><div class="composer">
+    ${field(1, `Message ${all}`)}
+    <div class="composer-row"><span class="quiet">To ${all}</span><span class="spacer"></span>${button('Send')}</div></div></section>`;
+  return html`<section class="message-all ${app.phone ? 'in-panel' : ''}"><h3>Message ${all}</h3>
     ${message.sent ? html`<p class="said">${message.text}</p>`
-      : html`<textarea aria-label=${`Message ${all}`} rows="2" value=${message.text} onInput=${(event) => setMessage(editGroupMessage(message, members, event.target.value))}></textarea>`}
+      : field(2)}
     <ul>${halves.map((half) => {
       const went = sentTo(message, conversationOf(half)), missing = message.sent && !WENT[went?.how];
       return html`<li key=${conversationOf(half)}><span><strong>${half.name}</strong> <span class="quiet">${half.project}</span></span>
@@ -60,6 +67,6 @@ function MessageAll({ members, halves, whole, app }) {
         ${missing && html`${went && html`<p class="error" role="status">${went.error}</p>`}<button type="button" onClick=${() => send([half])}>${went ? 'Send again' : 'Send'}</button>`}</li>`;
     })}</ul>
     <div class="actions">${message.sent ? html`<button type="button" disabled=${sending} onClick=${() => setMessage(nextGroupMessage(message, members))}>Write another message</button>`
-      : html`<button type="button" class="primary" disabled=${!message.text.trim()} onClick=${() => send(halves)}>Send to ${all}</button>`}</div>
+      : button(`Send to ${all}`)}</div>
   </section>`;
 }

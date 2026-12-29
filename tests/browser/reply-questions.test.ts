@@ -30,7 +30,8 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
       await close();
     }
     await press(s.node(failed));
-    await overlay(page).locator('.waiting-card').getByRole('textbox').waitFor();
+    // A phone answers it in the message box under the cards.
+    await overlay(page).locator(options ? '.in-panel' : '.waiting-card').getByRole('textbox').waitFor();
     await overlay(page).locator('section', { hasText: 'Progress' }).getByText('API Error: Overloaded').waitFor();
     await close();
     await press(page.getByRole('button', { name: 'You, 5 waiting, 1 stopped' }));

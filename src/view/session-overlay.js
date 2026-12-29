@@ -5,7 +5,8 @@ import { html, lastActive, since, time, useEscape, useLayoutEffect, useRef, useS
 import { WaitingList } from './waiting.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
-import { Assistant } from './assistant.js';
+import { Assistant, AssistantBox } from './assistant.js';
+import { pendingFollowUps } from './conversation.js';
 import { AwayChanges, AwayLeft, RecapLink, awayTitle } from './away.js';
 import { KIND_LABELS, MessageList, deliveryNote } from './messages.js';
 import { StageBar } from './change-progress.js';
@@ -15,11 +16,13 @@ import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shar
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `startIn(key)`: the workspace a session of that project can start in, if one can. `style` sets its width; Chat has its own. Escape closes it unless something inside
+ * key, and `found` the picked one. `startIn(key)`: the workspace a session of that project can start in, if one can. `write(panel)` draws the open
+ * session's message box for a panel (composer.js). `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ phone, panel, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, app, style }) {
-  const box = useRef(null);
+export function Overlay({ panel, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, write, app, style }) {
+  const { phone } = app;
+  const box = useRef(null), [assistant, setAssistant] = useState();
   useEscape(() => app.pick(null));
   const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? open.id : panel.key ?? panel.kind;
   useLayoutEffect(() => { box.current.focus({ preventScroll: true }); }, [id]);
@@ -30,16 +33,17 @@ export function Overlay({ phone, panel, open, graph, names, sessions, found, sta
   const takeovers = new Map(graph.projects.filter(({ takeover }) => takeover).map((project) => [project.key, project]));
   const see = (key) => sessions.has(key) ? app.pick({ kind: 'session', tab: 'summary' }, sessions.get(key).session.conversation)
     : app.pick({ kind: 'project', key, name: takeovers.get(key)?.name });
-  let title, sub, body;
+  let title, sub, body, foot;
   if (panel.kind === 'you') {
     const recap = panel.away && graph.away;
     title = recap ? awayTitle : 'Waiting for you';
     sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : hiddenWords(graph.workspaces).waiting ? 'Nothing is waiting in the workspaces that show' : 'Nothing is waiting';
     body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
       <${WaitingList} key="waiting" items=${graph.waiting} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
-      <${Assistant} key="assistant" app=${app} stamp=${stamp} />
+      <${Assistant} key="assistant" app=${app} stamp=${stamp} runs=${setAssistant} />
       ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}
       <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
+    foot = phone && assistant && html`<${AssistantBox} key=${assistant.id} session=${assistant} app=${app} stamp=${stamp} />`;
   } else if (panel.kind === 'project') {
     const project = graph.projects.find(({ key }) => key === panel.key), waits = project?.messagesWaiting;
     title = project?.name ?? panel.name;
@@ -58,10 +62,17 @@ export function Overlay({ phone, panel, open, graph, names, sessions, found, sta
   } else {
     title = found?.session.title || snapshot?.session.title || 'Untitled session';
     // An orchestrator is most often named after its project, which then stands in the title.
-    sub = [!(found?.orchestrates && says(title, found.project)) && found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName, found?.restedAt && `last active ${lastActive(found.restedAt)}`].filter(Boolean).join(' · ');
+    const written = phone && !chatting && !found?.restedAt && found?.session.report;
+    sub = [!(found?.orchestrates && says(title, found.project)) && found?.project, found?.orchestrates && 'Orchestrator', !written && found?.session.agentName, found?.restedAt && `last active ${lastActive(found.restedAt)}`,
+      written && `summary written ${since(written.at)}`].filter(Boolean).join(' · ');
+    // A phone's Summary ends with the conversation's message box. A question of the session's own words is answered there. One
+    // whose card has a field of its own, which names the question, is answered in the card, and the box waits folded.
+    const boxed = phone && !chatting && !!found && !snapshot?.session.cannotSend, asks = own.some(({ kind }) => kind === 'project') || !!snapshot?.session.prompt?.question || !!snapshot?.session.asked;
+    if (boxed) foot = write({ aside: own.some(({ kind, answering }) => kind === 'question' && !answering) || !!snapshot?.session.prompt?.group || pendingFollowUps(snapshot?.blocks ?? []).length > 0,
+      placeholder: asks ? 'Or answer in your own words' : 'Message this session' });
     body = chatting ? html`<div class="overlay-chat chat-panel">${chat(html`<div class="chat-cards">
         <${WaitingList} items=${own.filter((item) => item.kind !== 'request')} sessions=${sessions} app=${app} stamp=${stamp} /></div>`)}</div>`
-      : html`<${Summary} graph=${graph} found=${found} names=${names} snapshot=${snapshot} own=${own} sessions=${sessions} stamp=${stamp} app=${app} />`;
+      : html`<${Summary} graph=${graph} found=${found} names=${names} snapshot=${snapshot} own=${own} sessions=${sessions} stamp=${stamp} below=${boxed} app=${app} />`;
   }
   // Under the title on a phone. On a computer under the whole head, and after its buttons, as it reads.
   const about = html`<p class="overlay-about"><span>${sub}</span>
@@ -80,6 +91,7 @@ export function Overlay({ phone, panel, open, graph, names, sessions, found, sta
         </header>
         ${finish.question}
         ${body}
+        ${foot}
       </section>
     </div>`;
 }
@@ -90,7 +102,7 @@ function says(title, name) {
   return words(title).includes(words(name));
 }
 
-function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {
+function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, app }) {
   if (!found) return html`<div class="overlay-body"><p class="quiet">This session has left the graph. Chat still shows it.</p></div>`;
   const { session, orchestrates } = found, { report, stage } = session;
   // The section stays with the session that hands over, also once it gave up the role, and shows with the new one.
@@ -102,14 +114,14 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {
   const replyAbove = !!session.asked && newest?.kind !== 'note' && graph.waiting.some((item) => item.kind === 'request' && item.session === session.key);
   return html`<div class="overlay-body">
     ${report?.purpose ? html`<p class="purpose">${report.purpose}</p>` : ''}
-    <${WaitingList} items=${own} sessions=${sessions} app=${app} stamp=${stamp}>
+    <${WaitingList} items=${own} sessions=${sessions} app=${app} stamp=${stamp} below=${below}>
     ${featuresWith(graph.features, session.key).map((feature) => html`<button type="button" class="half shared" key=${feature.key} onClick=${() => app.pick({ kind: 'feature', key: feature.key, name: feature.name, from: session.key })}>
       <strong>Part of a shared feature: ${feature.name}</strong><span>Works with ${listOf(feature.halves.filter(({ key }) => key !== session.key).map((half) => half.project ? `${halfName(half, sessions)} in ${half.project}` : halfName(half, sessions)))}.</span></button>`)}
     ${(stage || report || !replyAbove) && html`<section><h3>Progress</h3>
       ${stage && html`<${StageBar} stage=${stage} state=${session.state} />`}
       ${report ? html`<ul class="steps">${report.done.map((text) => html`<li class="done">${text}</li>`)}
           ${report.now && html`<li class="now">${report.now}</li>`}${report.next.map((text) => html`<li>${text}</li>`)}</ul>
-        <p class="quiet">Written ${since(report.at)}</p>`
+        ${(!app.phone || found.restedAt) && html`<p class="quiet">Written ${since(report.at)}</p>`}`
         : !replyAbove && html`<p>${session.lastReply || 'It has written no summary and no reply yet.'}</p>`}
     </section>`}
     ${project && html`<${OrchestratorSection} key=${project} project=${project} within=${`${session.conversation.agent}:${session.conversation.id}`} context=${orchestrates ? snapshot?.session.contextUsed : undefined} app=${app} stamp=${stamp} />`}

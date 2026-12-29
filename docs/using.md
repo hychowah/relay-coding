@@ -173,6 +173,17 @@ own list of steps, what you decided and its latest messages. **Chat** is the con
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
 sessions. **Escape**, **✕** or a click on the empty graph closes it.
 
+On a phone the panel has a message box at its bottom, which stays in sight while the rest scrolls:
+
+- **Summary** has the session's own, with the same unsent message, files and settings as **Chat** and Workspace. A question
+  of the session, or a reply that asks, is answered in the box. A question asked through the mailbox, several questions asked at once
+  and a follow-up question are answered in their cards, and the box is then folded behind **Message** or **Reply**.
+- A shared feature has the box for all its sessions.
+- **You** has one for the assistant while it is on and has a session. Its answer comes in its chat, which opens when your question is sent.
+
+There **Chat** covers the whole screen, the line under the title says when the summary was written, and a card that asks
+another project keeps its messages under **What the app sends**.
+
 When sessions of several projects say in their status that they build one feature, the **Summary** of each links to
 **Part of a shared feature**. It shows every session with its project, stage and current step, who waits for whose reply,
 what was decided in each, which merges first (or that they do not agree) and their messages with each other. A session in a
@@ -189,7 +200,7 @@ Choose **You** for everything that waits, in all projects the graph shows:
   Antigravity's queue says so, and no longer counts as waiting for you unless that queue stops. If a send fails or is not confirmed, the question stays open: check Chat, then
   dismiss the question or send again.
 - **Needs another project**: a session wrote in its status that another project must change too. The card shows every
-  message before you send it. **Ask \<project>** tells that project's orchestrator, in your name, that you approve one change session for
+  message before you send it, on a phone under **What the app sends**. **Ask \<project>** tells that project's orchestrator, in your name, that you approve one change session for
   this request, and nothing else, and then tells the session whom to talk to. A sleeping orchestrator wakes. If the first
   message fails, the second is not sent; if only the second fails, **Send it again** sends that one alone. When nobody can
   say whether a message arrived, look in the chat and choose **It arrived** or **It did not arrive**; nothing is sent again
@@ -236,7 +247,7 @@ effort and how often it looks. The text of all shown sessions goes to the chosen
   words are not there is left out. **Dismiss** takes it away, also from later checks.
 - It looks every 5 minutes unless you change that, and only when a session wrote something, or changed while one worked. The first look
   comes as soon as you turn it on. One look sends at most 60 KB of text, the newest and what is still open first.
-- **Ask** opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
+- **Ask** (**Open chat** on a phone) opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
 - **Pause** stops it at once, and what it last said stays with its time. When a session could not be stopped, the panel says so and
   **Stop again** tries once more. After four looks, at half of its context, or for another agent, model or effort, a
   new session takes over at the next look and gets the last recap and findings. After you hide a workspace it was told of, a

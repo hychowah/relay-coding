@@ -102,7 +102,7 @@ function QuestionCard({ item, session, app, ...frame }) {
 
 // The session needs another project. Its buttons send the messages the card shows (project-ask.js).
 const ProjectCard = ({ item: { ask, answering }, session, app, stamp: _, ...frame }) => html`<${Card} kind=${answering ? 'Your request is on its way' : 'Needs another project'} ...${frame}
-  when=${`${ask.rev ? 'You answered' : 'In its status, written'} ${time(ask.at)}`}><${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${app.reloadBar} /></${Card}>`;
+  when=${(!app.phone || frame.where || ask.rev > 0) && `${ask.rev ? 'You answered' : 'In its status, written'} ${time(ask.at)}`}><${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${app.reloadBar} /></${Card}>`;
 
 function HaltedCard({ item, session, name, orchestrates, app, ...frame }) {
   // Kept per stop: a retry repeats its request, and the next stop's Continue is a new message.
@@ -128,7 +128,18 @@ function HaltedCard({ item, session, name, orchestrates, app, ...frame }) {
 
 // A reply to the session's own words: one question of Claude Code's, whose options are choices here, or a reply that
 // asks. It is the conversation's next message, so it is the conversation's own draft, as in Chat and in Workspace.
-function Reply({ session, app, question, asked }) {
+function Reply({ session, app, question, asked, below }) {
+  return below ? html`<${ReplyBelow} session=${session} app=${app} question=${question} asked=${asked} />` : html`<${ReplyHere} session=${session} app=${app} question=${question} asked=${asked} />`;
+}
+// Where the panel has the conversation's message box, that is its one field: it holds the same draft, and names the question.
+function ReplyBelow({ session, app, question, asked }) {
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const notWaiting = async () => { setSaving(true); setError(await app.notWaiting(session)); setSaving(false); };
+  return html`${question && html`<p class="asked">${question.text}</p>`}<p class="quiet">Answer in the message box below.</p>
+    ${asked && html`<div class="actions" key="actions"><button type="button" disabled=${saving} title="Stop counting this question as waiting for you" onClick=${notWaiting}>Not waiting</button></div>`}
+    <${Outcome} error=${error} />`;
+}
+function ReplyHere({ session, app, question, asked }) {
   const path = pathOf(session);
   const answer = useAnswer(path, { question: question?.id, about: question?.id ?? session.asked, status: session.status, done: app.refresh,
     post: (payload) => postMessage(session, question ? { ...payload, answerTo: question.id } : payload) });
@@ -153,7 +164,7 @@ function Reply({ session, app, question, asked }) {
 
 // A prompt, an approval or a reply that asks, from the conversation's own snapshot, with the controls the conversation
 // itself has: what is asked shows whole, or can only be denied.
-function RequestCard({ item, session, app, stamp, ...frame }) {
+function RequestCard({ item, session, app, stamp, below, ...frame }) {
   const [snapshot, setSnapshot] = useState(null), [error, setError] = useState('');
   const shown = useRef(true), offered = useRef(false);
   const load = async () => {
@@ -175,10 +186,10 @@ function RequestCard({ item, session, app, stamp, ...frame }) {
       ...approvals.map((step) => html`<${Step} key=${step.approval.requestId} step=${step} session=${asks} app=${own} />`),
       ...followUps.map((step) => html`<${FollowUp} key=${step.approval.requestId} approval=${step.approval} session=${asks} app=${own} dismissed=${() => {}} />`),
       !asks.cannotSend && prompt?.group && html`<${GroupReply} key=${prompt.group.id} group=${prompt.group} session=${asks} app=${own} />`,
-      !asks.cannotSend && prompt?.question && html`<${Reply} key=${prompt.question.id} session=${asks} app=${own} question=${prompt.question} />`,
+      !asks.cannotSend && prompt?.question && html`<${Reply} key=${prompt.question.id} session=${asks} app=${own} question=${prompt.question} below=${below} />`,
     ].filter(Boolean);
     if (!answers.length && asks.asked) answers.push(html`${last && html`<div class="asks"><${Markdown} text=${last} /></div>`}
-      ${asks.cannotSend ? html`<p class="quiet">${asks.cannotSend}</p>` : html`<${Reply} key=${asks.asked} session=${asks} app=${own} asked />`}`);
+      ${asks.cannotSend ? html`<p class="quiet">${asks.cannotSend}</p>` : html`<${Reply} key=${asks.asked} session=${asks} app=${own} asked below=${below} />`}`);
     if (answers.length) offered.current = true;
     body = answers.length ? html`${answers}${error && html`<p class="error" role="status">${error}</p>`}`
       : offered.current ? html`<p class="quiet" role="status">Nothing more to answer here just now.</p>`
@@ -197,9 +208,9 @@ const CARDS = { question: QuestionCard, project: ProjectCard, request: RequestCa
  * The cards for `items`, some of the graph's `waiting`, in its order. `sessions` gives each its session by key. `see`
  * opens a card's session, or its project's panel, for a list of several sessions. Keep it mounted with no items too, so that a card that
  * arrives settles. `stamp` changes with each reading of the graph. `takeovers` gives a handover's project by key, only
- * where the list has cards of these. `children` stand under the cards and settle with them.
+ * where the list has cards of these. `below`: the session's message box stands under the list and takes its next message. `children` stand under the cards and settle with them.
  */
-export function WaitingList({ items, sessions, takeovers, app, stamp, see, children }) {
+export function WaitingList({ items, sessions, takeovers, app, stamp, see, below, children }) {
   const cards = items.flatMap((item) => {
     if (item.kind === 'handover') {
       const project = takeovers?.get(item.session);
@@ -215,6 +226,6 @@ export function WaitingList({ items, sessions, takeovers, app, stamp, see, child
     addEventListener('resize', keep);
     return () => removeEventListener('resize', keep);
   }, []);
-  return html`<div class="waiting-list" ref=${box}>${cards.map(({ item, found, takeover, key }) => html`<${takeover ? HandoverCard : CARDS[item.kind]} key=${key} item=${item} session=${found.session} name=${found.name} orchestrates=${found.orchestrates} takeover=${takeover} app=${app} stamp=${stamp}
+  return html`<div class="waiting-list" ref=${box}>${cards.map(({ item, found, takeover, key }) => html`<${takeover ? HandoverCard : CARDS[item.kind]} key=${key} item=${item} session=${found.session} name=${found.name} orchestrates=${found.orchestrates} takeover=${takeover} app=${app} stamp=${stamp} below=${below}
     where=${see && found.name} see=${() => see(item.session)} />`)}${children}</div>`;
 }

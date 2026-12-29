@@ -101,10 +101,12 @@ export function ProjectAsk({ ask, session, app, reload, asked }) {
   const button = (offer, label, work, primary) => can(offer) && html`<button type="button" key=${offer} class=${primary ? 'primary' : ''} disabled=${!!busy} onClick=${work}>${busy === offer ? 'Sending…' : label}</button>`;
   const receives = (label, step) => html`<div class="receives"><span>${label}</span><pre>${TEXTS[step](ask, session)}</pre></div>`;
   const doubtful = ask.how === 'unconfirmed' && (ask.step === 'ask' ? ask.holder && addressOf(ask.holder) : session.conversation);
-  return html`<p class="asked">${ask.why}</p>
-    ${offers.some((offer) => TEXTS[offer]) && html`<div class="ask-texts">${can('ask') && html`${receives(`Ask ${project} sends its orchestrator:`, 'ask')}${receives('Then this session:', 'tell')}`}
+  const texts = offers.some((offer) => TEXTS[offer]) && html`<div class="ask-texts">${can('ask') && html`${receives(`Ask ${project} sends its orchestrator:`, 'ask')}${receives('Then this session:', 'tell')}`}
     ${can('tell') && receives('This session receives:', 'tell')}
-    ${can('keep') && receives(`Keep it in ${ask.from} sends this session:`, 'keep')}</div>`}
+    ${can('keep') && receives(`Keep it in ${ask.from} sends this session:`, 'keep')}</div>`;
+  // A phone has the messages folded, so that the buttons stay beside the request.
+  return html`<p class="asked">${ask.why}</p>
+    ${!app.phone && texts}
     <div class="ask-foot">
     ${words && html`<p role="status">${words}</p>`}
     ${ask.reason && html`<p class=${ask.how === 'refused' ? 'error' : 'quiet'}>${ask.reason}.</p>`}
@@ -117,7 +119,9 @@ export function ProjectAsk({ ask, session, app, reload, asked }) {
       ${doubtful && html`<button type="button" disabled=${!!busy} onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, doubtful)}>Open its chat</button>`}
       ${button('arrived', 'It arrived', () => settle('arrived'))}
       ${button('missed', 'It did not arrive', () => settle('missed'))}
-      ${button('dismiss', 'Dismiss', () => settle('dismiss'))}</div>`}</div>`;
+      ${button('dismiss', 'Dismiss', () => settle('dismiss'))}</div>`}</div>
+    ${app.phone && texts && html`${can('ask') && html`<p class="quiet">Ask ${project} lets this session talk to that orchestrator, and lets the orchestrator start one session for it.</p>`}
+      <details class="ask-sends"><summary>What the app sends</summary>${texts}</details>`}`;
 }
 
 /**

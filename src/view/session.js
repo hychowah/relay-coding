@@ -30,6 +30,12 @@ export function SessionView({ app, snapshot, error, notice, text, files, barOpen
   </div>`;
 }
 
+/** The open session's message box alone, at the bottom of a phone's Summary. `panel` is the composer's. */
+export function SessionBox({ app, snapshot, error, busy, stop, panel }) {
+  return html`${error && html`<p class="error line" role="status">${error} ${!snapshot && html`<button type="button" onClick=${app.retrySnapshot}>Retry loading session</button>`}</p>`}
+    ${snapshot && html`<${Composer} session=${snapshot.session} blocks=${snapshot.blocks} app=${app} busy=${busy} stop=${stop} panel=${panel} />`}`;
+}
+
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
  * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies (for

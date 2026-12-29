@@ -107,7 +107,13 @@ export function FollowUp({ approval, session, app, dismissed }) {
   </div>`;
 }
 
-export function Composer({ session, blocks, app, busy, stop, initial, initialFiles }) {
+/**
+ * `panel`: the box stands at the bottom of a phone's panel over the graph, where the cards above it draw what waits, so it
+ * draws no grouped questions. There `aside` says that a card has an answer field of its own: a box not in use then waits
+ * folded, so that one field shows for a question. `reader`, the page assistant's name in the box, is for its session, which takes only
+ * words. `sent` runs once a send from this box is confirmed.
+ */
+export function Composer({ session, blocks, app, busy, stop, initial, initialFiles, panel }) {
   const path = pathOf(session), key = `${path}:composer`;
   // The kept draft (drafts.js), unless the page opened this conversation with text or files of its own. A send
   // that settles while this composer shows the conversation reaches `settle`, whichever composer started it.
@@ -120,7 +126,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const [sending, setSending] = useState(opened.sending);
   // On a phone the composer folds behind a small button so the conversation has the screen (view.css); it opens with
   // text the page brought back, and folds again once a send is confirmed. Wider layouts always show it.
-  const [open, setOpen] = useReloadState(`${key}:open`, () => !!initial || !!initialFiles?.length || !!kept?.text || !!kept?.files?.length), message = useRef(null);
+  const [open, setOpen] = useReloadState(`${key}:open`, () => !panel && (!!initial || !!initialFiles?.length || !!kept?.text || !!kept?.files?.length)), message = useRef(null);
   useHoldReload(!!files.length);
   // Keep the queue notice until the conversation shows the submitted follow-up.
   const [queued, setQueued] = useReloadState(`${key}:queue`, () => null);
@@ -190,7 +196,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
   const canSend = !!files.length || !!text.trim();
   // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with.
-  const canAsk = !session.device && !files.length, [asking, setAsking] = useState(false);
+  const canAsk = !session.device && !files.length && !panel?.reader, [asking, setAsking] = useState(false);
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
     if (resuming || sending) return;
@@ -242,6 +248,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     app.refresh();
+    panel?.sent?.();
   };
   const onKeyDown = (event) => {
     if (mentions.onKeyDown(event)) return;
@@ -258,12 +265,12 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setOpen(true);
     if (!prompted) requestAnimationFrame(() => message.current?.focus());
   };
-  return html`<div class=${open ? 'composer-area' : 'composer-area folded'}><div class="column">
-    <div class="composer-meta">
-      ${session.branch ? html`<span class="chip"><span class="glyph">⑂</span> ${session.branch}</span>` : ''}
-      ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}
+  return html`<div class="composer-area ${panel ? 'in-panel' : ''} ${open || (panel && !panel.aside) ? '' : 'folded'}"><div class="column">
+    ${(!panel || panel.aside) && html`<div class="composer-meta">
+      ${panel ? '' : html`${session.branch ? html`<span class="chip"><span class="glyph">⑂</span> ${session.branch}</span>` : ''}
+      ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}`}
       <button type="button" class="ghost composer-fold" onClick=${() => setOpen(false)}>Hide</button>
-    </div>
+    </div>`}
     ${pending && html`<div class="message-queue" role="status">
       <strong>${pending.error ? 'Stopped' : 'Queued'} (${pending.queued.length})</strong>
       ${pending.error && html`<span class="error"> ${pending.error}</span>`}
@@ -272,22 +279,22 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
           onClick=${() => remove(requestId)}>${pending.sending === requestId ? 'Sending…' : 'Remove'}</button>
         <span>${text}</span></li>`)}</ol>
     </div>`}
-    ${blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
+    ${!panel && blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${asking && canAsk && !session.cannotSend && html`<${AskAProject} key=${path} session=${session} text=${mentions.message} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
       ${mentions.picker}
       ${attachments.tray}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
-      <textarea ref=${message} rows="2" value=${text} readOnly=${sending && !!files.length}
-        onPaste=${attachments.onPaste} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
+      <textarea ref=${message} rows=${panel ? 1 : 2} value=${text} readOnly=${sending && !!files.length}
+        onPaste=${panel?.reader ? undefined : attachments.onPaste} onFocus=${() => panel && setOpen(true)} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
         onKeyUp=${mentions.track} onClick=${mentions.track} onBlur=${mentions.onBlur} ...${mentions.textareaProps}
-        placeholder=${files.length ? 'Add a caption (optional)…' : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
+        placeholder=${files.length ? 'Add a caption (optional)…' : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
         aria-label="Message"></textarea>
       ${mentions.block}
       <div class="composer-row">
-        <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
-        ${attachments.attach('ghost')}
+        ${panel?.reader ? html`<span class="quiet">${panel.reader}</span>` : html`<${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
+        ${attachments.attach('ghost')}`}
         ${canAsk && html`<button type="button" class="ghost" aria-expanded=${asking} onClick=${() => setAsking(!asking)}>Ask a project</button>`}
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
@@ -300,13 +307,13 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
           onClick=${() => send(replyTo, staleOffer === 'send' && stopped && !replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? (staleOffer === 'send' ? 'Clear stale record, resume and send' : 'Resume and send') : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
       </div>
     </div>` : html`<p class="quiet">${session.cannotSend}</p>`}
-    ${!session.cannotSend && html`<div class="composer-foot">${stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+    ${!session.cannotSend && (!panel || promptChanged || (question && files.length > 0)) && html`<div class="composer-foot">${panel && question && files.length ? html`<span>A message with files waits for the next turn. It does not answer the question.</span>` : stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to ${queueAgy ? 'queue' : 'send'} · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
       : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}
     <button type="button" class=${prompted ? 'composer-unfold primary' : 'composer-unfold'} onClick=${unfold}>
-      <span aria-hidden="true">✎</span> ${prompted ? 'Reply' : text.trim() || files.length ? 'Draft' : 'Message'}</button>
+      <span aria-hidden="true">✎</span> ${prompted || (panel && session.asked) ? 'Reply' : text.trim() || files.length ? 'Draft' : 'Message'}</button>
   </div></div>`;
 }
 

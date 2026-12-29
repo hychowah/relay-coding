@@ -1,9 +1,40 @@
-// The rules of which project a folder belongs to, over the workspaces' worktrees as listed: the projects the app knows, a
-// project's name and working folder, where an orchestrator can start, and which projects a saved hidden choice means.
+// The rules of what a folder belongs to, over the workspaces' worktrees as listed: which workspace, worktree and branch,
+// and which project; and of the projects the app knows: a project's name and working folder, where an orchestrator can start, and which projects a saved hidden choice means.
 // Each is a function of what it is given; only `exists`, passed in, asks the disk.
 import type { Target } from "../config.ts";
 import { deviceOf, LOCAL_DEVICE, placeKey, placeOf } from "../devices.ts";
-import { projectIn, sessionFolders, type Worktree } from "./worktrees.ts";
+import { projectIn, sessionFolders, treeOf, type Worktree } from "./worktrees.ts";
+
+/**
+ * A workspace with its worktrees, the main one first, all from one listing. `trees` is empty for a folder outside git,
+ * for an added folder that is not itself one of its repository's worktrees, whose sessions run in the folder itself, and
+ * while git cannot list a target. `sessionFolders`: every folder whose sessions are the workspace's, which can be one
+ * more than its worktrees' (`treeOf`). Nothing new starts or opens in that one.
+ */
+export interface WorkspaceListing { target: Target; trees: Worktree[]; sessionFolders: string[] }
+
+/** Where a session's folder is among listed workspaces. Without git, `worktree` is the folder and `branch` is empty;
+    `branch` is empty for a detached worktree too. */
+export interface WorkspacePlace { target: Target; worktree: string; branch: string; hasGit: boolean }
+/** The first workspace whose sessions run in exactly this folder, and the worktree it belongs to. */
+export function placeIn(listed: WorkspaceListing[], folder: string): WorkspacePlace | undefined {
+  const space = listed.find(({ sessionFolders }) => sessionFolders.includes(folder)), tree = space && treeOf(space.trees, folder);
+  return space && { target: space.target, worktree: tree?.folder ?? folder, branch: tree?.branch ?? "", hasGit: !!tree };
+}
+
+// Two rules say which project a session's folder is in: `groupOf` for All projects, and `placesOf` for the graph and
+// everything that keeps something by project. They differ, which is known, and joining them would change what the user
+// sees, so it is the user's decision (docs/architecture.md, Known debt). For a folder outside its own repository's
+// `.claude/worktrees`:
+// - a linked worktree is a project of its own in the first, and part of its repository in the second;
+// - a folder inside a worktree, the main one included, is a project of its own in the first, and in its worktree's
+//   project in the second.
+// The first names a project by a folder and the second by `projectIn`, so do not compare their answers.
+
+/** The folder All projects groups a session under: its listed worktree's, else its own, cut before `/.claude/worktrees/`,
+    where Claude Code puts a repository's worktrees. */
+export const groupOf = (listed: WorkspaceListing[], folder: string) =>
+  (placeIn(listed, folder)?.worktree ?? folder).replace(/\/\.claude\/worktrees\/.*$/, "").replace(/\/+$/, "");
 
 /** A project the app knows. `path` is what it is called by wherever something is kept by project (`projectIn`), and
     `folder` its main worktree's folder, which is another one when its Git data is in a folder of its own.

@@ -14,9 +14,33 @@
 .bar > .view-switch { margin: 10px 12px 0; }
 
 .graph-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.graph-view > header { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 10px 24px; }
-.graph-settings { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 8px; }
+.graph-view > header { position: relative; flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 10px 24px; }
+.graph-settings { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 8px 14px; }
 .shown-workspaces { position: relative; }
+.usage-menu { font-size: 13px; }
+.usage-menu > button { min-height: 38px; display: flex; align-items: center; gap: 18px; border: 0; border-radius: 9px; padding: 0 10px; }
+.usage-menu > button:hover, .usage-menu > button[aria-expanded="true"] { background: var(--raised); }
+.usage-menu .account { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.usage-menu .account .name { color: var(--muted); }
+.usage-menu .account .usage-bar { width: 34px; }
+.usage-menu .usage-bar { background: var(--line); }
+/* By steps here, so that a glance tells enough from little. */
+.usage-menu .plenty .rest { background: var(--accent); }
+.usage-menu .low .rest { background: var(--waiting-fill); }
+.usage-menu .least .rest { background: var(--danger); }
+.usage-menu .least .figure { color: var(--danger); }
+/* Over the graph, so opening it moves nothing. */
+.usage-panel { position: absolute; z-index: 6; top: calc(100% + 4px); right: 24px; width: min(340px, 100vw - 24px); max-height: calc(100dvh - 80px); overflow-y: auto; scrollbar-width: thin; outline: none;
+  padding: 16px 18px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 34px rgb(0 0 0 / .3); }
+.usage-panel h2 { margin: 0 0 16px; font-size: 16px; line-height: 1.35; }
+.usage-panel p { margin: 0; color: var(--muted); }
+.usage-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.usage-panel .usage-meter { gap: 7px 12px; font-size: 14px; }
+.usage-panel .usage-meter .figure { font: inherit; }
+.usage-panel .usage-meter small, .usage-panel .read-at { font-size: 13px; color: var(--muted); }
+.usage-panel .usage-meter .past i { display: none; }
+.usage-panel .usage-bar > .day { border-left-color: var(--surface); }
+@media (max-width: 1099px) { .usage-menu .account:not(.shortest) { display: none; } }
 .shown-workspaces-label { min-height: 38px; color: var(--muted); white-space: nowrap; }
 .shown-workspaces-label strong, .shown-list strong { color: var(--waiting); font-weight: 600; }
 /* Over the graph, so opening it moves nothing. */
@@ -30,7 +54,7 @@
 .shown-name small { display: block; font-size: 12px; color: var(--muted); }
 .hidden-workspace .shown-name { color: var(--muted); }
 .hide-after-label { min-height: 38px; color: var(--muted); white-space: nowrap; }
-.hide-after { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.hide-after { max-width: 380px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .hide-after label { min-height: 38px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .hide-after input { width: 68px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
 .hide-after p { order: -1; margin: 0; font-size: 13px; }
@@ -250,19 +274,21 @@
 
 @media (max-width: 760px) {
   .graph-view > header { padding: 10px 12px; }
-  .graph-view > header .view-switch { flex: 1; }
+  .graph-view > header .view-switch { flex: 0 1 auto; }
   /* One button for both settings: its list covers the graph from edge to edge, and starts with the other setting. */
-  .graph-view > header { position: relative; }
-  .graph-view > header .graph-settings { flex: none; }
+  .graph-view > header .graph-settings { flex: none; gap: 8px; }
   .shown-workspaces { position: static; }
-  .shown-workspaces-label { height: 46px; padding-block: 0; font-size: 14px; line-height: 18px; }
-  .shown-workspaces-label small { display: block; font-size: 12px; line-height: 16px; }
+  .shown-workspaces-label.brief { position: relative; width: 40px; height: 44px; display: grid; place-items: center; padding: 0; }
+  .shown-workspaces-label.brief strong { position: absolute; top: -4px; right: -4px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--waiting-fill); color: #221a08; font-size: 11px; line-height: 18px; }
+  .usage-menu > button { height: 44px; padding: 0 8px; }
+  .usage-menu .account .name { display: none; }
+  .usage-panel { right: 12px; }
   .shown-list { left: 12px; right: 12px; top: calc(100% - 4px); width: auto; max-height: 70dvh; }
   .shown-list > label { min-height: 44px; }
   .shown-list > label input { width: 20px; height: 20px; }
   .shown-list .hide-after-label { align-self: flex-start; min-height: 44px; margin: 6px 8px 8px; }
   .shown-list .hide-after { padding: 6px 8px 8px; }
-  .hide-after { width: 100%; }
+  .hide-after { width: 100%; max-width: none; }
   .hide-after label { flex: 1; }
   .hide-after input { min-height: 44px; }
   .hide-after button { min-height: 44px; }

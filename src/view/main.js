@@ -18,6 +18,7 @@ import { FolderPicker } from './folders.js';
 import { agentTarget, connectBridge, recordActivity } from './bridge.js';
 import { connectUpdates } from './updates.js';
 import { keepForReload, restored, takeReloadValue, watchVersion } from './refresh.js';
+import { UsageMenu, useUsage } from './usage.js';
 import { ViewSwitch, rememberView, rememberedView } from './view-switch.js';
 import { HideAfter } from './hide-after.js';
 import { ShownWorkspaces } from './shown-workspaces.js';
@@ -404,6 +405,8 @@ const app = {
 function App() {
   const { route, snapshot, snapshotError, notice, text, barOpen, space, bar, barError } = state;
   const path = opened();
+  // One reader for the sidebar and the graph's header.
+  const usage = useUsage(barOpen || state.view === 'graph');
   const swipe = useBarSwipe(narrow.matches && !barOpen, app.toggleBar);
   const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
   const [stored, setMode] = useReloadState('code-layout-mode', () => 'focus');
@@ -449,7 +452,7 @@ function App() {
   // Workspace stays as it was under the graph, so its terminal, files and unsent forms last.
   return html`<div class="app ${barOpen ? 'bar-open' : ''}" style=${{ '--bar-width': `${barWidth}px` }}>
     <div class="workspace-view" hidden=${inGraph} inert=${inGraph}>
-    <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${barBrowser} section=${section} onSectionChange=${chooseSection} />
+    <${Bar} app=${sidebarApp} state=${state} current=${path} browser=${barBrowser} section=${section} onSectionChange=${chooseSection} usage=${usage} />
     ${barOpen && html`<${ResizeHandle} label="Sidebar width" value=${barWidth} onChange=${setBarWidth} min=${220} max=${500} />`}
     <div class="scrim" aria-hidden="true" onClick=${app.toggleBar} />
     <main class="main" ...${swipe} inert=${barOpen && narrow.matches}><${Workbench} browser=${browser} session=${snapshot?.session} mode=${mode} onModeChange=${setMode}
@@ -457,13 +460,13 @@ function App() {
       destinations=${root && space === root.targetId ? (bar?.sessions ?? []).filter((row) => row.worktreeFolder === root.folder) : []}
       opened=${path} snapshotError=${snapshotError} special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     </div>
-    ${inGraph && html`<${GraphView} chat=${chat} />`}
+    ${inGraph && html`<${GraphView} chat=${chat} usage=${usage} />`}
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
     ${stopConfirmation}
   </div>`;
 }
 // The graph under its switch, which works whatever becomes of the graph.
-function GraphView({ chat }) {
+function GraphView({ chat, usage }) {
   const [failure, retry] = useErrorBoundary((error) => console.error(error)), [graph, setGraph] = useState();
   const hours = graph?.hideAfterHours, phone = narrow.matches;
   const hideAfter = html`<${HideAfter} hours=${hours} saved=${(hours) => { setGraph((graph) => ({ ...graph, hideAfterHours: hours })); readGraph(); }} />`;
@@ -473,7 +476,7 @@ function GraphView({ chat }) {
   };
   return html`<section class="graph-view" aria-label="All projects">
     <header><${ViewSwitch} view="graph" choose=${app.chooseView} />
-      <div class="graph-settings"><${ShownWorkspaces} graph=${graph} saved=${saved} note=${phone && `Hide after ${hours ?? 24} h`}>${phone && hideAfter}</${ShownWorkspaces}>
+      <div class="graph-settings"><${UsageMenu} usage=${usage} /><${ShownWorkspaces} graph=${graph} saved=${saved} brief=${phone && `Hide after ${hours ?? 24} h`}>${phone && hideAfter}</${ShownWorkspaces}>
         ${!phone && hideAfter}</div></header>
     ${failure ? html`<div class="graph-empty"><p class="error" role="status">The graph could not be shown.</p><button type="button" onClick=${retry}>Try again</button></div>`
       : html`<${Graph} app=${app} phone=${phone} panel=${state.panel} open=${onScreen()} snapshot=${state.snapshot} chat=${chat} onRead=${setGraph} />`}

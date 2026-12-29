@@ -171,6 +171,16 @@ export const permissionLabel = (session) => session.choices?.permissionModes?.fi
   ?? session.permissionMode;
 export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(MARKS, agent) ? agent : 'claude'}" aria-hidden="true">${MARKS[agent] ?? MARKS.claude}</span>`;
 
+/** Calls `close` for a press outside the element of `box` while `active`. The press still does its own job. */
+export function usePressOutside(active, box, close) {
+  useEffect(() => {
+    if (!active) return;
+    const outside = (event) => { if (!box.current?.contains(event.target)) close(); };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [active]);
+}
+
 /**
  * A button that shows its action once armed and acts on the next press. The caller arms it; it disarms itself when a
  * mouse leaves it or a press lands elsewhere. Spread `disarms` on the button. A phone reports the pointer, and an
@@ -178,12 +188,7 @@ export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(M
  */
 export function useArmed() {
   const [armed, setArmed] = useState(false), button = useRef(null);
-  useEffect(() => {
-    if (!armed) return;
-    const outside = (event) => { if (!button.current?.contains(event.target)) setArmed(false); };
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [armed]);
+  usePressOutside(armed, button, () => setArmed(false));
   return { armed, setArmed, disarms: { ref: button, onPointerLeave: (event) => { if (event.pointerType === 'mouse') setArmed(false); } } };
 }
 

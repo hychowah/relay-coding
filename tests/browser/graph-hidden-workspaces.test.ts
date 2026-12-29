@@ -14,8 +14,10 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     const press = (target: Locator) => options ? target.tap() : target.click();
     page.on('request', (request) => { if (request.url().endsWith('/graph/hidden')) saves.push(request.postDataJSON()); });
     await s.openGraph();
+    // On a phone the label is an icon, and its words are its name.
+    const words = async () => options ? (await label.getAttribute('aria-label'))! : label.innerText();
     const label = settings(page), top = async () => (await page.locator('.graph').boundingBox())!.y, before = await top();
-    assert.match(await label.innerText(), /^All workspaces/);
+    assert.match(await words(), /^All workspaces/);
     const [across, button] = await Promise.all([page.locator('.graph-view .view-switch').boundingBox(), label.boundingBox()]);
     assert.ok(button!.x >= across!.x + across!.width && button!.y < across!.y + across!.height, 'on the right of the switch, in its row');
 
@@ -31,9 +33,9 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await press(box(page, 'atlas'));
     await hub(page, 'atlas').waitFor({ state: 'detached' });
     assert.equal(await list(page).isVisible(), true, 'the list stays open');
-    await label.getByText('2 waiting').waitFor();
+    await label.getByText(options ? '2' : '2 waiting', { exact: true }).waitFor();
     assert.equal(await top(), before, 'and moves nothing');
-    assert.match(await label.innerText(), options ? /^2 hidden\s+2 waiting$/ : /^2 hidden, 2 waiting$/);
+    assert.equal(await words(), options ? '2 hidden, 2 waiting, Hide after 24 h' : '2 hidden, 2 waiting');
     assert.match(await list(page).locator('label', { hasText: 'Repo' }).innerText(), /2 waiting/);
     assert.equal(await s.node('Read the new export format').count(), 0);
     assert.equal(await page.locator('.link.crossing').count(), 0);
@@ -43,7 +45,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await list(page).waitFor({ state: 'detached' });
     assert.equal(await focused(label), true);
     await page.reload();
-    await label.getByText('2 waiting').waitFor();
+    await label.getByText(options ? '2' : '2 waiting', { exact: true }).waitFor();
     // Back at once.
     await page.getByRole('button', { name: /^You/ }).click();
     await overlay(page).getByText('Nothing is waiting in the workspaces that show').waitFor();
@@ -62,7 +64,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
 
     // Everything hidden says so and names the control.
     for (const name of ['Notes site', 'Planner', 'Repo', 'ledger']) await press(box(page, name));
-    await page.getByText('All workspaces are hidden. To show one, choose “5 hidden” above.').waitFor();
+    await page.getByText(`All workspaces are hidden. To show one, ${options ? 'open the graph’s settings above' : 'choose “5 hidden” above'}.`).waitFor();
     // A press outside closes the list.
     await page.mouse.click(200, 700);
     await list(page).waitFor({ state: 'detached' });
@@ -148,7 +150,7 @@ test('two workspaces of one name show their folders, and an empty graph says how
   await s.open();
   await page.locator('.show-bar').tap();
   await s.show('Graph');
-  await page.getByText('No session to show. One workspace is hidden. To show it, choose “1 hidden” above. Sessions at rest for more than 24 hours are hidden too. To see older ones, change “Hide after 24 h” under “1 hidden”.').waitFor();
+  await page.getByText('No session to show. One workspace is hidden. To show it, open the graph’s settings above. Sessions at rest for more than 24 hours are hidden too. To see older ones, change “Hide after 24 h” there.').waitFor();
   await settings(page).tap();
   assert.deepEqual(await list(page).locator('.shown-name small').allInnerTexts(), ['/srv/example/one/app', '/srv/example/two/app']);
   await list(page).getByText('The mailbox could not be read just now, so more may wait in the hidden ones.').waitFor();

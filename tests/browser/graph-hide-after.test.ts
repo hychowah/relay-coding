@@ -19,7 +19,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await s.node('Sort the shells').waitFor();
     assert.equal(await s.node('Name the tides').count(), 0);
     // On a phone one button holds both settings of the graph, and says this one too.
-    if (options) { await settings(page).getByText('Hide after 24 h').waitFor(); await settings(page).tap(); }
+    if (options) { await page.getByRole('button', { name: 'All workspaces, Hide after 24 h' }).waitFor(); await settings(page).tap(); }
     assert.equal(await label.innerText(), 'Hide after 24 h');
     const top = async () => (await page.locator('.graph').boundingBox())!.y, closedTop = await top();
     const [across, button] = await Promise.all([page.locator('.graph-view .view-switch').boundingBox(), (options ? settings(page) : label).boundingBox()]);
@@ -64,8 +64,7 @@ test('the keyboard opens, saves and leaves the field, and a number out of bounds
   page.on('request', (request) => { if (request.url().endsWith('/hide-after')) saves.push(request.postDataJSON()); });
   await s.openGraph();
   await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: /^Graph/ }).focus();
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
+  for (let count = 0; count < 3; count++) await page.keyboard.press('Tab'); // past the usage and the workspaces
   await page.keyboard.press('Enter');
   for (const text of ['0', '721', '1.5', '', '1e']) {
     await field.fill('');

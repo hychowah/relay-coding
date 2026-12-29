@@ -106,7 +106,14 @@ a handover and automatic handover go on, and **Workspace** and its menu stay as 
 hidden and how much waits for you there, such as **2 hidden, 1 waiting**, and the list says in which workspace. A session
 in the graph that waits for one in a hidden workspace still names it. Once a hidden workspace is
 removed from the workspace menu, its sessions in subfolders or in worktrees outside `.claude/worktrees` can show again. When all are hidden, the graph says so. On a phone
-one button holds both settings, with **Hide after** above the list. **Escape** or a press outside closes the list.
+the sliders button holds both settings, with **Hide after** above the list; a number on it says how much waits for you in
+hidden workspaces. **Escape** or a press outside closes the list.
+
+Left of these, the header says how much of each account's **weekly usage** is left: green above 50%, amber from 50%, red from
+25%. Where a limit comes in groups of models, it is the group with the least left. A window under 1100 px wide shows only the
+account with the least left, and a phone only its bar and number. Press it for every account, with the time to its reset and
+what the past 24 hours used, striped after the bar. It is the same reading as **Weekly usage** in the sidebar, which goes on
+while the graph shows, also with the sidebar closed. **Escape**, a press outside or the button closes it.
 
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
 terminal. What Relay opens shows in Workspace; only **While you were away** (below), when it has just opened by itself, stays over the workspace you already had.

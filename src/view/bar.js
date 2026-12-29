@@ -1,10 +1,10 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { Explorer } from './code-browser.js';
 import { recordActivity } from './bridge.js';
-import { useReloadState } from './refresh.js';
-import { AGENT_NAMES, AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useArmed, useEffect, useNumberSetting, useRef, useState } from './ui.js';
+import { AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useArmed, useEffect, useNumberSetting, useRef, useState } from './ui.js';
 import { WorkspaceMenu } from './workspace-menu.js';
 import { ViewSwitch } from './view-switch.js';
+import { WeeklyUsage } from './usage.js';
 
 // Bind to the main pane. Leave text editing, terminal input, dividers, drawing and panning surfaces (touch-action: none)
 // and a box a right swipe would scroll back alone. Buttons and links stay in: a swipe never taps them, and a
@@ -34,7 +34,7 @@ export function useBarSwipe(enabled, open) {
   };
 }
 
-export function Bar({ app, state, current, browser, section, onSectionChange }) {
+export function Bar({ app, state, current, browser, section, onSectionChange, usage }) {
   const { space, bar, barError } = state;
   const trees = space === 'all' ? [] : bar?.worktrees ?? [];
   // A session names its worktree by branch, or by folder when detached. A filter for a worktree that is gone shows all.
@@ -96,133 +96,8 @@ export function Bar({ app, state, current, browser, section, onSectionChange }) 
     </div>
     </div></div>
     ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
-    <${WeeklyUsage} visible=${state.barOpen} />
+    <${WeeklyUsage} usage=${usage} />
   </aside>`;
-}
-
-// Read account usage while the sidebar shows. Closed, the panel shows each platform's weekly figure in one row; open, the
-// full list. It keeps its last reading, across a deployment reload too, and shows it until a new one arrives. A reading
-// the server is updating is asked for again shortly.
-function WeeklyUsage({ visible }) {
-  const [open, setOpen] = useState(false);
-  const [usage, setUsage] = useReloadState('weekly-usage', () => null);
-  useEffect(() => {
-    if (!visible) return;
-    let closed = false, loading = false, failed = false, timer;
-    async function refresh() {
-      if (document.hidden || loading) return;
-      clearTimeout(timer);
-      loading = true;
-      const { ok, body, unanswered } = await api('/api/usage');
-      loading = false;
-      if (closed) return;
-      if (ok) failed = false;
-      else if (!failed) failed = recordActivity('usage.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
-      // A failed read keeps the last reading, except an account still being checked, which nothing will check until the
-      // next ask: it and, with no reading yet, every account show Unavailable.
-      setUsage((kept) => ok ? body : Object.fromEntries(Object.entries(kept ?? Object.fromEntries(Object.keys(AGENT_NAMES)
-        .map((agent) => [agent, null]))).map(([agent, reading]) => [agent, reading?.pending ? null : reading])));
-      timer = setTimeout(refresh, ok && body.updating ? 2_000 : 120_000);
-    }
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => { closed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [visible]);
-
-  return html`<section class="usage">
-    <button type="button" aria-expanded=${open} onClick=${() => {
-      const next = !open;
-      setOpen(next);
-      recordActivity('usage.toggle', { phase: 'succeeded', target: next ? 'open' : 'closed' });
-    }}>
-      <${BarIcon} name="usage" />Weekly usage <span class="chevron" aria-hidden="true"></span></button>
-    ${!open && usage && html`<ul class="usage-summary usage-in" aria-label="Weekly usage by platform">${Object.keys(usage)
-      .filter((agent) => agent !== 'updating').map((agent) => html`<${UsageSummary} key=${agent} agent=${agent} reading=${usage[agent]} />`)}</ul>`}
-    ${!open && !usage && html`<p role="status">Checking limits…</p>`}
-    ${open && (!usage ? html`<p role="status">Checking limits…</p>` : html`<ul class="usage-platforms usage-in" aria-label="Weekly usage by platform">${Object.keys(usage)
-      .filter((agent) => agent !== 'updating').map((agent) => {
-        const name = AGENT_NAMES[agent] ?? agent, reading = usage[agent];
-        const read = readTime(reading), readAt = read && html`<small class="read-at">${read}</small>`;
-        // An account whose limits come in groups of models (Antigravity's): its groups under its name.
-        if (reading?.groups) return html`<li class="usage-row usage-groups" key=${agent}><${AgentMark} agent=${agent} /><strong>${name}</strong>
-          ${readAt}
-          <div class="usage-group-list">${reading.groups.map((group) => {
-            const window = (kind) => group.windows.find((entry) => entry.window === kind);
-            const week = window('weekly'), hours = window('5h');
-            return html`<${Meter} key=${group.name} name=${group.name} week=${week}
-              note=${hours ? `5-hour: ${left(hours)}% left` : ''} />`;
-          })}</div></li>`;
-        // An account whose first read is still running (Antigravity's, which no reading waits for).
-        return html`<li class="usage-row" key=${agent}><${AgentMark} agent=${agent} />
-          <${Meter} name=${name} week=${reading?.pending ? undefined : reading} checking=${!!reading?.pending} heading />${readAt}</li>`;
-      })}</ul>`)}
-  </section>`;
-}
-
-// One platform's weekly figure in the closed panel: its mark, the percentage left and a bar, with the time to the
-// reset and what the past 24 hours used as the tooltip. An account whose limits come in groups shows its most used group's
-// weekly window.
-function UsageSummary({ agent, reading }) {
-  const name = AGENT_NAMES[agent] ?? agent;
-  let week = reading?.pending ? undefined : reading, group = '';
-  if (reading?.groups) {
-    const weeks = reading.groups.flatMap((entry) => entry.windows.filter((window) => window.window === 'weekly')
-      .map((window) => ({ ...window, group: entry.name })));
-    week = weeks.reduce((most, window) => !most || window.usedPercent > most.usedPercent ? window : most, null);
-    group = week?.group ?? '';
-  }
-  const figure = reading?.pending ? 'Checking…' : week ? left(week) + '%' : 'Unavailable';
-  const label = [name, group].filter(Boolean).join(' ');
-  const tip = [name, group, reading?.pending ? 'Checking…' : !week ? 'Unavailable' : week.resetsAt && `Resets ${resetsIn(week.resetsAt)}`,
-    week && pastDay(week), readTime(reading)].filter(Boolean).join(' · ');
-  return html`<li title=${tip}>
-    <span class="figure" role="img" aria-label=${`${label} ${week ? figure + ' left' : figure}`}><${AgentMark} agent=${agent} />${week ? figure : '–'}</span>
-    <${UsageBar} week=${week} />
-  </li>`;
-}
-
-const when = (at) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-// When a reading over five minutes old was read, such as one kept while the server does not answer or saved before its
-// restart; nothing for a newer one, which the two-minute re-ask replaces.
-const readTime = (reading) => reading?.readAt && Date.now() - reading.readAt >= 5 * 60_000 ? `Read ${when(reading.readAt)}` : '';
-// What a window has left, to one decimal at most.
-const left = (window) => +Math.min(100, Math.max(0, 100 - window.usedPercent)).toFixed(1);
-// The time until a reset, in its two largest units: "in 3d 22h", "in 4h 12m", "in 9m".
-function resetsIn(at) {
-  const minutes = Math.max(0, Math.round((at - Date.now()) / 60_000)), days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24;
-  return minutes < 1 ? 'now' : days ? `in ${days}d ${hours}h` : minutes >= 60 ? `in ${hours}h ${minutes % 60}m` : `in ${minutes}m`;
-}
-// What a window used in the past 24 hours, or over the shorter span the server's oldest reading covers: in full for a
-// tooltip, short for the line under a bar.
-function pastDay(window, short = false) {
-  if (!(window.dayPercent > 0)) return '';
-  const hours = Math.min(24, Math.max(1, Math.round((Date.now() - window.daySince) / 3_600_000)));
-  return `${window.dayPercent < 1 ? '<1' : Math.round(window.dayPercent)}% used in ${short ? `${hours} h` : `the past ${hours === 1 ? 'hour' : `${hours} hours`}`}`;
-}
-
-// A window's bar: what is left, shading from the accent to the danger colour as it runs out, then, striped and set apart
-// by a gap, what the past 24 hours used. An empty track when there is no window. The bar holds both figures, because each
-// part's opening motion needs both.
-function UsageBar({ week }) {
-  const rest = week ? left(week) : 0, day = Math.min(week?.dayPercent ?? 0, 100 - rest);
-  return html`<span class="usage-bar" style=${{ '--rest': `${rest}%`, '--day': `${day}%` }} aria-hidden="true"><span class="rest"></span>
-    ${day > 0 && html`<span class=${rest ? 'day' : 'day alone'}></span>`}</span>`;
-}
-
-// One account's, or one group's, weekly figure left with its bar, then the time to its reset (the local time as its
-// tooltip) and any note, and what the past 24 hours used beside a sample of its stripes; "Unavailable" when there is
-// none, and "Checking…" while its first read runs. An account's name is a heading.
-function Meter({ name, week, note, checking = false, heading = false }) {
-  const figure = checking ? 'Checking…' : week ? left(week) + '% left' : 'Unavailable';
-  const reset = week?.resetsAt && `Resets ${resetsIn(week.resetsAt)}`;
-  const past = week && pastDay(week, true);
-  return html`<div class="usage-meter">
-    ${heading ? html`<strong title=${name}>${name}</strong>` : html`<span class="group-name" title=${name}>${name}</span>`}<span class="figure">${figure}</span>
-    ${week && html`<${UsageBar} week=${week} />`}
-    ${(reset || note || past) && html`<small>
-      ${(reset || note) && html`<span title=${week?.resetsAt ? when(week.resetsAt) : undefined}>${[reset, note].filter(Boolean).join(' · ')}</span>`}
-      ${past && html`<span class="past" title=${pastDay(week)}><i aria-hidden="true"></i>${past}</span>`}</small>`}
-  </div>`;
 }
 
 const treeName = (tree) => tree.branch || tree.folder.split('/').filter(Boolean).at(-1);

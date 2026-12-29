@@ -1,19 +1,20 @@
 // Which workspaces the graph shows, in its header: the label says how many are hidden and what waits for the user there,
 // and opens the list to change it. What hiding takes away is decided by the server (src/session-graph.ts).
-import { api, html, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { BarIcon, api, html, useLayoutEffect, usePressOutside, useRef, useState } from './ui.js';
 
-/** The label's words, from the graph's `workspaces`: "All workspaces", "2 hidden" and how much waits there. */
+/** The label's words, from the graph's `workspaces`: "All workspaces", "2 hidden" and how much waits there, also as the number `count`. */
 export function hiddenWords(workspaces) {
   const hidden = workspaces.filter((workspace) => workspace.hidden), waiting = hidden.reduce((sum, workspace) => sum + (workspace.waiting ?? 0), 0);
-  return { hidden: hidden.length ? `${hidden.length} hidden` : 'All workspaces', waiting: waiting ? `${waiting} waiting` : '' };
+  return { hidden: hidden.length ? `${hidden.length} hidden` : 'All workspaces', waiting: waiting ? `${waiting} waiting` : '', count: waiting };
 }
 
 /**
  * `graph`: the last reading, or nothing before that. `saved(project, hidden)` follows a change and answers once the
- * graph was read again. On a phone the graph's other setting comes as `children` and shows above the list, and `note`
- * names it under the label, unless something waits: that comes first, and a wider label would push the graph down.
+ * graph was read again. On a phone the graph's other setting comes as `children` and shows above the list, and the label is
+ * an icon, because its words would push the graph down. `brief` names that setting for its accessible name, and a number on it
+ * says how much waits in the hidden workspaces.
  */
-export function ShownWorkspaces({ graph, saved, note, children }) {
+export function ShownWorkspaces({ graph, saved, brief, children }) {
   const [open, setOpen] = useState(false), box = useRef(null), button = useRef(null), wasOpen = useRef(false);
   // What the user pressed, until a reading begun after its save shows it: an earlier one must not turn it back. It is
   // kept here, because a save can outlast the list.
@@ -32,26 +33,22 @@ export function ShownWorkspaces({ graph, saved, note, children }) {
     });
   };
   const close = () => { setOpen(false); setError(''); };
-  useEffect(() => {
-    if (!open && !error) return;
-    // A press outside closes the list, or the error of a save that outlasted it, and still does its own job.
-    const outside = (event) => { if (!box.current.contains(event.target)) close(); };
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [open, !!error]);
+  // A press outside closes the list, or the error of a save that outlasted it.
+  usePressOutside(open || !!error, box, close);
   // The list takes the keyboard from the label, and gives it back unless the keyboard left the list by itself.
   useLayoutEffect(() => {
     if (open) box.current.querySelector('input[type=checkbox]')?.focus({ preventScroll: true });
     else if (wasOpen.current && [null, document.body].includes(document.activeElement)) button.current.focus({ preventScroll: true });
     wasOpen.current = open;
   }, [open]);
-  const { hidden, waiting } = hiddenWords(graph?.workspaces ?? []);
+  const { hidden, waiting, count } = hiddenWords(graph?.workspaces ?? []);
   // Its place is kept while the graph loads, so the switch beside it does not move.
   return html`<div class="shown-workspaces" ref=${box} style=${graph ? undefined : { visibility: 'hidden' }}
     onKeyDown=${(event) => { if (open && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close(); } }}
     onfocusout=${(event) => { if (open && event.relatedTarget && !box.current.contains(event.relatedTarget)) { wasOpen.current = false; close(); } }}>
-    <button type="button" ref=${button} class="shown-workspaces-label" aria-expanded=${open} title="Choose which workspaces the graph shows" onClick=${() => { setError(''); setOpen(!open); }}>
-      ${hidden}${note ? html` <small>${waiting ? html`<strong>${waiting}</strong>` : note}</small>` : waiting && html`, <strong>${waiting}</strong>`}</button>
+    <button type="button" ref=${button} class="shown-workspaces-label ${brief ? 'brief' : ''}" aria-expanded=${open} aria-label=${brief ? [hidden, waiting, brief].filter(Boolean).join(', ') : undefined}
+      title="Choose which workspaces the graph shows" onClick=${() => { setError(''); setOpen(!open); }}>
+      ${brief ? html`<${BarIcon} name="settings" />${count > 0 && html`<strong>${count}</strong>`}` : html`${hidden}${waiting && html`, <strong>${waiting}</strong>`}`}</button>
     ${open && html`<${List} graph=${graph} pressed=${pressed} change=${change} error=${error}>${children}</${List}>`}
     ${!open && error && html`<div class="shown-list"><p class="error" role="alert">${error}</p></div>`}
   </div>`;

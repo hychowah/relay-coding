@@ -127,9 +127,9 @@ export function Graph({ app, phone, panel, open, snapshot, chat, onRead }) {
 
 // Why the graph is empty, and which setting in the header changes that.
 function Empty({ workspaces, hideAfterHours: hours, phone, quiet }) {
-  const count = workspaces.filter(({ hidden }) => hidden).length, { hidden: label, waiting } = hiddenWords(workspaces);
-  if (count && count === workspaces.length) return html`<p class="graph-empty quiet">All workspaces are hidden. To show one, choose “${label}” above.</p>`;
-  return html`<p class="graph-empty quiet">No session to show. ${count > 0 && `${count === 1 ? 'One workspace is' : `${count} workspaces are`} hidden. To show ${count === 1 ? 'it' : 'them'}, choose “${label}” above. `}${count ? 'Sessions' : 'Those'} at rest for more than ${hours === 1 ? 'an hour' : `${hours} hours`} are hidden${count ? ' too' : ''}. To see older ones, change “Hide after ${hours} h” ${phone && waiting ? `under “${label}”` : 'above'}. <button type="button" class="link" data-place=${YOU} onClick=${quiet}>See the quiet projects</button></p>`;
+  const count = workspaces.filter(({ hidden }) => hidden).length, choose = phone ? 'open the graph’s settings above' : `choose “${hiddenWords(workspaces).hidden}” above`;
+  if (count && count === workspaces.length) return html`<p class="graph-empty quiet">All workspaces are hidden. To show one, ${choose}.</p>`;
+  return html`<p class="graph-empty quiet">No session to show. ${count > 0 && `${count === 1 ? 'One workspace is' : `${count} workspaces are`} hidden. To show ${count === 1 ? 'it' : 'them'}, ${choose}. `}${count ? 'Sessions' : 'Those'} at rest for more than ${hours === 1 ? 'an hour' : `${hours} hours`} are hidden${count ? ' too' : ''}. To see older ones, change “Hide after ${hours} h” ${!phone ? 'above' : count ? 'there' : 'in the settings above'}. <button type="button" class="link" data-place=${YOU} onClick=${quiet}>See the quiet projects</button></p>`;
 }
 
 /** The keys of what waits for the user, as each session's state says, and with `asking` the projects whose handover

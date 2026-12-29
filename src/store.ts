@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { OrchestratorChoices, Takeover } from "./orchestrator.ts";
-import { DRIVEN_AGENTS, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
+import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
+import { DRIVEN_AGENTS, isDriven, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
@@ -220,7 +220,7 @@ export class ChangeRecords {
     handed over by itself, the takeover under way, the last one that ended well, and the session automatic leaves alone. */
 export interface OrchestratorRecord { choices?: OrchestratorChoices; auto?: true; takeover?: Takeover; previous?: { by: string; of: string }; declined?: string }
 /** The orchestrators' records by project path. A takeover under way may already have started a session, so a file that is
-    there but cannot be read is not taken for empty: `unreadable` is then set, and nothing is saved over it. */
+    there but cannot be read, or holds something else, is not taken for empty: `unreadable` is then set, and nothing is saved over it. */
 export class OrchestratorStore {
   private readonly file: string;
   private records: Record<string, OrchestratorRecord> = {};
@@ -232,8 +232,13 @@ export class OrchestratorStore {
     if (!existsSync(this.file)) return;
     try {
       const saved = JSON.parse(readFileSync(this.file, "utf8"));
-      if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("Not the orchestrators' records.");
-      this.records = saved;
+      const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+      const text = (value: unknown) => typeof value === "string", textOrNone = (value: unknown) => value === undefined || text(value);
+      const takeover = (value: unknown) => value === undefined || (plain(value) && text(value.id) && Number.isSafeInteger(value.rev) && Number.isFinite(value.at)
+        && STEPS.includes(value.step as Step) && (value.by === "user" || value.by === "auto") && textOrNone(value.from) && textOrNone(value.session));
+      const choices = (value: unknown) => value === undefined || (plain(value) && isDriven(value.agent) && text(value.permissionMode) && text(value.message) && textOrNone(value.model) && textOrNone(value.effort));
+      if (!plain(saved) || !Object.values(saved).every((record) => plain(record) && takeover(record.takeover) && choices(record.choices))) throw new Error("Not the orchestrators' records.");
+      this.records = saved as Record<string, OrchestratorRecord>;
     } catch { this.unreadable = true; }
   }
 

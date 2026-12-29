@@ -39,7 +39,7 @@ async function led(t: TestContext) {
     claim: (session: Address, replace = false) => claimRole(db, session, { repository: repo, replace }),
     later: (ms: number) => t.mock.timers.tick(ms),
     act: (action: string, body: object = {}, headers = {}) => post(`/api/orchestrators/${action}`, { project: repo, ...body }, headers),
-    async press(action: string, more: object = {}) { const { id, step } = (await read()).takeover; return post("/api/orchestrators/handover", { project: repo, id, step, action, ...more }); },
+    async press(action: string, more: object = {}) { const { id, rev } = (await read()).takeover; return post("/api/orchestrators/handover", { project: repo, id, rev, action, ...more }); },
     /** The new sessions started since the last look, by their arguments, and the ones stopped. */
     ran() { const calls = claudeAgents.ran().map(({ args }) => args); return { started: calls.filter((args) => args[0] === "--bg" && !args.includes("--resume")), stopped: calls.filter((args) => args[0] === "stop").map((args) => args[1]) }; } };
 }
@@ -207,7 +207,7 @@ test("a Codex orchestrator hands over to a Codex session, and nothing of it is s
 });
 
 test("a turn that was left open long ago still counts, so nothing is sent into it", async (t) => {
-  const { act, read, codex, agy, hold, dir, repo, check } = await led(t), long = Date.now() - 40 * minute;
+  const { act, read, codex, agy, hold, dir, repo, check, press } = await led(t), long = Date.now() - 40 * minute;
   const codexId = "019f0000-0000-7000-8000-00000000abcd", agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   const lines = codexLines(codexId).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line);
   const ended = { timestamp: at(4), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } };
@@ -227,8 +227,7 @@ test("a turn that was left open long ago still counts, so nothing is sent into i
     // The next agent's round begins without it.
     hold(`claude:${randomUUID()}`);
     await check();
-    const { id, step: ended } = (await read()).takeover;
-    await act("handover", { id, step: ended, action: "leave" });
+    await press("leave");
   }
 });
 
@@ -253,4 +252,49 @@ test("choices the agent does not have are refused when they are saved", async (t
   for (const wrong of [{ effort: "high" }, { model: "no-such-model" }]) assert.equal((await act("settings", { ...agy, ...wrong })).status, 400, JSON.stringify(wrong));
   assert.equal((await act("settings", agy)).status, 200);
   assert.equal((await read()).choices.agent, "antigravity");
+  for (const [agent, wrongs, right] of [["claude", [{ effort: "zzz" }], { model: "any-name", effort: "high" }],
+    ["codex", [{ model: "no-such" }, { model: "gpt-5-mini", effort: "high" }, { effort: "zzz" }], { model: "gpt-5-codex", effort: "high" }]] as const) {
+    for (const wrong of wrongs) for (const action of ["settings", "start"])
+      assert.equal((await act(action, { agent, message: "Lead.", ...wrong })).status, 400, `${agent} ${action} ${JSON.stringify(wrong)}`);
+    assert.equal((await act("settings", { agent, message: "Lead.", ...right })).status, 200);
+  }
+});
+
+test("a handover of a project no workspace lists any more asks nothing, and can still be ended and turned off", async (t) => {
+  const { act, read, claim, old, daemon, check, press, wrote, oldId, repo, later, post, dir } = await led(t);
+  await claim(old);
+  wrote(oldId, .9);
+  await act("settings", { auto: true });
+  // The workspace's folder goes from the menu.
+  const { workspace } = await read();
+  assert.equal((await post(`/api/workspaces/${workspace.id}/remove`, {})).status, 200);
+  later(minute);
+  await check();
+  const { takeover } = await read();
+  assert.deepEqual([takeover.step, takeover.problem, daemon.requests.length], ["waiting", "No workspace here lists this project.", 0]);
+  assert.equal((await act("start", { agent: "claude", message: "Lead." })).status, 400);
+  assert.equal((await press("cancel")).status, 200);
+  assert.equal((await act("settings", { auto: false })).status, 200);
+  assert.deepEqual([(await read()).takeover, (await read()).auto], [undefined, false]);
+  assert.equal((await act("settings", { auto: false, project: join(dir, "elsewhere") })).status, 400);
+});
+
+test("a stop the app makes by itself leaves a turn that began since its last look", async (t) => {
+  const { act, read, claim, db, old, oldId, check, idle, ran, wrote, listed } = await led(t);
+  await claim(old);
+  await act("handover", { session: old });
+  releaseRole(db, old, "Go on.");
+  await check();
+  await claim(wrote((await read()).takeover.session.slice("claude:".length)));
+  idle();
+  ran();
+  // The list shows it idle to the look and working to the stop.
+  const now = listed(), busy = now.map((agent) => ({ ...agent, ...(agent.sessionId === oldId ? { status: "busy" } : {}) }));
+  writeFileSync(claudeAgents.list, JSON.stringify(now));
+  writeFileSync(`${claudeAgents.list}.next`, JSON.stringify(busy));
+  await check();
+  assert.deepEqual([ran().stopped, (await read()).takeover.step], [[], "stopping"]);
+  idle();
+  await check();
+  assert.deepEqual([ran().stopped, (await read()).takeover], [[oldId.slice(0, 8)], undefined]);
 });

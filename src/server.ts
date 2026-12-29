@@ -38,7 +38,7 @@ import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import { isSide, mailboxLog } from "./mailbox-log.ts";
 import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
-import { createOrchestrators, OFFERS, STEPS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal, type Step } from "./orchestrator.ts";
+import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createSessionGraph, placesOf } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { relistFor, type Change, type Worktree } from "./workspace.ts";
@@ -1141,9 +1141,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
   // runs) and the conversation stays.
-  function stopSession(agent: DrivenAgent, id: string): Promise<void> {
+  async function stopSession(agent: DrivenAgent, id: string): Promise<void> {
     switch (agent) {
-      case "claude": return claudeConversations.stop(id);
+      case "claude": await claudeConversations.stop(id); return;
       case "codex": return codex.stop(id);
       case "antigravity": return antigravity.stop(id);
       default: return noCase(agent);
@@ -1221,6 +1221,20 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
   });
 
+  // An orchestrator's saved choices as its start takes them now. They are used hours later and without the form, so what
+  // the agent's own list or levels do not have is refused here, for all three. Claude Code's model is any name, as in +;
+  // Codex's list, when it cannot be read, refuses nothing.
+  async function asSaved(agent: DrivenAgent, choice: SessionSettings): Promise<SessionSettings | Refused> {
+    const { model, effort } = choice;
+    if (agent === "claude" && effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort)) return { refused: "Not one of Claude Code's effort levels", why: "choice" };
+    if (agent === "codex" && (model !== undefined || effort !== undefined)) {
+      const models = await codex.models().catch((): CodexModel[] => []), chosen = model === undefined ? models.find((entry) => entry.default) ?? models[0] : models.find(({ id }) => id === model);
+      if (models.length && !chosen) return { refused: "Not one of Codex's models", why: "choice" };
+      if (chosen && effort !== undefined && !chosen.efforts.includes(effort)) return { refused: "Not one of this Codex model's efforts", why: "choice" };
+    }
+    return asSent(agent, choice);
+  }
+
   // The orchestrators this app starts and hands over (orchestrator.ts), by the same starts, sends and stops as the
   // screen's. A project is a Git repository on this computer that a workspace of the menu lists, by its main worktree.
   async function projectSpace(project: string) {
@@ -1241,18 +1255,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const { agent, id } = conversationOf(side);
         return agents[agent].now(id);
       },
-      async start(project, folder, { agent, message: _, ...choice }, text, trustDirectory) {
-        const refused = (reason: string) => ({ kind: "refused" as const, reason });
+      async prepare(project, folder, { agent, message: _, ...choice }) {
         const target = (await projectSpace(project))?.target;
-        if (!target?.agents.includes(agent)) return refused(target ? `${target.name} allows ${target.agents.join(" or ")}` : "No workspace here lists this project");
+        if (!target?.agents.includes(agent)) return { refused: target ? `${target.name} allows ${target.agents.join(" or ")}` : "No workspace here lists this project" };
         let trees: Worktree[];
-        try { trees = await treesOf(target); } catch { return refused("The worktrees could not be listed"); }
+        try { trees = await treesOf(target); } catch { return { refused: "The worktrees could not be listed" }; }
         const main = trees[0]?.folder;
-        if (main !== project) return refused("Git does not list this project's main worktree");
-        const sent = await asSent(agent, choice);
-        if ("refused" in sent) return refused(sent.refused);
-        return start(target, agent, trees.some((tree) => tree.folder === folder) ? folder! : main, text, { ...sent, acceptedDirectory: agent === "claude" ? trustDirectory : undefined })
-          .catch((error) => ({ kind: "unknown" as const, reason: phraseOf(error) }));
+        if (main !== project) return { refused: "Git does not list this project's main worktree" };
+        const sent = await asSaved(agent, choice);
+        if ("refused" in sent) return { refused: sent.refused };
+        return { start: (text, trustDirectory) => start(target, agent, trees.some((tree) => tree.folder === folder) ? folder! : main, text, { ...sent, acceptedDirectory: agent === "claude" ? trustDirectory : undefined })
+          .catch((error) => ({ kind: "unknown" as const, reason: phraseOf(error) })) };
       },
       async tell(side, text) {
         const to = drivenOf(side);
@@ -1266,6 +1279,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const to = drivenOf(side);
         if (!to) throw new Error("This app does not stop this agent's sessions");
         await stopSession(to.agent, to.id);
+      },
+      async stopIdle(side) {
+        const to = drivenOf(side);
+        if (!to) throw new Error("This app does not stop this agent's sessions");
+        switch (to.agent) {
+          case "claude": return claudeConversations.stop(to.id, true);
+          case "codex": case "antigravity": return "working"; // their stop ends a turn and nothing else
+          default: return noCase(to.agent);
+        }
       },
     } });
   const orchestratorRefused = (c: Context, { refused, why }: OrchestratorRefusal) => c.json({ error: refused }, why === "stale" ? 409 : 502);
@@ -1290,19 +1312,22 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         workspace: { ...entry(space.target), folder: project, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
   });
   app.post("/api/orchestrators/:action{start|settings|handover}", async (c) => {
-    const input = await body(c), { project, trustDirectory } = input, space = typeof project === "string" ? await projectSpace(project) : undefined;
-    if (typeof project !== "string" || !space) return c.json({ error: "Not a Git project on this computer that a workspace lists." }, 400);
+    const input = await body(c), { project, trustDirectory } = input, action = c.req.param("action");
+    if (typeof project !== "string") return c.json({ error: "Not a project." }, 400);
+    // What is saved can be turned off, and a handover under way pressed on, also once no workspace lists the project.
+    const listedOnly = !orchestrators.knows(project) || !(action === "handover" ? input.session === undefined : action === "settings" && input.auto === false);
+    const space = listedOnly ? await projectSpace(project) : undefined;
+    if (listedOnly && !space) return c.json({ error: "Not a Git project on this computer that a workspace lists." }, 400);
     if (trustDirectory !== undefined && (typeof trustDirectory !== "string" || !isAbsolute(trustDirectory))) return c.json({ error: "Invalid trust directory." }, 400);
-    const action = c.req.param("action");
     if (action === "handover") {
-      const { session, id, step, action: press } = input;
+      const { session, id, rev, action: press } = input;
       if (session !== undefined) {
         if (!isSide(session) || session.startsWith("orchestrator:") || id !== undefined) return c.json({ error: "Not a session." }, 400);
         const begun = await orchestrators.handOver(project, session);
         return "refused" in begun ? orchestratorRefused(c, begun) : c.json(begun);
       }
-      if (typeof id !== "string" || !STEPS.includes(step as Step) || !OFFERS.includes(press as Offer)) return c.json({ error: "Not a step of a handover." }, 400);
-      const done = await orchestrators.press(project, { id, step: step as Step, action: press as Offer, trustDirectory });
+      if (typeof id !== "string" || !Number.isSafeInteger(rev) || !OFFERS.includes(press as Offer)) return c.json({ error: "Not a press on a handover." }, 400);
+      const done = await orchestrators.press(project, { id, rev: rev as number, action: press as Offer, trustDirectory });
       return "refused" in done ? orchestratorRefused(c, done) : c.json(done);
     }
     if (action === "settings" && input.auto !== undefined) {
@@ -1312,11 +1337,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return kept ? orchestratorRefused(c, kept) : c.json({ ok: true });
       } catch { return c.json({ error: "The setting could not be saved." }, 500); }
     }
-    const choices = orchestratorChoices(space.target, input);
+    const choices = orchestratorChoices(space!.target, input);
     if ("refused" in choices) return refusedChoice(c, choices);
     // A choice the agent does not have is refused now, not once the old session gave up the role. When its list cannot be
     // read, only the start can tell.
-    const known = await asSent(choices.agent, choices);
+    const known = await asSaved(choices.agent, choices);
     if ("refused" in known && known.why === "choice") return refusedChoice(c, known);
     if (action === "settings") {
       try {

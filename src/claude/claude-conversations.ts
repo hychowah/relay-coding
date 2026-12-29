@@ -166,8 +166,9 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     });
   }
 
-  function stop(id: string) {
-    return inTurn(id, () => claudeCode.stop(claudePath, id));
+  /** `idleOnly`: a stop this app makes by itself, which ends no turn (`working`). */
+  function stop(id: string, idleOnly = false) {
+    return inTurn(id, () => claudeCode.stop(claudePath, id, idleOnly));
   }
 
   /**

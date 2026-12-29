@@ -187,7 +187,7 @@ test("a running Claude Code background session is steered through its daemon's c
   daemon.answer(null);
   const [unconfirmed, { error: notConfirmed }] = await send("Maybe.");
   assert.equal(unconfirmed, 502);
-  assert.match(notConfirmed, /Claude Code did not confirm it; check the conversation before sending again/);
+  assert.equal(notConfirmed, "Claude Code did not confirm it; check the conversation before sending again.");
   assert.deepEqual(claudeAgents.ran(), []);
   daemon.requests.splice(0);
 

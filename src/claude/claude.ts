@@ -504,11 +504,14 @@ export async function restartOnCurrentBuild(claudePath: string, conversationId: 
   return resume(claudePath, conversationId, folder);
 }
 
-/** Stops a conversation's background session; its transcript remains readable. */
-export async function stop(claudePath: string, conversationId: string) {
+/** Stops a conversation's background session; its transcript remains readable. `idleOnly`: not one that works or stands
+    at a prompt by now, which is `working`. */
+export async function stop(claudePath: string, conversationId: string, idleOnly = false): Promise<"stopped" | "working"> {
   const running = (await roster(claudePath, true)).get(conversationId);
   if (running?.terminal) throw new Error("it runs in a terminal; stop it there");
+  if (idleOnly && (running?.busy || running?.blocked)) return "working";
   if (running) await halt(claudePath, running.id);
+  return "stopped";
 }
 
 async function halt(claudePath: string, id: string) {

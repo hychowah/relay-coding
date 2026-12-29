@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 // that list, under its `--name` or, for a copy, the copied session's name, and `stop` removes one, printing what the
 // real one prints. A `.stop-fails` file beside the list makes `stop` fail, and while a `.stop-hold` one is there (at
 // most 10 s) `stop` waits before it removes the session. A folder with an `untrusted` file is not trusted. It records
-// each other call's folder and arguments. `attach` draws Claude Code's screen as claude-attach-stand-in.cjs describes.
+// each other call's folder and arguments. A `.next` file beside the list becomes the list once this one was read. `attach` draws Claude Code's screen as claude-attach-stand-in.cjs describes.
 // The app keeps the list's answer for 5 s, so a test that changes the file moves the clock on.
 const attachStandIn = fileURLToPath(new URL("./claude-attach-stand-in.cjs", import.meta.url));
 const standInClaude = (list: string, calls: string) => `#!/usr/bin/env node
@@ -78,6 +78,8 @@ if (args[0] === "agents") {
     else if (agent.nextPid) { agent.pid = agent.nextPid; delete agent.nextPid; changed = true; }
   }
   if (changed) fs.writeFileSync(${JSON.stringify(list)}, JSON.stringify(agents));
+  const next = ${JSON.stringify(list)} + ".next";
+  if (fs.existsSync(next)) fs.renameSync(next, ${JSON.stringify(list)});
   process.exit(0);
 }
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ cwd: process.cwd(), args }) + "\\n");

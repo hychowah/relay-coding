@@ -1,14 +1,14 @@
-// The graph on a computer as a map: how everything on it moves to its place, and the hand on it. What is drawn comes from
-// graph.js, where it belongs from graph-layout.js and what part shows from graph-camera.js; every frame is made here.
+// The graph on a computer as a map: the view of it, the hand on it, and the labels at its edges. What is drawn comes from
+// graph.js, where it belongs from graph-layout.js, how it gets there from graph-motion.js and what part shows from graph-camera.js.
 import { html, useLayoutEffect, useRef } from './ui.js';
-import { clamp, createCamera, spring } from './graph-camera.js';
+import { clamp, createCamera } from './graph-camera.js';
 import { curveBetween, RING, YOU } from './graph-layout.js';
+import { createMotion, focusedIn, still } from './graph-motion.js';
 import { onZoomGestures } from './zoom-gestures.js';
 
 const STEP = 1.25;
 const DRAG = 5; // px before a press on a session becomes a drag
 const EDGES = ['left', 'right', 'top', 'bottom'];
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 // The view when the map last showed, so that a look at Workspace does not lose it. A reload starts anew.
 let kept = null;
@@ -29,7 +29,7 @@ export function GraphMap({ at, lines, size, asking, aside, clear, onBackground, 
   const root = useRef(null), scene = useRef(null), background = useRef(null);
   background.current = onBackground;
   // Preact moves and removes elements after this, and takes the keyboard's place with them.
-  const active = scene.current && document.activeElement?.closest?.('[data-place]'), focused = active && root.current.contains(active) ? active : null;
+  const focused = scene.current && focusedIn(root.current);
   useLayoutEffect(() => {
     scene.current = sceneIn(root.current, () => background.current?.());
     return () => { scene.current.end(); scene.current = null; };
@@ -47,68 +47,26 @@ export function GraphMap({ at, lines, size, asking, aside, clear, onBackground, 
 }
 
 function sceneIn(root, onBackground) {
-  const $ = (selector) => root.querySelector(selector), gone = $('div.leaving'), goneLines = $('svg.leaving');
-  // What moves. A place: its `spot` in the arrangement, where it is (x, y), its speed, how far it has come (s), and how
-  // long it still waits. A line: its two ends, how far it has come (s), and what to write to.
-  const places = new Map(), lines = new Map();
-  const camera = createCamera(kept, () => calm.matches);
+  const $ = (selector) => root.querySelector(selector);
+  const camera = createCamera(kept, still);
+  const dotScale = () => clamp(.72, camera.zoom * 1.15, 1.5), youScale = () => clamp(.62, camera.zoom * 1.12, 1.35);
+  const motion = createMotion(root, {
+    onScreen: camera.onScreen, step: camera.step, drawn,
+    radius: (spot) => spot.you ? 49 * youScale() : (spot.home ? 5 : spot.session ? 12 : 16) * dotScale(),
+    curve: (from, to, { lane }) => curveBetween(from, to, { you: places.get(YOU).shown, zoom: camera.zoom, lane }),
+  }), { places, lines, wake } = motion;
   let W = 0, H = 0, asking = [], clearKeys = null;
-  let running = 0, last = 0;
 
   // ---- What there is to show
   function show(next, focused) {
     const first = !W, resized = next.size.width !== W || next.size.height !== H, sameClear = String(next.clear) === String(clearKeys);
     W = next.size.width; H = next.size.height; asking = next.asking; clearKeys = next.clear;
-    // Only what is drawn now: a session may come back while its old element still leaves.
-    const elements = new Map(Array.from(root.querySelectorAll(':scope > [data-place]'), (element) => [element.dataset.place, element])), at = next.at;
-    // What enters, leaves or goes to the queue moves first, and the others make room a moment later.
-    for (const [key, spot] of at) setPlace(key, spot, elements.get(key), first);
-    for (const [key, place] of places) if (!at.has(key) && !place.leaving) {
-      const into = at.has(place.spot.from) && places.get(place.spot.from);
-      place.leaving = true;
-      if (into) Object.assign(place, { tx: into.tx, ty: into.ty });
-      if (place.element && !place.element.isConnected) gone.append(place.element);
-    }
-    const groups = new Map(Array.from(root.querySelectorAll(':scope > svg:not(.leaving) [data-line]'), (element) => [element.dataset.line, element])), wanted = new Set();
-    for (const line of next.lines) {
-      const old = lines.get(line.key), element = groups.get(line.key);
-      if (!element) continue;
-      if (old?.leaving) old.element.remove();
-      wanted.add(line.key);
-      lines.set(line.key, { ...line, element, s: old?.s ?? (first ? 1 : 0), paths: element.querySelectorAll('path'), gradient: element.querySelector('linearGradient') });
-    }
-    for (const [key, line] of lines) if (!wanted.has(key) && !line.leaving) { line.leaving = true; if (!line.element.isConnected) goneLines.append(line.element); }
-
-    camera.resize(W, H);
-    if (first || resized) fit({ now: true });
-    camera.panel(next.aside, inSight(next.clear), { again: !sameClear || resized, now: first || resized });
-    if (!first) fit({ ifNeeded: true });
-    if (focused && document.activeElement !== focused && (document.activeElement === document.body || !document.activeElement)) keepFocus(focused);
-    const moves = advance(0) || [...places.values(), ...lines.values()].some(({ leaving }) => leaving);
-    draw(); // new elements have no place yet
-    if (moves) wake();
-  }
-
-  function setPlace(key, spot, element, first) {
-    let place = places.get(key);
-    const fresh = !place || place.leaving, from = !first && places.get(spot.from), queues = !fresh && !!place.spot.queued !== !!spot.queued;
-    if (place?.leaving && place.element !== element) place.element?.remove();
-    if (!place) { place = { x: from?.x ?? spot.x, y: from?.y ?? spot.y, vx: 0, vy: 0, s: first ? 1 : 0, vs: 0, wait: from ? .12 : 0 }; places.set(key, place); }
-    const moves = !fresh && Math.hypot(spot.x - place.tx, spot.y - place.ty) > .5;
-    if (moves && !queues) place.wait = Math.max(place.wait, .09 + Math.hypot(spot.x, spot.y) / 9000);
-    Object.assign(place, { key, spot, element, tx: spot.x, ty: spot.y, leaving: false });
-    if (first || calm.matches) Object.assign(place, { x: spot.x, y: spot.y, vx: 0, vy: 0, s: 1, vs: 0, wait: 0 });
-    if (!element || spot.you) return;
-    element.dataset.words = spot.words < 0 ? 'left' : 'right';
-    element.toggleAttribute('data-queued', !!spot.queued);
-    if (!spot.session) element.dataset.above = spot.y <= 0;
-  }
-
-  /** The keyboard's place, after what had it was moved or left. */
-  function keepFocus(focused) {
-    const project = places.get(focused.dataset.place)?.spot.project;
-    const next = focused.isConnected && !gone.contains(focused) && !goneLines.contains(focused) ? focused : places.get(project)?.leaving === false && places.get(project).element;
-    (next || root).focus({ preventScroll: true });
+    motion.show({ at: next.at, lines: next.lines, now: first }, focused, () => {
+      camera.resize(W, H);
+      if (first || resized) fit({ now: true });
+      camera.panel(next.aside, inSight(next.clear), { again: !sameClear || resized, now: first || resized });
+      if (!first) fit({ ifNeeded: true });
+    });
   }
 
   // ---- The view
@@ -124,66 +82,13 @@ function sceneIn(root, onBackground) {
   });
   function showAll() { camera.showAll(); fit(); }
 
-  // ---- Movement
-  function wake() { if (!running) { last = performance.now(); running = requestAnimationFrame(frame); } }
-  function frame(now) {
-    const span = Math.min(.05, Math.max(0, now - last) / 1000), steps = Math.max(1, Math.ceil(span / .008)), dt = span / steps;
-    last = now;
-    let moving = false;
-    for (let step = 0; step < steps; step++) moving = advance(dt);
-    for (const [key, place] of places) if (place.leaving && place.s < .03) { place.element?.remove(); places.delete(key); }
-    for (const [key, line] of lines) if (line.leaving && line.s <= 0) { line.element.remove(); lines.delete(key); }
-    running = moving ? requestAnimationFrame(frame) : 0;
-    draw();
-  }
-  /** One step of everything; whether something still moves. */
-  function advance(dt) {
-    let moving = false;
-    const jump = calm.matches;
-    for (const place of places.values()) {
-      const s = place.leaving ? 0 : 1;
-      if (jump) { Object.assign(place, { x: place.tx, y: place.ty, vx: 0, vy: 0, s, vs: 0, wait: 0 }); continue; }
-      if (place.wait > 0) { place.wait -= dt; moving = true; continue; }
-      if (place.x === place.tx && place.y === place.ty && place.s === s && !place.vs) continue;
-      [place.x, place.vx] = spring(place.x, place.vx, place.tx, dt, 9, .8);
-      [place.y, place.vy] = spring(place.y, place.vy, place.ty, dt, 9, .8);
-      [place.s, place.vs] = spring(place.s, place.vs, s, dt, s ? 11 : 14, .85);
-      if (Math.abs(place.x - place.tx) + Math.abs(place.y - place.ty) < .1 && Math.abs(place.vx) + Math.abs(place.vy) < 1 && Math.abs(place.s - s) < .005) Object.assign(place, { x: place.tx, y: place.ty, vx: 0, vy: 0, s, vs: 0 });
-      else moving = true;
-    }
-    for (const line of lines.values()) {
-      const s = line.leaving ? 0 : 1;
-      if (line.s === s) continue;
-      line.s = jump ? s : s ? Math.min(1, line.s + dt * 2.5) : Math.max(0, line.s - dt * 5);
-      moving ||= line.s !== s;
-    }
-    return camera.step(dt) || moving;
-  }
-
-  function draw() {
-    const { zoom } = camera, text = clamp(.93, zoom, 1.18), dot = clamp(.72, zoom * 1.15, 1.5), youSize = clamp(.62, zoom * 1.12, 1.35);
+  // ---- What the view adds to each frame
+  function drawn() {
+    const { zoom } = camera, text = clamp(.93, zoom, 1.18);
     // Details go before names get too small to read, and come when there is room for more.
     root.dataset.level = zoom < .32 ? 'far' : zoom < .56 ? 'middle' : zoom < 1.4 ? 'near' : 'close';
-    for (const [name, value] of Object.entries({ dot: dot.toFixed(3), you: youSize.toFixed(3), 'text-scale': text.toFixed(3), name: `${nameWidth().toFixed(0)}px`,
+    for (const [name, value] of Object.entries({ dot: dotScale().toFixed(3), you: youScale().toFixed(3), 'text-scale': text.toFixed(3), name: `${nameWidth().toFixed(0)}px`,
       'ring-name': `${clamp(110, RING * zoom - 66, 205 * Math.max(1, text)).toFixed(0)}px`, 'queue-name': `${(zoom < .56 ? 215 : Math.max(250, 340 * zoom - 30)).toFixed(0)}px` })) if (written[name] !== value) root.style.setProperty(`--${name}`, written[name] = value);
-    for (const place of places.values()) {
-      const { x, y } = camera.onScreen(place), { spot, element } = place, seen = clamp(0, place.s, 1);
-      // Whole pixels at rest keep the words sharp.
-      place.shown = { ...spot, x: running ? x : Math.round(x), y: running ? y : Math.round(y), r: spot.you ? 49 * youSize : (spot.home ? 5 : spot.session ? 12 : 16) * dot };
-      if (!element) continue;
-      element.style.translate = `${place.shown.x.toFixed(2)}px ${place.shown.y.toFixed(2)}px`;
-      element.style.scale = place.s === 1 ? '' : Math.max(0, place.s).toFixed(3);
-      element.style.opacity = seen === 1 ? '' : seen.toFixed(2);
-    }
-    const you = places.get(YOU).shown;
-    for (const line of lines.values()) {
-      const from = places.get(line.from), to = places.get(line.to);
-      if (!from || !to) { line.element.style.opacity = 0; continue; }
-      const { d, ...ends } = curveBetween(from.shown, to.shown, { you, zoom, lane: line.lane });
-      if (line.d !== d) { line.d = d; for (const path of line.paths) path.setAttribute('d', d); if (line.gradient) for (const [name, value] of Object.entries(ends)) line.gradient.setAttribute(name, value); }
-      const seen = Math.min(line.s, clamp(0, from.s, 1), clamp(0, to.s, 1));
-      line.element.style.opacity = seen === 1 ? '' : seen.toFixed(2);
-    }
     const level = `${Math.round(zoom * 100)}%`;
     if (written.level !== level) { $('[data-zoom=level]').textContent = written.level = level; $('[data-zoom=level]').setAttribute('aria-label', `${level}, back to 100%`); }
     $('[data-zoom=out]').disabled = camera.smallest; $('[data-zoom=in]').disabled = camera.largest;
@@ -339,7 +244,7 @@ function sceneIn(root, onBackground) {
 
   return { show, end() {
     kept = { ...camera.state(), used: $('.map-hint').hidden };
-    cancelAnimationFrame(running);
+    motion.end();
     document.removeEventListener('keydown', noteTab, true);
     for (const name of ends) window.removeEventListener(name, release);
     stopZoom();

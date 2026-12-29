@@ -211,12 +211,13 @@ effort and how often it looks. The text of all shown sessions goes to the chosen
 - **Ask** opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
 - **Pause** stops it at once, and what it last said stays with its time. After four looks, at half of its context, or for another agent, model or effort, a
   new session takes over at the next look and gets the last recap and findings. After you hide a workspace it was told of, a
-  new one takes over too, without that recap. A session that has to end before it answered a look is stopped, and the next
+  new one takes over too, without that recap, and what it found elsewhere keeps only its quote. A session that has to end before it answered a look is stopped, and the next
   one waits for **Try again**.
 - When it cannot be shown to have no tools, nothing is sent and the panel says why. This happens after an update of Claude
   Code or Codex to a version this app was not checked with. Nothing is sent or shown either while the list of hidden
   workspaces cannot be read.
-- When a start or a check may or may not have arrived, it is not sent again. **Start again** tries a new start.
+- When a start or a check may or may not have arrived, it is not sent again. **Start again** tries a new start. After a start
+  that was refused, the panel says why and **Try again** does so.
 - No session can message it through the coding mailbox.
 
 Its sessions are not on the graph and count nowhere. The recent sessions of all projects show the newest as **Assistant**, and so does the

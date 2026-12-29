@@ -24,8 +24,9 @@ export interface ReportFacts { sessions: ReportSession[]; texts: ReportText[]; e
 export interface Source extends ReportText { label: string }
 export const FINDINGS = ["question", "problem", "stopped", "changed"] as const;
 /** Something the assistant found: a question that may be buried, a possible problem, why a session stopped and what comes
-    next, or a change. `quote` is in `source`. */
-export interface Finding { id: string; kind: typeof FINDINGS[number]; text: string; quote: string; source: ReportText;
+    next, or a change. `quote` is in `source`, and `about` holds the projects of its author and its recipient. `text`, the
+    assistant's own words, is empty once they may speak of a project hidden since. */
+export interface Finding { id: string; kind: typeof FINDINGS[number]; text: string; quote: string; source: ReportText; about: Side[];
   session: Pick<ReportSession, "conversation" | "title" | "project"> }
 export interface Answer { recap: string; items: Finding[] }
 
@@ -122,7 +123,8 @@ export function readAnswer(reply: string, check: string, sources: Source[], sess
     const quote = plain(item.quote);
     if (quote.length < QUOTE_LEAST || quote.length > QUOTE || !plain(source.text).includes(quote)) continue;
     const { label: _, ...text } = source, { conversation, title, project } = session;
-    const found: Finding = { id: createHash("sha256").update(JSON.stringify([source.id, quote])).digest("hex").slice(0, 32), kind, text: oneLine(item.text, ITEM), quote, source: text, session: { conversation, title, project } };
+    const found: Finding = { id: createHash("sha256").update(JSON.stringify([source.id, quote])).digest("hex").slice(0, 32), kind, text: oneLine(item.text, ITEM), quote, source: text,
+      about: [...new Set([project.key, ...sessions.filter(({ key }) => key === source.to).map((to) => to.project.key)])], session: { conversation, title, project } };
     if (!items.some((one) => same(dismissalOf(one), dismissalOf(found)))) items.push(found);
     if (items.length === ITEMS) break;
   }

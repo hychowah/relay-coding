@@ -29,7 +29,7 @@ export interface AssistantRecord {
   session?: AssistantSession;
   starting?: number; // when a start began that has not ended as far as this app knows
   left?: string; // the short id of what that start may have left running, when Claude Code named one
-  waits?: true; // no session starts by itself: the last one ended before it replied to a check
+  waits?: true; // no session starts by itself: the last start was refused, or its session ended before it replied to a check
   check?: Check;
   last?: { at: number; mark: Mark }; // the newest check that may have been sent
   covered?: number; // up to when the last good answer read
@@ -53,7 +53,7 @@ export interface AssistantSessions {
   tell(session: AssistantSession, text: string, wanted: () => boolean): Promise<{ kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string; lost?: true }>;
   /** Ends its turn and its process, at once. Throws a phrase when it may go on. */
   stop(session: AssistantSession): Promise<void>;
-  /** Ends what may run without a session this app knows: Codex's own process, and the Claude Code session with this short id. */
+  /** Ends all that runs of the assistant, known here or not: Codex's own process, and its Claude Code sessions, with the one that has this short id. */
   end(short?: string): Promise<void>;
   /** Whether it runs a turn, and how full its context is; undefined when there is no such session. Throws when that cannot be told now. */
   look(session: AssistantSession): Promise<{ turn: boolean; contextUsed?: number } | undefined>;
@@ -72,8 +72,8 @@ export interface AssistantView {
 }
 
 /** `look` says what the sessions stand at, `changed` tells the screens to read again. */
-export function createAssistant({ store, look, hidden, sessions, changed = () => {} }: { store: Pick<AssistantStore, "read" | "save" | "unreadable">;
-  look: () => Promise<Look | undefined>; /** The keys of the projects the user hides now. Throws a phrase when that cannot be told: then nothing is sent or shown. */ hidden: () => Promise<ReadonlySet<Side>>; sessions: AssistantSessions; changed?: () => void }) {
+export function createAssistant({ store, look, hidden, hiddenMark, sessions, changed = () => {} }: { store: Pick<AssistantStore, "read" | "save" | "unreadable">;
+  look: () => Promise<Look | undefined>; /** The keys of the projects the user hides now. Throws a phrase when that cannot be told: then nothing is sent or shown. */ hidden: () => Promise<ReadonlySet<Side>>; /** Another value whenever the user hid or showed one. */ hiddenMark: () => unknown; sessions: AssistantSessions; changed?: () => void }) {
   let lookedAt = 0, working: Promise<unknown> = Promise.resolve(), busy = 0, starting = false, halted = false, pauses = 0, failures = 0; // halted: paused, which could not be saved; failures: starts that ended without a session, but for a pause
   const isOn = () => !!store.read().on && !halted && !store.unreadable;
   const settingsOf = (record = store.read()): AssistantSettings => record.settings ?? { agent: "claude", minutes: MINUTES.usual };
@@ -100,7 +100,8 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     const { session, starting: unknown, left } = store.read();
     const stopped = !session || await stop(session);
     try { await sessions.end(unknown === undefined ? undefined : left); }
-    catch (error) { if (stopped) keep({ problem: problem(`What the assistant’s last start left could not be stopped: ${phraseOf(error)}`) }); return; }
+    // Without a start of unknown outcome, nothing says that anything still runs.
+    catch (error) { if (stopped && unknown !== undefined) keep({ problem: problem(`What the assistant’s last start left could not be stopped: ${phraseOf(error)}`) }); return; }
     if (left) keep({ left: undefined });
   }
   /** Ends a session that takes no more checks; `why` is a phrase. Answers whether a new one may start now. One that never
@@ -121,7 +122,7 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     starting = false;
     if (outcome.kind === "unknown" || (outcome.kind === "refused" && pauses === before)) failures++;
     if (outcome.kind === "started") keep({ starting: undefined, session: { agent, id: outcome.conversationId, startedAt: Date.now(), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } });
-    else if (outcome.kind === "refused") keep({ starting: undefined, problem: pauses !== before ? undefined : problem(outcome.reason, outcome.trustDirectory ? { trustDirectory: outcome.trustDirectory } : {}) });
+    else if (outcome.kind === "refused") keep({ starting: undefined, ...(pauses === before ? { waits: true } : {}), problem: pauses !== before ? undefined : problem(outcome.reason, outcome.trustDirectory ? { trustDirectory: outcome.trustDirectory } : {}) });
     else keep({ left: outcome.short, problem: problem(`It is not known whether the assistant’s session started: ${outcome.reason}`) });
     await stopIfOff();
     return outcome;
@@ -165,8 +166,8 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     // What it was told of a project the user hides since is in its context, and may be in its recap.
     const { answer: said } = store.read(), hiding = (keys: Side[] = []) => keys.some((key) => hides.has(key));
     if (said && hiding(said.projects)) {
-      const items = said.items.filter(({ session: { project } }) => !hides.has(project.key));
-      keep({ answer: { ...said, recap: "", projects: [...new Set(items.map(({ session: { project } }) => project.key))], items } });
+      const items = said.items.filter(({ about }) => !hiding(about)).map((item) => ({ ...item, text: "" }));
+      keep({ answer: { ...said, recap: "", projects: [...new Set(items.flatMap(({ about }) => about))], items } });
     }
     // A choice of the user's never repeats by itself; the other reasons might, one session after another (`retire`).
     const chosen = session && (hiding(session.told) || !suits(session, settingsOf()));
@@ -184,17 +185,22 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     const { text, sources } = reportFor({ ...facts, earlier: answer?.items.filter((item) => !isDismissed(item, dismissed)) ?? [], recap: answer?.recap }, id);
     const told = [...new Set([...(session.told ?? []), ...facts.sessions.map(({ project }) => project.key), ...(answer?.projects ?? [])])];
     // The user may have hidden one while the texts were read.
-    const hidesNow = await hiddenNow();
+    const mark = hiddenMark(), hidesNow = await hiddenNow();
     if (!hidesNow || told.some((key) => hidesNow.has(key))) return;
     // Between here and the message nothing is waited for, so a pause has either stopped it or stops the session after it.
     if (!isOn()) return;
     keep({ check: { id, at: now, sources, sessions: facts.sessions }, last: { at: now, mark: seen.mark }, session: { ...session, told, checks: (session.checks ?? 0) + 1 } });
-    const sent = await sessions.tell(session, text, isOn).catch((error) => ({ kind: "unconfirmed" as const, reason: phraseOf(error) }));
+    // Hiding a project while the message is on its way calls it off too, up to the moment it is written.
+    const wanted = () => isOn() && hiddenMark() === mark;
+    const sent = await sessions.tell(session, text, wanted).catch((error) => ({ kind: "unconfirmed" as const, reason: phraseOf(error) }));
     // Nothing was sent, so what it carried is still to be told. It is tried again after the usual time.
     if (sent.kind === "refused" && store.read().check?.id === id) {
       const why = `The assistant’s check was not sent: ${sent.reason}`;
-      keep({ check: undefined, last, session, problem: problem(why) });
-      if ("lost" in sent && sent.lost) await retire(session, why);
+      keep({ check: undefined, last, session, problem: wanted() ? problem(why) : undefined });
+      if ("lost" in sent && sent.lost) {
+        await retire(session, why);
+        await sessions.end().catch(() => {}); // a copy of it that Claude Code made may run
+      }
     }
     await stopIfOff();
   }
@@ -206,13 +212,18 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     async view(): Promise<AssistantView> {
       let hides: ReadonlySet<Side> = new Set(), blocked: Problem | undefined;
       try { hides = await hidden(); } catch (error) { blocked = problem(phraseOf(error)); }
+      const hiding = (keys: Side[]) => !!blocked || keys.some((key) => hides.has(key));
       const record = store.read(), { session, check, answer, dismissed = [], problem: said } = record, shown = blocked ?? said;
       return { on: isOn(), settings: settingsOf(record), ...(session ? { session: { agent: session.agent, id: session.id } } : {}), ...(check ? { checking: check.at } : {}),
-        ...(record.starting !== undefined ? { starting: starting ? "now" as const : "unknown" as const } : {}), ...(answer ? { checked: answer.at, ...(blocked || answer.projects.some((key) => hides.has(key)) ? {} : { recap: answer.recap }) } : {}),
-        items: blocked ? [] : answer?.items.filter((item) => !hides.has(item.session.project.key) && !isDismissed(item, dismissed)) ?? [], ...(shown ? { problem: shown } : {}) };
+        ...(record.starting !== undefined ? { starting: starting ? "now" as const : "unknown" as const } : {}), ...(answer ? { checked: answer.at, ...(hiding(answer.projects) ? {} : { recap: answer.recap }) } : {}),
+        // What it says in its own words may speak of anything it was told of; a quote is only of its own text.
+        items: answer?.items.filter((item) => !hiding(item.about) && !isDismissed(item, dismissed)).map((item) => hiding(answer.projects) ? { ...item, text: "" } : item) ?? [], ...(shown ? { problem: shown } : {}) };
     },
     /** The user's choices. They hold from the next check. */
-    set(settings: AssistantSettings) { keep({ settings }); },
+    set(settings: AssistantSettings) {
+      const { problem: said } = store.read();
+      keep({ settings, ...(said?.trustDirectory && settings.agent !== settingsOf().agent ? { problem: undefined } : {}) }); // only Claude Code asks for trust
+    },
     /** The user turns it on, or presses to try a start again. Answers how a start it needed ended. */
     async on(trustDirectory?: string): Promise<StartOutcome | undefined> {
       const failed = failures;

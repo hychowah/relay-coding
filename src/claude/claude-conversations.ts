@@ -172,8 +172,13 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     });
   }
 
-  /** Stops a session known only by its short id: one whose start was not confirmed. */
-  const stopShort = (short: string) => claudeCode.halt(claudePath, short);
+  /** Stops every session of the page assistant that runs in the background, whichever it is, and the one with the short id of
+      an unconfirmed start, which the list may not show. */
+  async function stopAssistants(short?: string) {
+    if (short) await claudeCode.halt(claudePath, short);
+    for (const [id, running] of await claudeCode.roster(claudePath, true))
+      if (!running.terminal && running.id !== short && await isAssistant(id)) await claudeCode.halt(claudePath, running.id);
+  }
 
   /** `idleOnly`: a stop this app makes by itself, which ends no turn (`working`). */
   function stop(id: string, idleOnly = false) {
@@ -325,5 +330,5 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       () => watchTranscript(async () => (await claudeTranscript.newest(id))?.path, onChange)]),
   };
 
-  return { ...conversations, isAssistant, startAssistant, send, resume, stop, stopShort, setSetting };
+  return { ...conversations, isAssistant, startAssistant, send, resume, stop, stopAssistants, setSetting };
 }

@@ -23,9 +23,9 @@ function assisted(t: TestContext) {
     turn: false, full: 0.1, replies: new Map<string, string>(),
     begin: undefined as undefined | (() => Promise<StartOutcome>),
     tell: async (_: string, _wanted: () => boolean): Promise<any> => ({ kind: "sent" }), stop: async () => {},
-    ends: [] as (string | undefined)[], end: async () => {}, gone: false, sessions: [one], readHides: undefined as undefined | (() => void),
+    ends: [] as (string | undefined)[], end: async () => {}, gone: false, sessions: [one], mark: 0, readHides: undefined as undefined | (() => void),
   };
-  const build = () => createAssistant({ store: new AssistantStore(dir), hidden: async () => { world.readHides?.(); return world.hides; }, changed: () => { world.changes++; },
+  const build = () => createAssistant({ store: new AssistantStore(dir), hiddenMark: () => world.mark, hidden: async () => { world.readHides?.(); return world.hides; }, changed: () => { world.changes++; },
     look: async () => ({ mark: { texts: { [key]: world.revision }, message: 0, state: world.state, working: world.working }, facts: async (since) => { world.sinces.push(since); return { sessions: world.sessions, texts: world.texts.filter(({ at }) => at > since) }; } }),
     sessions: {
       start: async (settings, _text, _wanted, trust) => { world.starts.push({ settings, trust }); return world.begin ? world.begin() : { kind: "started", conversationId: `s${world.starts.length}` }; },
@@ -252,6 +252,12 @@ test("an unknown start waits for the user's press, and a refused one offers the 
   a.world.begin = async () => ({ kind: "refused", reason: "Workspace not trusted", trustDirectory: "/srv/data" });
   await a.it.on();
   assert.deepEqual([(await a.it.view()).starting, (await a.it.view()).problem!.trustDirectory], [undefined, "/srv/data"]);
+  a.restart();
+  await a.pass(60 * minute);
+  assert.equal(a.world.starts.length, 2, "a refused start is not made again by itself either");
+  a.it.set({ agent: "codex", minutes: 5 });
+  assert.equal((await a.it.view()).problem, undefined, "Codex asks for no trust");
+  a.it.set({ agent: "claude", minutes: 5 });
   a.world.begin = undefined;
   await a.it.on("/srv/data");
   assert.deepEqual([a.world.starts.map(({ trust }) => trust), (await a.it.view()).problem], [[undefined, undefined, "/srv/data"], undefined]);
@@ -402,6 +408,38 @@ test("a session keeps what it was told of, also by a check without an answer, un
   await a.pass(6 * minute);
   assert.deepEqual([a.world.stops, a.world.checks.at(-1)!.session], [["s1"], "s2"]);
   assert.doesNotMatch(a.world.checks.at(-1)!.text, /Borealis/);
+});
+
+test("a finding about a message to a project goes when that project is hidden, and the others keep only their quote", async (t) => {
+  const a = await running(t), two: ReportSession = { ...one, key: "claude:two", project: { key: "orchestrator:/srv/b", name: "Borealis" } };
+  a.world.sessions = [one, two];
+  a.says("Rotate the signing key of Borealis.");
+  Object.assign(a.world.texts.at(-1)!, { kind: "message", to: two.key });
+  a.says("The parser needs a decision.");
+  await a.pass(5 * minute);
+  a.answer([{ kind: "problem", source: "T1", quote: "Rotate the signing key", text: "Atlas waits for Borealis." }, { kind: "question", source: "T2", quote: "The parser needs a decision.", text: "Borealis needs it too." }]);
+  await a.pass(15_000);
+  assert.equal((await a.it.view()).items.length, 2);
+  a.world.hides.add(two.project.key);
+  assert.deepEqual((await a.it.view()).items.map(({ quote, text }) => [quote, text]), [["The parser needs a decision.", ""]]);
+  a.world.sessions = [one];
+  a.says("Still Atlas.");
+  await a.pass(6 * minute);
+  assert.equal(a.world.checks.at(-1)!.session, "s2");
+  assert.match(a.world.checks.at(-1)!.text, /"yourEarlierItem":\{"kind":"question"/);
+  assert.doesNotMatch(a.world.checks.at(-1)!.text, /Borealis|signing key/);
+});
+
+test("hiding a project while a check is on its way calls it off", async (t) => {
+  const a = await running(t);
+  a.says("News.");
+  const asked: boolean[] = [];
+  a.world.tell = async (_, wanted) => { asked.push(wanted()); a.world.mark++; asked.push(wanted()); return { kind: "refused", reason: "called off" }; };
+  await a.pass(5 * minute);
+  assert.deepEqual([asked, (await a.it.view()).problem], [[true, false], undefined]);
+  a.world.tell = async () => ({ kind: "sent" });
+  await a.pass(6 * minute);
+  assert.match(a.world.checks.at(-1)!.text, /News\./);
 });
 
 test("nothing is sent of a project hidden while the texts are read, or while nobody can tell what is hidden", async (t) => {

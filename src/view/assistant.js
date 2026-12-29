@@ -40,10 +40,10 @@ export function Assistant({ app, stamp }) {
     ${recap && html`<p class="assistant-recap">${recap}</p>`}
     ${items.length > 0 && html`<ul>${items.map((item) => html`<li key=${item.id}>
       <strong>${KINDS[item.kind]}</strong>
-      <p>${item.text}</p>
+      ${item.text && html`<p>${item.text}</p>`}
       <blockquote>${item.quote}</blockquote>
       <div class="foot"><button type="button" class="link" onClick=${() => app.pick({ kind: 'session', tab: 'summary' }, item.session.conversation)}>${item.session.title}</button><span>${item.session.project.name}</span>
-        <button type="button" class="ghost" disabled=${busy} aria-label=${`Dismiss: ${item.text}`} onClick=${() => send('dismiss', { id: item.id })}>Dismiss</button></div></li>`)}</ul>`}
+        <button type="button" class="ghost" disabled=${busy} aria-label=${`Dismiss: ${item.text || item.quote}`} onClick=${() => send('dismiss', { id: item.id })}>Dismiss</button></div></li>`)}</ul>`}
     ${problem && !busy && html`<p class="error" role="status">${problem.text}${/[.?!]$/.test(problem.text) ? '' : '.'}</p>`}
     ${!fresh && says && html`<p class="quiet" role="status">${says}${!on && checked ? ` This is from ${since(checked)}.` : ''}</p>`}
     ${on && trustDirectory && html`<${TrustFolder} directory=${trustDirectory} disabled=${busy} approve=${() => start(trustDirectory)} />`}

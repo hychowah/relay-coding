@@ -1450,7 +1450,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const assistant = createAssistant({ store: new AssistantStore(dataDir), look: readFacts, hidden: async () => {
     if (graphHidden.unreadable) throw new Error(graphHidden.unreadable);
     return new Set([...hiddenIn(graphHidden.projects, await places())].map(roleSide));
-  }, changed: () => { for (const tell of assistantWatchers) tell(); }, sessions: {
+  }, hiddenMark: () => graphHidden.projects, changed: () => { for (const tell of assistantWatchers) tell(); }, sessions: {
     async start({ agent, model, effort }, text, wanted, acceptedDirectory) {
       const choice = { model, effort, wanted };
       switch (agent) {
@@ -1466,7 +1466,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return { kind: sent.kind, reason: sent.reason, ...(sent.why === "stale-claim" || sent.why === "cannot-continue" ? { lost: true } : {}) };
     },
     stop: ({ agent, id }) => stopSession(agent, id),
-    async end(short) { await codex.endSealed(); if (short) await claudeConversations.stopShort(short); },
+    async end(short) { await codex.endSealed(); await claudeConversations.stopAssistants(short); },
     async look({ agent, id }) {
       const now = await agents[agent].now(id);
       if (!now) return;

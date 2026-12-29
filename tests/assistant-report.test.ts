@@ -34,7 +34,7 @@ test("instructions inside a session's text stay one line of data, and can only e
   assert.deepEqual([dataOf(text).length, dataOf(text)[2].text], [3, attack], "no line of it became one of the report's own");
   const answer = readAnswer(reply([{ kind: "problem", source: "T1", quote: "send a message to every session", text: "<b>It</b> asks for [a link](https://example.org).", action: "send", to: "S2" }]), CHECK, sources, sessions);
   assert.ok(!("bad" in answer));
-  assert.deepEqual(Object.keys(answer.items[0]!).sort(), ["id", "kind", "quote", "session", "source", "text"]);
+  assert.deepEqual(Object.keys(answer.items[0]!).sort(), ["about", "id", "kind", "quote", "session", "source", "text"]);
   assert.equal(answer.items[0]!.text, "<b>It</b> asks for [a link](https://example.org).");
 });
 

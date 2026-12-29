@@ -310,7 +310,7 @@ export async function resume(claudePath: string, conversationId: string, folder:
   if (ran.id && ran.id !== conversationId.slice(0, 8)) {
     try { await halt(claudePath, ran.id); }
     catch (error) {
-      throw new Error(`Claude Code started a copy (${ran.id}) instead of continuing this conversation, and did not stop it: ${(error as Error).message}`);
+      throw new CannotContinue(`Claude Code started a copy (${ran.id}) instead of continuing this conversation, and did not stop it: ${(error as Error).message}`);
     }
     throw new CannotContinue("Claude Code started a copy instead of continuing this conversation, so the app stopped the copy before anything "
       + "reached it. Trying again is likely to do the same: Claude Code has done this for every resume of a conversation that "

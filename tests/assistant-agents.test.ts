@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CHECK_BYTES } from "../src/assistant-report.ts";
@@ -306,6 +306,31 @@ test("Claude Code: a session it would only copy gets no message and is stopped",
   assert.equal((await view()).session, undefined);
   await act("on");
   assert.notEqual((await view()).session.id, id);
+});
+
+test("Claude Code: Pause stops what an unconfirmed start left, though nobody named it", { timeout: 60_000 }, async (t) => {
+  const { dir, short, act, view, restart } = await withClaude(t), file = join(dir, "data", "assistant.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), session: undefined, starting: 1 })); // as when this app ended meanwhile
+  restart();
+  assert.equal((await view()).starting, "unknown");
+  assert.equal((await act("pause"))[0], 200);
+  assert.deepEqual(claudeAgents.ran().map(({ args }) => args), [["stop", short]], "and no other session");
+});
+
+test("Claude Code: a copy that could not be stopped is not made again", { timeout: 60_000 }, async (t) => {
+  const { dir, id, worker, says, pass, view } = await withClaude(t), fails = `${claudeAgents.list}.stop-fails`;
+  writeFileSync(claudeAgents.list, JSON.stringify([worker]));
+  mkdirSync(join(dir, "claude", "sessions"), { recursive: true });
+  writeFileSync(join(dir, "claude", "sessions", "4242.json"), JSON.stringify({ pid: 4242, sessionId: id, startedAt: 1, pidDomain: "linux:other:pid:[1]" }));
+  writeFileSync(fails, "");
+  t.after(() => rmSync(fails, { force: true }));
+  says("News.");
+  await pass(minute);
+  assert.match((await view()).problem.text, /did not stop it/);
+  claudeAgents.ran();
+  for (let count = 0; count < 3; count++) { says("More."); await pass(5 * minute); }
+  assert.ok(!claudeAgents.ran().some(({ args }) => args[0] === "--bg"));
+  assert.equal((await view()).session, undefined);
 });
 
 test("Claude Code: a saved job that cannot be read this time costs no session", { timeout: 60_000 }, async (t) => {

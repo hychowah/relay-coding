@@ -434,6 +434,7 @@ live-only delivery.
   `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_THREAD_ID`,
   `ANTIGRAVITY_CONVERSATION_ID`), so the `claude` commands it runs are not part
   of the sender's session.
+  The page assistant's session, as its saved job's no-tools settings show, is refused.
 - Codex: delivery goes only through `src/codex/codex-delivery.ts`. It connects
   to the socket the mailbox names (`CODING_MAILBOX_CODEX_SOCKET`, else under
   `$CODEX_HOME`) only after the app's private-socket check, and never starts
@@ -443,6 +444,7 @@ live-only delivery.
   (`fromRecord`); where the app would load it in another policy or have the
   user choose a mode first, nothing is sent. A conversation whose rollout says
   it ran on another device is refused: the shared app-server would run it here.
+  So is the page assistant's, by the originator in its rollout.
   Codex's own requests go unanswered.
 - Antigravity: the mailbox runs `agy --input-format stream-json` (not
   `agy acp`, and without `--dangerously-skip-permissions`) in a worker process

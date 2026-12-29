@@ -140,6 +140,23 @@ test("a failed read says so and can be tried again", { timeout: 60_000 }, async 
   await viewer.getByText("Hello").waitFor();
 });
 
+test("a file closed while the PDF viewer still loads starts no reading", { timeout: 60_000 }, async (t) => {
+  const { page, card, viewer, asked, failures } = await chatWith(t, [{ bytes: pdf(), type: "pdf", title: "Report" }]);
+  let release = () => {}, waiting = () => {};
+  const held = new Promise<void>((done) => { release = done; }), asks = new Promise<void>((done) => { waiting = done; });
+  await page.route("**/view/pdf-pages-*.js", async (route) => { waiting(); await held; await route.continue(); });
+  await card("Report").click();
+  await asks;
+  await viewer.getByRole("button", { name: "Close" }).click();
+  release();
+  await page.waitForTimeout(700);
+  const workers = () => asked.filter((url) => url.endsWith("/worker.js")).length;
+  assert.equal(workers(), 0);
+  await card("Report").click();
+  await viewer.locator(".sheet canvas").waitFor();
+  assert.deepEqual([workers(), failures], [1, []]);
+});
+
 test("a hostile page is still: no script, form, link, redirect, or anything from outside", { timeout: 60_000 }, async (t) => {
   const { arrived, url } = await outsider(t), hostile = `<title>x</title><style>@import url(https://outside.test/a.css);@font-face{font-family:o;src:url(https://outside.test/f.woff)}h1{font-family:o;background:url(https://outside.test/b.png)}</style>
       <h1>Still page</h1><script>top.postMessage('ran','*');document.title='ran';fetch('https://outside.test/s')</script><img src="https://outside.test/i.png" onerror="alert(1)"><svg onload="alert(2)"></svg><body onload="alert(3)">

@@ -14,6 +14,7 @@ const STOPS = 1_000; // ms for the worker to end by itself; one busy with a heav
  * from the device, because the screen's policy loads none.
  */
 export async function openPdf(bytes, signal) {
+  signal.throwIfAborted(); // closed while this module loaded: its listener below would never hear of it
   const worker = new PDFWorker();
   const loading = getDocument({ data: bytes, worker, enableXfa: false, useWasm: false, wasmUrl: folder, cMapUrl: folder, cMapPacked: true,
     useWorkerFetch: false, disableWorkerRendering: true });

@@ -145,7 +145,7 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   // One whose orchestrator is at rest for longer than the graph shows it opens that orchestrator, with all its panel has.
   await overlay(page).getByRole('button', { name: 'led-one Has an orchestrator' }).click();
   await button('Hand over to a new session').waitFor();
-  assert.match(await overlay(page).locator('.overlay-title').innerText(), /Led one orchestrator\s+led-one · Orchestrator · Claude Code/);
+  assert.match(await overlay(page).locator('.overlay-head').innerText(), /^Led one orchestrator[^]*\nOrchestrator · Claude Code/);
   // A reading without the mailbox knows no quiet projects, and what is typed here stays.
   await button('Change').click();
   await section.getByRole('textbox', { name: 'Start message' }).fill('Lead it.');

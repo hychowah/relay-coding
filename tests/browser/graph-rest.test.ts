@@ -154,7 +154,13 @@ for (const [size, options] of SIZES) test(`on ${size} a project at rest opens it
   await s.openGraph();
   await s.item('blog').click();
   await overlay(page).getByRole('heading', { name: 'blog lead' }).waitFor();
-  assert.match(await overlay(page).locator('.overlay-title').innerText(), /blog · Orchestrator · Claude Code · last active yesterday/);
+  const about = overlay(page).locator('.overlay-about');
+  assert.match(await about.innerText(), /^Orchestrator · Claude Code · last active yesterday/);
+  // On a computer the line has the panel's width, on a phone it stays beside the close button. Tab goes as it reads.
+  const [wide, lines] = await about.evaluate((line) => [line.clientWidth / line.closest('.overlay')!.clientWidth, line.querySelector('span')!.getClientRects().length === 1 && line.querySelector('span')!.clientHeight < 30]);
+  assert.ok(options || (lines && wide! > .85), `${wide}`);
+  assert.deepEqual(await overlay(page).locator('.overlay-head button').evaluateAll((all) => all.map((button) => button.getAttribute('aria-label') ?? button.textContent)),
+    options ? ['Open in Workspace', 'New session', 'Summary', 'Chat', 'Close'] : ['Summary', 'Chat', 'Close', 'Open in Workspace', 'New session']);
   await button('Change').click();
   const words = overlay(page).getByRole('textbox', { name: 'Start message' });
   await words.fill('Lead it.');
@@ -162,7 +168,7 @@ for (const [size, options] of SIZES) test(`on ${size} a project at rest opens it
   await s.hub.waitFor({ state: 'attached' });
   await s.settled();
   assert.deepEqual([await words.inputValue(), await words.evaluate((field) => field === document.activeElement)], ['Lead it.', true]);
-  assert.doesNotMatch(await overlay(page).locator('.overlay-title').innerText(), /last active/);
+  assert.doesNotMatch(await overlay(page).locator('.overlay-about').innerText(), /last active/);
   await s.down();
   await s.item('blog').waitFor();
   await s.settled();

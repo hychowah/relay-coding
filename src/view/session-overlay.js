@@ -18,7 +18,7 @@ import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shar
  * key, and `found` the picked one. `startIn(key)`: the workspace a session of that project can start in, if one can. `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ panel, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, app, style }) {
+export function Overlay({ phone, panel, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, app, style }) {
   const box = useRef(null);
   useEscape(() => app.pick(null));
   const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? open.id : panel.key ?? panel.kind;
@@ -57,27 +57,37 @@ export function Overlay({ panel, open, graph, names, sessions, found, startIn, s
     body = html`<${Pair} key=${id} a=${panel.a} b=${panel.b} names=${names} stamp=${stamp} />`;
   } else {
     title = found?.session.title || snapshot?.session.title || 'Untitled session';
-    sub = [found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName, found?.restedAt && `last active ${lastActive(found.restedAt)}`].filter(Boolean).join(' · ');
+    // An orchestrator is most often named after its project, which then stands in the title.
+    sub = [!(found?.orchestrates && says(title, found.project)) && found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName, found?.restedAt && `last active ${lastActive(found.restedAt)}`].filter(Boolean).join(' · ');
     body = chatting ? html`<div class="overlay-chat chat-panel">${chat(html`<div class="chat-cards">
         <${WaitingList} items=${own.filter((item) => item.kind !== 'request')} sessions=${sessions} app=${app} stamp=${stamp} /></div>`)}</div>`
       : html`<${Summary} graph=${graph} found=${found} names=${names} snapshot=${snapshot} own=${own} sessions=${sessions} stamp=${stamp} app=${app} />`;
   }
+  // Under the title on a phone. On a computer under the whole head, and after its buttons, as it reads.
+  const about = html`<p class="overlay-about"><span>${sub}</span>
+    ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}
+    ${place && html`<button type="button" class="link" onClick=${() => app.newInGraph(place)}>New session</button>`}
+    ${finish.link}</p>`;
   return html`<div class="overlay-veil ${chatting ? 'dim' : ''}" aria-hidden="true" onClick=${() => app.pick(null)}></div>
     <div class="overlay-place ${chatting ? 'whole' : ''}" style=${chatting ? undefined : style}>
       <section class="overlay" ref=${box} role="dialog" aria-label=${title} tabindex="-1">
         <header class="overlay-head">
-          <div class="overlay-title"><h2 title=${title}>${title}</h2><p><span>${sub}</span>
-            ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}
-            ${place && html`<button type="button" class="link" onClick=${() => app.newInGraph(place)}>New session</button>`}
-            ${finish.link}</p></div>
+          <div class="overlay-title"><h2 title=${title}>${title}</h2>${phone && about}</div>
           ${panel.kind === 'session' && html`<div class="view-switch" role="group" aria-label="Session view">
             ${['summary', 'chat'].map((tab) => html`<button type="button" aria-pressed=${panel.tab === tab} onClick=${() => app.pick({ ...panel, tab })}>${tab === 'chat' ? 'Chat' : 'Summary'}</button>`)}</div>`}
           <button type="button" class="icon overlay-close" aria-label="Close" onClick=${() => app.pick(null)}>✕</button>
+          ${!phone && about}
         </header>
         ${finish.question}
         ${body}
       </section>
     </div>`;
+}
+
+/** Whether `title` has the words of `name` in it, however they are joined. */
+function says(title, name) {
+  const words = (text) => ` ${text.toLowerCase().split(/[^\p{L}\p{N}]+/u).join(' ').trim()} `;
+  return words(title).includes(words(name));
 }
 
 function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {

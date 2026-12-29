@@ -132,7 +132,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${ready && (phone ? html`<${Lanes} ...${drawing} />` : html`<${Desk} ...${drawing} />`)}
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel || !!children} />`}
-    ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} app=${app}
+    ${panel && graph && html`<${Overlay} phone=${phone} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
     <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />

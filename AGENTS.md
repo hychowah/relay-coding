@@ -9,6 +9,8 @@ rules of its own (below).
 
 These govern the app: everything in `src/` (the server, the screen and the PTY
 hosts). The coding mailbox follows its own section.
+**+** here includes the graph's New session, which shares its start
+(`src/view/session-start.js`).
 
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, resumes or stops a run, saves a design version

@@ -125,12 +125,15 @@ graph on a phone). The lines come from the coding mailbox:
 | Line | Meaning |
 |---|---|
 | Green, moving | A message still waits for a reply; the light runs towards the session that owes it |
-| Blue, moving while it waits for a reply | Between two projects |
+| Blue, moving while it waits for a reply | Between two projects. Once nothing is due it dims over 30 minutes from its newest message and then goes, until the next one |
 | Amber, moving | A session asks you |
 | Red | The newest message was not delivered |
 | Grey | Nothing is due. It dims over about an hour |
 
 Nothing moves while the page is hidden or your system asks for reduced motion.
+
+The messages of a blue line that is gone are still under **Latest with other sessions** on the panel of either session, for
+each session's four newest exchanges. Press one to read them.
 
 On a computer the graph is a map. Drag to move it, also from on top of a session, and scroll or pinch to zoom at the pointer; the buttons at the
 bottom right zoom too. As you zoom out, names lose their second line and then hide, except those of the sessions that ask you. Close up, each session

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import type { BrowserContextOptions, Page } from 'playwright';
-import { closed, graphScene, overlay, tab } from './graph-scene.ts';
+import { closed, graphScene, overlay, PHONE, tab } from './graph-scene.ts';
 
 const ASKS = 'Read the new export format', WORKS = 'Speed up the import';
 
@@ -276,3 +276,56 @@ test('a press that is held moves nothing from under the pointer, and opens what 
   }
   assert.deepEqual(s.failures, []);
 });
+
+for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as const)
+  test(`on ${size} a line between projects fades over 30 minutes while the page stays open, goes, and comes back with the next message`, { timeout: 60_000 }, async (t) => {
+    const s = await mapScene(t, options), { page } = s, minute = 60_000, lead = s.answer.projects.find(({ name }: any) => name === 'Repo').key;
+    const line = s.answer.lines.find(({ a, b }: any) => [a, b].includes(lead) && [a, b].includes(s.answer.projects.find(({ name }: any) => name === 'ledger').key));
+    const crossing = page.locator('.link.crossing'), strength = () => crossing.locator('stop').evaluateAll((stops) => stops.map((stop) => +Number(stop.getAttribute('stop-opacity')).toFixed(2)));
+    const now = Date.now(), full = [.3, .45, .9];
+    /** The page's clock, and a reading that brings nothing new. */
+    const after = async (minutes: number) => {
+      await page.evaluate((to) => { const began = performance.now(); Date.now = () => to + performance.now() - began; }, now + minutes * minute);
+      await s.settled(() => s.change(() => {}));
+    };
+    const { due } = line;
+    assert.ok(due);
+    // Due for hours: full, with its light.
+    await after(5 * 60);
+    assert.deepEqual([await strength(), await crossing.locator('.light').count()], [full, 1]);
+    // Answered now.
+    line.newest.at = now;
+    delete line.due;
+    await after(0);
+    assert.deepEqual([await strength(), await crossing.locator('.light').count()], [full, 0]);
+    const places = () => page.locator('.graph [data-place]:not(path)').evaluateAll((all) => all.map((place) => JSON.stringify(place.getBoundingClientRect())));
+    const before = await places();
+    await after(15);
+    assert.ok((await strength()).every((value, index) => Math.abs(value - full[index]! / 2) < .02));
+    // Its messages are open as it goes.
+    await crossing.locator('.touch').dispatchEvent('click');
+    await overlay(page).getByText('Messages between them').waitFor();
+    await after(31);
+    await crossing.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.leaving .link').count(), 0);
+    assert.equal(await overlay(page).getByText('Messages between them').count(), 1);
+    await page.keyboard.press('Escape');
+    await closed(page);
+    await s.settled();
+    assert.deepEqual(await places(), before, 'nothing else moved');
+    // At rest it draws nothing between two readings.
+    if (!options) {
+      const frames = await page.evaluate(() => new Promise<number>((done) => { let count = 0; const watch = new MutationObserver((all) => { count += all.length; }); watch.observe(document.querySelector('.graph-map')!, { attributes: true, childList: true, subtree: true }); setTimeout(() => { watch.disconnect(); done(count); }, 1_000); }));
+      assert.equal(frames, 0);
+    }
+    // The next message.
+    line.newest.at = now + 31 * minute;
+    await s.settled(() => s.change(() => {}));
+    assert.ok((await strength()).every((value, index) => Math.abs(value - full[index]!) < .02));
+    // One that did not arrive stays red.
+    line.newest.delivery = 'failed';
+    await after(5 * 60);
+    assert.equal(await crossing.count(), 0);
+    assert.ok(await page.locator('.link.failed').count() >= 2);
+    assert.deepEqual(s.failures, []);
+  });

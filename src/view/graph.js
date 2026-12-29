@@ -19,6 +19,7 @@ const READ_LIMIT = 60_000; // a read that never settles must not hold up the nex
 // it brightens towards its front. Fewer of them cost less to draw.
 const LIGHT = [46, 40, 34, 28, 22, 16, 10, 5];
 const FADES = 70 * 60_000; // ms in which a settled line dims
+const CROSSING_FADES = 30 * 60_000; // ms in which one between projects dims, and then goes
 const PANEL = 420; // px of a docked panel; Chat is wider, over the graph (graph.css)
 
 // Where everything stood in the last reading, so that a look at Workspace moves nothing. A reload starts tidy.
@@ -167,11 +168,11 @@ function Desk(props) {
     arranged = { ...arrange(graph.projects, queue, arranged), queue, led };
     return { at: arranged.at, queue, asked };
   }, [graph]);
-  const { lines, ends, asks } = drawingOf(props, at, queue);
+  const { lines, ends, beside, asks } = drawingOf(props, at, queue);
   const asking = asks.map((key) => ({ key, name: sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name }));
   const clear = !panel ? [] : panel.kind === 'you' ? [YOU] : panel.kind === 'project' ? [panel.key] : panel.kind === 'pair' ? ends : [picked, ...ends].filter(Boolean);
   return html`<${GraphMap} at=${at} lines=${lines} size=${size} asking=${asking} aside=${panel ? PANEL : 0} clear=${clear} onBackground=${() => { if (panel) app.pick(null); }}>
-    <${Places} ...${props} at=${at} queue=${queue} asked=${asked} ends=${ends} />
+    <${Places} ...${props} at=${at} queue=${queue} asked=${asked} ends=${ends} beside=${beside} />
     <svg>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} />`)}</svg>
   </${GraphMap}>`;
 }
@@ -179,37 +180,43 @@ function Desk(props) {
 /** The graph on a phone, upright in lanes. */
 function Lanes(props) {
   const { graph, size } = props, layout = useMemo(() => lanesOf(graph.projects, size), [graph, size]), { at, width, height } = layout;
-  const { lines, ends } = drawingOf(props, at, []);
+  const { lines, ends, beside } = drawingOf(props, at, []);
   return html`<div class="graph-canvas" style=${{ width: `${width}px`, height: `${height}px` }}>
-    <${Places} ...${props} at=${at} queue=${[]} ends=${ends} upright />
+    <${Places} ...${props} at=${at} queue=${[]} ends=${ends} beside=${beside} upright />
     <svg width=${width} height=${height}>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} curve=${laneCurve(layout, line.from, line.to)} />`)}</svg></div>`;
 }
 
 /** Whether something picked leaves this place dim: it and what it touches stay bright. */
-const dims = ({ graph, panel }, ends, key) => {
-  if (!panel || ends.includes(key)) return false;
-  return panel.kind !== 'session' || !graph.lines.some(({ a, b }) => (a === key && ends.includes(b)) || (b === key && ends.includes(a)));
-};
+const dims = (panel, ends, beside, key) => !!panel && !ends.includes(key) && (panel.kind !== 'session' || !beside.has(key));
 
-/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked. */
-function drawingOf({ graph, names, sessions, picked, panel, app }, at, queue) {
+/** The lines of messages that show now, each with whether it is `crossing` two projects, whether its newest message `failed`, and how much is
+ * `left` of its strength from 1. One between projects goes when nothing is due and nothing failed for a while, until the next message. */
+function messageLines(graph, at) {
   const now = Date.now();
+  return graph.lines.filter(({ a, b }) => at.has(a) && at.has(b)).map((line) => {
+    const crossing = crosses({ at }, line.a, line.b), failed = line.newest.delivery === 'failed', left = Math.min(1, 1 - (now - line.newest.at) / (crossing ? CROSSING_FADES : FADES));
+    return { ...line, crossing, failed, left: line.due || failed ? 1 : crossing ? left : Math.max(.3, left) };
+  }).filter(({ left }) => left > 0);
+}
+
+/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, and `beside` what a line joins to it. */
+function drawingOf({ graph, names, sessions, picked, panel, app }, at, queue) {
   const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
   const touches = (a, b) => ['pair', 'feature'].includes(panel?.kind) ? ends.includes(a) && ends.includes(b) : ends.includes(a) || ends.includes(b);
   const lines = graph.projects.flatMap((project) => project.sessions.map(({ key }) => ({ key: `thread|${key}`, from: key, to: project.key, thread: true })));
   for (const key of queue) if (at.has(homeOf(key))) lines.push({ key: `thread|${homeOf(key)}`, from: homeOf(key), to: at.get(key).project, thread: true });
   let lane = 0;
-  for (const { a, b, newest, due } of graph.lines) {
-    if (!at.has(a) || !at.has(b)) continue;
-    const { from, to } = due ?? newest, crossing = crosses({ at }, a, b), failed = newest.delivery === 'failed', age = Math.max(.3, 1 - (now - newest.at) / FADES);
+  const messages = messageLines(graph, at), beside = new Set(messages.flatMap(({ a, b }) => [...ends.includes(a) ? [b] : [], ...ends.includes(b) ? [a] : []]));
+  for (const { a, b, newest, due, crossing, failed, left } of messages) {
+    const { from, to } = due ?? newest;
     lines.push({ key: `${a}|${b}`, from, to, lane: crossing ? lane++ : 0, colour: failed ? 'failed' : crossing ? 'crossing' : due ? 'due' : 'settled', moves: !!due,
-      strength: failed ? [.9, .35, .1] : crossing ? [.3, .45, .9] : due ? [.04, .3, .8] : [.04, .3 * age, .85 * age], dim: panel && !touches(a, b),
+      strength: failed ? [.9, .35, .1] : crossing ? [.3 * left, .45 * left, .9 * left] : due ? [.04, .3, .8] : [.04, .3 * left, .85 * left], dim: panel && !touches(a, b),
       label: `${KIND_LABELS[newest.kind]} from ${names.get(newest.from)} to ${names.get(newest.to)}, ${since(newest.at)}${due ? ', waiting for a reply' : ''}`, pick: () => app.pick({ kind: 'pair', a, b }) });
   }
   const asks = [...new Set([...queue, ...waitingKeys(graph, sessions, 'asking')])];
   for (const key of asks) lines.push({ key: `${key}|${YOU}`, from: key, to: YOU, colour: 'asking', moves: true, strength: [.04, .35, .95],
     dim: panel && !ends.includes(key) });
-  return { lines, ends, asks };
+  return { lines, ends, beside, asks };
 }
 
 /** Counts how often this number rose while it showed, as a key that plays an animation once more. */
@@ -238,7 +245,7 @@ function Line({ id, thread, colour, moves, strength, dim, label, pick, curve }) 
 }
 
 /** You, the queue, then project by project from the top: also the keyboard's order. */
-function Places({ graph, at, names, queue, asked, ends, panel, app, upright }) {
+function Places({ graph, at, names, queue, asked, ends, beside, panel, app, upright }) {
   const undelivered = new Set(graph.lines.filter(({ newest }) => newest.delivery === 'failed').map(({ newest }) => newest.from));
   const reviews = new Set(graph.lines.flatMap(({ due }) => due ? [due.to] : [])), order = (list) => upright ? list : [...list].sort((a, b) => at.get(a.key).y - at.get(b.key).y);
   const open = (session) => app.pick({ kind: 'session', tab: 'summary' }, session.conversation), all = new Map(), owners = new Map();
@@ -246,13 +253,13 @@ function Places({ graph, at, names, queue, asked, ends, panel, app, upright }) {
   const lane = (key) => { const { x, y, label } = at.get(key); return upright ? { '--x': `${x}px`, '--y': `${y}px`, '--label': `${label}px` } : undefined; };
   const node = (session, asking) => {
     const { key } = session, other = session.state === 'waiting' && session.waitsFor && at.has(session.waitsFor) && crosses({ at }, key, session.waitsFor);
-    return html`<${Session} key=${key} session=${session} style=${lane(key)} other=${other} undelivered=${undelivered.has(key)} dim=${dims({ graph, panel }, ends, key)} pick=${() => open(session)}
+    return html`<${Session} key=${key} session=${session} style=${lane(key)} other=${other} undelivered=${undelivered.has(key)} dim=${dims(panel, ends, beside, key)} pick=${() => open(session)}
       text=${asking && asked.has(key) ? `${owners.get(key)}, asked ${since(asked.get(key))}` : saying(session, names, undelivered.has(key))} upright=${upright} />`;
   };
   // One list, so that a session on its way to the queue stays the same element.
   return [!upright && html`<${You} key=${YOU} graph=${graph} app=${app} />`, ...queue.map((key) => node(all.get(key), true)),
     ...order(graph.projects).flatMap((project) => [
-      html`<${Ring} key=${project.key} project=${project} style=${lane(project.key)} labelTop=${at.get(project.key).labelTop} text=${hubSaying(project, reviews.has(project.key))} dim=${dims({ graph, panel }, ends, project.key)}
+      html`<${Ring} key=${project.key} project=${project} style=${lane(project.key)} labelTop=${at.get(project.key).labelTop} text=${hubSaying(project, reviews.has(project.key))} dim=${dims(panel, ends, beside, project.key)}
         pick=${() => project.orchestrator ? open(project.orchestrator) : app.pick({ kind: 'project', key: project.key, name: project.name })} upright=${upright} />`,
       ...order(project.sessions).map(({ key }) => queue.includes(key) ? html`<span key=${homeOf(key)} class="home" data-place=${homeOf(key)} aria-hidden="true"></span>` : node(all.get(key))),
     ])];

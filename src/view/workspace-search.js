@@ -4,10 +4,10 @@
 // away ("stokc" finds stock). Parent folders do not count: most workspaces share them, so they would match everything.
 
 /**
- * The `workspaces` that match `query`, best first, each {workspace, name, folder}: `name` and `folder` are the
+ * The `workspaces` that match `query`, best first, each {workspace, name, folder, near}: `name` and `folder` are the
  * [start, end] ranges to mark in the workspace's name and folderLabel, `folder` only for a word the name lacks. A name
  * that is the query comes first, then names that start with it, then the rest by how well their words match. Equal ones
- * keep their order, with the `shown` workspace after the others.
+ * keep their order, with the `shown` workspace after the others. `near`: a word is only close to it.
  */
 export function searchWorkspaces(query, workspaces, shown) {
   const typed = query.trim().toLowerCase(), words = typed.split(/\s+/);
@@ -15,16 +15,17 @@ export function searchWorkspaces(query, workspaces, shown) {
   for (const workspace of workspaces) {
     const title = workspace.name.toLowerCase(), places = folderNames(workspace.folderLabel);
     const name = [], folder = [];
-    let score = 0;
+    let score = 0, near = false;
     for (const word of words) {
       const match = place(word, title, places);
       if (!match) break;
       score += match.score;
+      near ||= match.near === true;
       (match.inFolder ? folder : name).push(match.range);
     }
     if (name.length + folder.length < words.length) continue;
     const tier = title === typed ? 2 : title.startsWith(typed) ? 1 : 0;
-    found.push({ tier, score, last: workspace.id === shown, match: { workspace, name, folder } });
+    found.push({ tier, score, last: workspace.id === shown, match: { workspace, name, folder, near } });
   }
   // The sort is stable, so equal ones keep the menu's order.
   return found.sort((a, b) => b.tier - a.tier || b.score - a.score || a.last - b.last).map((entry) => entry.match);
@@ -54,7 +55,7 @@ function place(word, title, places) {
   if (word.length < 3) return null;
   for (const { text, start, inFolder } of [{ text: title, start: 0, inFolder: false }, ...places.map((part) => ({ ...part, inFolder: true }))])
     for (const { 0: part, index } of text.matchAll(/[\p{L}\p{N}]+/gu))
-      if (inOrder(word, part) || isTypo(word, part)) return { score: 1, range: [start + index, start + index + part.length], inFolder };
+      if (inOrder(word, part) || isTypo(word, part)) return { score: 1, near: true, range: [start + index, start + index + part.length], inFolder };
   return null;
 }
 

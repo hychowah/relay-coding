@@ -16,16 +16,18 @@ export function TrustFolder({ directory, inMode = '', disabled, approve }) {
 // assistant's is `bare`: no permission mode, and another agent begins at Default instead of the server's last. For the others only a confirmed start remembers them: the server keeps
 // each agent's model and effort for every workspace and browser (`last` in its choices), and this browser keeps the
 // workspace's worktree, agent and permission mode. `settings` holds a model or effort only once the user changes it
-// here, '' for Default; until then the form shows the server's.
-export function useSessionChoices(targetId, workspace, { settings: keptSettings, report = false, bare = false } = {}) {
-  const storageKey = `coding-sessions:new-session:${targetId}`;
-  const [settings, setSettings] = useReloadState(`new:${targetId}:settings`, () => {
-    if (keptSettings) return keptSettings;
-    try {
-      const { worktree, agent, permissionMode } = JSON.parse(localStorage.getItem(storageKey)) ?? {};
-      return { worktree, agent, permissionMode };
-    } catch { return {}; } // Storage may be unavailable in an embedded browser.
-  });
+// here, '' for Default; until then the form shows the server's. `own` holds them for a form whose choices are kept
+// elsewhere (session-start.js); a caller always or never gives it.
+const storageKey = (targetId) => `coding-sessions:new-session:${targetId}`;
+/** What this browser keeps for the workspace: the worktree, agent and permission mode last started with. */
+export function rememberedSettings(targetId) {
+  try {
+    const { worktree, agent, permissionMode } = JSON.parse(localStorage.getItem(storageKey(targetId))) ?? {};
+    return { worktree, agent, permissionMode };
+  } catch { return {}; } // Storage may be unavailable in an embedded browser.
+}
+export function useSessionChoices(targetId, workspace, { own, settings: keptSettings, report = false, bare = false } = {}) {
+  const [settings, setSettings] = own ? [own.settings, own.set] : useReloadState(`new:${targetId}:settings`, () => keptSettings ?? rememberedSettings(targetId));
   // Report evidence may contain untrusted page content. A permission override belongs to this attempt only.
   const [reportMode, setReportMode] = useState('');
   const [choices, setChoices] = useState({}); // agent → {models, efforts, permissionModes, permissionMode?, last}
@@ -38,7 +40,7 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
   useEffect(() => {
     if (chosenAgent && !choices[chosenAgent]) loadChoices(chosenAgent);
   }, [chosenAgent]);
-  if (!workspace) return { settings };
+  if (!workspace?.agents.length) return {};
   // A folder that is not a git worktree has no worktrees; its sessions start in the folder itself.
   const folder = workspace.worktrees.find((tree) => tree.folder === settings.worktree)?.folder ?? workspace.worktrees[0]?.folder ?? workspace.folder;
   // A Codex or Antigravity model has its own efforts; the list's efforts are for the default model (none for
@@ -55,24 +57,24 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
     : list.permissionModes?.find((mode) => mode.id === agentSettings.permissionMode)?.id ?? list.permissionMode ?? '';
   const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? 'Default';
   const worktree = workspace.worktrees.length ? folder : settings.worktree;
-  const change = (key) => (event) => setSettings({ ...agentSettings, worktree, agent: chosenAgent, [key]: event.target.value });
+  const change = (key) => (value) => setSettings({ ...agentSettings, worktree, agent: chosenAgent, [key]: value });
   // The embedded report form keeps choices inside the page, without a native popup over the web view.
-  const pill = (label, value, options, onChange) => report ? html`
+  const pill = ({ label, value, options, choose }) => report ? html`
     <details name="report-setting" onToggle=${({ currentTarget: menu }) => {
       if (menu.open) menu.scrollIntoView({ block: 'start' });
     }}>
       <summary>${label}<span>${options.find((option) => option.id === value)?.label}<i class="chevron"></i></span></summary>
       ${options.map((option) => html`<button type="button" value=${option.id} aria-pressed=${option.id === value} onClick=${(event) => {
-        onChange(event);
+        choose(option.id);
         const menu = event.currentTarget.closest('details');
         menu.open = false;
         menu.querySelector('summary').focus();
       }}>${option.label}</button>`)}
     </details>` : html`<label class="pill"
-    title=${`${label}: ${options.find((option) => option.id === value)?.label ?? ''}`}><span>${label}</span><select value=${value} onChange=${onChange}>
+    title=${`${label}: ${options.find((option) => option.id === value)?.label ?? ''}`}><span>${label}</span><select value=${value} onChange=${(event) => choose(event.target.value)}>
     ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}</select><span class="chevron" aria-hidden="true"></span></label>`;
-  const select = (label, value, options, onChange, defaultLabel = 'Default') =>
-    pill(label, value, [...(defaultLabel ? [{ id: '', label: defaultLabel }] : []), ...options], onChange);
+  const field = (id, label, value, options, choose, defaultLabel = 'Default') =>
+    ({ id, label, value, options: [...(defaultLabel ? [{ id: '', label: defaultLabel }] : []), ...options], choose });
   const branch = (tree) => tree.branch || tree.folder.split('/').at(-1);
   const runsIn = workspace.worktrees.find((tree) => tree.folder === folder);
   const selection = { agent: chosenAgent, worktree: folder,
@@ -80,25 +82,28 @@ export function useSessionChoices(targetId, workspace, { settings: keptSettings,
     ...(chosenPermission ? { permissionMode: chosenPermission } : {}) };
   const remember = () => {
     // A form without a worktree picker leaves the + form's last worktree alone.
-    try { localStorage.setItem(storageKey, JSON.stringify({ worktree, agent: chosenAgent,
+    try { localStorage.setItem(storageKey(targetId), JSON.stringify({ worktree, agent: chosenAgent,
       permissionMode: report ? agentSettings.permissionMode : selection.permissionMode })); }
     catch { /* The session still opens when the browser cannot save preferences. */ }
   };
+  const chooseAgent = (agent) => { setReportMode(''); setSettings({ worktree, agent }); };
   const cards = html`<div class="agent-cards" role="group" aria-label="Agent">${workspace.agents.map((agent) => html`<button type="button"
-      aria-pressed=${agent === chosenAgent} onClick=${() => { setReportMode(''); setSettings({ worktree, agent }); }}>
+      aria-pressed=${agent === chosenAgent} onClick=${() => chooseAgent(agent)}>
       <span class="agent-tile"><${AgentMark} agent=${agent} /></span><strong>${AGENT_NAMES[agent] ?? agent}</strong></button>`)}</div>`;
-  const pills = html`<div class="pills">
-        ${workspace.worktrees.length ? pill('Worktree', folder, workspace.worktrees.map((tree) => ({ id: tree.folder, label: branch(tree) })), change('worktree')) : ''}
-        ${select('Model', chosenModel?.id ?? '', list.models, change('model'))}
-        ${efforts.length ? select('Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'),
-          chosenModel?.effort ? '' : 'Default') : ''}
-        ${!bare && list.permissionModes ? select('Permission', chosenPermission, list.permissionModes,
-          report ? (event) => setReportMode(event.target.value) : change('permissionMode'),
-          !report && chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '') : ''}
-      </div>`;
+  // What the form chooses besides the agent, for a form that draws it in its own way.
+  const fields = [
+    ...workspace.worktrees.length ? [field('worktree', 'Worktree', folder, workspace.worktrees.map((tree) => ({ id: tree.folder, label: branch(tree) })), change('worktree'), '')] : [],
+    field('model', 'Model', chosenModel?.id ?? '', list.models, change('model')),
+    ...efforts.length ? [field('effort', 'Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'), chosenModel?.effort ? '' : 'Default')] : [],
+    ...!bare && list.permissionModes ? [field('permission', 'Permission', chosenPermission, list.permissionModes, report ? setReportMode : change('permissionMode'),
+      !report && chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '')] : [],
+  ];
+  const pills = html`<div class="pills">${fields.map(pill)}</div>`;
+  // The mode it starts in when that one skips approvals: the workspace's where the form sends none.
+  const skipsApprovals = list.permissionModes?.find((mode) => mode.skipsApprovals && mode.id === (chosenPermission || workspace.permissionMode))?.label;
   const retry = choices[chosenAgent] === null ? html`<p class="error" role="status">Could not load the session settings.
       <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : '';
-  return { settings, folder, selection, remember, cards, pills, retry, ready: !!choices[chosenAgent] && (!report || list.permissionModes.some((mode) => mode.id === chosenPermission)),
+  return { folder, selection, remember, cards, pills, agents: workspace.agents, chooseAgent, fields, skipsApprovals, retry, ready: !!choices[chosenAgent] && (!report || list.permissionModes.some((mode) => mode.id === chosenPermission)),
     resetReportMode: () => setReportMode(''),
     titlePrompt: !report && !workspace.device ? list.titlePrompt : undefined,
     attachmentLimits: list.attachmentLimits, runsIn, branch: branch(runsIn ?? { folder }) };

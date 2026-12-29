@@ -390,7 +390,7 @@ test("a role and messages under the Git folder's path belong to the project, and
   const graph = (...hidden: string[]) => w.graph({ places: found, hidden: new Set(hidden) });
   for (const all of [graph(), graph(separateGit)]) {
     assert.deepEqual(all.projects.map(({ key, name, orchestrator, sessions }) => [key, name, orchestrator?.conversation.id, sessions.map(({ key }) => key).sort()]), [[atlasRole, "Atlas", lead.slice(7), [worker, idle].sort()]]);
-    assert.deepEqual([all.workspaces, all.lines.length], [[{ key: atlasRole, project: "/srv/atlas", name: "Atlas" }], 1]);
+    assert.deepEqual([all.workspaces, all.lines.length], [[{ key: atlasRole, project: "/srv/atlas", name: "Atlas", targets: ["atlas"] }], 1]);
   }
   const away = graph(separateGit, "/srv/atlas");
   assert.deepEqual([away.projects, away.workspaces.map(({ project, hidden }) => [project, hidden])], [[], [["/srv/atlas", true]]]);
@@ -398,7 +398,7 @@ test("a role and messages under the Git folder's path belong to the project, and
 
 test("a takeover keeps its project on the graph, and counts as waiting only when it needs the user", () => {
   const view = { id: "t", rev: 0, step: "asked" as const, by: "user" as const, at: 5, late: false, reviewing: false, oldBusy: null, offers: [], needsUser: false };
-  const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, hidden: new Set(), places: { projects: [{ path: "/srv/example/quiet", folder: "/srv/example/quiet", name: "Quiet" }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
+  const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, hidden: new Set(), places: { projects: [{ path: "/srv/example/quiet", folder: "/srv/example/quiet", name: "Quiet", targets: ["quiet"] }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
     recordOf: () => undefined, choiceOf: () => undefined, stands: () => "open", takeovers: new Map([["/srv/example/quiet", { ...view, needsUser }]]) });
   assert.deepEqual([read(false).projects.map(({ name, takeover }) => [name, takeover?.step]), read(false).waiting, read(false).counts], [[["Quiet", "asked"]], [], { asking: 0, halted: 0 }]);
   assert.deepEqual([read(true).waiting, read(true).counts], [[{ kind: "handover", session: "orchestrator:/srv/example/quiet", at: 5 }], { asking: 1, halted: 0 }]);
@@ -414,12 +414,12 @@ test("a hidden workspace leaves the graph whole, and only its entry says what wa
   const takeovers = new Map([[project, view]]), graph = (...hidden: string[]) => w.graph({ takeovers, hidden: new Set(hidden) });
 
   const all = graph();
-  assert.deepEqual(all.workspaces, [{ key: role, project, name: "Relay" }, { key: otherRole, project: other, name: "atlas" }], "all show until the user hides one");
+  assert.deepEqual(all.workspaces, [{ key: role, project, name: "Relay", targets: ["relay"] }, { key: otherRole, project: other, name: "atlas" }], "all show until the user hides one");
   assert.deepEqual([all.projects.length, all.lines.length, all.counts], [2, 2, { asking: 3, halted: 1 }]);
   assert.equal(w.find(there)?.waitsForName, undefined, "the graph names it itself");
 
   const without = graph(project);
-  assert.deepEqual(without.workspaces, [{ key: role, project, name: "Relay", hidden: true, waiting: 4 }, { key: otherRole, project: other, name: "atlas" }]);
+  assert.deepEqual(without.workspaces, [{ key: role, project, name: "Relay", targets: ["relay"], hidden: true, waiting: 4 }, { key: otherRole, project: other, name: "atlas" }]);
   assert.deepEqual([without.projects.map(({ key }) => key), without.lines, without.waiting, without.counts], [[otherRole], [], [], { asking: 0, halted: 0 }]);
   const { waitsFor, waitsForName, state } = without.projects[0]!.sessions[0]!;
   assert.deepEqual([state, waitsFor, waitsForName], ["waiting", role, "Relay orchestrator"]);

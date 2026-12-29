@@ -38,8 +38,8 @@ export const groupOf = (listed: WorkspaceListing[], folder: string) =>
 
 /** A project the app knows. `path` is what it is called by wherever something is kept by project (`projectIn`), and
     `folder` its main worktree's folder, which is another one when its Git data is in a folder of its own.
-    `canStart`: one of its workspaces `startsOrchestrator`. */
-export interface KnownProject { path: string; folder: string; name: string; canStart?: true }
+    `canStart`: one of its workspaces `startsOrchestrator`. `targets`: the ids of its workspaces. */
+export interface KnownProject { path: string; folder: string; name: string; targets: string[]; canStart?: true }
 /** Whether an orchestrator can start in a workspace: a Git repository on this computer, with an agent it allows. */
 export const startsOrchestrator = ({ target, trees }: { target: Target; trees: Worktree[] }) => deviceOf(target) === LOCAL_DEVICE && target.agents.length > 0 && trees.length > 0;
 /** Where a session's folder is. `listed`: in a worktree or folder some workspace lists, so its project is certain.
@@ -60,7 +60,7 @@ export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists
   const starts = new Set(listed.filter(startsOrchestrator).map(({ trees }) => projectIn(trees)));
   const spaces = listed.map(({ target, trees }) => {
     const directory = placeKey(deviceOf(target), target.directory);
-    return { directory, name: target.name, trees, project: projectIn(trees) ?? directory };
+    return { id: target.id, directory, name: target.name, trees, project: projectIn(trees) ?? directory };
   });
   for (const { directory, trees: [main], project } of spaces) if (!folders.has(project) || main?.gitName) folders.set(project, main?.folder ?? directory);
   for (const { directory, name, trees: own, project } of spaces) {
@@ -79,7 +79,7 @@ export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists
     const project = tree?.project ?? nested?.[1] ?? folder;
     return { project, listed: !!tree || !!nested, linked: root !== (folders.get(project) ?? project) && (onDevice || exists(root)), ...(onDevice ? { onDevice } : {}) };
   };
-  return { projects: [...names].map(([path, name]) => ({ path, folder: folders.get(path)!, name, ...(starts.has(path) ? { canStart: true } : {}) })),
+  return { projects: [...names].map(([path, name]) => ({ path, folder: folders.get(path)!, name, targets: spaces.filter(({ project }) => project === path).map(({ id }) => id), ...(starts.has(path) ? { canStart: true } : {}) })),
     placeOf(folder) {
       const place = known.get(folder) ?? find(folder);
       known.set(folder, place);

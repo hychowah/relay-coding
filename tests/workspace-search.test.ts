@@ -58,3 +58,8 @@ test('text with regular expression signs is only text', () => {
   assert.deepEqual(found('(re'), []);
   assert.deepEqual(found('kindle'), []);
 });
+
+test('a match says when a word is only close to it', () => {
+  assert.deepEqual(search('gardne').map((match: any) => match.near).every(Boolean), true);
+  assert.deepEqual([search('garden cards')[0].near, search('garden crads')[0].near, search('Robot')[0].near], [false, true, false]);
+});

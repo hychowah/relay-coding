@@ -734,21 +734,20 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // + still starts in agy's own model. `last` is the model and effort of the agent's last start from the form.
   app.get("/api/choices/:agent{claude|codex|antigravity}", async (c) => {
     const agent = c.req.param("agent") as DrivenAgent;
-    const common = { attachmentLimits: ATTACHMENT_LIMITS, last: lastModels.get(agent) };
+    const common = { attachmentLimits: ATTACHMENT_LIMITS, last: lastModels.get(agent),
+      permissionModes: MODES[agent].choices.map((mode) => ({ ...mode, ...(MODES[agent].skipsApprovals(mode.id) ? { skipsApprovals: true } : {}) })) };
     switch (agent) {
-      case "claude": return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS,
-        permissionModes: MODES.claude.choices, permissionMode: MODES.claude.default, ...common });
+      case "claude": return c.json({ models: claudeCode.MODEL_CHOICES, efforts: claudeCode.EFFORT_LEVELS, permissionMode: MODES.claude.default, ...common });
       case "codex": {
         let models: CodexModel[];
         try { models = await codex.models(); }
         catch (error) { return c.json(failed("Codex's models could not be listed", error), 502); }
         return c.json({ models: models.map(({ id, label, efforts }) => ({ id, label, efforts })),
-          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], permissionModes: MODES.codex.choices, titlePrompt: TITLE_PROMPT, ...common });
+          efforts: (models.find((model) => model.default) ?? models[0])?.efforts ?? [], titlePrompt: TITLE_PROMPT, ...common });
       }
       case "antigravity": {
         const models = await antigravityModels.list().catch(() => []);
-        return c.json({ models: catalogOf(models).models, efforts: [],
-          permissionModes: MODES.antigravity.choices, permissionMode: MODES.antigravity.default, ...common });
+        return c.json({ models: catalogOf(models).models, efforts: [], permissionMode: MODES.antigravity.default, ...common });
       }
       default: return noCase(agent);
     }

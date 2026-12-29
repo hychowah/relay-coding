@@ -181,6 +181,20 @@ export function usePressOutside(active, box, close) {
   }, [active]);
 }
 
+/** Calls `close` for Escape while the panel shows, unless something in it used the key: a menu, the input method, or a dialog
+ * over it such as the picture editor, which keeps what was drawn. */
+export function useEscape(close) {
+  const now = useRef(close);
+  now.current = close;
+  useEffect(() => {
+    const key = (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !document.querySelector('dialog[open]')) now.current();
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, []);
+}
+
 /**
  * A button that shows its action once armed and acts on the next press. The caller arms it; it disarms itself when a
  * mouse leaves it or a press lands elsewhere. Spread `disarms` on the button. A phone reports the pointer, and an

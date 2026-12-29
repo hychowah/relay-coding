@@ -62,6 +62,7 @@ export interface GraphWorkspace {
   key: Side; // as its ring's
   project: string; // its main worktree's folder, which a change names and the screen shows
   name: string; // as on its ring
+  targets?: string[]; // the ids of the workspaces that list it, where a session can start
   hidden?: true;
   waiting?: number; // how much waits for the user in a hidden one; at least that much while the graph is `incomplete`
 }
@@ -394,9 +395,9 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
     return { waiting, counts: { asking, halted } };
   }
   const { waiting, counts } = waitingIn(shown, (project) => !hidden.has(project));
-  const folders = new Map(places.projects.map(({ path, folder }) => [path, folder]));
+  const known = new Map(places.projects.map((project) => [project.path, project]));
   const workspaces = inOrder([...menu.keys(), ...present, ...quiet, ...hidden]).map((project): GraphWorkspace => {
-    const entry = { key: roleSide(project), project: folders.get(project) ?? project, name: nameOf(project) };
+    const { folder, targets } = known.get(project) ?? {}, entry = { key: roleSide(project), project: folder ?? project, name: nameOf(project), ...(targets ? { targets } : {}) };
     if (!hidden.has(project)) return entry;
     const { asking, halted } = waitingIn(drawable.filter((entry) => entry.project === project), (own) => own === project).counts;
     return { ...entry, hidden: true, ...(asking + halted ? { waiting: asking + halted } : {}) };

@@ -6,21 +6,23 @@ import { html, useLayoutEffect, useRef, useState } from './ui.js';
 export const canFinish = (status) => status === 'idle' || status === 'stopped';
 
 /**
- * Finish on a session's panel, for one at rest. `own`: what of it waits for the user. Its open questions are set aside with
+ * Finish on a session's panel, for one at rest, as `link` and the `question` it asks first. `id`: the panel's. `own`: what of it waits for the user. Its open questions are set aside with
  * it, so the user is asked first. A need of another project, or a message on its way, would keep it in the graph.
  */
-export function FinishLink({ found: { session, name }, own, status, app }) {
-  const [sure, setSure] = useState(false), alert = useRef(null);
+export function useFinish({ id, found, own, status, app }) {
+  const [asked, setAsked] = useState(null), sure = asked === id, setSure = (on) => setAsked(on ? id : null), alert = useRef(null);
+  useLayoutEffect(() => () => setAsked(null), [id]); // another panel, or this one again, asks anew
   useLayoutEffect(() => { if (sure) alert.current?.querySelector('button').focus({ preventScroll: true }); }, [sure]);
-  if (!canFinish(session.status) || !canFinish(status ?? session.status)) return '';
+  if (!found || found.orchestrates || !canFinish(found.session.status) || !canFinish(status ?? found.session.status)) return {};
+  const { session, name } = found;
   const asks = own.filter(({ kind }) => kind !== 'halted'), need = asks.find(({ kind, answering }) => kind === 'project' && !answering);
   const first = need ? `It still needs ${need.ask.project?.name ?? need.ask.named} to change too. Answer or dismiss that first.`
     : asks.some(({ answering }) => answering) ? 'Your message to it is on its way. Finish once it has arrived.' : '';
   const finish = () => app.finishInGraph({ session, name, questions: asks.flatMap(({ kind, id }) => kind === 'question' ? [id] : []) });
-  if (!sure) return html`<button type="button" class="link" onClick=${() => asks.length ? setSure(true) : finish()}>Mark as finished</button>`;
-  return html`<span class="finish-sure" role="alert" ref=${alert}><span>${first || 'It still asks you something. Finish without an answer?'}</span>
+  if (!sure) return { link: html`<button type="button" class="link" onClick=${() => asks.length ? setSure(true) : finish()}>Mark as finished</button>` };
+  return { question: html`<div class="finish-sure" role="alert" ref=${alert}><span>${first || 'It still asks you something. Finish without an answer?'}</span>
     ${!first && html`<button type="button" onClick=${finish}>Finish</button>`}
-    <button type="button" class="ghost" onClick=${() => setSure(false)}>${first ? 'Close' : 'Cancel'}</button></span>`;
+    <button type="button" class="ghost" onClick=${() => setSure(false)}>${first ? 'Close' : 'Cancel'}</button></div>` };
 }
 
 /** A bar for each of `notes` (main.js): what was finished, with Undo, or `reason`, why that or its Undo failed. */

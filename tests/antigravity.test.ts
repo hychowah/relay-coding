@@ -30,6 +30,9 @@ async function setUp(t: { after: (fn: () => void) => void }) {
   return { ...app, store: antigravityStore(join(app.dir, "antigravity")), repo: join(app.dir, "repo"), fix: join(app.dir, "repo-fix-x") };
 }
 
+// As the forms get them: with the one that skips approvals marked.
+const OFFERED_MODES = MODE_CHOICES.map((mode) => mode.id === "always-proceed" ? { ...mode, skipsApprovals: true } : mode);
+
 test("agy's conversations list in their workspace and in all projects, by agy's title, else the first request, and work only while agy says so, for 15 minutes", async (t) => {
   const { request, store, repo, fix } = await setUp(t);
   store.conversation(ID.working, { title: "Agy's\ntitle", workspace: repo, working: true });
@@ -511,11 +514,11 @@ test("choices answer agy's entries as models with their own efforts; when agy ca
   const listed = await driven(t);
   const choices = async (app: typeof listed) => (await app.request("/api/choices/antigravity", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
   assert.deepEqual(await choices(listed), { models: SPLIT, efforts: [],
-    permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits, last: {} });
+    permissionModes: OFFERED_MODES, permissionMode: "default", attachmentLimits, last: {} });
 
   const failing = await driven(t);
   failing.agyModels.commands[MODELS_COMMAND] = () => ({ stdout: "", code: 1 });
-  assert.deepEqual(await choices(failing), { models: [], efforts: [], permissionModes: MODE_CHOICES, permissionMode: "default", attachmentLimits, last: {} });
+  assert.deepEqual(await choices(failing), { models: [], efforts: [], permissionModes: OFFERED_MODES, permissionMode: "default", attachmentLimits, last: {} });
   const plus = await failing.post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: failing.repo, text: "Go",
     permissionMode: "default", model: FLASH });
   const unlisted = { error: "Antigravity's models could not be listed." };

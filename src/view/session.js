@@ -1,11 +1,11 @@
 // The conversation pane: one session (conversation and composer), the new-session composer, or a draft.
 import { api, html, pathOf, useEffect, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
-import { TrustFolder, useSessionChoices } from './session-choices.js';
+import { TrustFolder } from './session-choices.js';
+import { useSessionStart } from './session-start.js';
 import { Conversation } from './conversation.js';
 import { SessionPlan } from './session-plan.js';
 import { Composer } from './composer.js';
-import { withFiles, useAttachments } from './attachments.js';
 import { useHoldReload, useReloadState } from './refresh.js';
 
 export const ShowBar = ({ app, barOpen }) => barOpen ? '' : html`<button type="button" class="icon show-bar" aria-controls="session-sidebar" aria-expanded="false" title="Show the sidebar" onClick=${app.toggleBar}>☰</button>`;
@@ -30,11 +30,6 @@ export function SessionView({ app, snapshot, error, notice, text, files, barOpen
   </div>`;
 }
 
-// Each workspace's + form as the user left it, until a Start creates the session: leaving for another view and pressing
-// + again brings it back. It lasts as long as this page; a reload for a new build keeps only the form on screen, so
-// chosen files hold that reload off.
-const unstarted = new Map(); // targetId → { text, name, settings, files }
-
 /**
  * A new session from "+": in an existing worktree of the workspace, main by default, with an explicit Start.
  * Model and effort come from the server's lists for the agent; Default sends neither, so the agent's own applies (for
@@ -42,66 +37,21 @@ const unstarted = new Map(); // targetId → { text, name, settings, files }
  * Codex inherits the workspace's permission mode unless the user chooses another.
  */
 export function NewSession({ app, targetId, workspace, barError, barOpen }) {
-  const kept = unstarted.get(targetId) ?? {};
-  const [text, setText] = useReloadState(`new:${targetId}:text`, () => kept.text ?? '');
-  // Claude Code's name for the new session, which other sessions use to reach it. Each name is for one session, so it
-  // is not saved with the settings below.
-  const [name, setName] = useReloadState(`new:${targetId}:name`, () => kept.name ?? '');
-  const [error, setError] = useReloadState(`new:${targetId}:error`, () => ''), [busy, setBusy] = useState(false);
-  const [trust, setTrust] = useState(null);
-  // Files for the first message, as the composer's Attach and paste take them.
-  const [files, setFiles] = useState(() => kept.files ?? []);
-  useHoldReload(!!files.length);
-  const { settings, folder, selection, remember, cards, pills, retry, ready, titlePrompt, attachmentLimits, runsIn, branch } = useSessionChoices(targetId, workspace, kept);
-  useEffect(() => { if (targetId) unstarted.set(targetId, { text, name, settings, files }); }, [targetId, text, name, settings, files]);
+  const { text, setText, name, setName, error, starting, blocked, asksTrust, start, attachments, choices } = useSessionStart(targetId, workspace,
+    (conversation) => { app.reloadBar(); app.openConversation(conversation); });
+  const { selection, cards, pills, retry, titlePrompt, runsIn, branch } = choices;
   if (!targetId) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} /><p class="quiet">Choose a session from the list, or open a workspace to start one.</p></div>`;
   if (!workspace) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
     <p class=${barError ? 'error' : 'quiet'} role="status">${barError || 'Loading the workspace…'}</p></div>`;
-  const chosenAgent = selection.agent;
-  const attachments = useAttachments({ files, setFiles, limits: attachmentLimits, disabled: busy, setError });
-  const start = async (trustDirectory) => {
-    setBusy(true);
-    setTrust(null);
-    const target = agentTarget(chosenAgent);
-    recordActivity('session.start', { phase: 'started', target });
-    const named = chosenAgent === 'claude' && name.trim() ? { name: name.trim() } : {};
-    let payload = { targetId, ...selection, ...named, text, titlePrompt, trustDirectory };
-    if (files.length) {
-      try { payload = await withFiles(payload, files); }
-      catch (failure) {
-        setBusy(false);
-        recordActivity('session.start', { phase: 'failed', target, code: 'file-read-failed' });
-        return setError(failure.message);
-      }
-    }
-    const { body, unanswered } = await api('/api/sessions', payload);
-    setBusy(false);
-    // A conversation opens when it started. Otherwise the text stays here with the reason.
-    if (!body.agent) {
-      if (body.trustDirectory) {
-        recordActivity('session.start', { phase: 'failed', target, code: 'trust-required' });
-        setError('');
-        return setTrust({ folder, directory: body.trustDirectory });
-      }
-      recordActivity('session.start', { phase: 'failed', target, code: unanswered ? 'network-error' : 'start-failed' });
-      return setError(body.error || 'The session was not started.');
-    }
-    recordActivity('session.start', { phase: 'succeeded', target });
-    unstarted.delete(targetId);
-    setFiles([]);
-    remember();
-    app.reloadBar();
-    return app.openConversation(body);
-  };
   // A workspace on another device that allows no agent is only browsed.
   if (!workspace.agents.length) return html`<div class="empty"><${ShowBar} app=${app} barOpen=${barOpen} />
-    <p class="quiet" role="status">${workspace.device ? `${workspace.name} on ${workspace.device.name} is only browsed: no agent runs there.` : 'No agent runs in this workspace.'}</p></div>`;
+    <p class="quiet" role="status">${noAgent(workspace)}</p></div>`;
   return html`<div class="new-session start-form"><${ShowBar} app=${app} barOpen=${barOpen} />
     <div class="start-head"><h1>New session in ${workspace.name}${workspace.device ? ` on ${workspace.device.name}` : ''}</h1>
       <p class="quiet">Pick an agent and describe the task.</p></div>
     ${cards}
     <div class="composer">
-      ${chosenAgent === 'claude' ? html`<input class="session-name" aria-label="Name" title="Other Claude Code sessions reach it by this name"
+      ${selection.agent === 'claude' ? html`<input class="session-name" aria-label="Name" title="Other Claude Code sessions reach it by this name"
         value=${name} maxLength="200" placeholder="Session name (optional)" onInput=${(event) => setName(event.target.value)} />` : ''}
       <textarea rows="5" value=${text} onInput=${(event) => setText(event.target.value)} aria-label="Request"
         placeholder="What should the session do?" onPaste=${attachments.onPaste}></textarea>
@@ -111,13 +61,16 @@ export function NewSession({ app, targetId, workspace, barError, barOpen }) {
       <div class="composer-row">${attachments.attach('attach', html`<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none"
           stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 9.5l-6 6a4 4 0 0 1-5.7-5.7l6.5-6.5a2.7 2.7 0 0 1 3.8 3.8l-6.4 6.4a1.3 1.3 0 0 1-1.9-1.9L12 5.9" /></svg>Attach`)}
         <span class="runs-in quiet">Runs in <code>${runsIn ? '⑂ ' : ''}${branch}</code></span>
-        <button type="button" class="primary" disabled=${busy || !ready || !text.trim()} onClick=${() => start()}>${busy ? 'Starting…' : 'Start'}</button></div></div>
+        <button type="button" class="primary" disabled=${blocked} onClick=${() => start()}>${starting ? 'Starting…' : 'Start'}</button></div></div>
     ${retry}
-    ${trust?.folder === folder && chosenAgent === 'claude'
-      ? html`<${TrustFolder} directory=${trust.directory} disabled=${busy || !ready || !text.trim()} approve=${() => start(trust.directory)} />`
+    ${asksTrust
+      ? html`<${TrustFolder} directory=${asksTrust} disabled=${blocked} approve=${() => start(asksTrust)} />`
       : error ? html`<p class="error" role="status">${error}</p>` : ''}
   </div>`;
 }
+
+/** Why nothing starts in a workspace without agents. One on another device may be there to browse only. */
+export const noAgent = ({ name, device }) => device ? `${name} on ${device.name} is only browsed: no agent runs there.` : 'No agent runs in this workspace.';
 
 /** A draft the agent saved: the new-session composer filled in. Nothing starts until the user presses Start. */
 export function DraftView({ app, draft, barOpen }) {

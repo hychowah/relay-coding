@@ -1,0 +1,55 @@
+/* New session over the graph (graph-new.js) and the app's own menus in it (menus.js). */
+.graph .new-place { left: 0; right: 0; bottom: 20px; margin: 0 auto; width: min(100% - 24px, 560px); max-width: none; align-items: center; }
+.new-body { gap: 20px; }
+.overlay-body.new-body > section { gap: 10px; }
+.new-agent button { padding-block: 5px; }
+.new-foot { display: flex; flex-direction: column; gap: 10px; }
+.new-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.new-extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.menu-button { width: 100%; display: block; border: 0; border-radius: 12px; padding: 9px 12px; background: var(--raised); text-align: left; }
+.menu-button[aria-expanded="true"] { background: color-mix(in srgb, var(--text) 10%, var(--raised)); }
+.menu-label { display: block; font-size: 13px; line-height: 19px; color: var(--muted); white-space: nowrap; }
+.menu-value { display: flex; align-items: center; gap: 6px; }
+.menu-value > span, .project-menu .menu-button strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-chevron { flex: none; color: var(--muted); }
+.project-menu .menu-button { min-height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+.project-menu small, .menu-list small { flex: none; font-size: 13px; color: var(--muted); }
+.new-name { display: block; border-radius: 12px; padding: 9px 12px; background: var(--raised); }
+.new-name:focus-within { outline: 2px solid var(--accent); }
+.new-name input { width: 100%; padding: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; }
+.new-message { display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.new-message:focus-within { border-color: var(--accent); }
+.new-message textarea { width: 100%; padding: 2px 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: 16px; resize: none; }
+.new-actions { display: flex; align-items: center; justify-content: space-between; }
+.new-actions .ghost { margin-left: -10px; padding: 0 10px; }
+.new-actions button { min-height: 34px; }
+.new-actions .primary { margin-left: auto; padding: 0 16px; font-weight: 600; }
+.new-warning { color: var(--waiting); }
+
+.menu-popup { position: fixed; inset: auto; margin: 0; box-sizing: border-box; max-width: calc(100vw - 16px); padding: 0; overflow: hidden; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgb(0 0 0 / .45); }
+.menu-popup:popover-open { display: flex; flex-direction: column; }
+.option-menu .menu-popup { width: max-content; }
+.project-search { outline: none; min-height: 0; display: flex; flex-direction: column; }
+.project-search label { flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.project-search input { flex: 1; min-width: 0; height: 46px; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 16px; }
+.project-search p { flex: none; margin: 0; padding: 10px 14px 4px; font-size: 13px; overflow-wrap: anywhere; }
+.project-search p:empty { padding: 0; }
+.menu-list { min-height: 0; max-height: 320px; overflow-y: auto; scrollbar-width: thin; padding: 4px; display: flex; flex-direction: column; gap: 2px; outline: none; }
+.project-search .menu-list { max-height: 232px; }
+.menu-list [role="option"] { flex: none; min-height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: 8px; cursor: pointer; }
+.menu-list .at { background: color-mix(in srgb, var(--text) 10%, var(--raised)); }
+.menu-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.menu-name small { display: block; }
+.menu-name mark { background: none; color: var(--accent); font-weight: 600; }
+.menu-mark { flex: none; width: 14px; text-align: center; color: var(--accent); }
+
+.new-button { min-height: 38px; padding: 0 14px; font-weight: 600; white-space: nowrap; }
+@media (max-width: 760px) {
+  .graph .new-place { bottom: 0; width: 100%; align-items: flex-end; }
+  .new-button { min-width: 40px; min-height: 44px; padding: 0; font-size: 18px; }
+  .new-agent button { padding-block: 9px; padding-inline: 6px; }
+  .new-actions button, .menu-list [role="option"] { min-height: 40px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .graph:not(.phone) .new-place .overlay { animation-name: graph-open; }
+}

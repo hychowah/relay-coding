@@ -39,6 +39,19 @@ for (const [size, options] of [['a computer', { viewport: { width: 1440, height:
     assert.deepEqual(s.failures, []);
   });
 
+test('what Finish asks does not wait for the next visit', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, finish = overlay(page).getByRole('button', { name: 'Mark as finished' });
+  await s.openGraph();
+  await s.node(ASKS).click();
+  await finish.click();
+  await overlay(page).getByRole('alert').waitFor();
+  await s.node(MERGED).click();
+  await overlay(page).getByRole('heading', { name: MERGED }).waitFor();
+  await s.node(ASKS).click();
+  await finish.waitFor();
+  assert.equal(await overlay(page).getByRole('alert').count(), 0);
+});
+
 test('Mark as finished is there only for a session at rest that is no orchestrator, and a merged one goes with one press', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, finish = overlay(page).getByRole('button', { name: 'Mark as finished' });
   await s.openGraph();

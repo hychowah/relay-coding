@@ -117,7 +117,7 @@ export function WorkspaceMenu({ app, state }) {
 const noSearch = { text: '', asked: false, at: -1, height: null };
 
 // `text` with its [start, end] `ranges` marked.
-function marked(text, ranges) {
+export function marked(text, ranges) {
   const parts = [];
   let done = 0;
   for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {

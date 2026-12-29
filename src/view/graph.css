@@ -181,8 +181,8 @@
 .overlay h2 { margin: 0; font-size: 19px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .overlay-title p { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; color: var(--muted); }
  .graph button.link { padding: 0; border: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
-/* What Finish asks first, on lines of its own. */
-.finish-sure { flex-basis: 100%; margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text); }
+/* What Finish asks first, under the heading. */
+.finish-sure { flex: none; padding: 0 24px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text); }
 .finished-notes { position: absolute; z-index: 4; left: 50%; bottom: 28px; translate: -50% 0; width: min(100% - 24px, 440px); display: flex; flex-direction: column; gap: 8px; }
 .finished-note { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgb(0 0 0 / .3); }
@@ -190,6 +190,7 @@
 .finished-note button { flex: none; min-height: 38px; padding: 0 12px; }
 .finished-note .undo { font-weight: 600; color: var(--accent); }
 .graph.phone .finished-notes { bottom: 92px; }
+.graph.phone .finish-sure { padding-inline: 18px; }
 .graph.phone .finished-note button, .graph.phone .finish-sure button { min-height: 44px; }
 
 .overlay-close { flex: none; width: 34px; height: 34px; }
@@ -283,6 +284,7 @@
 .chat-cards:not(:has(.waiting-card)) { display: none; }
 .chat-cards { flex: none; max-height: 45%; overflow-y: auto; padding: 8px 18px 0; }
 
+@media (max-width: 384px) { .usage-menu .account .usage-bar { display: none; } }
 @media (max-width: 760px) {
   .graph-view > header { padding: 10px 12px; }
   .graph-view > header .view-switch { flex: 0 1 auto; }
@@ -291,7 +293,9 @@
   .shown-workspaces { position: static; }
   .shown-workspaces-label.brief { position: relative; width: 40px; height: 44px; display: grid; place-items: center; padding: 0; }
   .shown-workspaces-label.brief strong { position: absolute; top: -4px; right: -4px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--waiting-fill); color: #221a08; font-size: 11px; line-height: 18px; }
-  .usage-menu > button { height: 44px; padding: 0 8px; }
+  .graph-view > header .view-switch button { padding-inline: 9px; }
+  .usage-menu > button { height: 44px; padding: 0 6px; }
+  .usage-menu .account .usage-bar { width: 24px; }
   .usage-menu .account .name { display: none; }
   .usage-panel { right: 12px; }
   .shown-list { left: 12px; right: 12px; top: calc(100% - 4px); width: auto; max-height: 70dvh; }

@@ -48,8 +48,8 @@ function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
 /** `phone`: whether the style sheet's condition for a phone holds; a width measured here would change with the scrollbar
  * each layout brings or takes. `panel`: what the user picked, `open`: the open session's conversation while the panel shows it, with its `snapshot`
  * and `chat(cards)`, which draws it. `finished` holds the bars about what the user finished here, and `leaving` the paths of sessions that
- * go before a reading says so. `onRead` hears each reading, for the settings in the header. All are main.js's. */
-export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, onRead }) {
+ * go before a reading says so. `onRead` hears each reading, for the settings in the header. `children` is a panel of main.js's own over the graph. All are main.js's. */
+export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, onRead, children }) {
   const [read, setGraph] = useState(null), graph = useMemo(() => read && without(read, leaving), [read, leaving]), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
   const load = useRef(null);
   load.current ??= oneAtATime(async () => {
@@ -110,7 +110,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
 
   const empty = graph && !graph.projects.length, ready = graph && size && !empty;
   // Beside every panel but Chat the graph on a computer stays in use.
-  const covered = !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat'));
+  const covered = !!children || !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat'));
   const drawing = { graph, size, names, sessions, picked, panel, app };
   return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}">
     ${(error || graph?.notice || graph?.warning) && html`<div class="graph-notes">
@@ -122,9 +122,10 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${empty && html`<${Empty} ...${graph} phone=${phone} quiet=${() => app.pick({ kind: 'you' })} />`}
       ${ready && (phone ? html`<${Lanes} ...${drawing} />` : html`<${Desk} ...${drawing} />`)}
     </div>
-    ${phone && graph && size && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel} />`}
+    ${phone && graph && size && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel || !!children} />`}
     ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} stamp=${stamp} snapshot=${snapshot} chat=${chat} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
+    ${children}
     <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
   </div>`;
 }

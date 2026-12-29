@@ -151,7 +151,7 @@ test("a new session from + starts in an existing worktree, with the same outcome
   assert.equal((await create({ titlePrompt: "Use another prompt" })).status, 400);
   assert.equal((await create({ agent: "claude", titlePrompt })).status, 400);
   assert.deepEqual(permissionModes, [{ id: "default", label: "Default" }, { id: "read-only", label: "Read Only" }, { id: "autoReview", label: "Auto" },
-    { id: "yolo", label: "Yolo (full access)" }]);
+    { id: "yolo", label: "Yolo (full access)", skipsApprovals: true }]);
   assert.deepEqual(codexModels, { models: [{ id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low"] },
     { id: "gpt-5-codex", label: "GPT-5 Codex", efforts: ["low", "high"] }], efforts: ["low", "high"],
     attachmentLimits, last: { model: "gpt-5-codex", effort: "high" } });
@@ -276,7 +276,7 @@ test("the + form's Claude Code choices, and Codex's reason when it cannot list i
   const choices = (agent: string) => request(`/api/choices/${agent}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
   assert.deepEqual(await (await choices("claude")).json(), {
     models: ["opus", "fable", "sonnet", "haiku"].map((id) => ({ id, label: id })), efforts: ["low", "medium", "high", "xhigh", "max"],
-    permissionModes: [{ id: "acceptEdits", label: "Accept Edits" }, { id: "auto", label: "Auto" }, { id: "bypassPermissions", label: "Yolo" },
+    permissionModes: [{ id: "acceptEdits", label: "Accept Edits" }, { id: "auto", label: "Auto" }, { id: "bypassPermissions", label: "Yolo", skipsApprovals: true },
       { id: "manual", label: "manual" }, { id: "dontAsk", label: "dontAsk" }, { id: "plan", label: "Plan Mode" }], permissionMode: "auto",
     attachmentLimits, last: {} });
   // The stand-in's model/list answers with data that is not a list.

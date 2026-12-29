@@ -116,6 +116,15 @@ account with the least left, and a phone only its bar and number. Press it for e
 what the past 24 hours used, striped after the bar. It is the same reading as **Weekly usage** in the sidebar, which goes on
 while the graph shows, also with the sidebar closed. **Escape**, a press outside or the button closes it.
 
+**New session** (**+** on a phone) starts a session without leaving the graph, with everything the **+** form of Workspace has
+(below). It opens for the project of the session whose panel is open, else for the one you last used here. **Project** lists
+the workspaces a session can start in, those with sessions on the graph first, and is searched by typing, also with a typo;
+when only similar names match, it says so. Under the heading you read where the session runs; **Change worktree and name**
+there opens the worktree and, for Claude Code, the optional name. A mode that skips approvals is named on **Start** and under
+the message. Your request goes along when you choose another project, unless something is typed there already. After **Start**
+the session opens with its chat, and stands in its project once it has written something. If you close the form first, the
+start goes on, but the session does not open by itself. **Escape** closes an open menu first and the form second.
+
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
 terminal. What Relay opens shows in Workspace; only **While you were away** (below), when it has just opened by itself, stays over the workspace you already had.
 
@@ -720,15 +729,17 @@ A message whose answer did not come back is not sent again: check the conversati
   model and effort. Starting a draft or changing the model of an open
   conversation does not change them.
 - **Unstarted request.** The **+** form keeps its request, name and choices for
-  each workspace while you open other sessions or views in the same tab: **+**
-  brings them back until Start creates the session. Closing or reloading the
-  tab forgets them, except that a reload for a new build keeps the form on screen.
+  each workspace while you open other sessions or views in the same tab: **+**, or
+  **New session** in the graph, brings them back until Start creates the session.
+  While a start is out, the workspace takes no second one. Closing or reloading the
+  tab forgets them, except that a reload for a new build keeps them. Such a reload
+  does not wait for files chosen in a form that is closed.
 - **Files.** For all three agents, choose **Attach** or paste a screenshot on the **+**
   form to include files with the first request. The request still needs text.
   The same files stay selected when you switch agents. If the agent refuses to
   start, the app deletes the copies and the form keeps the files for the
   next Start. Chosen files last only while the tab is open; a deployment refresh
-  waits for them.
+  waits for them while the form is open.
 - **Name.** For Claude Code, the **+** form's optional session name becomes the
   session's name in Claude Code, which other sessions use to reach it. It is one
   line of up to 200 characters and is not remembered for the next session.

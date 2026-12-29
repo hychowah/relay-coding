@@ -98,7 +98,7 @@ graph says so, and **See the quiet projects** opens **You**, where a project get
 **All workspaces**, beside it, opens the list of workspaces: clear a checkbox to hide that workspace from the graph, and
 check it again to bring it back. Each change applies at once and holds for every screen of the app. The list has one entry
 per project, also when several workspaces belong to one repository, and also the quiet ones and hidden ones that are no
-longer in the workspace menu. A new workspace shows by itself. A hidden workspace leaves with its ring, sessions, lines and
+longer in the workspace menu. A repository that keeps its Git data in a folder of its own goes by its working folder, where git can tell which that is. A new workspace shows by itself. A hidden workspace leaves with its ring, sessions, lines and
 cards, its share of the number on **Graph** and its place under **Quiet projects**. Only the graph changes: its sessions,
 a handover and automatic handover go on, and **Workspace** and its menu stay as they are. The button then says how many are
 hidden and how much waits for you there, such as **2 hidden, 1 waiting**, and the list says in which workspace. A session

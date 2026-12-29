@@ -6,7 +6,7 @@ import { realpath } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { startSession as startClaude } from "../../../src/claude/claude-delivery.ts";
 import { addressOf, claimStart, delivered, findStart, record, roleOf, Undelivered, type Address } from "./message-log.ts";
-import { projectOf, roleAddress } from "./roles.ts";
+import { addressOfRole, folderOf, projectOf } from "./roles.ts";
 import { envelope } from "./session-message.ts";
 
 export interface StartRequest {
@@ -25,7 +25,9 @@ export async function startSession(db: DatabaseSync, caller: Address, { name, fo
   const project = roleOf(db, caller);
   if (!project) throw new Error("Only a project's orchestrator starts sessions. Call claim_orchestrator first, if the user made you the orchestrator.");
   const place = await realpath(folder).catch(() => undefined);
-  if (!place || !(await projectOf(project)).worktrees.includes(place)) throw new Error(`${folder} is not the folder of a worktree of ${project}.`);
+  // Asked from there, because only there it may show that it is the main worktree.
+  const found = place ? await projectOf(place).catch(() => undefined) : undefined, main = found?.project === project ? found.main : await folderOf(project);
+  if (!place || found?.project !== project || !found.worktrees.includes(place)) throw new Error(`${folder} is not the folder of a worktree of ${main}.`);
 
   const earlier = request && startedFor(db, request);
   if (earlier) return earlier;
@@ -39,7 +41,7 @@ export async function startSession(db: DatabaseSync, caller: Address, { name, fo
   }
   try {
     const { recipient, notLogged } = await delivered(db, id, async () => {
-      const outcome = await startClaude(process.env.CLAUDE_PATH || "claude", { folder: place, name, text: envelope(caller, brief, { messageId: id, role: roleAddress(project), inReplyTo: request, start: true }) });
+      const outcome = await startClaude(process.env.CLAUDE_PATH || "claude", { folder: place, name, text: envelope(caller, brief, { messageId: id, role: addressOfRole(db, { project, main }), inReplyTo: request, start: true }) });
       if (outcome.kind === "started") return { recipient: addressOf("claude", outcome.conversationId) };
       throw new Undelivered(outcome.kind === "refused" ? "failed" : "unknown", outcome.reason);
     });

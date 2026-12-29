@@ -9,7 +9,7 @@ import { deliverToAntigravity } from "./antigravity-delivery.ts";
 import { deliverToClaude } from "./claude-delivery.ts";
 import { addressOf, atomically, logged, MESSAGE_KINDS, openLog, providerName, record, roleOf, Undelivered, type Address, type Message, type MessageKind, type Provider } from "./message-log.ts";
 import { defaultDirectory } from "./private-store.ts";
-import { holderOf, namedProject, roleAddress, roleTarget } from "./roles.ts";
+import { addressOfRole, folderOf, holderOf, namedProject, roleTarget } from "./roles.ts";
 import { deliverToCodex as codexDelivery, RpcUnconfirmed } from "../../../src/codex/codex-delivery.ts";
 
 export const SESSION_BODY_LIMIT = 32_000;
@@ -93,14 +93,14 @@ export async function sendToSession(from: Address, input: z.input<typeof session
   try { db = openLog(directory); } catch (error) { db = error as Error; }
   try {
     const message = { id: messageId, from, kind: kind ?? (inReplyTo ? "answer" : "note"), replyTo: inReplyTo, body } satisfies Message;
-    const sender = parts(from), senderRole = roleHeld(db, from);
+    const sender = parts(from), senderRole = await roleHeld(db, from);
     const receipt = { messageId, senderProvider: sender.provider, sender: sender.id };
     const named = roleTarget(sessionId);
     let to = addressOf(provider, sessionId), role: string | undefined;
     if (named) {
       if (db instanceof Error) throw new Undelivered("failed", db.message, { cause: db });
-      const { project, session } = await holderOrWait(db, named, message);
-      if (!session) return { status: "waiting", ...receipt, recipient: roleAddress(project) };
+      const { project, main, session } = await holderOrWait(db, named, message);
+      if (!session) return { status: "waiting", ...receipt, recipient: addressOfRole(db, { project, main }) };
       [to, role] = [session, project];
     }
     if (to === from) throw new Undelivered("failed", "Choose another session as the recipient.");
@@ -122,22 +122,23 @@ export async function sendToSession(from: Address, input: z.input<typeof session
 }
 
 /** The address of the role `from` holds, which takes the replies to it. None when the mailbox cannot be read. */
-function roleHeld(db: DatabaseSync | Error, from: Address) {
+async function roleHeld(db: DatabaseSync | Error, from: Address) {
   try {
-    const project = db instanceof Error ? undefined : roleOf(db, from);
-    return project && roleAddress(project);
+    if (db instanceof Error) return;
+    const project = roleOf(db, from);
+    return project && addressOfRole(db, { project, main: await folderOf(project) });
   } catch { /* Replies go to the session. */ }
 }
 
 /** The project `name` means and its orchestrator. While it has none, the message is left waiting for the next one. */
-async function holderOrWait(db: DatabaseSync, name: string, message: Message): Promise<{ project: string; session?: Address }> {
+async function holderOrWait(db: DatabaseSync, name: string, message: Message): Promise<{ project: string; main: string; session?: Address }> {
   try {
-    const project = await namedProject(db, name, message.from);
+    const { project, main } = await namedProject(db, name, message.from);
     // In one transaction, so a session that claims the role now either gets the message or finds it.
     return atomically(db, () => {
       const session = holderOf(db, project);
       if (!session) record(db, { ...message, role: project }, "waiting");
-      return { project, session };
+      return { project, main, session };
     });
   } catch (error) { throw new Undelivered("failed", (error as Error).message, { cause: error }); }
 }

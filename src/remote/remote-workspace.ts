@@ -7,7 +7,7 @@ import { posix } from "node:path";
 import type { BrowserFiles, EntryKind } from "../code-browser.ts";
 import * as codeBrowser from "../code-browser.ts";
 import { placeKey, placeOf, readFailure, UNKNOWN_DEVICE, type Device } from "../devices.ts";
-import { changes, fileDiff, gitOver, lastChange, worktreesListed, type Git, type Worktree } from "../workspace.ts";
+import { changes, fileDiff, gitOver, lastChange, listWorktrees, type Git, type Worktree } from "../workspace.ts";
 import type { WorkspaceHost } from "../workspace-host.ts";
 import { createWorker, type DeviceStatus, type RemoteMetadata, type Worker, type WorkerChannel, type WorkerContext } from "./worker.ts";
 
@@ -102,9 +102,12 @@ function hostOn(device: Device, worker: Worker): WorkspaceHost {
     async worktrees(target, quiet) {
       if (quiet) return known(target);
       let found: Worktree[];
-      try { found = worktreesListed(await git(target.directory, ["worktree", "list", "--porcelain"])); }
+      try {
+        const channel = await worker.channel();
+        found = await listWorktrees(target.directory, git, (path) => channel.metadata(path).then(() => true, () => false));
+      }
       catch (error) { throw readFailure(error, `git cannot list the worktrees of ${target.name}`); }
-      const keyed = found.map((tree) => ({ ...tree, folder: placeKey(device.id, tree.folder) }));
+      const keyed = found.map(({ gitName, ...tree }) => ({ ...tree, folder: placeKey(device.id, tree.folder), ...(gitName ? { gitName: placeKey(device.id, gitName) } : {}) }));
       listed.set(target.directory, keyed);
       return keyed;
     },

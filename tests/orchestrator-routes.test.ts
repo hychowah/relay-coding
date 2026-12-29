@@ -8,12 +8,15 @@ import { claimRole, releaseRole } from "../packages/coding-mailbox/src/roles.ts"
 import { TEXTS } from "../src/orchestrator.ts";
 import { HOLD } from "./agy-stand-in.ts";
 import { agyLines, agyStep, agyTyped, antigravityStore, at, claudeAgents, codexItem, codexLines, gitTarget, said, setup, standInDaemon, transcript } from "./fixture.ts";
+import { separate } from "./repositories.ts";
 
 const minute = 60_000;
 
-/** The app over a repository, a synthetic mailbox and the stand-ins, with an orchestrator that sleeps. */
-async function led(t: TestContext) {
-  const app = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "codex", "antigravity"] }]), { dir, request, post } = app, repo = join(dir, "repo");
+/** The app over a repository, a synthetic mailbox and the stand-ins, with an orchestrator that sleeps. `gitFolder`: the
+    repository's Git data is in that folder of its own, inside it. */
+async function led(t: TestContext, gitFolder?: string) {
+  const target = (dir: string) => gitFolder ? { id: "repo", name: "Repo", description: "Synthetic repository.", directory: separate(join(dir, "repo")).folder, permissionMode: "acceptEdits" } : gitTarget(dir);
+  const app = await setup(t, (dir) => [{ ...target(dir), agents: ["claude", "codex", "antigravity"] }]), { dir, request, post } = app, repo = join(dir, "repo"), project = join(repo, gitFolder ?? "");
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 }); // past an earlier test's read of Claude Code's list
   const db = openLog(join(dir, "mailbox")), daemon = await standInDaemon(t, join(dir, "claude"));
   t.after(() => { db.close(); writeFileSync(claudeAgents.list, "[]"); });
@@ -33,15 +36,15 @@ async function led(t: TestContext) {
   const idle = () => { writeFileSync(claudeAgents.list, JSON.stringify(listed().map((agent) => ({ ...agent, status: "idle", state: "done" })))); t.mock.timers.tick(6_000); };
   const old = wrote(randomUUID()), oldId = old.slice("claude:".length);
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: oldId.slice(0, 8), sessionId: oldId, kind: "background", cwd: repo }])); // asleep: listed without a process
-  const read = async () => (await request(`/api/orchestrators?${new URLSearchParams({ project: repo })}`)).json();
-  return { ...app, repo, db, daemon, old, oldId, wrote, listed, idle, read, /** For a Codex or Antigravity session, whose folder the package reads from the real tools. */
-    hold: (session: Address) => db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1) ON CONFLICT (project) DO UPDATE SET session = excluded.session").run(repo, session),
+  const read = async () => (await request(`/api/orchestrators?${new URLSearchParams({ project })}`)).json();
+  return { ...app, repo, project, db, daemon, old, oldId, wrote, listed, idle, read, /** For a Codex or Antigravity session, whose folder the package reads from the real tools. */
+    hold: (session: Address) => db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1) ON CONFLICT (project) DO UPDATE SET session = excluded.session").run(project, session),
     claim: (session: Address, replace = false) => claimRole(db, session, { repository: repo, replace }),
     later: (ms: number) => t.mock.timers.tick(ms),
-    act: (action: string, body: object = {}, headers = {}) => post(`/api/orchestrators/${action}`, { project: repo, ...body }, headers),
+    act: (action: string, body: object = {}, headers = {}) => post(`/api/orchestrators/${action}`, { project, ...body }, headers),
     /** Hand over, as the screen that read the settings sends it. */
-    begin: async (session: string) => post("/api/orchestrators/handover", { project: repo, session, permissionMode: (await read()).choices?.permissionMode }),
-    async press(action: string, more: object = {}) { const { takeover: { id, rev }, choices } = await read(); return post("/api/orchestrators/handover", { project: repo, id, rev, action, permissionMode: choices?.permissionMode, ...more }); },
+    begin: async (session: string) => post("/api/orchestrators/handover", { project, session, permissionMode: (await read()).choices?.permissionMode }),
+    async press(action: string, more: object = {}) { const { takeover: { id, rev }, choices } = await read(); return post("/api/orchestrators/handover", { project, id, rev, action, permissionMode: choices?.permissionMode, ...more }); },
     /** The new sessions started since the last look, by their arguments, and the ones stopped. */
     ran() { const calls = claudeAgents.ran().map(({ args }) => args); return { started: calls.filter((args) => args[0] === "--bg" && !args.includes("--resume")), stopped: calls.filter((args) => args[0] === "stop").map((args) => args[1]) }; } };
 }
@@ -382,4 +385,50 @@ test("a saved permission mode the agent does not have counts as one that skips a
   assert.equal((await begin(old)).status, 200);
   const { step, problem } = (await read()).takeover;
   assert.deepEqual([step, problem, daemon.requests.length], ["waiting", "The saved permission mode is not one of Claude Code's.", 0]);
+});
+
+test("a repository whose Git data is in a folder of its own works in its working folder, with the role and records of that folder's path", async (t) => {
+  const { request, post, act, begin, read, hold, wrote, claim, check, ran, restart, db, old, repo, project, dir } = await led(t, ".git-local");
+  // As they stand from before: the role, the saved choices and the hidden choice all by the Git folder's path.
+  hold(old);
+  const choices = { agent: "claude", permissionMode: "plan", message: "Lead." };
+  writeFileSync(join(dir, "data", "orchestrators.json"), JSON.stringify({ [project]: { choices } }));
+  writeFileSync(join(dir, "data", "graph-hidden.json"), JSON.stringify([project]));
+  const inGitFolder = randomUUID(), elsewhere = randomUUID();
+  transcript(dir, "codex", elsewhere, codexLines(elsewhere).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: "/srv/example/elsewhere" } } : line), Date.now() - 2 * minute);
+  transcript(dir, "codex", inGitFolder, codexLines(inGitFolder).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: project } } : line), Date.now() - 2 * minute);
+  restart();
+
+  // The + form, the changes, the files and a start take the working folder, and none of them the Git folder.
+  const space = await (await request("/api/workspaces/repo")).json(), change = `${repo}-change`;
+  assert.deepEqual(space.worktrees.map(({ folder, gitName }: any) => [folder, gitName]), [[repo, undefined], [change, undefined]]);
+  assert.deepEqual(space.sessions.filter(({ conversation }: any) => conversation.id === inGitFolder).map(({ worktree, worktreeFolder }: any) => [worktree, worktreeFolder]), [["main", repo]]);
+  writeFileSync(join(repo, "new.txt"), "New.\n");
+  const files = async (worktree: string) => (await request(`/api/workspaces/repo/worktrees/changes?${new URLSearchParams({ worktree })}`));
+  assert.ok((await (await files(repo)).json()).changes.some(({ file }: any) => file === "new.txt"));
+  const browse = async (worktree: string) => (await request(`/api/workspaces/repo/browser/text?${new URLSearchParams({ worktree, path: "new.txt" })}`));
+  assert.equal((await (await browse(repo)).json()).text, "New.\n");
+  assert.deepEqual([(await files(project)).status, (await browse(project)).status, (await post("/api/sessions", { targetId: "repo", agent: "claude", worktree: project, text: "Go." })).status], [400, 400, 400]);
+  assert.equal((await post("/api/sessions", { targetId: "repo", agent: "claude", worktree: repo, text: "Go." })).status, 200);
+  assert.deepEqual(claudeAgents.ran().filter(({ args }) => args[0] === "--bg").map(({ cwd }) => cwd), [repo]);
+
+  // On the graph it shows again, under its own name, and hiding it goes by its folder.
+  const graph = async () => { const { projects, workspaces } = await (await request("/api/graph")).json(); return [projects.filter(({ key }: any) => key === `orchestrator:${project}`).map(({ name, orchestrator }: any) => [name, orchestrator?.conversation.id]), workspaces.filter(({ project }: any) => project.startsWith(repo)).map(({ project, name, hidden }: any) => [project, name, !!hidden])]; };
+  const askable = async () => (await (await request(`/api/conversations/codex/${elsewhere}/asks`)).json()).projects.map(({ project }: any) => project.name).filter((name: string) => name === "Repo");
+  assert.deepEqual([await graph(), await askable()], [[[["Repo", old.slice(7)]], [[repo, "Repo", false]]], ["Repo"]]);
+  assert.equal((await post("/api/graph/hidden", { project: repo, hidden: true })).status, 200);
+  assert.deepEqual([await graph(), await askable()], [[[], [[repo, "Repo", true]]], []]);
+
+  // A handover starts the new session in the working folder, and its claim there ends it.
+  const { role, choices: kept, workspace } = await read();
+  assert.deepEqual([role.by, kept, workspace.folder], [old, choices, repo]);
+  assert.equal((await act("start", choices)).status, 409, "it has an orchestrator");
+  assert.equal((await begin(old)).status, 200);
+  releaseRole(db, old, "Go on.");
+  await check();
+  assert.deepEqual(claudeAgents.ran().filter(({ args }) => args[0] === "--bg" && !args.includes("--resume")).map(({ cwd }) => cwd), [repo]);
+  const { takeover } = await read(), successor = wrote(takeover.session.slice("claude:".length));
+  assert.deepEqual(await claim(successor), { project: repo });
+  await check();
+  assert.deepEqual([(await read()).role.by, (await read()).takeover], [successor, undefined]);
 });

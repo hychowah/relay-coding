@@ -3,7 +3,7 @@
 // Verified only against these stand-ins; docs/development.md has the manual procedure against a real device.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseTargets, type Target } from "../src/config.ts";
@@ -278,6 +278,15 @@ async function reopen(t: { after: (fn: () => void) => void }, stand: ReturnType<
   const trees = (id: string, directory: string) => remote.host(id)!.worktrees({ id: "w", name: "w", directory, agents: [] } as unknown as Target);
   return { remote, trees };
 }
+
+test("a device's repository whose Git data is in a folder of its own works in its working folder", { skip }, async (t) => {
+  const { stand } = await withDevices(t, { a: {} }), folder = stand.devices.a.workspace;
+  repository(folder, "robot A firmware\n");
+  git(folder, "config", "core.worktree", "..");
+  renameSync(join(folder, ".git"), join(folder, ".git-local"));
+  writeFileSync(join(folder, ".git"), "gitdir: .git-local\n");
+  assert.deepEqual(await (await reopen(t, stand)).trees("a", REMOTE_WORKSPACE), [{ folder: `a:${REMOTE_WORKSPACE}`, branch: "main", gitName: `a:${REMOTE_WORKSPACE}/.git-local` }]);
+});
 
 test("a device reports design revisions without opening its archive", { skip }, async (t) => {
   const { request, post, route, stand } = await withDevices(t, { a: {} }, () => [workspace("arm", "a")]);

@@ -29,7 +29,7 @@ export interface AskRecord {
   session: Side; // the asking session, never a role
   own?: true; // the user asks it in a message box, and no status says it
   named: string; // the other project, in the words it was asked with
-  project?: string; // its path, as matched at the first press
+  project?: string; // the project's path (`Known`), as matched at the first press
   why: string;
   step: AskStep;
   how: typeof HOWS[number];
@@ -54,7 +54,6 @@ export interface AskView extends Pick<AskRecord, "id" | "own" | "rev" | "step" |
   askedBefore?: number; // when this session's last ask of that project that its orchestrator got was over
 }
 
-export interface Known { path: string; name: string }
 /** Something the user can press on: `rev` as they saw it. `own`: what a message box asks, which no status says. */
 export interface AskPress { id: string; session: Side; rev: number; own?: { project: string; why: string } }
 /** `askedBefore`: when the same words were asked before, which is why they do not go again. */
@@ -68,14 +67,20 @@ export const WHY_LENGTH = 2_000; // characters the user may ask with
 const needId = (session: Side, { project, why }: NonNullable<Report["needsProject"]>) => createHash("sha256").update(JSON.stringify([session, project, why])).digest("hex");
 const folderName = (path: string) => path.split("/").filter(Boolean).at(-1);
 
-/** The one project of `known` that `named` means, by its full path or else its folder's name. */
-function match(named: string, known: string[]): { project: string } | { problem: "unknown" | "several" } {
-  const wanted = named.replace(/(?<=.)\/+$/, ""), found = known.includes(wanted) ? [wanted] : known.filter((path) => folderName(path) === wanted);
-  return found.length === 1 ? { project: found[0]! } : { problem: found.length ? "several" : "unknown" };
+/** A project by its path, which records keep, and its main worktree's folder, which people name (KnownProject). */
+interface Known { path: string; folder: string }
+/** The one project of `known` that `named` means, by its full path, as a folder or as it is called, or else its folder's name; a separate Git folder's path and name count too. */
+function match(named: string, known: Known[]): { project: string } | { problem: "unknown" | "several" } {
+  const wanted = named.replace(/(?<=.)\/+$/, ""), whole = known.find(({ path, folder }) => folder === wanted || path === wanted);
+  const found = whole ? [whole] : known.filter(({ path, folder }) => folderName(folder) === wanted || folderName(path) === wanted);
+  return found.length === 1 ? { project: found[0]!.path } : { problem: found.length ? "several" : "unknown" };
 }
-/** The projects that can be asked, by path: those of the workspaces on this computer, and those that had an orchestrator. */
-const askable = (projects: Known[], { orchestrators }: Pick<MailboxState, "orchestrators">) =>
-  [...new Set([...projects.map(({ path }) => path).filter((path) => path.startsWith("/")), ...orchestrators.keys()])];
+/** The projects that can be asked: those of the workspaces on this computer, and those that had an orchestrator. */
+function askable(projects: Known[], { orchestrators }: Pick<MailboxState, "orchestrators">): Known[] {
+  const here = projects.filter(({ path }) => path.startsWith("/"));
+  // A role stored under a listed project's folder, from before its Git data moved out of it, is out of date.
+  return [...here, ...[...orchestrators.keys()].filter((path) => !here.some((known) => known.path === path || known.folder === path)).map((path) => ({ path, folder: path }))];
+}
 
 /** `queued`: whether this app's queue for that session still holds the request and will send it. `sameRequest`: whether
     that session's agent needs the first request ID again to know a second try. */
@@ -84,7 +89,7 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
   const recipientOf = ({ step, session, to }: AskRecord) => step === "ask" ? to! : session;
   const howOf = (record: AskRecord) => record.how === "queued" && !queued(recipientOf(record), record.requestId) ? "unconfirmed" : record.how;
 
-  function viewOf(record: AskRecord, log: MailboxState, known: string[], at: number, { own, found: here = () => true }: Around = {}): AskView {
+  function viewOf(record: AskRecord, log: MailboxState, known: Known[], at: number, { own, found: here = () => true }: Around = {}): AskView {
     const { id, rev, step, named, why, reason } = record, how = howOf(record), begins = step !== "tell" && (how === "open" || how === "refused");
     const found = record.project === undefined ? match(named, known) : { project: record.project }, project = "project" in found ? found.project : undefined;
     // A message that went stays with the session it went to, whoever holds the role by now.
@@ -104,14 +109,15 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
     : store.all().findLast((record) => record.session === session && record.project === project && record.step === "tell" && record.how === "done" && (why === undefined || record.why === why))?.endedAt;
 
   /** The record a press is about, or why it does not count. Nothing is awaited between this and saving what it does. */
-  function pressed({ id, session, rev, own }: AskPress, action: AskStep | Settle, known: string[], log: MailboxState): { record: AskRecord; holder?: Side } | AskRefusal {
+  function pressed({ id, session, rev, own }: AskPress, action: AskStep | Settle, known: Known[], log: MailboxState): { record: AskRecord; holder?: Side } | AskRefusal {
     const stale = { refused: "This has changed since you looked. Nothing was sent. Look at it again." };
     let record = store.get(id);
     if (!record) {
       const need = log.reports.get(session)?.needsProject;
       if (own) {
-        if (!known.includes(own.project)) return { refused: "The app does not know this project now. Nothing was sent." };
-        record = fresh(id, session, folderName(own.project) ?? own.project, own.why, own);
+        const project = known.find(({ path }) => path === own.project);
+        if (!project) return { refused: "The app does not know this project now. Nothing was sent." };
+        record = fresh(id, session, folderName(project.folder) ?? project.folder, own.why, own);
       } else if (need && needId(session, need) === id) record = fresh(id, session, need.project, need.why);
       else return stale;
     }
@@ -130,7 +136,7 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
   const moved = (record: AskRecord): AskRecord => record.step !== "ask" ? over(record)
     : { ...record, step: "tell", how: "open", rev: record.rev + 1, requestId: randomUUID(), reason: undefined };
 
-  async function facts(): Promise<{ known: string[]; log: MailboxState } | AskRefusal> {
+  async function facts(): Promise<{ known: Known[]; log: MailboxState } | AskRefusal> {
     const listed = await projects(), log = mailbox.read();
     if ("unavailable" in log) return { refused: `${log.unavailable} Nothing was sent.`, why: "unreadable" };
     return { log, known: askable(listed, log) };
@@ -140,9 +146,9 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
     /** An ask of each project but its own that the user could begin for `session` in its message box, without words yet. */
     possible: (session: Side, log: MailboxState, projects: Known[], around: Around): (AskView & { project: string })[] => {
       const known = askable(projects, log);
-      return known.filter((path) => path !== around.own).map((path) => {
+      return known.filter(({ path }) => path !== around.own).map(({ path, folder }) => {
         const before = askedBefore(session, path);
-        return { ...viewOf(fresh("", session, folderName(path) ?? path, "", { project: path }), log, known, 0, around), project: path, ...(before !== undefined ? { askedBefore: before } : {}) };
+        return { ...viewOf(fresh("", session, folderName(folder) ?? folder, "", { project: path }), log, known, 0, around), project: path, ...(before !== undefined ? { askedBefore: before } : {}) };
       });
     },
     /** The asks of `session` that are not over, and what its status needs now. */

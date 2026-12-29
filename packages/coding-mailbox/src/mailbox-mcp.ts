@@ -136,7 +136,7 @@ if (provider) {
     description: "Call this when asked to hand over, with everything the next session needs to know. The next session to claim the role reads it first.",
     inputSchema: z.strictObject({ handover: messageBody.max(SESSION_BODY_LIMIT) }),
     annotations: changes,
-  }, ({ handover }, extra) => result(releaseRole(db, callerOf(extra), handover)));
+  }, async ({ handover }, extra) => result(await releaseRole(db, callerOf(extra), handover)));
 
   server.registerTool("start_session", {
     description: "Only the orchestrator uses this, once the user has agreed to the work. Starts a background Claude Code session with the brief in a worktree of the orchestrator's repository, in permission mode auto. Pass the request's message ID, so that asking again returns the same session. If the status is unknown, a session may be running: do not start another one.",

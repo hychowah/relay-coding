@@ -112,7 +112,7 @@ function OtherProjects({ graph, app }) {
     return () => { here = false; };
   }, []);
   const quiet = projects.filter(({ key }) => !graph.projects.some((project) => project.key === key)
-    && !graph.workspaces.some(({ project, hidden }) => hidden && key === `orchestrator:${project}`));
+    && !graph.workspaces.some((workspace) => workspace.hidden && workspace.key === key));
   return quiet.length > 0 && html`<section><h3>Quiet projects</h3><p class="quiet">Nothing runs there. Choose one to start its orchestrator.</p>
     <div class="quiet-projects">${quiet.map(({ key, name }) => html`<button type="button" key=${key} onClick=${() => app.pick({ kind: 'project', key, name })}>${name}</button>`)}</div></section>`;
 }

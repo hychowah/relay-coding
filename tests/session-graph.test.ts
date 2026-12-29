@@ -358,14 +358,48 @@ test("a folder belongs to its worktree's repository, and projects keep the menu'
   const listed = [{ target: { id: "b", name: "Beta", directory: "/srv/b" } as any, trees: [] },
     { target: { id: "a", name: "Alpha fix", directory: "/srv/a-fix" } as any, trees: [{ folder: "/srv/a" }, { folder: "/srv/a-fix" }] as any }];
   const found = placesOf(listed, () => true), of = (folder: string) => { const { project, linked } = found.placeOf(folder); return [project, linked]; };
-  assert.deepEqual(found.projects, [{ path: "/srv/b", name: "Beta" }, { path: "/srv/a", name: "a" }]);
+  assert.deepEqual(found.projects, [{ path: "/srv/b", folder: "/srv/b", name: "Beta" }, { path: "/srv/a", folder: "/srv/a", name: "a" }]);
   assert.deepEqual([of("/srv/a"), of("/srv/a-fix/src"), of("/srv/b"), of("/srv/b/inside"), of("/srv/c/.claude/worktrees/x"), of("/srv/a/.claude/worktrees/new/src")],
     [["/srv/a", false], ["/srv/a", true], ["/srv/b", false], ["/srv/b/inside", false], ["/srv/c", true], ["/srv/a", true]]);
 });
 
+/** Workspaces of one repository whose Git data is at `git`: its working folder's, and a linked worktree's that may not know that folder. */
+const separateGit = "/srv/atlas/.git-local", atlasRole = `orchestrator:${separateGit}`;
+const atlas = (git = separateGit, linkedKnows = true) => {
+  const own = { target: { id: "atlas", name: "Atlas", directory: "/srv/atlas" } as any, trees: [{ folder: "/srv/atlas", gitName: git }, { folder: "/srv/atlas-fix" }] as any };
+  const fix = { target: { id: "fix", name: "Atlas fix", directory: "/srv/atlas-fix" } as any, trees: [linkedKnows ? own.trees[0] : { folder: git }, { folder: "/srv/atlas-fix" }] as any };
+  return { own, fix };
+};
+
+test("a repository whose Git data is in a folder of its own is one project, by its working folder", () => {
+  for (const [git, linkedKnows] of [[separateGit, true], [separateGit, false], ["/srv/atlas-git", false]] as const) {
+    const { own, fix } = atlas(git, linkedKnows);
+    for (const listed of [[own, fix], [fix, own]]) {
+      const found = placesOf(listed, () => true), of = (folder: string) => { const { project, linked } = found.placeOf(folder); return [project, linked]; };
+      assert.deepEqual(found.projects, [{ path: git, folder: "/srv/atlas", name: "Atlas" }]);
+      // Sessions this app started in the Git folder work in the main worktree too.
+      assert.deepEqual(["/srv/atlas", "/srv/atlas/docs", git, "/srv/atlas-fix", "/srv/atlas/.claude/worktrees/new"].map(of), [[git, false], [git, false], [git, false], [git, true], [git, true]]);
+    }
+  }
+  assert.deepEqual(placesOf([atlas().fix], () => true).projects, [{ path: separateGit, folder: "/srv/atlas", name: "atlas" }]);
+});
+
+test("a role and messages under the Git folder's path belong to the project, and hiding that name hides nothing", () => {
+  const w = world(), found = placesOf([atlas().own], () => true), lead = w.session({ folder: "/srv/atlas" }), worker = w.session({ folder: "/srv/atlas" }), idle = w.session({ folder: separateGit });
+  w.log.orchestrators.set(separateGit, lead);
+  w.say(atlasRole, worker, "brief", { replyDue: true });
+  const graph = (...hidden: string[]) => w.graph({ places: found, hidden: new Set(hidden) });
+  for (const all of [graph(), graph(separateGit)]) {
+    assert.deepEqual(all.projects.map(({ key, name, orchestrator, sessions }) => [key, name, orchestrator?.conversation.id, sessions.map(({ key }) => key).sort()]), [[atlasRole, "Atlas", lead.slice(7), [worker, idle].sort()]]);
+    assert.deepEqual([all.workspaces, all.lines.length], [[{ key: atlasRole, project: "/srv/atlas", name: "Atlas" }], 1]);
+  }
+  const away = graph(separateGit, "/srv/atlas");
+  assert.deepEqual([away.projects, away.workspaces.map(({ project, hidden }) => [project, hidden])], [[], [["/srv/atlas", true]]]);
+});
+
 test("a takeover keeps its project on the graph, and counts as waiting only when it needs the user", () => {
   const view = { id: "t", rev: 0, step: "asked" as const, by: "user" as const, at: 5, late: false, reviewing: false, oldBusy: null, offers: [], needsUser: false };
-  const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, hidden: new Set(), places: { projects: [{ path: "/srv/example/quiet", name: "Quiet" }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
+  const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, hidden: new Set(), places: { projects: [{ path: "/srv/example/quiet", folder: "/srv/example/quiet", name: "Quiet" }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
     recordOf: () => undefined, choiceOf: () => undefined, stands: () => "open", takeovers: new Map([["/srv/example/quiet", { ...view, needsUser }]]) });
   assert.deepEqual([read(false).projects.map(({ name, takeover }) => [name, takeover?.step]), read(false).waiting, read(false).counts], [[["Quiet", "asked"]], [], { asking: 0, halted: 0 }]);
   assert.deepEqual([read(true).waiting, read(true).counts], [[{ kind: "handover", session: "orchestrator:/srv/example/quiet", at: 5 }], { asking: 1, halted: 0 }]);
@@ -381,12 +415,12 @@ test("a hidden workspace leaves the graph whole, and only its entry says what wa
   const takeovers = new Map([[project, view]]), graph = (...hidden: string[]) => w.graph({ takeovers, hidden: new Set(hidden) });
 
   const all = graph();
-  assert.deepEqual(all.workspaces, [{ project, name: "Relay" }, { project: other, name: "atlas" }], "all show until the user hides one");
+  assert.deepEqual(all.workspaces, [{ key: role, project, name: "Relay" }, { key: otherRole, project: other, name: "atlas" }], "all show until the user hides one");
   assert.deepEqual([all.projects.length, all.lines.length, all.counts], [2, 2, { asking: 3, halted: 1 }]);
   assert.equal(w.find(there)?.waitsForName, undefined, "the graph names it itself");
 
   const without = graph(project);
-  assert.deepEqual(without.workspaces, [{ project, name: "Relay", hidden: true, waiting: 4 }, { project: other, name: "atlas" }]);
+  assert.deepEqual(without.workspaces, [{ key: role, project, name: "Relay", hidden: true, waiting: 4 }, { key: otherRole, project: other, name: "atlas" }]);
   assert.deepEqual([without.projects.map(({ key }) => key), without.lines, without.waiting, without.counts], [[otherRole], [], [], { asking: 0, halted: 0 }]);
   const { waitsFor, waitsForName, state } = without.projects[0]!.sessions[0]!;
   assert.deepEqual([state, waitsFor, waitsForName], ["waiting", role, "Relay orchestrator"]);

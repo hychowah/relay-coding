@@ -9,7 +9,7 @@ import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
 import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.ts";
 import type { TakeoverView } from "./orchestrator.ts";
 import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, GraphHidden, GraphHideAfter, Stage } from "./store.ts";
-import type { Worktree } from "./workspace.ts";
+import { projectIn, sessionFolders, type Worktree } from "./workspace.ts";
 
 const HOUR = 60 * 60_000;
 const QUIET = HOUR / 4; // ms a session writes nothing before it can count as halted
@@ -48,7 +48,7 @@ export interface GraphSession {
 }
 
 export interface GraphProject {
-  key: Side; // its orchestrator's side, also while nobody holds the role: a line to it ends at the project
+  key: Side; // its orchestrator's side (`projectIn`), also while nobody holds the role: a line to it ends at the project
   name: string;
   orchestrator?: GraphSession;
   sessions: GraphSession[]; // by when they started
@@ -58,7 +58,8 @@ export interface GraphProject {
 
 /** A project the user can hide or show: one on the graph, one a workspace lists, or a hidden one. The screen calls it a workspace. */
 export interface GraphWorkspace {
-  project: string; // its folder, which a change names
+  key: Side; // as its ring's
+  project: string; // its main worktree's folder, which a change names and the screen shows
   name: string; // as on its ring
   hidden?: true;
   waiting?: number; // how much waits for the user in a hidden one; at least that much while the graph is `incomplete`
@@ -109,24 +110,34 @@ export interface Graph {
   warning?: string; // an agent that could not say which of its sessions run
 }
 
+/** A project the app knows. `path` is what it is called by wherever something is kept by project (`projectIn`), and
+    `folder` its main worktree's folder, which is another one when its Git data is in a folder of its own. */
+export interface KnownProject { path: string; folder: string; name: string }
 /** Where a session's folder is. `listed`: in a worktree or folder some workspace lists, so its project is certain.
     `linked`: a linked worktree that still exists. */
 export interface Place { project: string; listed: boolean; linked: boolean; onDevice?: boolean }
 /** The projects the app knows, in menu order, and where any folder belongs. */
-export interface Places { projects: { path: string; name: string }[]; placeOf(folder: string): Place }
+export interface Places { projects: KnownProject[]; placeOf(folder: string): Place }
 
 /**
- * The places the listed workspaces make, a project being a repository by its main worktree, or a folder outside git.
+ * The places the listed workspaces make, a project being a repository (`projectIn`), or a folder outside git. When
+ * several workspaces list one repository, the one that can tell its working folder is right about it.
  * A session in a folder inside a worktree belongs to that worktree. A folder in no workspace is a project of its own,
  * except in a repository's `.claude/worktrees`, where Claude Code puts them. A listing can be older than a removed
  * worktree, so `exists` asks the disk; a device's is taken as last listed.
  */
 export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists: (folder: string) => boolean): Places {
-  const names = new Map<string, string>(), trees: { folder: string; project: string; whole: boolean }[] = [];
-  for (const { target, trees: own } of listed) {
-    const directory = placeKey(deviceOf(target), target.directory), project = own[0]?.folder ?? directory;
-    if (!names.has(project) || project === directory) names.set(project, project === directory ? target.name : names.get(project) ?? lastName(project));
-    trees.push(...own.length ? own.map(({ folder }) => ({ folder, project, whole: true })) : [{ folder: directory, project, whole: false }]);
+  const names = new Map<string, string>(), folders = new Map<string, string>(), trees: { folder: string; root: string; project: string; whole: boolean }[] = [];
+  const spaces = listed.map(({ target, trees }) => {
+    const directory = placeKey(deviceOf(target), target.directory);
+    return { directory, name: target.name, trees, project: projectIn(trees) ?? directory };
+  });
+  for (const { directory, trees: [main], project } of spaces) if (!folders.has(project) || main?.gitName) folders.set(project, main?.folder ?? directory);
+  for (const { directory, name, trees: own, project } of spaces) {
+    const folder = folders.get(project)!;
+    if (directory === folder || !names.has(project)) names.set(project, directory === folder ? name : lastName(folder));
+    trees.push(...own.length ? own.flatMap((tree, index) => sessionFolders([tree]).map((at) => ({ folder: at, root: index ? tree.folder : folder, project, whole: true })))
+      : [{ folder: directory, root: directory, project, whole: false }]);
   }
   const known = new Map<string, Place>();
   const find = (folder: string): Place => {
@@ -134,11 +145,11 @@ export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists
     const tree = trees.filter((tree) => folder === tree.folder || (tree.whole && folder.startsWith(`${tree.folder}/`)))
       .sort((a, b) => b.folder.length - a.folder.length)[0];
     const nested = /^(.+?)\/\.claude\/worktrees\/[^/]+/.exec(folder);
-    const root = nested && (!tree || tree.folder === nested[1]) ? nested[0] : tree?.folder ?? folder;
+    const root = nested && (!tree || tree.folder === nested[1]) ? nested[0] : tree?.root ?? folder;
     const project = tree?.project ?? nested?.[1] ?? folder;
-    return { project, listed: !!tree || !!nested, linked: root !== project && (onDevice || exists(root)), ...(onDevice ? { onDevice } : {}) };
+    return { project, listed: !!tree || !!nested, linked: root !== (folders.get(project) ?? project) && (onDevice || exists(root)), ...(onDevice ? { onDevice } : {}) };
   };
-  return { projects: [...names].map(([path, name]) => ({ path, name })),
+  return { projects: [...names].map(([path, name]) => ({ path, folder: folders.get(path)!, name })),
     placeOf(folder) {
       const place = known.get(folder) ?? find(folder);
       known.set(folder, place);
@@ -147,6 +158,15 @@ export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists
 }
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? path;
 
+/**
+ * The projects the user hides, from the folders that were saved. A separate Git folder saved from the time when a
+ * project went by it hides nothing: the user hid what that name said, and not the project.
+ */
+function hiddenIn(saved: ReadonlySet<string>, { projects }: Places): ReadonlySet<string> {
+  const byFolder = new Map(projects.map(({ path, folder }) => [folder, path])), separate = new Set(projects.flatMap(({ path, folder }) => path === folder ? [] : [path]));
+  return new Set([...saved].filter((folder) => !separate.has(folder)).map((folder) => byFolder.get(folder) ?? folder));
+}
+
 export interface GraphFacts {
   rows: FullRow[]; mailbox?: MailboxState; places: Places; now: number;
   recordOf(session: Side): ChangeRecord | undefined; // recordsOf, else what was kept
@@ -154,7 +174,7 @@ export interface GraphFacts {
   stands(questionId: string): Standing;
   asks?: Pick<ProjectAskRules, "of" | "covers">;
   hideAfterHours: number;
-  hidden: ReadonlySet<string>; // projects
+  hidden: ReadonlySet<string>; // the folders the user hides, as saved
   takeovers: Map<string, TakeoverView>; // by project
   /** The mailbox could not be read now, so nobody can say who waits for a reply. */
   incomplete?: boolean;
@@ -227,8 +247,8 @@ function claimsOf(reports: Map<Side, Report>) {
 }
 
 /** The graph those facts make. */
-export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, hidden, takeovers, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
-  const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
+export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, hidden: saved, takeovers, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
+  const hidden = hiddenIn(saved, places), messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
   for (const [project, session] of mailbox?.orchestrators ?? []) if (session) roleOf.set(session, project);
   const questions = new Map<Side, AskedQuestion[]>();
   for (const question of mailbox?.questions ?? [])
@@ -361,10 +381,12 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     return { waiting, counts: { asking, halted } };
   }
   const { waiting, counts } = waitingIn(shown, (project) => !hidden.has(project));
+  const folders = new Map(places.projects.map(({ path, folder }) => [path, folder]));
   const workspaces = inOrder([...menu.keys(), ...present, ...hidden]).map((project): GraphWorkspace => {
-    if (!hidden.has(project)) return { project, name: nameOf(project) };
+    const entry = { key: roleSide(project), project: folders.get(project) ?? project, name: nameOf(project) };
+    if (!hidden.has(project)) return entry;
     const { asking, halted } = waitingIn(drawable.filter((entry) => entry.project === project), (own) => own === project).counts;
-    return { project, name: nameOf(project), hidden: true, ...(asking + halted ? { waiting: asking + halted } : {}) };
+    return { ...entry, hidden: true, ...(asking + halted ? { waiting: asking + halted } : {}) };
   });
   return { projects, lines: [...lines.values()], features, waiting, hideAfterHours, workspaces, ...(incomplete ? {} : { counts }) };
 }
@@ -404,9 +426,9 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       const held = [...log.orchestrators].find(([, by]) => by === session)?.[0], own = held ?? known.placeOf(folder).project, nameOf = namesOf(known);
       const holders = new Set([...log.orchestrators.values(), ...asks.of(session, log, known.projects).map(({ holder }) => holder)]);
       const { rows } = await listing((conversation) => holders.has(sideOf(conversation)));
-      const sides = new Set(rows.map(sideOf)), around = { own, found: (side: Side) => sides.has(side) };
+      const away = hiddenIn(hidden.projects, known), sides = new Set(rows.map(sideOf)), around = { own, found: (side: Side) => sides.has(side) };
       return { from: nameOf(own), whyLength: WHY_LENGTH, asks: asks.of(session, log, known.projects, around).map((ask) => named(ask, own, rows, nameOf)),
-        projects: asks.possible(session, log, known.projects, around).filter(({ project }) => !hidden.projects.has(project)).map((ask) => ({ ...named(ask, own, rows, nameOf), path: ask.project })) };
+        projects: asks.possible(session, log, known.projects, around).filter(({ project }) => !away.has(project)).map((ask) => ({ ...named(ask, own, rows, nameOf), path: ask.project })) };
     },
   };
 }

@@ -43,7 +43,7 @@ import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, t
 import { createReplyQuestions } from "./reply-questions.ts";
 import { createSessionGraph, placesOf } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
-import { relistFor, type Change, type Worktree } from "./workspace.ts";
+import { projectIn, relistFor, sessionFolders, treeOf, type Change, type Worktree } from "./workspace.ts";
 import { localHost } from "./workspace-host.ts";
 import { DeviceUnavailable, deviceOf, LOCAL_DEVICE, placeKey, placeOf as pathOf } from "./devices.ts";
 import { createRemoteWorkspaces, type RemoteWorkspaces } from "./remote/remote-workspace.ts";
@@ -435,7 +435,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // A workspace's worktrees as git reports them now, main first. An added folder that is not one of its repository's
   // worktrees has none: its sessions run in the folder itself.
   const workspaceTrees = (target: Target, trees: Worktree[]) =>
-    !isAdded(target) || trees.some((tree) => tree.folder === target.directory) ? trees : [];
+    !isAdded(target) || treeOf(trees, target.directory) ? trees : [];
   // `quiet`: without connecting to a device (WorkspaceHost.worktrees).
   async function treesOf(target: Target, quiet = false): Promise<Worktree[]> {
     const listed = hostOf(target).worktrees(target, quiet);
@@ -443,6 +443,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   }
   const foldersOf = (target: Target, trees: Worktree[]) =>
     isAdded(target) && !trees.length ? [target.directory] : trees.map((tree) => tree.folder);
+  // The folders whose sessions are the workspace's: these, and one more that nothing new opens in (`treeOf`).
+  const sessionFoldersOf = (target: Target, trees: Worktree[]) => trees.length ? sessionFolders(trees) : foldersOf(target, trees);
   // The workspace menu shows each folder under its name, a folder in the home folder as `~/…`; the screen alone sees it.
   const entry = (target: Target) => {
     const device = target.device ? remote.view(target.device) : undefined;
@@ -503,13 +505,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try {
       // A sidebar status refresh never connects to a device.
       const trees = await treesOf(target, rowsOnly);
-      const branches = new Map(foldersOf(target, trees).map((folder) =>
-        [folder, trees.find((tree) => tree.folder === folder)?.branch || lastName(folder)]));
+      const branches = new Map(sessionFoldersOf(target, trees).map((folder) =>
+        [folder, treeOf(trees, folder)?.branch || lastName(treeOf(trees, folder)?.folder ?? folder)]));
       const sessionRows = async () => {
         const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar((folder) => branches.has(folder));
         // `branch` only for a worktree on a branch: a mention's reference names no folder (mentions.js).
-        const branchOf = (folder: string) => trees.find((tree) => tree.folder === folder)?.branch;
-        const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: row.folder,
+        const branchOf = (folder: string) => treeOf(trees, folder)?.branch;
+        const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: treeOf(trees, row.folder)?.folder ?? row.folder,
           ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) });
         return { sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
           ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder,
@@ -524,7 +526,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         Promise.all(trees.map((tree) => host.changes(tree.folder)
           .then((list) => ({ files: list.length, added: sum(list, "added"), removed: sum(list, "removed") }), () => ({}))))]);
       return c.json({ name: target.name, folder: target.directory, agents: target.agents, permissionMode: target.permissionMode, ...device(),
-        worktrees: trees.map((tree, index) => ({ ...tree, lastChangeAt: changed[index], ...counts[index] })), ...listing });
+        worktrees: trees.map(({ folder, branch }, index) => ({ folder, branch, lastChangeAt: changed[index], ...counts[index] })), ...listing });
     } catch (error) {
       return c.json({ ...(unreachable(error) ?? failed("The workspace could not be listed", error)), ...device() }, 502);
     }
@@ -639,11 +641,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try {
       const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar();
       // Each row's visible workspace and branch, from the worktrees last listed, for a mention's reference (mentions.js).
-      const spaces = (await listings(workspaces())).map(({ target, trees }) => ({ target, trees, folders: foldersOf(target, trees) }));
+      const spaces = (await listings(workspaces())).map(({ target, trees }) => ({ target, trees, folders: sessionFoldersOf(target, trees) }));
       const groups = new Map<string, { project: string; sessions: (ReturnType<typeof listed> & { targetId?: string; branch?: string })[] }>();
       for (const row of rows) {
-        const project = projectOf(row.folder), space = spaces.find(({ folders }) => folders.includes(row.folder));
-        const branch = space?.trees.find((tree) => tree.folder === row.folder)?.branch;
+        const space = spaces.find(({ folders }) => folders.includes(row.folder)), tree = space && treeOf(space.trees, row.folder);
+        const project = projectOf(tree?.folder ?? row.folder), branch = tree?.branch;
         if (!groups.has(project)) groups.set(project, { project: lastName(project), sessions: [] });
         groups.get(project)!.sessions.push({ ...listed(row),
           ...(space ? { targetId: space.target.id, ...(branch ? { branch } : {}) } : {}) });
@@ -658,7 +660,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // A hidden target's new worktrees still need its permission mode on a later send. Only this computer's folders.
     await relistFor(allWorkspaces().filter((target) => !target.device), sessionFolders.filter((folder) => pathOf(folder).device === LOCAL_DEVICE));
     const listed = await listings(workspaces());
-    return listed.map(({ target, trees }) => ({ id: target.id, folders: foldersOf(target, trees) }));
+    return listed.map(({ target, trees }) => ({ id: target.id, folders: sessionFoldersOf(target, trees) }));
   });
   const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
@@ -735,7 +737,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (folder === target.directory) return { target, worktree: folder, branch: "", hasGit: false };
         continue;
       }
-      const tree = trees.find((tree) => tree.folder === folder);
+      const tree = treeOf(trees, folder);
       if (tree) return { target, worktree: tree.folder, branch: tree.branch, hasGit: true };
     }
   }
@@ -1291,11 +1293,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   }
 
   // The orchestrators this app starts and hands over (orchestrator.ts), by the same starts, sends and stops as the
-  // screen's. A project is a Git repository on this computer that a workspace of the menu lists, by its main worktree.
+  // screen's. A project is a Git repository on this computer that a workspace of the menu lists (`projectIn`).
   const projectSpaces = async () => (await listings(workspaces().filter((target) => !target.device && target.agents.length))).filter(({ trees }) => trees.length);
   async function projectSpace(project: string) {
-    const spaces = (await projectSpaces()).filter(({ trees }) => trees[0]!.folder === project);
-    return spaces.find(({ target }) => target.directory === project) ?? spaces[0];
+    const spaces = (await projectSpaces()).filter(({ trees }) => projectIn(trees) === project), folder = placesOf(spaces, existsSync).projects[0]?.folder;
+    return spaces.find(({ target }) => target.directory === folder) ?? spaces.find(({ trees }) => trees[0]!.folder === folder);
   }
   const drivenOf = (side: string) => { const { agent, id } = conversationOf(side); return isDriven(agent) ? { agent, id } : undefined; };
   const orchestrators = createOrchestrators({ store: new OrchestratorStore(dataDir), mailbox,
@@ -1317,7 +1319,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         let trees: Worktree[];
         try { trees = await treesOf(target); } catch { return { refused: "The worktrees could not be listed" }; }
         const main = trees[0]?.folder;
-        if (main !== project) return { refused: "Git does not list this project's main worktree" };
+        if (!main || projectIn(trees) !== project) return { refused: "Git does not list this project's main worktree" };
         const sent = await asSaved(agent, choice);
         if ("refused" in sent) return { refused: sent.refused };
         return { start: (text, trustDirectory) => start(target, agent, trees.some((tree) => tree.folder === folder) ? folder! : main, text, { ...sent, acceptedDirectory: agent === "claude" ? trustDirectory : undefined })
@@ -1369,7 +1371,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // Without a workspace there is nothing to start in.
       ...(space && choices ? { choices, skipsApprovals: MODES[choices.agent].skipsApprovals(choices.permissionMode),
         permissionLabel: MODES[choices.agent].choices.find(({ id }) => id === choices.permissionMode)?.label ?? choices.permissionMode,
-        workspace: { ...entry(space.target), folder: project, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
+        workspace: { ...entry(space.target), folder: space.trees[0]!.folder, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
   });
   app.post("/api/orchestrators/:action{start|settings|handover}", async (c) => {
     const input = await body(c), { project, trustDirectory } = input, action = c.req.param("action");

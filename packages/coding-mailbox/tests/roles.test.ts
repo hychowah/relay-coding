@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { repositories, separate } from "../../../tests/repositories.ts";
+import { projectOf } from "../src/roles.ts";
 import { mailboxSessions } from "./mailbox-sessions.ts";
 
 test("one session at a time is a repository's orchestrator, and its messages and handover reach whoever holds the role", async t => {
@@ -122,4 +125,82 @@ test("work stays open until its next step, a delivery under way is not shown, an
   assert.deepEqual(await open(worker), ["One more"]);
   await send(worker, role, "hand-back", "Done");
   assert.deepEqual(await open(worker), []);
+});
+
+test("a project keeps the path git lists, and its main worktree is the working folder where that is certain", async t => {
+  const { root } = await mailboxSessions(t);
+  for (const { name, from, project, folder } of repositories(root)) {
+    const found = await projectOf(from);
+    assert.deepEqual([found.project, found.main, found.worktrees[0], project === folder || !found.worktrees.includes(project)], [project, folder, folder, true], name);
+  }
+});
+
+for (const [how, worktree] of [["with", undefined], ["without", false]] as const) test(`a role stored under a separate Git folder ${how} core.worktree is the project's one role, also beside older mailbox processes`, async t => {
+  const { root, db, daemon, rows, repository, session } = await mailboxSessions(t);
+  const { folder, linked, gitFolder } = separate(join(root, "atlas"), worktree), main = `orchestrator:${folder}`;
+  // What a mailbox process from before this rule writes: it takes the first path git lists for the project.
+  const old = {
+    claim: (who: string) => db.prepare(`INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)
+      ON CONFLICT (project) DO UPDATE SET handover = CASE WHEN session IS NULL THEN handover END, session = excluded.session, changed_at = 1`).run(gitFolder, who),
+    holder: () => rows("SELECT project, session FROM orchestrators"),
+  };
+  const [lead, next, worker] = [await session(folder), await session(folder), await session(linked)];
+  const send = (who: typeof lead, to: string, kind: string, body: string) => who.call("send_to_session", { sessionId: to, kind, body });
+  const open = async (who: typeof lead) => (await who.call("read_open_messages")).messages.map((message: { body: string }) => message.body);
+
+  // The present orchestrator keeps its role, and nobody takes it under the other name.
+  old.claim(lead.address);
+  for (const who of [next, worker]) for (const from of [folder, gitFolder, linked]) await who.refused("claim_orchestrator", { repository: from }, new RegExp(`${lead.address} is the orchestrator of ${root}/atlas`));
+  assert.deepEqual(await lead.call("claim_orchestrator", { repository: folder }), { project: folder });
+  for (const [index, address] of [main, `orchestrator:${gitFolder}`, `orchestrator:${linked}`, "orchestrator:.git-local"].entries())
+    assert.equal((await send(worker, address, "question", `By address ${index}`)).recipient, lead.id, address);
+  assert.equal((await send(next, "orchestrator:atlas", "question", "By name")).recipient, lead.id);
+  assert.deepEqual(await open(lead), ["By address 0", "By address 1", "By address 2", "By address 3", "By name"]);
+
+  // Its address is the working folder, wherever that can be told from the stored role.
+  daemon.requests.splice(0);
+  const told = how === "with" ? main : `orchestrator:${gitFolder}`;
+  const { messageId } = await lead.call("send_to_session", { provider: "claude", sessionId: worker.id, kind: "brief", body: "Build it" });
+  assert.ok(daemon.requests.splice(0)[0].text.includes(`send_to_session with sessionId ${told} and inReplyTo ${messageId}.`));
+
+  // It starts sessions in the working folder and a linked worktree, and nowhere else. An untrusted folder shows that it got that far.
+  for (const place of [folder, linked]) {
+    writeFileSync(join(place, "untrusted"), place);
+    await lead.refused("start_session", { name: "Fix", folder: place, brief: "Go" }, /Nothing was started: .*trust/i);
+  }
+  // Without core.worktree the Git folder cannot say where its working folder is, so there it stays what git lists.
+  for (const place of [...how === "with" ? [gitFolder] : [], repository("other").folder]) await lead.refused("start_session", { name: "Fix", folder: place, brief: "Go" }, /is not the folder of a worktree of /);
+
+  // What waits under either name reaches the next holder, and an older process then finds that holder under its own name.
+  assert.equal((await lead.call("release_orchestrator", { handover: "Notes" })).project, how === "with" ? folder : gitFolder);
+  assert.deepEqual(await send(worker, main, "hand-back", "Built").then(({ status, recipient }) => [status, recipient]), ["waiting", main]);
+  assert.deepEqual(await next.call("claim_orchestrator", { repository: folder }), { project: folder });
+  assert.deepEqual(await open(next), ["Notes", "By address 0", "By address 1", "By address 2", "By address 3", "By name", "Built"]);
+  assert.deepEqual(old.holder(), [{ project: gitFolder, session: next.address }]);
+
+  // An older process replaces it: still one row, and the one replaced holds nothing.
+  old.claim(worker.address);
+  await next.refused("release_orchestrator", { handover: "Mine?" }, /not an orchestrator/);
+  assert.deepEqual(await next.call("claim_orchestrator", { repository: folder, replace: true }), { project: folder, replaced: worker.address });
+  assert.deepEqual(old.holder(), [{ project: gitFolder, session: next.address }]);
+});
+
+test("a role claimed after the Git data moved out of the folder gets its replies, whatever an earlier role left under that folder", async t => {
+  const { root, db, daemon, repository, session } = await mailboxSessions(t);
+  const { folder, gitFolder } = separate(join(root, "atlas")), role = `orchestrator:${gitFolder}`;
+  const [lead, worker, stale] = [await session(folder), await session(folder), await session(repository("other").folder)];
+  await lead.call("claim_orchestrator", { repository: folder });
+  for (const holder of [null, stale.address]) {
+    db.prepare("INSERT OR REPLACE INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(folder, holder);
+    daemon.requests.splice(0);
+    await lead.call("send_to_session", { provider: "claude", sessionId: worker.id, kind: "brief", body: "Build it" });
+    // An older mailbox process takes a stored path as it is, so the address is the one that means this role to it too.
+    assert.ok(daemon.requests.splice(0)[0].text.includes(`send_to_session with sessionId ${role} and`));
+    for (const address of [role, `orchestrator:${folder}`, "orchestrator:atlas"])
+      assert.equal((await worker.call("send_to_session", { sessionId: address, kind: "note", body: "Built" })).recipient, lead.id, address);
+  }
+  // A holder that may not claim another role hears of this one by its working folder.
+  db.exec("UPDATE orchestrators SET session = NULL");
+  db.prepare("UPDATE orchestrators SET session = ? WHERE project = ?").run(stale.address, gitFolder);
+  await stale.refused("claim_orchestrator", { repository: join(root, "other") }, /is the orchestrator of [^ ]*\/atlas\. Release/);
 });

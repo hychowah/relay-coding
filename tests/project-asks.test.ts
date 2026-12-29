@@ -16,7 +16,7 @@ function world(t: TestContext, agent = "claude") {
   t.after(() => rmSync(dir, { recursive: true }));
   const session = `${agent}:${randomUUID()}`, lead = `${agent}:${randomUUID()}`, queue = new Set<string>(), sent: { to: string; requestId: string }[] = [];
   const log: MailboxState = { messages: [], reports: new Map(), questions: [], orchestrators: new Map([["/srv/ledger", lead]]), formerOrchestrators: new Set() };
-  const projects = [{ path: "/srv/repo", name: "Repo" }, { path: "laptop:/srv/far", name: "Far" }];
+  const projects = ["/srv/repo", "laptop:/srv/far"].map((path) => ({ path, folder: path }));
   const need = (project = "ledger", because = why) => log.reports.set(session, { at: 5, done: [], next: [], decided: [], reviewing: [], needsProject: { project, why: because } });
   let store: ProjectAsks, asks: ReturnType<typeof createProjectAsks>, readable = true;
   const start = () => { store = new ProjectAsks(dir); asks = createProjectAsks({ store, mailbox: { read: () => readable ? log : { unavailable: "Unreadable." } }, projects: async () => projects, queued: (_, id) => queue.has(id), sameRequest: (side) => side.startsWith("antigravity:") }); };
@@ -224,4 +224,15 @@ test("a message that went counts although saving it failed", { skip: process.get
   it.start();
   assert.equal(it.one().how, "unconfirmed", "after a restart nobody can say");
   assert.equal(it.sent.length, 1);
+});
+
+test("a project whose Git data is in a folder of its own is named by its working folder, and an earlier ask of it still counts", (t) => {
+  const w = world(t), git = "/srv/atlas/.git-local", projects = [{ path: "/srv/repo", folder: "/srv/repo" }, { path: git, folder: "/srv/atlas" }];
+  const asks = createProjectAsks({ store: new ProjectAsks(w.dir), mailbox: { read: () => w.log }, projects: async () => projects, queued: () => false, sameRequest: () => false });
+  w.log.orchestrators.set(git, w.lead);
+  const asked = (project: string) => { w.need(project); return asks.of(w.session, w.log, projects)[0]!; };
+  w.log.orchestrators.set("/srv/atlas", undefined); // from before its Git data moved
+  for (const name of ["atlas", "/srv/atlas", "/srv/atlas/", git, ".git-local"]) assert.deepEqual([asked(name).project, asked(name).holder, asked(name).problem], [git, w.lead, undefined], name);
+  assert.equal(asks.of(w.session, w.log, projects, { own: git })[0]!.problem, "own");
+  assert.deepEqual(asks.possible(w.session, w.log, projects, { own: "/srv/repo" }).map(({ project, named }) => [project, named]), [[git, "atlas"], ["/srv/ledger", "ledger"]]);
 });

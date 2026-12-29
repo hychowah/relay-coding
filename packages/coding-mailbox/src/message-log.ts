@@ -19,7 +19,9 @@ export const addressOf = (provider: Provider, sessionId: string): Address => `${
  * the journal mode as it is.
  *
  * Times are milliseconds since 1970. A session is `provider:uuid`. A project is the absolute path of a repository's
- * main worktree, so a linked worktree counts as its repository.
+ * main worktree as `git worktree list` gives it, so a linked worktree counts as its repository. For a repository whose
+ * Git data is in a folder of its own that is the Git folder, and not the folder one works in: a name to compare, never
+ * a folder to open.
  */
 const SCHEMA = `
   -- One row per message, written before its delivery and completed after it. Kept 30 days.

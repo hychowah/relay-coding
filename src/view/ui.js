@@ -187,6 +187,22 @@ export function useArmed() {
   return { armed, setArmed, disarms: { ref: button, onPointerLeave: (event) => { if (event.pointerType === 'mouse') setArmed(false); } } };
 }
 
+/** A field for a whole number the user saves by button or Enter. `save(number)`, with null for an empty field, answers why
+ * it failed, or nothing once it is saved and the field closes. Spread `field` on the input. */
+export function useNumberSetting(save) {
+  const input = useRef(null), [saving, setSaving] = useState(false), [error, setError] = useState('');
+  async function submit() {
+    // An incomplete number also reads as empty. Only a valid empty field counts as one.
+    if (saving || !input.current.reportValidity()) return;
+    const { value, valueAsNumber } = input.current;
+    setSaving(true);
+    const failure = await save(value === '' ? null : valueAsNumber);
+    if (failure) { setError(failure); setSaving(false); }
+  }
+  return { saving, error, submit, field: { ref: input, type: 'number', step: '1',
+    onKeyDown: (event) => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); } } } };
+}
+
 const statusLabels = { running: 'Working', reply: 'Waiting for your reply', waiting: 'Needs approval',
   blocked: 'Paused at a prompt', idle: 'Idle', unread: 'Unread reply', stopped: 'Stopped' };
 

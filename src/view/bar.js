@@ -2,7 +2,7 @@
 import { Explorer } from './code-browser.js';
 import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
-import { AGENT_NAMES, AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useArmed, useEffect, useRef, useState } from './ui.js';
+import { AGENT_NAMES, AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useArmed, useEffect, useNumberSetting, useRef, useState } from './ui.js';
 import { WorkspaceMenu } from './workspace-menu.js';
 import { ViewSwitch } from './view-switch.js';
 
@@ -236,30 +236,22 @@ function TreeCounts({ tree }) {
 }
 
 function Cleanup({ days, refresh, close }) {
-  const input = useRef(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  async function save() {
-    // An incomplete number also reads as empty. Only a valid empty field turns cleanup off.
-    if (saving || !input.current.reportValidity()) return;
-    const { value, valueAsNumber } = input.current;
-    setSaving(true);
-    const { ok, body } = await api('/api/session-cleanup', { days: value === '' ? null : valueAsNumber });
-    if (ok) { await refresh(); close(); }
-    else { setError(body.error || 'The cleanup setting could not be saved.'); setSaving(false); }
-  }
+  // An empty field turns cleanup off.
+  const { saving, error, submit, field } = useNumberSetting(async (days) => {
+    const { ok, body } = await api('/api/session-cleanup', { days });
+    if (!ok) return body.error || 'The cleanup setting could not be saved.';
+    await refresh();
+    close();
+  });
   return html`<div class="session-cleanup">
     <strong>Automatic cleanup</strong>
     <label>Days without activity
-      <input ref=${input} type="number" min="1" step="1" placeholder="Off" defaultValue=${days ?? ''} disabled=${saving}
-        onKeyDown=${(event) => {
-          if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); save(); }
-        }} /></label>
+      <input ...${field} min="1" placeholder="Off" defaultValue=${days ?? ''} disabled=${saving} /></label>
     <p>Move idle and stopped sessions to Finished across all projects. Pinned sessions stay put. History is kept.</p>
     <p>Leave blank to turn off.</p>
     ${error && html`<p class="error" role="alert">${error}</p>`}
     <div><button type="button" class="ghost" disabled=${saving} onClick=${close}>Cancel</button>
-      <button type="button" class="primary" disabled=${saving} onClick=${save}>Save</button></div>
+      <button type="button" class="primary" disabled=${saving} onClick=${submit}>Save</button></div>
   </div>`;
 }
 

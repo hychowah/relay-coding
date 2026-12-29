@@ -2,7 +2,7 @@ import type { AgentConversations, ConversationPage, Listed, SessionActivity } fr
 import { asks, oneLine, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
-import { conversationContext, deliver } from "./claude-delivery.ts";
+import { conversationContext, deliver, type ResumeRule } from "./claude-delivery.ts";
 import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { sessionPlan, type SessionPlan } from "./claude-plan.ts";
@@ -119,17 +119,16 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   }
 
   // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
-  // The user's Resume and send (`resume`) first resumes a stopped conversation without the message; a plain Send
-  // never resumes one. `deliver` (claude-delivery.ts) decides the rest, also the restart of an idle worker left on an
-  // earlier Claude Code build.
+  // `resume` says when a stopped conversation runs again first, without the message. `deliver` (claude-delivery.ts)
+  // decides the rest, also the restart of an idle worker left on an earlier Claude Code build.
   // `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
-  function send(id: string, requestId: string, { text, answerTo, files, resume, clearStaleClaim }:
-    { text: string; answerTo?: string; files: MessageFile[]; resume?: boolean; clearStaleClaim?: boolean }): Promise<SendOutcome> {
+  function send(id: string, requestId: string, { text, answerTo, files, resume = "never", clearStaleClaim }:
+    { text: string; answerTo?: string; files: MessageFile[]; resume?: ResumeRule; clearStaleClaim?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
     const sending: Promise<SendOutcome> = inTurn(id, () => withSendLog(id, (receipt) => deliver(claudePath, id, { text, answerTo,
-      resume: resume ? "first" : "never", clearStaleClaim, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt },
+      resume, clearStaleClaim, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt },
     ))).then<SendOutcome, SendOutcome>(
       (delivery) => { onWork?.(id); return { kind: "accepted", delivery }; },
       (error) => {

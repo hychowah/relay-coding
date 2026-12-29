@@ -58,9 +58,9 @@ function activityOf(summary: agy.Summary, file: TranscriptFile, live: Antigravit
 }
 
 // Its row: agy's title, else its first prompt, bounded as every agent's title is.
-function rowOf(summary: agy.Summary, file: TranscriptFile, { prompt, startedAt }: About, { replyRevision, lastReply }: LatestReply, activity: SessionActivity): Listed {
+function rowOf(summary: agy.Summary, file: TranscriptFile, { prompt, startedAt }: About, reply: LatestReply, activity: SessionActivity): Listed {
   return { id: summary.id, title: oneLine(summary.title || prompt || "Antigravity conversation", 200), folder: summary.folder,
-    startedAt, lastWriteAt: file.mtime, replyRevision, lastReply, activity: { ...activity, running: activity.status !== "idle" } };
+    startedAt, lastWriteAt: file.mtime, ...reply, activity: { ...activity, running: activity.status !== "idle" } };
 }
 
 /**

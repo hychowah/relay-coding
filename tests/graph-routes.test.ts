@@ -19,8 +19,9 @@ async function graphed(t: TestContext) {
   const db = openLog(join(dir, "mailbox"));
   t.after(() => db.close());
   return { ...app, db, repo: join(dir, "repo"), linked: join(dir, "repo-fix-x"),
-    claude: (folder: string, age: number, id: string = randomUUID()) => {
-      const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: folder })), Date.now() - age);
+    claude: (folder: string, age: number, id: string = randomUUID(), written = age) => {
+      const timestamp = new Date(Date.now() - age).toISOString();
+      const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, ...("timestamp" in line ? { timestamp } : {}), cwd: folder })), Date.now() - written);
       return { id, file, side: `claude:${id}` as Address, path: `/api/conversations/claude/${id}` };
     },
     running: (id: string) => writeFileSync(claudeAgents.list, JSON.stringify([{ id: id.slice(0, 8), kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "done" }])),
@@ -92,6 +93,45 @@ test("later and closed are saved over a restart, and only this app keeps them", 
   assert.equal((await state()).state, "halted", "it replied after what the user saw");
   await post(`${path}/graph`, { choice: "closed", replyRevision });
   assert.equal((await state()).state, "closed");
+});
+
+test("the user's hours decide what the graph shows, from the last message, and are kept over a restart", async (t) => {
+  const { claude, repo, linked, dir, graph, post, request, restart } = await graphed(t), path = "/api/graph/hide-after";
+  const fresh = claude(repo, 2 * hour), day = claude(repo, 23 * hour), old = claude(repo, 100 * hour), touched = claude(repo, 30 * hour, undefined, hour), stopped = claude(linked, 200 * hour);
+  const other = claude("/srv/example/notes", 20 * hour);
+  // Codex and Antigravity files written now, whose last messages are 30 hours old.
+  const store = antigravityStore(join(dir, "antigravity")), agyId = randomUUID(), codexId = randomUUID(), timestamp = new Date(Date.now() - 30 * hour).toISOString();
+  store.conversation(agyId, { title: "Old", workspace: repo });
+  store.steps(agyId, agyLines().map((step) => ({ ...step, created_at: timestamp })), Date.now());
+  transcript(dir, "codex", codexId, [...codexLines(codexId), { type: "event_msg", payload: { type: "task_complete" } }].map((line) => ({ ...line, timestamp })), Date.now() - hour);
+  const shown = async () => { const { projects, hideAfterHours } = await graph(); return [hideAfterHours, projects.flatMap(({ sessions }: any) => sessions.map(({ conversation }: any) => conversation.id)).sort()]; };
+  const ids = (...sessions: { id: string }[]) => sessions.map(({ id }) => id).sort();
+  assert.deepEqual(await shown(), [24, ids(fresh, day, stopped, other)]);
+  assert.equal((await post(path, { hours: 5 })).status, 200);
+  assert.deepEqual(await shown(), [5, ids(fresh, stopped)]);
+  assert.deepEqual((await graph()).projects.map(({ name }: any) => name), ["Repo"], "the workspace without a session left goes with it");
+  assert.deepEqual(await (await request("/api/graph/waiting")).json(), { count: 1 });
+  restart();
+  assert.equal((await shown())[0], 5);
+  assert.equal((await post(path, { hours: 101 })).status, 200);
+  assert.deepEqual(await shown(), [101, ids(fresh, day, old, touched, stopped, other, { id: agyId }, { id: codexId })]);
+
+  for (const hours of [undefined, null, 0, -1, 2.5, 721, "5"]) {
+    const refused = await post(path, { hours });
+    assert.deepEqual([refused.status, (await refused.json()).error], [400, "Enter a whole number of hours from 1 to 720."]);
+  }
+  assert.equal((await post(path, { hours: 5 }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  // A folder where the file goes first: the save fails and the setting stays.
+  const saved = join(dir, "data", "graph-hide-after.json");
+  mkdirSync(`${saved}.tmp`);
+  const failed = await post(path, { hours: 5 });
+  assert.deepEqual([failed.status, (await failed.json()).error, (await shown())[0]], [500, "The setting could not be saved.", 101]);
+  rmSync(`${saved}.tmp`, { recursive: true });
+  for (const text of ["{\"half", "{\"hours\":0}", "null"]) {
+    writeFileSync(saved, text);
+    restart();
+    assert.equal((await shown())[0], 24, "a file that cannot be read stops nothing");
+  }
 });
 
 test("a session under Finished in the sidebar is not in the graph, at once and until something brings it back", async (t) => {

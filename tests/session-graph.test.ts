@@ -18,7 +18,7 @@ function world() {
   const log: MailboxState = { messages, reports: new Map(), questions: [], orchestrators: new Map(), formerOrchestrators: new Set() };
   const session = (fields: Partial<FullRow> = {}) => {
     const row: FullRow = { agent: "claude", id: randomUUID(), title: "A change", folder: linked, running: true, status: "idle", asking: undefined, asked: undefined,
-      lastWriteAt: now - hour, startedAt: 1, replyRevision: 10, lastReply: "Done so far.", pinned: false, uncertain: false, finished: false, ...fields } as FullRow;
+      lastWriteAt: now - hour, startedAt: 1, replyRevision: 10, lastReply: "Done so far.", pinned: false, uncertain: false, finished: false, lastEntryAt: fields.lastWriteAt ?? now - hour, ...fields } as FullRow;
     rows.push(row);
     return `${row.agent}:${row.id}`;
   };
@@ -37,7 +37,7 @@ function world() {
       log.questions.push({ id, session: side, at, text: "Which one?", choices: ["A", "B"] });
       return id;
     },
-    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", ...fields }),
+    graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", hideAfterHours: 24, ...fields }),
     find(side: string, fields: Partial<GraphFacts> = {}): GraphSession | undefined {
       return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
     } };
@@ -145,6 +145,85 @@ test("finished sessions leave by age, and a project with its last one", () => {
   assert.equal(w.graph({ now: now + 2 * hour }).projects[0]!.orchestrator?.state, "working");
 });
 
+/** One session in each state at rest, the last message of each `age` ago, in a project that a working session keeps. */
+function atRest(age: number) {
+  const w = world(), lastWriteAt = now - age;
+  w.orchestrator({ lastWriteAt });
+  w.session({ status: "running" });
+  const idle = w.session({ folder: project, lastWriteAt }), waiting = w.session({ lastWriteAt }), handedBack = w.session({ lastWriteAt }), told = w.session({ lastWriteAt }), later = w.session({ lastWriteAt });
+  w.say(waiting, idle, "question", { replyDue: true });
+  w.log.messages.at(-1)!.to = "claude:gone";
+  w.say(handedBack, role, "hand-back");
+  w.say(role, told, "wait");
+  w.choices.set(later, { choice: "later", at: now - minute, replyRevision: 10 });
+  return { w, sides: { idle, waiting, handedBack, told, later } };
+}
+
+test("a session at rest leaves after the hours the user set, whatever its state", () => {
+  const states = { idle: "idle", waiting: "waiting", handedBack: "idle", told: "waiting", later: "later" };
+  for (const hideAfterHours of [1, 24, 100]) {
+    const before = atRest(hideAfterHours * hour - minute), after = atRest(hideAfterHours * hour);
+    for (const [name, state] of Object.entries(states)) {
+      const side = name as keyof typeof states;
+      assert.equal(before.w.find(before.sides[side], { hideAfterHours })?.state, state, `${name} within ${hideAfterHours} h`);
+      assert.equal(after.w.find(after.sides[side], { hideAfterHours }), undefined, `${name} after ${hideAfterHours} h`);
+    }
+    assert.equal(after.w.find(role, { hideAfterHours })?.state, "asleep", "the orchestrator keeps its ring while its project shows");
+    assert.equal(after.w.graph({ hideAfterHours }).hideAfterHours, hideAfterHours);
+  }
+});
+
+test("a merged or closed session leaves after 12 hours or the user's, whichever comes first", () => {
+  const shown = (ago: number, hideAfterHours: number) => {
+    const w = world(), merged = w.session({ lastWriteAt: now - 13 * hour }), closed = w.session({ lastWriteAt: now - 13 * hour });
+    w.say(role, merged, "merged", { at: now - ago });
+    w.choices.set(closed, { choice: "closed", at: now - ago, replyRevision: 10 });
+    return [w.find(merged, { hideAfterHours })?.state, w.find(closed, { hideAfterHours })?.state];
+  };
+  assert.deepEqual(shown(11 * hour, 100), ["merged", "closed"]);
+  assert.deepEqual(shown(12 * hour, 100), [undefined, undefined]);
+  assert.deepEqual(shown(2 * hour, 3), ["merged", "closed"], "from the merge or the choice, not from the last message");
+  assert.deepEqual(shown(3 * hour, 3), [undefined, undefined]);
+});
+
+test("what works, asks or stopped before it finished always stays", () => {
+  const w = world(), lastWriteAt = now - 90 * day, find = (side: string, fields: Partial<GraphFacts> = {}) => w.find(side, { hideAfterHours: 1, ...fields })?.state;
+  const working = w.session({ lastWriteAt, status: "running" }), prompt = w.session({ lastWriteAt, status: "waiting" }), blocked = w.session({ lastWriteAt, status: "blocked" });
+  const reply = w.session({ lastWriteAt, asking: true, asked: "q" } as any), question = w.session({ lastWriteAt, folder: project }), halted = w.session({ lastWriteAt });
+  const answered = w.ask(question);
+  assert.deepEqual([working, prompt, blocked, reply, question, halted].map((side) => find(side)), ["working", "asking", "asking", "asking", "asking", "halted"]);
+  assert.deepEqual(w.graph({ hideAfterHours: 1 }).counts, w.graph({ hideAfterHours: 720 }).counts, "the number on Graph does not depend on the setting");
+  assert.equal(find(question, { stands: () => "answering" }), "idle", "its answer is still on its way");
+  w.settled.add(answered);
+  assert.equal(find(question), undefined);
+  // Nobody can say now that it stopped, which hides it no more than before.
+  assert.equal(find(halted, { mailbox: undefined, incomplete: true }), "idle");
+  w.rows.at(-1)!.uncertain = true;
+  assert.equal(find(halted), "idle");
+});
+
+test("a project leaves with its last shown session, unless its orchestrator works, asks or owes a reply", () => {
+  const w = world(), hideAfterHours = 5, lead = w.orchestrator({ lastWriteAt: now - 6 * hour }), one = w.session({ folder: project, lastWriteAt: now - 6 * hour });
+  const projects = () => w.graph({ hideAfterHours }).projects.map(({ orchestrator, sessions }) => [orchestrator?.state, sessions.length]);
+  assert.deepEqual([w.graph().projects.length, projects()], [1, []]);
+  w.rows[0]!.status = "running";
+  assert.deepEqual(projects(), [["working", 0]]);
+  w.rows[0]!.status = "idle";
+  const question = w.ask(lead);
+  assert.deepEqual(projects(), [["asking", 0]]);
+  w.settled.add(question);
+  w.say(one, role, "question", { replyDue: true });
+  assert.deepEqual(projects(), [["halted", 0]]);
+});
+
+test("the hours count from the last message or step, not from what an agent adds to an idle transcript", () => {
+  const w = world(), one = w.session({ folder: project, lastWriteAt: now - minute, lastEntryAt: now - 25 * hour });
+  assert.equal(w.find(one), undefined);
+  assert.equal(w.find(one, { hideAfterHours: 26 })?.state, "idle");
+  w.rows[0]!.lastEntryAt = 0;
+  assert.equal(w.find(one)?.state, "idle", "a transcript without times counts by its last write");
+});
+
 test("a session the sidebar finished leaves the graph and its counts, unless a question of its is open", () => {
   const w = world(), one = w.session(), done = w.session({ finished: true }), merged = w.session({ finished: true }), closed = w.session({ finished: true });
   w.orchestrator();
@@ -221,7 +300,7 @@ test("what the messages said of a change outlives them", () => {
   for (const [side, record] of recordsOf(w.log, () => undefined)) w.kept.set(side, record);
   w.log.messages.length = 0;
   w.log.formerOrchestrators.clear();
-  assert.deepEqual([w.find(merged), w.find(lead), w.find(handedBack)?.stage, w.graph().waiting], [undefined, undefined, "handed-back", []]);
+  assert.deepEqual([w.find(merged), w.find(lead), w.find(handedBack, { hideAfterHours: 41 * 24 })?.stage, w.graph().waiting], [undefined, undefined, "handed-back", []]);
   w.say(role, merged, "brief");
   assert.equal(w.find(merged), undefined, "a new brief does not undo a merge the mailbox forgot");
 });

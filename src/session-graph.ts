@@ -6,13 +6,12 @@ import { deviceOf, LOCAL_DEVICE, placeKey, placeOf } from "./devices.ts";
 import { roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
 import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
-import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, Stage } from "./store.ts";
+import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, GraphHideAfter, Stage } from "./store.ts";
 import type { Worktree } from "./workspace.ts";
 
 const HOUR = 60 * 60_000;
 const QUIET = HOUR / 4; // ms a session writes nothing before it can count as halted
-const DONE_SHOWN = 12 * HOUR; // how long a merged or closed session stays
-const OTHER_SHOWN = 24 * HOUR; // how long any other session at rest stays after its last write
+const DONE_SHOWN = 12 * HOUR; // how long a merged or closed session stays at most
 
 /**
  * What the graph shows a session as, one of:
@@ -21,7 +20,7 @@ const OTHER_SHOWN = 24 * HOUR; // how long any other session at rest stays after
  * `waiting`: it is idle until another session replies (`waitsFor`), or its orchestrator told it to wait;
  * `halted`: it is idle with work left or a reply owed, and nothing will wake it. The screen says "Stopped";
  * `later`: halted, and hidden from the user's list until the next day;
- * `closed`: the user closed it, so it no longer counts and leaves the graph after 12 hours; `merged`: its change is in;
+ * `closed`: the user closed it, so it no longer counts and leaves the graph after 12 hours at most; `merged`: its change is in;
  * `asleep`: an orchestrator that is idle, which is no problem; `idle`: any other session at rest.
  * Not to be taken for `status`, the state of its process, where `stopped` says only that none runs.
  */
@@ -74,6 +73,7 @@ export interface Graph {
   waiting: GraphWaiting[]; // questions and requests, oldest first, then halted sessions, and what is only listed (`answering`)
   /** How much of `waiting` the user still has to deal with. Absent while `incomplete`, when nobody can say. */
   counts?: { asking: number; halted: number };
+  hideAfterHours: number; // the user's setting: a session at rest for longer is not here
   notice?: string; // why there are no lines
   /** The mailbox could not be read now, so `waiting` lacks its questions and the halted sessions. */
   incomplete?: true;
@@ -123,6 +123,7 @@ export interface GraphFacts {
   recordOf(session: Side): ChangeRecord | undefined; // recordsOf, else what was kept
   choiceOf(agent: Agent, id: string): GraphChoice | undefined;
   stands(questionId: string): Standing;
+  hideAfterHours: number;
   /** The mailbox could not be read now, so nobody can say who waits for a reply. */
   incomplete?: boolean;
 }
@@ -159,7 +160,7 @@ export function recordsOf(mailbox: MailboxState, kept: (session: Side) => Change
 }
 
 /** The graph those facts make. */
-export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
+export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, hideAfterHours, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
   const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
   for (const [project, session] of mailbox?.orchestrators ?? []) if (session) roleOf.set(session, project);
   const questions = new Map<Side, AskedQuestion[]>();
@@ -201,14 +202,18 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const quiet = !finished && !working && !asks && !asked.length && !row.uncertain && now - lastSign >= QUIET;
     // A brief is due from its session's start until its hand-back, so a session that owes counts only when it waits for
     // nothing itself. An orchestrator that owes counts also while other work of its is out.
-    const halted = quiet && !incomplete && (held !== undefined ? owes.length > 0
-      : !closed && !toldToWait && !waits.length && (workLeft || owes.length > 0));
+    const stuck = held !== undefined ? owes.length > 0 : !closed && !toldToWait && !waits.length && (workLeft || owes.length > 0);
+    const halted = quiet && !incomplete && stuck;
     const waitsFor = waits.findLast(({ kind }) => kind !== "brief")?.to;
     const state: GraphState = asks ? "asking" : working ? "working" : closed ? "closed" : merged && !halted ? "merged"
       : halted ? (choice ? "later" : "halted") : held !== undefined ? "asleep" : waitsFor || (toldToWait && workLeft) ? "waiting" : "idle";
     const since = state === "closed" ? choice!.at : state === "merged" ? record!.at! : row.lastWriteAt;
-    const shown = !finished && (state === "closed" || state === "merged" ? now - since < DONE_SHOWN
-      : state !== "idle" && state !== "waiting" && state !== "asleep" || unfinished || now - row.lastWriteAt < OTHER_SHOWN);
+    // What works, asks or stopped always stays, also while nobody can say yet that it stopped (`stuck`) and while the
+    // user's answer is on its way. The rest leaves by its last message: an agent writes to an idle transcript too.
+    const stays = state === "asking" || state === "working" || state === "halted" || asked.length > 0 || (state === "idle" && stuck && !choice);
+    const restsSince = state === "closed" || state === "merged" ? since : Math.min(row.lastEntryAt || Infinity, row.lastWriteAt);
+    const restShown = Math.min(hideAfterHours * HOUR, state === "closed" || state === "merged" ? DONE_SHOWN : Infinity);
+    const shown = !finished && (stays || now - restsSince < restShown);
     const { reviewing: _, ...summary } = report ?? { reviewing: [] };
     const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, agentName: agentNames[row.agent],
       status: row.status, state, since, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
@@ -254,27 +259,27 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     ...shown.filter(({ drawn }) => drawn.state === "halted").map(({ drawn }): GraphWaiting => ({ kind: "halted", session: drawn.key, at: drawn.since })).sort(byTime)];
   const halted = waiting.filter(({ kind }) => kind === "halted").length;
   const asking = waiting.filter((item) => item.kind === "request" || (item.kind === "question" && !item.answering)).length;
-  return { projects, lines: [...lines.values()], waiting, ...(incomplete ? {} : { counts: { asking, halted } }) };
+  return { projects, lines: [...lines.values()], waiting, hideAfterHours, ...(incomplete ? {} : { counts: { asking, halted } }) };
 }
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */
-export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, places }: {
+export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, hideAfter, places }: {
   listing: (wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) => Promise<{ rows: FullRow[]; warning?: string }>;
   mailbox: Pick<MailboxLog, "read">; records: Pick<ChangeRecords, "get" | "keep">;
-  choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; places: () => Promise<Places>;
+  choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; hideAfter: Pick<GraphHideAfter, "hours">; places: () => Promise<Places>;
 }) {
   return {
     async read(): Promise<Graph> {
-      const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), now = Date.now(), incomplete = "unavailable" in found && !found.missing;
+      const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), now = Date.now(), hideAfterHours = hideAfter.hours, incomplete = "unavailable" in found && !found.missing;
       // Every session a rule could show. What works or needs the user comes anyway.
       const named = new Set<Side>([...log?.reports.keys() ?? [], ...log?.questions.map(({ session }) => session) ?? [],
         ...[...log?.orchestrators.values() ?? []].flatMap((session) => session ?? []), ...log?.messages.flatMap(({ from, to }) => [from, to ?? from]) ?? []]);
-      const { rows, warning } = await listing((conversation) => named.has(sideOf(conversation)) || now - conversation.lastWriteAt < OTHER_SHOWN
+      const { rows, warning } = await listing((conversation) => named.has(sideOf(conversation)) || now - conversation.lastWriteAt < hideAfterHours * HOUR
         || known.placeOf(conversation.folder).linked || choices.get(conversation.agent, conversation.id) !== undefined);
       const records = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>();
       // Unsaved, it is worked out again from the messages at the next read, for as long as the mailbox has them.
       try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
-      return { ...graphOf({ rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, incomplete }),
+      return { ...graphOf({ rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, hideAfterHours, incomplete }),
         ...("unavailable" in found ? { notice: found.unavailable } : {}), ...(incomplete ? { incomplete } : {}), ...(warning ? { warning } : {}) };
     },
   };

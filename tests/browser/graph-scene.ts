@@ -32,7 +32,7 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
     // One id per title: the app keeps Claude Code's list for 5 s, also from the scene before this one.
     const hash = createHash('sha256').update(title).digest('hex'), id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
     transcript(dir, 'claude', id, [{ type: 'ai-title', aiTitle: title, sessionId: 'x' }, said('u1', 1, 'user', 'Look at this.'),
-      said('a1', 2, 'assistant', [{ type: 'text', text: reply }])].map((line) => ({ ...line, cwd: folder })), Date.now() - age * minute);
+      said('a1', 2, 'assistant', [{ type: 'text', text: reply }])].map((line) => ({ ...line, ...('timestamp' in line ? { timestamp: new Date(Date.now() - age * minute).toISOString() } : {}), cwd: folder })), Date.now() - age * minute);
     if (run) agents.push({ kind: 'background', id: id.slice(0, 8), sessionId: id, pid: process.pid, cwd: folder, status: run === 'busy' ? 'busy' : 'idle', state: { busy: 'working', idle: 'done', asks: 'blocked' }[run] });
     writeFileSync(claudeAgents.list, JSON.stringify(agents));
     return `claude:${id}` as Address;

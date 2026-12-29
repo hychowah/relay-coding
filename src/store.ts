@@ -216,7 +216,7 @@ export class ChangeRecords {
 }
 
 /** What the user chose for a session in the graph: `later`, off their list until the next day, or `closed`, no longer
-    counted and gone from the graph 12 hours later. `replyRevision` is the
+    counted and gone from the graph at most 12 hours later. `replyRevision` is the
     session's latest reply when they chose, so a newer one ends the choice (session-graph.ts). */
 export interface GraphChoice { choice: "later" | "closed"; at: number; replyRevision: number }
 export class GraphChoices {
@@ -235,6 +235,32 @@ export class GraphChoices {
     const choices = { ...this.choices, [`${agent}:${id}`]: choice };
     save(this.file, choices);
     this.choices = choices;
+  }
+}
+
+/** After how many hours without a message a session at rest leaves the graph (session-graph.ts). At most as long as the
+    mailbox keeps its messages. A file that cannot be read, or says anything else, counts as the default. */
+export class GraphHideAfter {
+  static readonly MOST = 30 * 24;
+  static valid(hours: unknown): hours is number { return Number.isSafeInteger(hours) && (hours as number) >= 1 && (hours as number) <= GraphHideAfter.MOST; }
+  private readonly file: string;
+  private saved = 24;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "graph-hide-after.json");
+    try {
+      const hours: unknown = JSON.parse(readFileSync(this.file, "utf8"))?.hours;
+      if (GraphHideAfter.valid(hours)) this.saved = hours;
+    } catch { /* No file, or one that cannot be read. */ }
+  }
+
+  get hours() { return this.saved; }
+
+  /** Throws, with nothing changed, when it cannot be saved. */
+  set(hours: number) {
+    save(this.file, { hours });
+    this.saved = hours;
   }
 }
 

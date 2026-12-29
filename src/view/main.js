@@ -3,7 +3,7 @@
 // stream says it changed. Context: home reports its workspace's target id (none while the
 // graph shows with no session open in its panel), a conversation its agent and id, a draft
 // its id; never paths, titles or messages.
-import { api, html, lazy, oneAtATime, pathOf, render } from './ui.js';
+import { api, html, lazy, oneAtATime, pathOf, render, useState } from './ui.js';
 import { useErrorBoundary } from './preact.js';
 import { useCodeBrowser } from './code-browser.js';
 import { ResizeHandle, Workbench } from './workbench.js';
@@ -18,6 +18,7 @@ import { agentTarget, connectBridge, recordActivity } from './bridge.js';
 import { connectUpdates } from './updates.js';
 import { keepForReload, restored, takeReloadValue, watchVersion } from './refresh.js';
 import { ViewSwitch, rememberView, rememberedView } from './view-switch.js';
+import { HideAfter } from './hide-after.js';
 
 if (new URLSearchParams(location.search).has('reportForm')) {
   const { mountReportForm } = await import('./report-form.js');
@@ -459,11 +460,12 @@ function App() {
 }
 // The graph under its switch, which works whatever becomes of the graph.
 function GraphView({ chat }) {
-  const [failure, retry] = useErrorBoundary((error) => console.error(error));
+  const [failure, retry] = useErrorBoundary((error) => console.error(error)), [hours, setHours] = useState();
   return html`<section class="graph-view" aria-label="All projects">
-    <header><${ViewSwitch} view="graph" choose=${app.chooseView} /></header>
+    <header><${ViewSwitch} view="graph" choose=${app.chooseView} />
+      <${HideAfter} hours=${hours} saved=${(hours) => { setHours(hours); readGraph(); }} /></header>
     ${failure ? html`<div class="graph-empty"><p class="error" role="status">The graph could not be shown.</p><button type="button" onClick=${retry}>Try again</button></div>`
-      : html`<${Graph} app=${app} phone=${narrow.matches} panel=${state.panel} open=${onScreen()} snapshot=${state.snapshot} chat=${chat} />`}
+      : html`<${Graph} app=${app} phone=${narrow.matches} panel=${state.panel} open=${onScreen()} snapshot=${state.snapshot} chat=${chat} onHours=${setHours} />`}
   </section>`;
 }
 narrow.addEventListener('change', () => update({ barOpen: !narrow.matches }));

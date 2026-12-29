@@ -14,7 +14,12 @@
 .bar > .view-switch { margin: 10px 12px 0; }
 
 .graph-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.graph-view > header { flex: none; display: flex; padding: 10px 24px; }
+.graph-view > header { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 10px 24px; }
+.hide-after-label { margin-left: auto; min-height: 38px; color: var(--muted); white-space: nowrap; }
+.hide-after { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.hide-after label { min-height: 38px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.hide-after input { width: 68px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
+.hide-after p { order: -1; margin: 0; font-size: 13px; }
 .graph { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .graph-notes { padding: 0 24px 6px; }
 .graph-notes p { margin: 0; }
@@ -143,6 +148,13 @@
 @media (max-width: 760px) {
   .graph-view > header { padding: 10px 12px; }
   .graph-view > header .view-switch { flex: 1; }
+  .hide-after-label { min-height: 46px; }
+  /* A row of its own under the switch, only while it is open. */
+  .hide-after { width: 100%; }
+  .hide-after label { flex: 1; }
+  .hide-after input { min-height: 44px; }
+  .hide-after button { min-height: 44px; }
+  .hide-after p { order: 0; width: 100%; }
   .view-switch button { padding-block: 9px; }
   .overlay-place { top: 24px; bottom: 0; left: 0; right: 0; align-items: flex-end; }
   .overlay-place.whole { top: 0; left: 0; right: 0; }

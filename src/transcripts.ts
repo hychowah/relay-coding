@@ -29,8 +29,9 @@ type Paged<E extends Entry> = E & { source: number; position: number };
 /**
  * The last ENTRIES_SHOWN entries before byte `before` (the end by default), decoded from a window at the end that
  * doubles until it holds more or reaches the start, a batch at a time, so memory follows the page, not the window. The
- * reply revision is the position of the page's latest unread entry, and the last reply the start of its text on one line.
- * Without `bodies` (a listing, which needs only those two), the page keeps no parts. `before` in the answer is the byte
+ * reply revision is the position of the page's latest unread entry, and the last reply the start of its text on one line;
+ * `lastEntryAt` is when its latest entry with a time was written, or zero.
+ * Without `bodies` (a listing, which needs only those three), the page keeps no parts. `before` in the answer is the byte
  * offset of the page's first record, when records come before it.
  */
 export async function page<E extends Entry>(file: TranscriptFile, decoder: () => (line: Line) => E | undefined,
@@ -56,7 +57,7 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
     const entries = kept.slice(-ENTRIES_SHOWN), first = entries[0]?.source;
     const replyRevision = entries.findLast((entry) => entry.unread)?.position ?? 0;
     return { entries, replyRevision, lastReply: replyRevision && reply ? replyLine(reply) : "",
-      before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
+      lastEntryAt: entries.findLast((entry) => entry.time)?.time ?? 0, before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
   } finally { await handle.close(); }
 }
 
@@ -131,14 +132,16 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
   } };
 }
 
-/** A conversation's latest readable reply: its position, or zero, and the start of its text on one line. */
-export interface LatestReply { replyRevision: number; lastReply: string }
-export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "" };
+/** A conversation's latest readable reply: its position, or zero, and the start of its text on one line. With it,
+    `lastEntryAt`: when its latest message or step was written (ms), or zero. The file can be written later than that:
+    an agent also adds titles, modes and costs to an idle transcript. */
+export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number }
+export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "", lastEntryAt: 0 };
 
 /** A described transcript's latest reply, read once, also by listings that overlap (a failed read counts as none and is
     tried again at the next look). */
 export async function latestReply<E extends Entry>(entry: { reply?: LatestReply; replying?: Promise<LatestReply | undefined> }, file: TranscriptFile, decoder: () => (line: Line) => E | undefined) {
-  entry.reply ??= await (entry.replying ??= page(file, decoder, { bodies: false }).then(({ replyRevision, lastReply }) => ({ replyRevision, lastReply }), () => undefined)
+  entry.reply ??= await (entry.replying ??= page(file, decoder, { bodies: false }).then(({ replyRevision, lastReply, lastEntryAt }) => ({ replyRevision, lastReply, lastEntryAt }), () => undefined)
     .finally(() => { entry.replying = undefined; }));
   return entry.reply ?? NO_REPLY;
 }

@@ -35,8 +35,8 @@ function hubSaying({ orchestrator, messagesWaiting }, reviews) {
 
 /** `phone`: whether the style sheet's condition for a phone holds; a width measured here would change with the scrollbar
  * each layout brings or takes. `panel`: what the user picked, `open`: the open session's conversation while the panel shows it, with its `snapshot`
- * and `chat(cards)`, which draws it. All are main.js's. */
-export function Graph({ app, phone, panel, open, snapshot, chat }) {
+ * and `chat(cards)`, which draws it. `onHours` hears the hide-after setting of each reading. All are main.js's. */
+export function Graph({ app, phone, panel, open, snapshot, chat, onHours }) {
   const [graph, setGraph] = useState(null), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
   const load = useRef(null);
   load.current ??= oneAtATime(async () => {
@@ -44,7 +44,7 @@ export function Graph({ app, phone, panel, open, snapshot, chat }) {
     if (ok) {
       // A stop seen while a card shows the session's draft keeps it, also when this reading takes the card away.
       if (!body.warning) for (const { orchestrator, sessions } of body.projects) for (const session of [orchestrator, ...sessions]) if (session) showStatus(pathOf(session), session.status);
-      setGraph(body); setError(''); setStamp((count) => count + 1);
+      setGraph(body); onHours(body.hideAfterHours); setError(''); setStamp((count) => count + 1);
     } else setError(body.error || 'The graph could not be read.');
   });
   useEffect(() => {
@@ -97,7 +97,7 @@ export function Graph({ app, phone, panel, open, snapshot, chat }) {
       ${graph?.warning && html`<p class="quiet" role="status">${graph.warning}</p>`}</div>`}
     <div class="graph-space" ref=${space} inert=${!!panel}>
       ${!graph && !error && html`<p class="graph-empty quiet" role="status">Loading the graph…</p>`}
-      ${empty && html`<p class="graph-empty quiet">No session is running or unfinished.</p>`}
+      ${empty && html`<p class="graph-empty quiet">No session to show. Those at rest for more than ${graph.hideAfterHours === 1 ? 'an hour' : `${graph.hideAfterHours} hours`} are hidden. To see older ones, change “Hide after ${graph.hideAfterHours} h” above.</p>`}
       ${layout && !empty && html`<${Canvas} graph=${graph} layout=${layout} names=${names} sessions=${sessions} picked=${picked} panel=${panel} app=${app} />`}
     </div>
     ${layout?.phone && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel} />`}

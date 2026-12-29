@@ -30,7 +30,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, LastModels, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHideAfter, LastModels, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -646,17 +646,24 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
-  const mailbox = mailboxLog(mailboxDir), graphChoices = new GraphChoices(dataDir);
+  const mailbox = mailboxLog(mailboxDir), graphChoices = new GraphChoices(dataDir), hideAfter = new GraphHideAfter(dataDir);
   const questions = createMailboxQuestions({ mailbox, settled: new SettledQuestions(dataDir), queued: ({ agent, id }, requestId) => {
     // A halted queue keeps its entries and never sends them, so an answer in one is not on its way.
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
   } });
-  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions,
+  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, hideAfter,
     places: async () => placesOf(await listings(workspaces()), existsSync) });
   app.get("/api/graph", async (c) => {
     try { return c.json(await graph.read()); }
     catch (error) { return c.json(failed("The graph could not be read", error), 502); }
+  });
+  app.post("/api/graph/hide-after", async (c) => {
+    const { hours } = await body(c);
+    if (!GraphHideAfter.valid(hours)) return c.json({ error: `Enter a whole number of hours from 1 to ${GraphHideAfter.MOST}.` }, 400);
+    try { hideAfter.set(hours); }
+    catch { return c.json({ error: "The setting could not be saved." }, 500); }
+    return c.json({ ok: true });
   });
   // Only how much waits, for the switch beside the sidebar, which asks apart so that no listing waits for it.
   app.get("/api/graph/waiting", async (c) => {

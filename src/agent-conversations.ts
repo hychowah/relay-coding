@@ -40,10 +40,11 @@ export interface Candidate {
 
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with
     `oneLine` (agent-shared.ts). `startedAt`: when it started (ms), or zero. `replyRevision`: the position of its latest
-    readable agent output, or zero, and `lastReply` the start of that output on one line; a row not listed may have neither.
+    readable agent output, or zero, and `lastReply` the start of that output on one line; `lastEntryAt`: when its latest
+    message or step was written (ms), or zero. A row not listed may have none of the three.
     `activity`: what it is doing, one answer for its row, the workspace counts and its snapshot; `running`: its row
     shows as active. */
-export interface Listed { id: string; title: string; folder: string; startedAt: number; lastWriteAt: number; replyRevision: number; lastReply: string;
+export interface Listed { id: string; title: string; folder: string; startedAt: number; lastWriteAt: number; replyRevision: number; lastReply: string; lastEntryAt: number;
   activity: SessionActivity & { running: boolean } }
 
 /** A conversation as its snapshot shows it. `before`: the position of the page's first record, when records come

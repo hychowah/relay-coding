@@ -85,7 +85,16 @@ it is left out while it is not known. A session under **Finished**, by hand or b
 sidebar no longer has room for), is not in the graph and does not count, until something brings it back to **Recent**.
 One that asks you something through the mailbox stays until you answer or dismiss the question. A finished orchestrator
 keeps its ring only while another session keeps its project there, and never shows as stopped.
-The browser remembers your choice. Switching keeps the open session, its unsent message, the open files and the
+
+**Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
+message. Press it and enter 1 to 720 whole hours; it holds for every screen of the app. It counts for every session
+that is idle, waits for another session or was put off until tomorrow. A merged or closed one leaves after 12 hours or
+after your number, whichever comes first. A session that works, asks you something or shows as stopped always stays, so
+the number on **Graph** does not change. An orchestrator keeps its ring while its project shows. A project leaves with
+its last session; its orchestrator alone keeps it only while it works, asks or owes a reply. When nothing is left, the
+graph says so.
+
+The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
 terminal. What Relay opens always shows in Workspace.
 
 In the graph each project has a ring for its orchestrator, with its sessions beside it and you in the middle (below the
@@ -115,12 +124,12 @@ Choose **You** for everything that waits, in all projects:
 - **Needs your answer**: a prompt, an approval or a reply that asks, with the same controls as in the conversation.
 - **Stopped before it finished**: a session with work left that has been quiet for 15 minutes, asks nothing and waits for
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
-  the next midnight. **Close** stops counting it and takes it off the graph 12 hours later; the session itself does
+  the next midnight. **Close** stops counting it and takes it off the graph at most 12 hours later; the session itself does
   not change.
 
 An unsent answer is kept like an unsent message. An answer to a session's own words is that conversation's unsent message,
 so it is the same in Chat and in Workspace; when that message has files or mentions, the card opens Chat to finish it. When
-a card leaves, comes in above others or has nothing more to answer, the cards take no click for a second. A merged change leaves the graph 12 hours after the merge. When the
+a card leaves, comes in above others or has nothing more to answer, the cards take no click for a second. A merged change leaves the graph at most 12 hours after the merge. When the
 mailbox cannot be read, the graph shows the sessions without lines, and says why.
 
 ### Mention another session

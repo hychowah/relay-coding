@@ -202,7 +202,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
   const rowOf = (conversation: Conversation, now = activity(conversation)): Listed => {
     const { id, title, folder, startedAt, lastWriteAt, reply } = conversation;
-    return { id, title, folder, startedAt, lastWriteAt, replyRevision: reply.replyRevision, lastReply: reply.lastReply, activity: now };
+    return { id, title, folder, startedAt, lastWriteAt, ...reply, activity: now };
   };
 
   // A listed transcript's row for the sidebar, described through this listing's cache.

@@ -141,7 +141,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   // A conversation this app's connection follows shows as active however long its rollout has been quiet.
   const rowOf = (conversation: Conversation, { followed, ...now } = activityOf(conversation)): Listed => {
     const { id, title, folder, startedAt, lastWriteAt, reply } = conversation;
-    return { id, title, folder, startedAt, lastWriteAt, replyRevision: reply.replyRevision, lastReply: reply.lastReply, activity: { ...now, running: conversation.running || followed } };
+    return { id, title, folder, startedAt, lastWriteAt, ...reply, activity: { ...now, running: conversation.running || followed } };
   };
 
   // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection

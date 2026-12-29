@@ -392,6 +392,13 @@ hosts). The coding mailbox follows its own section.
   of what it says. Only `src/mailbox-log.ts` reads it, by the tables' contract (Coding
   mailbox, below), and bounds its text. What the user answered, dismissed or put
   off in the graph is kept in this app's own data.
+- A file a session showed is served only by its id, through
+  `src/mailbox-log.ts`, as an attachment that is never a page of this origin,
+  and drawn only in the viewer (`src/view/file-viewer.js`): HTML as in Design's
+  plain preview, a PDF by pdf.js as canvases only, with no script, form or link
+  of the file. pdf.js's worker may load only this app's own scripts. No path in
+  a reply is parsed or served. No Relay operation, view context, recording or
+  assistant check carries a file, its name or its title.
 - Every good account usage reading is logged for good in `usage-log.jsonl` in
   the data folder: only the figures the screen shows (fields in
   `docs/setup.md`), nothing of any conversation. Logging never starts a read.
@@ -425,6 +432,13 @@ live-only delivery.
   never one from a tool's input. A log that cannot be written never stops, repeats
   or changes a delivery between sessions; a start, or a message to an orchestrator,
   needs it and is refused without it. All text in it is untrusted and private.
+- `session-files.ts` alone keeps files a session shows the user: a private copy
+  made at the call, of a regular file reached without a link, in a worktree of
+  the caller's repository or the session's own folder under the temporary
+  folder, of a listed type checked against its bytes, within its limits. It
+  guards against naming a private path, not against an agent that copies one. A
+  file can be opened for a day, and an open question keeps its files; a full
+  store refuses a new file and drops none.
 - Claude Code: delivery goes only through `deliver` in
   `src/claude/claude-delivery.ts`, the operation the screen's send uses, with
   the same rules: a resume without the message, delivery only to the worker the

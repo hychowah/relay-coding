@@ -47,9 +47,10 @@ test("the graph lists sessions the sidebar's cut leaves out, with their last rep
   assert.deepEqual(waiting.map(({ kind, text }: any) => [kind, text]), [["question", "Which?"]]);
   assert.deepEqual(await (await request("/api/graph/waiting")).json(), { count: 1 });
 
-  const pair = await request("/api/graph/messages?" + new URLSearchParams({ a: old.side, b: `orchestrator:${repo}` }));
+  const pair = await request("/api/graph/messages?" + new URLSearchParams([["side", old.side], ["side", `orchestrator:${repo}`]]));
   assert.deepEqual((await pair.json()).messages.map(({ kind, text }: any) => [kind, text]), [["brief", "brief"]]);
-  assert.equal((await request("/api/graph/messages?a=x&b=y")).status, 400);
+  for (const wrong of ["side=x&side=y", `side=${old.side}`, `side=${old.side}&side=${old.side}`, [1, 2, 3, 4, 5].map(() => `side=claude:${randomUUID()}`).join("&")])
+    assert.equal((await request(`/api/graph/messages?${wrong}`)).status, 400);
   for (const path of ["/api/graph", "/api/graph/waiting", "/api/graph/messages"]) assert.equal((await request(path, { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
 
   // Two files of one conversation are one session.
@@ -422,8 +423,15 @@ test("the user asks another project's orchestrator and then tells the session, e
   assert.deepEqual([daemon.requests.length, await item()], [2, undefined]);
 
   const choices = await (await request(`${one.path}/asks`)).json();
-  assert.deepEqual([choices.from, choices.asks, choices.projects.filter(({ name }: any) => ["ledger", "Repo"].includes(name)).map(({ name, problem }: any) => [name, problem])], ["Repo", [], [["ledger", undefined]]]);
+  assert.deepEqual([choices.from, choices.asks, choices.projects.filter(({ project }: any) => ["ledger", "Repo"].includes(project.name)).map(({ project, problem }: any) => [project.name, problem])], ["Repo", [], [["ledger", undefined]]]);
   assert.equal((await post("/api/graph/hidden", { project: "/srv/example/ledger", hidden: true })).status, 200);
-  assert.ok(!(await (await request(`${one.path}/asks`)).json()).projects.some(({ name }: any) => name === "ledger"));
+  assert.ok(!(await (await request(`${one.path}/asks`)).json()).projects.some(({ project }: any) => project.name === "ledger"));
   assert.equal((await post(`${one.path}/asks`, { id: first.id, rev: 0, action: "dismiss" }, { "sec-fetch-site": "cross-site" })).status, 403);
+});
+
+test("a half that left the graph long ago is still found, whole", async (t) => {
+  const { claude, db, graph, linked } = await graphed(t), one = claude(linked, hour), old = claude("/srv/example/ledger", 40 * 24 * hour);
+  postStatus(db, one.side, { feature: { name: "Stream it", sessions: [old.side], mergesFirst: old.side } });
+  const { features } = await graph(), half = features[0].halves.find(({ key }: any) => key === old.side);
+  assert.deepEqual([features[0].first, half.away, half.project, half.session.conversation.id], [old.side, "left", "ledger", old.id]);
 });

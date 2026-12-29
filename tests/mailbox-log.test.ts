@@ -52,7 +52,7 @@ test("an orchestrator is its role in every message, so a handover moves nothing"
   assert.deepEqual(after.messages.map(({ from, to }) => [from, to]), [[first, worker], [worker, role]]);
   assert.deepEqual([...after.formerOrchestrators], [first]);
   assert.deepEqual(after.orchestrators.get("/srv/relay"), second);
-  const pair = log.between(role, worker);
+  const pair = log.between([role, worker]);
   assert.ok("messages" in pair);
   assert.deepEqual(pair.messages.map(({ text }) => text), ["Full text\nof it"]);
   assert.notEqual(pair.messages[0]!.id, before);
@@ -118,7 +118,7 @@ test("a mailbox that is missing, open to others, linked, damaged or locked says 
   assert.match(why(mailboxLog(link)), /not a private file/);
   db.exec("BEGIN EXCLUSIVE");
   assert.match(why(), /could not be read/);
-  assert.ok("unavailable" in log.between("a", "b"));
+  assert.ok("unavailable" in log.between(["a", "b"]));
   db.exec("ROLLBACK");
   assert.equal(why(), undefined);
   const damaged = join(root, "damaged");
@@ -160,4 +160,18 @@ test("the role is told as held, released or never held, and what cannot be read 
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   chmodSync(file, 0o666);
   assert.deepEqual(log.role("/srv/example/repo"), { kind: "unreadable" });
+});
+
+test("a shared feature is read from a status bounded, with only real other sessions, and messages among several sides come together", (t) => {
+  const { read, say, db, log } = mailbox(t), one = someone(), two = someone(), three = someone(), four = someone();
+  const feature = (value: unknown) => { db.prepare("INSERT INTO session_statuses VALUES (?, 1, ?) ON CONFLICT (session) DO UPDATE SET status = excluded.status").run(one, JSON.stringify({ feature: value })); return read().reports.get(one)!.feature; };
+  assert.deepEqual(feature({ name: "Stream\nthe export", sessions: [two, one, "nobody"], mergesFirst: two }), { name: "Stream the export", sessions: [two], mergesFirst: two });
+  assert.deepEqual(feature({ name: "x".repeat(500), sessions: [two, three, four, someone()], mergesFirst: "first" })!.sessions.length, 3);
+  assert.ok(feature({ name: "x".repeat(500), sessions: [two] })!.name.length <= 120);
+  for (const none of [undefined, 5, { name: "x" }, { sessions: [two] }, { name: "x", sessions: [one] }, { name: "x", sessions: two }]) assert.equal(feature(none), undefined);
+  say(one, two, "question", { body: "1" });
+  say(two, three, "note", { body: "2" });
+  say(three, four, "note", { body: "3" });
+  const among = log.between([one, two, three]);
+  assert.deepEqual("messages" in among && among.messages.map(({ text }) => text), ["1", "2"]);
 });

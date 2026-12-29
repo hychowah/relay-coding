@@ -39,7 +39,9 @@ export interface LoggedMessage {
 /** What a session last said of itself, and when. */
 export interface Report { at: number; purpose?: string; now?: string; done: string[]; next: string[]; decided: string[]; reviewing: Side[];
   /** Another project that must change too: `project` in the session's own words, a name or a path, never to be used as either. */
-  needsProject?: { project: string; why: string } }
+  needsProject?: { project: string; why: string };
+  /** A change it builds with sessions of other projects, as it says itself: the others, and which of all merges first. */
+  feature?: { name: string; sessions: Side[]; mergesFirst?: Side } }
 /** Why the mailbox says nothing, a sentence for the screen. `missing`: there is none. Otherwise it could not be read
     now, so what it holds is not known. */
 export interface Unavailable { unavailable: string; missing?: true }
@@ -135,10 +137,13 @@ export function mailboxLog(directory: string) {
         if (typeof row.session !== "string" || !SESSION.test(row.session) || !status || typeof status !== "object") return [];
         const purpose = text(status.purpose, 300), now = text(status.now, 120);
         const project = text(status.needsProject?.project, 300), why = text(status.needsProject?.why, 300);
+        const feature = text(status.feature?.name, 120), first = text(status.feature?.mergesFirst, 100);
+        const others = texts(status.feature?.sessions, 3, 100).filter((session) => SESSION.test(session) && session !== row.session);
         return [[row.session, { at: Number(row.updated_at), ...(purpose ? { purpose } : {}), ...(now ? { now } : {}),
           done: texts(status.done, 8, 120), next: texts(status.next, 8, 120), decided: texts(status.decided, 8, 200),
           reviewing: texts(status.reviewing, 10, 100).filter((session) => SESSION.test(session)),
-          ...(project && why ? { needsProject: { project, why } } : {}) }] as const];
+          ...(project && why ? { needsProject: { project, why } } : {}),
+          ...(feature && others.length ? { feature: { name: feature, sessions: others, ...(first && SESSION.test(first) ? { mergesFirst: first } : {}) } } : {}) }] as const];
       }));
       // The newest ones: the mailbox keeps those the user settled in this app open for good.
       const questions = db.prepare(`${OPEN_QUESTIONS} ORDER BY asked_at DESC, rowid DESC LIMIT ${QUESTIONS_SHOWN}`).all().reverse().flatMap(askedQuestion);
@@ -163,12 +168,12 @@ export function mailboxLog(directory: string) {
     /** The question `id`, however old, while its session has not closed it. */
     question: (id: string): AskedQuestion | Unavailable | undefined => reading((db) => db.prepare(`${OPEN_QUESTIONS} AND id = ?`).all(id).flatMap(askedQuestion)[0]),
 
-    /** The newest messages between two sides, oldest first, each with its text (up to 32,000 characters). */
-    between: (a: Side, b: Side): { messages: (LoggedMessage & { text: string })[] } | Unavailable => reading((db) => {
-      const pair = messagesIn(db, holdersOf(orchestratorsIn(db)))
-        .filter(({ from, to }) => (from === a && to === b) || (from === b && to === a)).slice(-PAIR_SHOWN);
+    /** The newest messages among these sides, oldest first, each with its text (up to 32,000 characters). */
+    between: (sides: Side[]): { messages: (LoggedMessage & { text: string })[] } | Unavailable => reading((db) => {
+      const among = messagesIn(db, holdersOf(orchestratorsIn(db)))
+        .filter(({ from, to }) => to && from !== to && sides.includes(from) && sides.includes(to)).slice(-PAIR_SHOWN);
       const body = db.prepare(`SELECT substr(body, 1, ${BODY}) AS body FROM session_messages WHERE seq = ?`);
-      return { messages: pair.map((message) => ({ ...message, text: String(body.get(message.seq)?.body ?? "") })) };
+      return { messages: among.map((message) => ({ ...message, text: String(body.get(message.seq)?.body ?? "") })) };
     }),
 
     /** Calls `onChange` once it watches and after each write to the mailbox, also one created later, until the stop. */

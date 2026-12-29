@@ -132,18 +132,15 @@ export function AskAProject({ session, text, app, sent }) {
     return () => clearInterval(timer);
   }, [moving]);
   const reload = () => Promise.all([load(), app.refresh(), app.reloadBar()]);
-  const why = text.trim(), asks = choices?.asks ?? [], project = chosen && choices?.projects.find(({ path }) => path === chosen.path);
-  const fresh = project && !asks.some((ask) => ask.project?.key === project.key ) && {
-    id: chosen.id, rev: 0, step: 'ask', how: 'open', named: project.name, why, at: 0, from: choices.from, project, orchestrator: project.orchestrator, problem: project.problem,
-    holder: project.orchestrator && `${project.orchestrator.conversation.agent}:${project.orchestrator.conversation.id}`,
-    own: { project: project.path, why }, offers: project.problem ? [] : ['ask'] };
+  const why = text.trim(), asks = choices?.asks ?? [], picked = chosen && choices?.projects.find(({ path }) => path === chosen.path);
+  const fresh = picked && !asks.some((ask) => ask.project?.key === picked.project.key) && { ...picked, id: chosen.id, why, own: { project: picked.path, why } };
   const ready = fresh && (fresh.problem || (why && why.length <= choices.whyLength));
   return html`<div class="ask-project" role="group" aria-label="Ask a project">
     ${error && html`<p class="error" role="status">${error}</p>`}
     ${!choices && !error && html`<p class="quiet" role="status">Reading the projects…</p>`}
-    ${choices && html`<div class="ask-choices"><span>Ask the orchestrator of</span>${choices.projects.length ? choices.projects.map(({ path, name }) => html`<button type="button" key=${path} title=${path}
+    ${choices && html`<div class="ask-choices"><span>Ask the orchestrator of</span>${choices.projects.length ? choices.projects.map(({ path, project: { name } }) => html`<button type="button" key=${path} title=${path}
       aria-pressed=${chosen?.path === path} onClick=${() => setChosen({ path, id: uuid() })}>${name}</button>`) : html`<span class="quiet">No other project here.</span>`}</div>`}
-    ${fresh && !ready && html`<p class="quiet">${why ? `Shorten your message to ${choices.whyLength.toLocaleString('en')} characters to ask with it.` : `Write below what ${project.name} should change.`}</p>`}
+    ${fresh && !ready && html`<p class="quiet">${why ? `Shorten your message to ${choices.whyLength.toLocaleString('en')} characters to ask with it.` : `Write below what ${picked.project.name} should change.`}</p>`}
     ${[...asks, ...ready ? [fresh] : []].map((ask) => html`<div class="waiting-card" key=${ask.id}><${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${reload} asked=${() => { setChosen((current) => current?.id === ask.id ? null : current); if (why === ask.why) sent(text); }} /></div>`)}
   </div>`;
 }

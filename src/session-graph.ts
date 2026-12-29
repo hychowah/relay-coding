@@ -6,7 +6,7 @@ import { deviceOf, LOCAL_DEVICE, placeKey, placeOf } from "./devices.ts";
 import { roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
 import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
-import { askable, WHY_LENGTH, type AskProblem, type AskView, type ProjectAskRules } from "./project-asks.ts";
+import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.ts";
 import type { TakeoverView } from "./orchestrator.ts";
 import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, GraphHidden, GraphHideAfter, Stage } from "./store.ts";
 import type { Worktree } from "./workspace.ts";
@@ -43,7 +43,7 @@ export interface GraphSession {
   asked?: string; // what Not waiting would set aside
   lastReply?: string; // the start of its latest reply, on one line
   replyRevision: number; // what a choice about it names
-  report?: Omit<Report, "reviewing" | "needsProject">; // what it last said of itself
+  report?: Omit<Report, "reviewing" | "needsProject" | "feature">; // what it last said of itself
   onDevice?: true; // on another device, which the mailbox does not reach
 }
 
@@ -72,6 +72,12 @@ export interface GraphLine {
   due?: Pick<Sent, "from" | "to" | "at">; // the newest message that waits for a reply, whatever came after it
 }
 
+/** One session of a shared feature: `key` finds it among the projects' sessions, unless it is `away` from the graph.
+    `hidden`: in a hidden workspace, so only its name is here; `left`: not drawn (finished, at rest for long, or its project is not there), so it is here whole; `unknown`: no such session is found. */
+export interface GraphHalf { key: Side; project?: string; away?: "hidden" | "left" | "unknown"; name?: string; session?: GraphSession }
+/** A change that sessions of several projects build together, as their statuses say. `key` is made of who they are. */
+export interface GraphFeature { key: string; name: string; halves: GraphHalf[]; first?: Side | "disagree" } // `first`: the key of the half that merges first
+
 /** Something for the user to deal with, about the session with key `session`. */
 export type GraphWaiting =
   | { kind: "question"; session: Side; at: number; id: string; text: string; choices: string[]; laterMessages: number;
@@ -85,17 +91,18 @@ export type GraphWaiting =
 export interface Recipient { conversation: { agent: Agent; id: string }; title: string; status: FullRow["status"] }
 /** An ask with the names its card and its messages use. `from`: the asking session's project. */
 export interface GraphAsk extends Omit<AskView, "project"> { from: string; project?: { key: Side; name: string }; orchestrator?: Recipient }
-/** What a session's message box can ask: the projects shown, each with its orchestrator if it has one, and the session's asks that are not over. */
-export interface AskChoices { from: string; projects: { path: string; key: Side; name: string; orchestrator?: Recipient; problem?: AskProblem }[]; asks: GraphAsk[]; whyLength: number }
+/** What a session's message box can ask: an ask of each project shown, for the user's words, and the session's asks that are not over. */
+export interface AskChoices { from: string; projects: (GraphAsk & { path: string })[]; asks: GraphAsk[]; whyLength: number }
 
 export interface Graph {
   projects: GraphProject[]; // in the workspace menu's saved order, then the others by name
   lines: GraphLine[];
+  features: GraphFeature[]; // those with a session that shows
   waiting: GraphWaiting[]; // questions, requests and handovers, oldest first, then halted sessions, and what is only listed (`answering`)
   /** How much of `waiting` the user still has to deal with. Absent while `incomplete`, when nobody can say. */
   counts?: { asking: number; halted: number };
   hideAfterHours: number; // the user's setting: a session at rest for longer is not here
-  workspaces: GraphWorkspace[]; // in the order of `projects`; nothing of a hidden one is anywhere else here, but in `waitsForName`
+  workspaces: GraphWorkspace[]; // in the order of `projects`; nothing of a hidden one is anywhere else here, but in `waitsForName` and a half's `name`
   notice?: string; // why there are no lines
   /** The mailbox could not be read now, so `waiting` lacks its questions and the halted sessions. */
   incomplete?: true;
@@ -163,8 +170,8 @@ const namesOf = ({ projects }: Places) => {
 };
 /** An ask of a session whose project is `own`, with its names. */
 function named({ project, ...ask }: AskView, own: string, rows: FullRow[], nameOf: (project: string) => string): GraphAsk {
-  const row = rows.find((row) => sideOf(row) === ask.holder), lost = ask.offers.includes("ask") && !row;
-  return { ...ask, ...(lost ? { problem: "no-session" as const, offers: ask.offers.filter((offer) => offer !== "ask") } : {}), from: nameOf(own), ...(project !== undefined ? { project: { key: roleSide(project), name: nameOf(project) } } : {}), ...(row ? { orchestrator: recipientOf(row) } : {}) };
+  const row = rows.find((row) => sideOf(row) === ask.holder);
+  return { ...ask, from: nameOf(own), ...(project !== undefined ? { project: { key: roleSide(project), name: nameOf(project) } } : {}), ...(row ? { orchestrator: recipientOf(row) } : {}) };
 }
 
 const CHANGE_KINDS = ["brief", "hand-back", "findings", "merged"];
@@ -200,6 +207,25 @@ export function recordsOf(mailbox: MailboxState, kept: (session: Side) => Change
 const inReview = (mailbox: MailboxState | undefined, lead: Side | undefined, session: Side, stage: Stage | undefined) =>
   stage === "handed-back" && !!lead && !!mailbox?.reports.get(lead)?.reviewing.includes(session);
 
+/**
+ * Who builds a feature together, from what each session says by itself: itself and the others it names. One session may
+ * know of fewer than another does, so a claim whose sessions are all in a larger one is about that one. The newest
+ * claim names the feature.
+ */
+function claimsOf(reports: Map<Side, Report>) {
+  const claims = [...reports].flatMap(([session, { at, feature }]) => feature ? [{ at, feature, members: new Set([session, ...feature.sessions]) }] : [])
+    .sort((a, b) => b.members.size - a.members.size || b.at - a.at);
+  const groups: (typeof claims)[] = [];
+  for (const claim of claims) {
+    const group = groups.find(([largest]) => [...claim.members].every((side) => largest!.members.has(side)));
+    if (group) group.push(claim); else groups.push([claim]);
+  }
+  return groups.map((group) => {
+    const members = [...group[0]!.members].sort(), firsts = [...new Set(group.flatMap(({ feature }) => feature.mergesFirst && group[0]!.members.has(feature.mergesFirst) ? [feature.mergesFirst] : []))];
+    return { members, name: group.reduce((a, b) => b.at > a.at ? b : a).feature.name, first: firsts.length > 1 ? "disagree" as const : firsts[0] };
+  });
+}
+
 /** The graph those facts make. */
 export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, hidden, takeovers, incomplete }: GraphFacts): Omit<Graph, "notice" | "warning" | "incomplete"> {
   const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
@@ -211,13 +237,14 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
   for (const message of messages) for (const side of new Set([message.from, message.to]))
     if (side) { const own = about.get(side); if (own) own.push(message); else about.set(side, [message]); }
 
+  const found = new Set(rows.map(sideOf));
   function sessionOf(row: FullRow) {
     const session = sideOf(row), held = roleOf.get(session), key = held === undefined ? session : roleSide(held);
     const place = places.placeOf(row.folder), record = recordOf(session);
     // Once its worktree is gone from git's list, only its messages say which project it worked for.
     const project = held ?? (place.listed ? place.project : record?.project ?? place.project);
     const report = mailbox?.reports.get(session), own = about.get(key) ?? [];
-    const needs = mailbox && rules ? rules.of(session, mailbox, places.projects, project) : [];
+    const needs = mailbox && rules ? rules.of(session, mailbox, places.projects, { own: project, found: (side) => found.has(side) }) : [];
     const asked = (questions.get(session) ?? []).filter((question) => !rules?.covers(session, question, needs));
     const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building", merged = held === undefined && said === "merged";
     const stage: Stage = inReview(mailbox, lead, session, said) ? "in-review" : said;
@@ -258,11 +285,11 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const restsSince = state === "closed" || state === "merged" ? since : Math.min(row.lastEntryAt || Infinity, row.lastWriteAt);
     const restShown = Math.min(hideAfterHours * HOUR, state === "closed" || state === "merged" ? DONE_SHOWN : Infinity);
     const shown = !finished && (stays || now - restsSince < restShown);
-    const { reviewing: _, needsProject: __, ...summary } = report ?? { reviewing: [] };
+    const { reviewing: _, needsProject: __, feature: ___, ...summary } = report ?? { reviewing: [] };
     const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, agentName: agentNames[row.agent],
       status: row.status, state, since, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
       ...(row.asked ? { asked: row.asked } : {}), ...(row.lastReply ? { lastReply: row.lastReply } : {}), replyRevision: row.replyRevision,
-      ...(report ? { report: summary as Omit<Report, "reviewing" | "needsProject"> } : {}), ...(place.onDevice ? { onDevice: true as const } : {}) };
+      ...(report ? { report: summary as Omit<Report, "reviewing" | "needsProject" | "feature"> } : {}), ...(place.onDevice ? { onDevice: true as const } : {}) };
     return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, needs, request, own };
   }
 
@@ -286,10 +313,11 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     });
 
   const ends = new Set(projects.flatMap(({ key, sessions }) => [key, ...sessions.map((session) => session.key)]));
+  const hiddenName = ({ drawn, project, orchestrates }: typeof all[number]) => orchestrates ? `${nameOf(project)} orchestrator` : drawn.title || "Untitled session";
   for (const { drawn } of shown) {
     const lead = [...hidden].find((project) => roleSide(project) === drawn.waitsFor), session = all.find(({ drawn: { key }, project }) => key === drawn.waitsFor && hidden.has(project));
     if (lead !== undefined) drawn.waitsForName = `${nameOf(lead)} orchestrator`;
-    else if (session) drawn.waitsForName = session.drawn.title || "Untitled session";
+    else if (session) drawn.waitsForName = hiddenName(session);
   }
   const lines = new Map<string, GraphLine>();
   for (const { from, to, kind, at, delivery, reason, replyDue } of messages) {
@@ -299,6 +327,21 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const open = replyDue && kind !== "brief" ? { from, to, at } : lines.get(pair)?.due;
     lines.set(pair, { a, b, newest: { from, to, kind, at, delivery, ...(reason ? { reason } : {}) }, ...(open ? { due: open } : {}) });
   }
+
+  const bySide = new Map(all.map((entry) => [sideOf(entry.row), entry]));
+  // Only what sessions that may show say: a hidden one's words are nowhere here.
+  const heard = new Map([...mailbox?.reports ?? []].filter(([side]) => bySide.has(side) && !hidden.has(bySide.get(side)!.project)));
+  const features = claimsOf(heard).flatMap(({ members, name, first }): GraphFeature[] => {
+    const halves = members.map((side): GraphHalf => {
+      const entry = bySide.get(side);
+      if (!entry) return { key: side, away: "unknown" };
+      const { drawn, project } = entry;
+      if (hidden.has(project)) return { key: drawn.key, away: "hidden", name: hiddenName(entry) };
+      return { key: drawn.key, project: nameOf(project), ...(ends.has(drawn.key) ? {} : { away: "left" as const, session: drawn }) };
+    });
+    if (halves.every(({ away }) => away)) return [];
+    return [{ key: members.join("|"), name, halves, ...(first ? { first: first === "disagree" ? first : halves[members.indexOf(first)]!.key } : {}) }];
+  });
 
   /** What waits for the user in these sessions and in the takeovers of the projects `within` names, and how much of it counts. */
   function waitingIn(entries: typeof shown, within: (project: string) => boolean) {
@@ -323,14 +366,14 @@ export function graphOf({ rows, mailbox, recordOf, places, now, choiceOf, stands
     const { asking, halted } = waitingIn(drawable.filter((entry) => entry.project === project), (own) => own === project).counts;
     return { project, name: nameOf(project), hidden: true, ...(asking + halted ? { waiting: asking + halted } : {}) };
   });
-  return { projects, lines: [...lines.values()], waiting, hideAfterHours, workspaces, ...(incomplete ? {} : { counts }) };
+  return { projects, lines: [...lines.values()], features, waiting, hideAfterHours, workspaces, ...(incomplete ? {} : { counts }) };
 }
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */
 export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, asks, hideAfter, hidden, places, takeovers }: {
   listing: (wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) => Promise<{ rows: FullRow[]; warning?: string }>;
   mailbox: Pick<MailboxLog, "read">; records: Pick<ChangeRecords, "get" | "keep">;
-  choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; asks: Pick<ProjectAskRules, "of" | "covers" | "sessions">; hideAfter: Pick<GraphHideAfter, "hours">; hidden: Pick<GraphHidden, "projects">; places: () => Promise<Places>;
+  choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; asks: Pick<ProjectAskRules, "of" | "covers" | "sessions" | "possible">; hideAfter: Pick<GraphHideAfter, "hours">; hidden: Pick<GraphHidden, "projects">; places: () => Promise<Places>;
   takeovers: () => Promise<Map<string, TakeoverView>>;
 }) {
   return {
@@ -345,7 +388,7 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), under = await takeovers(), now = Date.now(), hideAfterHours = hideAfter.hours, incomplete = "unavailable" in found && !found.missing;
       // Every session a rule could show. What works or needs the user comes anyway.
       const named = new Set<Side>([...asks.sessions(), ...log?.reports.keys() ?? [], ...log?.questions.map(({ session }) => session) ?? [],
-        ...[...log?.orchestrators.values() ?? []].flatMap((session) => session ?? []), ...log?.messages.flatMap(({ from, to }) => [from, to ?? from]) ?? []]);
+        ...[...log?.reports.values() ?? []].flatMap(({ feature }) => feature?.sessions ?? []), ...[...log?.orchestrators.values() ?? []].flatMap((session) => session ?? []), ...log?.messages.flatMap(({ from, to }) => [from, to ?? from]) ?? []]);
       const { rows, warning } = await listing((conversation) => named.has(sideOf(conversation)) || now - conversation.lastWriteAt < hideAfterHours * HOUR
         || known.placeOf(conversation.folder).linked || choices.get(conversation.agent, conversation.id) !== undefined);
       const records = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>();
@@ -358,14 +401,12 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
     async askChoices(session: Side, folder: string): Promise<AskChoices | { unavailable: string }> {
       const log = mailbox.read(), known = await places();
       if ("unavailable" in log) return log;
-      const held = [...log.orchestrators].find(([, by]) => by === session)?.[0], own = held ?? known.placeOf(folder).project, nameOf = namesOf(known), open = asks.of(session, log, known.projects, own);
-      const holders = new Set([...log.orchestrators.values(), ...open.map(({ holder }) => holder)]);
+      const held = [...log.orchestrators].find(([, by]) => by === session)?.[0], own = held ?? known.placeOf(folder).project, nameOf = namesOf(known);
+      const holders = new Set([...log.orchestrators.values(), ...asks.of(session, log, known.projects).map(({ holder }) => holder)]);
       const { rows } = await listing((conversation) => holders.has(sideOf(conversation)));
-      return { from: nameOf(own), whyLength: WHY_LENGTH, asks: open.map((ask) => named(ask, own, rows, nameOf)),
-        projects: askable(known.projects, log).filter((path) => path !== own && !hidden.projects.has(path)).map((path) => {
-          const holder = log.orchestrators.get(path), row = rows.find((row) => sideOf(row) === holder);
-          return { path, key: roleSide(path), name: nameOf(path), ...(row ? { orchestrator: recipientOf(row) } : { problem: holder ? "no-session" as const : "no-orchestrator" as const }) };
-        }) };
+      const sides = new Set(rows.map(sideOf)), around = { own, found: (side: Side) => sides.has(side) };
+      return { from: nameOf(own), whyLength: WHY_LENGTH, asks: asks.of(session, log, known.projects, around).map((ask) => named(ask, own, rows, nameOf)),
+        projects: asks.possible(session, log, known.projects, around).filter(({ project }) => !hidden.projects.has(project)).map((ask) => ({ ...named(ask, own, rows, nameOf), path: ask.project })) };
     },
   };
 }

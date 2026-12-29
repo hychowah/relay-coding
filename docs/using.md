@@ -127,6 +127,13 @@ own list of steps, what you decided and its latest messages. **Chat** is the con
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
 sessions. **Escape**, **✕** or a click beside the panel closes it.
 
+When sessions of several projects say in their status that they build one feature, the **Summary** of each links to
+**Part of a shared feature**. It shows every session with its project, stage and current step, who waits for whose reply,
+what was decided in each, which merges first (or that they do not agree) and their messages with each other. A session in a
+hidden workspace shows its name only. **Message both sessions** sends your text to each one that shows, as a message of its
+own, and says for each how it went. **Send again** sends it only to a session that does not have it, also after a reload;
+when a send is not confirmed, check that chat first.
+
 Choose **You** for everything that waits, in all projects the graph shows:
 
 - **Question**: a session asked through the mailbox. Choose or write an answer; the card shows the whole message before

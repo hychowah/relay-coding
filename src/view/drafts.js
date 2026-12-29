@@ -8,14 +8,14 @@
 // going from running to stopped, unless a composer or an answer form (answers.js) shows it, a send
 // from it is out or it holds a failed send's error. Both call the actions below and draw what they return; "composer"
 // there means either.
-const prefix = 'coding.draft:', DAY = 24 * 60 * 60 * 1000;
+import { keptRecords } from './kept.js';
+
 // A stored send older than this is no longer out anywhere: the tab that made it closed or reloaded before it settled.
 const SEND_OUT = 10 * 60 * 1000;
 const unconfirmed = 'The send could not be confirmed. Check the conversation before trying again.';
 /** Why a send failed, for the user. One that got no answer, for example cut off by a reload, may have been delivered. */
 export const sendError = ({ body, unanswered }) => unanswered ? unconfirmed : body.error || unconfirmed;
-// Where this browser refuses storage, records last as long as this tab.
-const memory = new Map(), files = new Map();
+const files = new Map(), records = keptRecords('coding.draft:', (path) => files.delete(path)), { read, drop } = records;
 // The composer that shows a conversation now (its status and the callback a settled send reaches), and this tab's
 // sends that are still out. A composer opened while one is out waits for it, so this tab never sends a message twice.
 // `out` gives each what it answers (startSend's `about`).
@@ -25,42 +25,16 @@ const shown = new Map(), out = new Map();
 export const uuid = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
   (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 
-function read(path) {
-  let record = memory.get(path);
-  if (!memory.has(path)) {
-    try { record = JSON.parse(localStorage.getItem(prefix + path)); }
-    catch { record = null; }
-  }
-  if (record && !(Date.now() - record.at < DAY)) { drop(path); return null; }
-  return record ?? null;
-}
-
 // Writes the record, or drops it when nothing in it is worth keeping.
 function store(path, record) {
   if (!record.text && !files.get(path)?.length && !record.attempt && !record.sending) { drop(path); return; }
   record.at ??= Date.now();
   record.status ??= shown.get(path)?.status;
-  try { localStorage.setItem(prefix + path, JSON.stringify(record)); memory.delete(path); }
-  catch { memory.set(path, record); }
-}
-
-function drop(path) {
-  try { localStorage.removeItem(prefix + path); } catch { /* memory only */ }
-  memory.delete(path);
-  files.delete(path);
+  records.write(path, record);
 }
 
 /** The records this browser refused to store, for the reload checkpoint (main.js), and taking them back from it. */
-export const unstoredDrafts = () => [...memory];
-export const restoreDrafts = (entries) => { for (const [path, record] of entries) memory.set(path, record); };
-
-// Drafts left a day ago go, even for conversations this browser never shows again.
-try {
-  for (let index = localStorage.length - 1; index >= 0; index--) {
-    const key = localStorage.key(index);
-    if (key?.startsWith(prefix)) read(key.slice(prefix.length));
-  }
-} catch { /* memory only */ }
+export const { unstored: unstoredDrafts, restore: restoreDrafts } = records;
 
 /**
  * A composer starts showing the conversation at `path`. `status` is its page's status, which only a new record takes:

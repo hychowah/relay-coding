@@ -5,7 +5,9 @@ import { api, html, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRe
 import { useMemo } from './preact.js';
 import { showStatus } from './drafts.js';
 import { crosses, curveOf, layoutOf, YOU } from './graph-layout.js';
-import { KIND_LABELS, Overlay } from './session-overlay.js';
+import { Overlay } from './session-overlay.js';
+import { KIND_LABELS } from './messages.js';
+import { featureOf } from './shared-feature.js';
 import { hiddenWords } from './shown-workspaces.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
@@ -82,7 +84,7 @@ export function Graph({ app, phone, panel, open, snapshot, chat, onRead }) {
   // A picked session is its conversation, so it stays picked when its key changes, as after a handover.
   const found = panel?.kind === 'session' ? [...sessions.values()].find(({ session }) => session.conversation.id === open?.id) : undefined;
   // Closing the panel gives the keyboard back to what it was opened from.
-  const picked = panel?.kind === 'you' ? YOU : panel?.kind === 'project' ? panel.key : panel?.kind === 'pair' ? `${panel.a}|${panel.b}` : found?.session.key;
+  const picked = panel?.kind === 'you' ? YOU : panel?.kind === 'project' ? panel.key : panel?.kind === 'feature' ? panel.from : panel?.kind === 'pair' ? `${panel.a}|${panel.b}` : found?.session.key;
   const last = useRef(null);
   useLayoutEffect(() => {
     if (panel) { last.current = picked; return; }
@@ -134,8 +136,8 @@ function Canvas({ graph, layout, names, sessions, picked, panel, app }) {
   const place = (key, x, y) => ({ '--x': `${x}px`, '--y': `${y}px`, '--label': `${at.get(key).label}px` });
   const open = (key) => app.pick({ kind: 'session', tab: 'summary' }, sessions.get(key).session.conversation);
   // Once something is picked, it and what it touches stay bright.
-  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'you' ? waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
-  const touches = (a, b) => panel?.kind === 'pair' ? ends.includes(a) && ends.includes(b) : ends.includes(a) || ends.includes(b);
+  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
+  const touches = (a, b) => ['pair', 'feature'].includes(panel?.kind) ? ends.includes(a) && ends.includes(b) : ends.includes(a) || ends.includes(b);
   const near = new Set([...ends, ...graph.lines.filter(({ a, b }) => panel?.kind === 'session' && touches(a, b)).flatMap(({ a, b }) => [a, b])]);
   const dim = (key) => panel && !near.has(key) ? 'dim' : '';
   let lane = 0;

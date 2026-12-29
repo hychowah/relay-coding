@@ -704,9 +704,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     } catch (error) { return c.json(failed("The graph could not be read", error), 502); }
   });
   app.get("/api/graph/messages", (c) => {
-    const { a, b } = c.req.query();
-    if (!isSide(a) || !isSide(b)) return c.json({ error: "Not two sessions." }, 400);
-    const found = mailbox.between(a, b);
+    const sides = [...new Set(c.req.queries("side"))];
+    if (sides.length < 2 || sides.length > 4 || !sides.every(isSide)) return c.json({ error: "Not two to four sessions." }, 400);
+    const found = mailbox.between(sides);
     return "unavailable" in found ? c.json({ error: found.unavailable }, 502) : c.json(found);
   });
   const questionRefused = (c: Context, how: Refusal) => c.json({ error: {

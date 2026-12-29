@@ -10,6 +10,7 @@ import { ResizeHandle, Workbench } from './workbench.js';
 import { useReloadState } from './refresh.js';
 import { Bar, useBarSwipe } from './bar.js';
 import { observe } from './workspace-activity.js';
+import { restoreGroupMessages, unstoredGroupMessages } from './group-message.js';
 import { noteStatus, restoreDrafts, unstoredDrafts } from './drafts.js';
 import { DraftView, NewSession, SessionView, ShowBar } from './session.js';
 import { SessionHeading, useSessionStop } from './session-controls.js';
@@ -35,7 +36,7 @@ const state = {
   newSessionNumber: 0, // Each explicit + remounts the form, clearing its error and trust prompt; its unstarted request returns.
   route: { view: 'home' }, // or {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
   // Workspace, or the graph of all projects. Both share the one open session, `route`. `panel` is what the user picked
-  // in the graph: {kind: 'you'}, {kind: 'pair', a, b}, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
+  // in the graph: {kind: 'you'}, {kind: 'pair', a, b}, {kind: 'feature', key, name, from} for one that sessions share, opened from the session `from`, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
   view: 'workspace', panel: null,
   graphWaiting: undefined, // how much waits in the graph; null when that could not be told
   snapshot: null, snapshotError: '', notice: '', text: '',
@@ -44,6 +45,8 @@ const state = {
 let bridge;
 restoreDrafts(takeReloadValue('drafts', () => []));
 keepForReload('drafts', unstoredDrafts);
+restoreGroupMessages(takeReloadValue('group-messages', () => []));
+keepForReload('group-messages', unstoredGroupMessages);
 const codeDrafts = new Map();
 
 const draw = () => render(html`<${App} />`, document.getElementById('root'));

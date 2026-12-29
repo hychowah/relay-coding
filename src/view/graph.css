@@ -1,4 +1,4 @@
-/* The graph of all running projects (graph.js), the panel over it (session-overlay.js) and its cards (waiting.js), and
+/* The graph of all running projects (graph.js), the panel over it (session-overlay.js) with its cards (waiting.js, project-ask.js) and views (shared-feature.js, messages.js, change-progress.js), and
    the switch between the two views (view-switch.js). */
 :root {
   --waiting: light-dark(#94650a, #f0c674);
@@ -140,6 +140,20 @@
 .orchestrator details .receives { margin-top: 8px; }
 .orchestrator .now { padding: 14px 16px 16px; border-radius: 12px; background: var(--raised); display: flex; flex-direction: column; gap: 10px; }
 .orchestrator .now.needs > strong { color: var(--waiting); }
+.halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.half { display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; min-width: 0; padding: 14px 16px; border: 0; border-radius: 12px; background: var(--raised); text-align: left; overflow-wrap: anywhere; }
+@media (hover: hover) { button.half:hover { background: color-mix(in srgb, var(--raised) 92%, var(--text)); } }
+.half .stages { width: 100%; margin: 4px 0; }
+.half .stages li { padding: 0; }
+.half-place { display: flex; justify-content: space-between; gap: 8px; width: 100%; font-size: 13px; color: var(--muted); }
+.half.shared strong { font-size: 13px; }
+.overlay-body .due { font-weight: 600; }
+.message-all textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.message-all .said { white-space: pre-wrap; }
+.message-all ul { display: flex; flex-direction: column; gap: 6px; padding: 0; list-style: none; }
+.message-all li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.message-all li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.message-all li .error { order: 1; width: 100%; }
 .latest { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; margin: 0 -8px; padding: 6px 8px; border: 0; text-align: left; overflow-wrap: anywhere; }
 .latest:hover { background: var(--raised); }
 .latest small { grid-column: 1 / -1; }
@@ -215,7 +229,7 @@
   .waiting-card > header strong { flex: 1; }
   .waiting-card .from { order: 1; flex: 1 0 100%; }
   .waiting-card .actions button, .waiting-card .choices button { padding-block: 11px; }
-  .ask-choices button { padding-block: 11px; }
+  .ask-choices button, .message-all button { padding-block: 11px; }
   .ask-project { max-height: 32dvh; }
   .orchestrator .actions button, .orchestrator .trust button, .quiet-projects button { padding-block: 11px; }
   .orchestrator .pill { height: 44px; }

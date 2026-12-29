@@ -22,7 +22,7 @@ function world(t: TestContext, agent = "claude") {
   const start = () => { store = new ProjectAsks(dir); asks = createProjectAsks({ store, mailbox: { read: () => readable ? log : { unavailable: "Unreadable." } }, projects: async () => projects, queued: (_, id) => queue.has(id), sameRequest: (side) => side.startsWith("antigravity:") }); };
   start();
   need();
-  const of = () => asks.of(session, log, projects, "/srv/repo"), one = (): AskView => { const [view, ...rest] = of(); assert.equal(rest.length, 0); return view!; };
+  const of = () => asks.of(session, log, projects, { own: "/srv/repo" }), one = (): AskView => { const [view, ...rest] = of(); assert.equal(rest.length, 0); return view!; };
   return { dir, session, lead, log, need, start, queue, sent, unreadable: () => { readable = false; },
     file: join(dir, "project-asks.json"),
     of, one,

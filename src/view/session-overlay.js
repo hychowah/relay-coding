@@ -1,16 +1,14 @@
 // The panel over the graph: what waits for the user with the projects that have no orchestrator, one session as its summary
-// or its chat, a project without an orchestrator, or the messages between two sessions. It draws the graph's answer and
+// or its chat, a project without an orchestrator, a feature that sessions share, or the messages between two sessions. It draws the graph's answer and
 // the open session's snapshot, and changes neither.
-import { api, duration, html, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, html, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { WaitingList } from './waiting.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
+import { KIND_LABELS, MessageList, deliveryNote } from './messages.js';
+import { StageBar } from './change-progress.js';
+import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shared-feature.js';
 
-export const KIND_LABELS = { request: 'Request', brief: 'Brief', 'hand-back': 'Hand-back', findings: 'Findings', question: 'Question',
-  answer: 'Answer', wait: 'Wait', merged: 'Merged', note: 'Note' };
-const DELIVERY = { failed: 'Not delivered', unconfirmed: 'Delivery not confirmed. It may have arrived.', waiting: 'Waiting for the project’s next orchestrator', sending: 'Sending' };
-export const deliveryNote = ({ delivery, reason }) => delivery === 'accepted' ? '' : `${DELIVERY[delivery]}${reason ? `: ${reason}` : ''}`;
-const STAGES = [['building', 'Building'], ['handed-back', 'Handed back'], ['in-review', 'In review'], ['merged', 'Merged']];
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
@@ -43,10 +41,15 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
     sub = !project ? 'Not on the graph now' : project.takeover || project.orchestrator ? 'Orchestrator' : 'No orchestrator';
     body = html`<div class="overlay-body">${waits && html`<p>${waits === 1 ? 'One message waits' : `${waits} messages wait`} for its next orchestrator.</p>`}
       <${WaitingList} items=${[]} sessions=${sessions} app=${app}><${OrchestratorSection} key=${panel.key} project=${panel.key} app=${app} stamp=${stamp} /></${WaitingList}></div>`;
+  } else if (panel.kind === 'feature') {
+    const feature = featureOf(graph.features, panel.key), projects = [...new Set(feature?.halves.flatMap(({ project }) => project ?? []))];
+    title = feature?.name ?? panel.name;
+    sub = feature ? `Shared by ${projects.length > 1 ? listOf(projects) : `${feature.halves.length} sessions`}` : graph.incomplete ? 'The mailbox could not be read just now' : 'Its sessions no longer say that they share it';
+    body = feature ? html`<${SharedFeature} feature=${feature} graph=${graph} sessions=${sessions} stamp=${stamp} app=${app} />` : html`<div class="overlay-body"></div>`;
   } else if (panel.kind === 'pair') {
     title = `${names.get(panel.a) ?? 'A session'} and ${names.get(panel.b) ?? 'a session'}`;
     sub = 'Messages between them, newest last';
-    body = html`<${Messages} key=${id} a=${panel.a} b=${panel.b} names=${names} stamp=${stamp} />`;
+    body = html`<${Pair} key=${id} a=${panel.a} b=${panel.b} names=${names} stamp=${stamp} />`;
   } else {
     title = found?.session.title || snapshot?.session.title || 'Untitled session';
     sub = [found?.project, found?.orchestrates && 'Orchestrator', found?.session.agentName].filter(Boolean).join(' · ');
@@ -72,8 +75,6 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
 function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {
   if (!found) return html`<div class="overlay-body"><p class="quiet">This session has left the graph. Chat still shows it.</p></div>`;
   const { session, orchestrates } = found, { report, stage } = session;
-  // Findings send a change back to work, so the bar stands at Building again under its own name.
-  const step = stage === 'fixing-findings' ? 0 : STAGES.findIndex(([id]) => id === stage);
   // The section stays with the session that hands over, also once it gave up the role, and shows with the new one.
   const project = orchestrates ? session.key : graph.projects.find(({ takeover }) => takeover && [takeover.from, takeover.session].includes(session.key))?.key;
   const lines = graph.lines.filter(({ a, b }) => a === session.key || b === session.key).sort((x, y) => y.newest.at - x.newest.at).slice(0, 4);
@@ -84,9 +85,10 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, app }) {
   return html`<div class="overlay-body">
     ${report?.purpose ? html`<p class="purpose">${report.purpose}</p>` : ''}
     <${WaitingList} items=${own} sessions=${sessions} app=${app} stamp=${stamp}>
+    ${featuresWith(graph.features, session.key).map((feature) => html`<button type="button" class="half shared" key=${feature.key} onClick=${() => app.pick({ kind: 'feature', key: feature.key, name: feature.name, from: session.key })}>
+      <strong>Part of a shared feature: ${feature.name}</strong><span>Works with ${listOf(feature.halves.filter(({ key }) => key !== session.key).map((half) => half.project ? `${halfName(half, sessions)} in ${half.project}` : halfName(half, sessions)))}.</span></button>`)}
     ${(stage || report || !replyAbove) && html`<section><h3>Progress</h3>
-      ${stage && html`<ol class="stages">${STAGES.map(([id, label], index) => html`<li key=${id} class=${index < step ? 'past' : index === step ? `here ${session.state}` : ''}
-        aria-current=${index === step ? 'step' : undefined}>${index === 0 && stage === 'fixing-findings' ? 'Fixing findings' : label}</li>`)}</ol>`}
+      ${stage && html`<${StageBar} stage=${stage} state=${session.state} />`}
       ${report ? html`<ul class="steps">${report.done.map((text) => html`<li class="done">${text}</li>`)}
           ${report.now && html`<li class="now">${report.now}</li>`}${report.next.map((text) => html`<li>${text}</li>`)}</ul>
         <p class="quiet">Written ${since(report.at)}</p>`
@@ -115,24 +117,9 @@ function OtherProjects({ graph, app }) {
     <div class="quiet-projects">${quiet.map(({ key, name }) => html`<button type="button" key=${key} onClick=${() => app.pick({ kind: 'project', key, name })}>${name}</button>`)}</div></section>`;
 }
 
-function Messages({ a, b, names, stamp }) {
-  const [messages, setMessages] = useState(null), [error, setError] = useState('');
-  useEffect(() => {
-    let shown = true;
-    api(`/api/graph/messages?${new URLSearchParams({ a, b })}`).then(({ ok, body }) => {
-      if (!shown) return;
-      if (ok) setMessages(body.messages);
-      setError(ok ? '' : body.error || 'The messages could not be read.');
-    });
-    return () => { shown = false; };
-  }, [stamp]);
-  const box = useRef(null), count = messages?.length ?? 0;
+function Pair({ a, b, names, stamp }) {
+  const [count, setCount] = useState(0);
+  const box = useRef(null);
   useLayoutEffect(() => { box.current.scrollTop = box.current.scrollHeight; }, [count]);
-  return html`<div class="overlay-body" ref=${box}>
-    ${error && html`<p class="error" role="status">${error}</p>`}
-    ${!messages && !error && html`<p class="quiet" role="status">Loading the messages…</p>`}
-    ${messages?.map((message) => html`<article class="mail" key=${message.id}><header><strong>${KIND_LABELS[message.kind]}</strong><span>from ${names.get(message.from) ?? 'a session'}</span><time>${time(message.at)}</time></header>
-      <p>${message.text}</p>${message.replyDue && html`<p class="quiet">Waiting for a reply for ${duration(Date.now() - message.at)}</p>`}
-      ${deliveryNote(message) && html`<p class=${message.delivery === 'failed' ? 'error' : 'quiet'}>${deliveryNote(message)}</p>`}</article>`)}
-  </div>`;
+  return html`<div class="overlay-body" ref=${box}><${MessageList} sides=${[a, b]} names=${names} stamp=${stamp} onCount=${setCount} /></div>`;
 }

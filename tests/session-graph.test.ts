@@ -467,3 +467,33 @@ test("a question that is the need itself shows once, and any other question stay
   ask(`${needsProject.why} Should I also drop the old one?`);
   assert.deepEqual(graph({ asks: asksOver(log) }).waiting.map(({ kind }) => kind).sort(), ["project", "question"]);
 });
+
+test("sessions that share a feature are its halves, however few of them each one names", () => {
+  const { session, report, graph } = world(), one = session(), two = session({ folder: ledger, title: "Schema" }), three = session({ folder: "/srv/atlas" });
+  const share = (side: string, sessions: string[], name = "Stream it", mergesFirst?: string, at = now - hour) => report(side, { at, feature: { name, sessions, ...(mergesFirst ? { mergesFirst } : {}) } });
+  assert.deepEqual(graph().features, []);
+  share(one, [two], "Stream it", two);
+  const both = graph().features;
+  assert.deepEqual(both, [{ key: [one, two].sort().join("|"), name: "Stream it", first: two, halves: [one, two].sort().map((key) => ({ key, project: key === one ? "Relay" : "ledger" })) }]);
+  share(two, [one, three], "Stream the export", undefined, now);
+  const [all, ...rest] = graph().features;
+  assert.deepEqual([all!.name, all!.halves.length, all!.first, rest], ["Stream the export", 3, two, []]);
+  share(three, [two], "Other name", three, now - 2 * hour);
+  assert.deepEqual([graph().features.length, graph().features[0]!.first], [1, "disagree"]);
+  assert.equal(graph().projects.flatMap(({ sessions }) => sessions).some((drawn) => "feature" in (drawn.report ?? {})), false);
+});
+
+test("a half in a hidden workspace gives its name only, one at rest is there whole, an orchestrator is its role, and an unknown one says so", () => {
+  const { session, report, graph, orchestrator, log } = world(), lead = orchestrator({ status: "running" }), hidden = session({ folder: ledger, title: "Schema", lastReply: "Secret" });
+  const rested = session({ folder: "/srv/atlas", title: "Old", lastWriteAt: now - 9 * day }), lost = `codex:${randomUUID()}`;
+  report(lead, { feature: { name: "Stream it", sessions: [hidden, rested, lost], mergesFirst: lead } });
+  const [feature] = graph({ hidden: new Set([ledger]) }).features, half = (key: string) => feature!.halves.find((half) => half.key === key)!;
+  assert.deepEqual([half(hidden), half(lost), half(role), feature!.first], [{ key: hidden, away: "hidden", name: "Schema" }, { key: lost, away: "unknown" }, { key: role, project: "Relay" }, role]);
+  assert.deepEqual([half(rested).away, half(rested).session?.title], ["left", "Old"]);
+  report(hidden, { at: now, feature: { name: "Its own words", sessions: [lead], mergesFirst: hidden } });
+  assert.deepEqual(graph({ hidden: new Set([ledger]) }).features, [feature], "what a hidden one says is nowhere");
+  assert.deepEqual(graph({ hidden: new Set([project]) }).features.map(({ name, halves }) => [name, halves.find(({ away }) => away)?.name]), [["Its own words", "Relay orchestrator"]]);
+  assert.deepEqual(graph({ hidden: new Set([project, ledger]) }).features, []);
+  log.reports.clear();
+  assert.deepEqual(graph().features, []);
+});

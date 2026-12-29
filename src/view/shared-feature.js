@@ -1,0 +1,65 @@
+// A feature that sessions of several projects build together: how far each half is, what was decided, which merges first
+// and what they said to each other, with one message to all of them (group-message.js).
+import { duration, html, useEffect, useState } from './ui.js';
+import { postMessage } from './composer-send.js';
+import { editGroupMessage, nextGroupMessage, onGroupMessage, openGroupMessage, sendGroupMessage, sentTo } from './group-message.js';
+import { MessageList } from './messages.js';
+import { StageBar, stageLabel } from './change-progress.js';
+
+/** The feature a panel shows. A session that joins makes its key longer, so the panel follows to the larger one. */
+export const featureOf = (features, key) => features.find((feature) => feature.key === key)
+  ?? features.find((feature) => key.split('|').every((side) => feature.key.split('|').includes(side)));
+/** The features `session` builds, by its key in the graph. */
+export const featuresWith = (features, session) => features.filter(({ halves }) => halves.some(({ key }) => key === session));
+
+export const listOf = (words) => words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+const AWAY = { hidden: 'In a hidden workspace', unknown: 'This app does not find this session' };
+export const halfName = (half, sessions) => half.name ?? (half.session ? half.session.title || 'Untitled session' : sessions.get(half.key)?.name) ?? 'A session';
+
+export function SharedFeature({ feature, graph, sessions, stamp, app }) {
+  const halves = feature.halves.map((half) => ({ ...half, session: half.session ?? (half.away ? undefined : sessions.get(half.key)?.session), name: halfName(half, sessions) }));
+  const here = halves.filter(({ session }) => session), names = new Map(halves.map(({ key, name }) => [key, name]));
+  const due = graph.lines.flatMap(({ due }) => due && names.has(due.from) && names.has(due.to) ? [due] : []);
+  const decided = here.filter(({ session }) => session.report?.decided.length);
+  const first = halves.find(({ key }) => key === feature.first), then = halves.filter((half) => half !== first).map(({ name }) => name);
+  return html`<div class="overlay-body">
+    <div class="halves">${halves.map(({ key, name, project, session, away }) => session ? html`<button type="button" class="half" key=${key} onClick=${() => app.pick({ kind: 'session', tab: 'summary' }, session.conversation)}>
+        <span class="half-place"><span>${project}</span>${session.stage && html`<span>${stageLabel(session.stage)}</span>`}</span><strong>${name}</strong>
+        ${session.stage && html`<${StageBar} stage=${session.stage} state=${session.state} bare />`}
+        <span>${session.report?.now || session.lastReply || 'It has written no summary yet.'}</span></button>`
+      : html`<div class="half" key=${key}><strong>${name}</strong><span class="quiet">${AWAY[away] ?? 'It just left the graph'}</span></div>`)}</div>
+    ${due.map(({ from, to, at }) => html`<p class="due" key=${`${from}|${to}`}>${names.get(from)} waits for a reply from ${names.get(to)} for ${duration(Math.max(0, Date.now() - at))}</p>`)}
+    <section><h3>Agreed</h3>${decided.map(({ key, name, session }) => html`<div key=${key}><p class="quiet">Decided in ${name}</p>${session.report.decided.map((text) => html`<p>${text}</p>`)}</div>`)}
+      ${!decided.length && html`<p class="quiet">No decision is noted yet.</p>`}</section>
+    <section><h3>Merge order</h3><p>${feature.first === 'disagree' ? 'The sessions name different ones to merge first. Ask them to agree before either merges.'
+      : first ? `${first.name} merges first, then ${listOf(then)}.` : 'No session has said which merges first.'}</p></section>
+    <section><h3>Messages between them</h3>${here.length > 1 ? html`<${MessageList} sides=${here.map(({ key }) => key)} names=${names} stamp=${stamp} />` : html`<p class="quiet">Only one of them shows here.</p>`}</section>
+    ${here.length > 1 && html`<${MessageAll} members=${feature.key.split('|')} halves=${here} whole=${here.length === halves.length} app=${app} />`}
+  </div>`;
+}
+
+const conversationOf = ({ session: { conversation } }) => `${conversation.agent}:${conversation.id}`;
+const WENT = { sending: 'Sending…', sent: 'Sent', queued: 'Queued' };
+/** `members`: the conversations of the whole feature, also those that do not show; `halves`: those that get the message. */
+function MessageAll({ members, halves, whole, app }) {
+  const [message, setMessage] = useState(() => openGroupMessage(members));
+  useEffect(() => onGroupMessage((changed) => setMessage((shown) => shown.id === changed.id ? changed : shown)), []);
+  const send = async (to) => {
+    await sendGroupMessage({ ...message, members }, to.map(conversationOf), (side, payload) => postMessage(to.find((half) => conversationOf(half) === side).session, payload));
+    await app.reloadBar();
+  };
+  const all = !whole ? `the ${halves.length} sessions that show` : halves.length === 2 ? 'both sessions' : `all ${halves.length} sessions`;
+  const sending = halves.some((half) => sentTo(message, conversationOf(half))?.how === 'sending');
+  return html`<section class="message-all"><h3>Message ${all}</h3>
+    ${message.sent ? html`<p class="said">${message.text}</p>`
+      : html`<textarea aria-label=${`Message ${all}`} rows="2" value=${message.text} onInput=${(event) => setMessage(editGroupMessage(message, members, event.target.value))}></textarea>`}
+    <ul>${halves.map((half) => {
+      const went = sentTo(message, conversationOf(half)), missing = message.sent && !WENT[went?.how];
+      return html`<li key=${conversationOf(half)}><span><strong>${half.name}</strong> <span class="quiet">${half.project}</span></span>
+        ${message.sent && html`<span role="status">${WENT[went?.how] ?? (went ? '' : 'Not sent')}</span>`}
+        ${missing && html`${went && html`<p class="error" role="status">${went.error}</p>`}<button type="button" onClick=${() => send([half])}>${went ? 'Send again' : 'Send'}</button>`}</li>`;
+    })}</ul>
+    <div class="actions">${message.sent ? html`<button type="button" disabled=${sending} onClick=${() => setMessage(nextGroupMessage(message, members))}>Write another message</button>`
+      : html`<button type="button" class="primary" disabled=${!message.text.trim()} onClick=${() => send(halves)}>Send to ${all}</button>`}</div>
+  </section>`;
+}

@@ -726,7 +726,7 @@ A message whose answer did not come back is not sent again: check the conversati
 - **A reply that asks you something.** A session at rest also shows **Waiting for your reply** when its latest reply
   ends with a question, for every agent, and when Claude Code says that the reply asks. It stays so after the session's
   process exits and after a restart. Only the end of the last paragraph counts: a question earlier in the reply, in code
-  or in a quoted line does not. It ends when you write to the session, or when its next reply asks nothing. In a session
+  or in a quoted line does not, nor does text the agent wrote before it went on with a tool. It ends when you write to the session, or when its next reply asks nothing. In a session
   without a process, a question counts until automatic cleanup would finish the session, or for 30 days (your
   cleanup days if more) while cleanup is off or skips it because of a pin. When Claude Code says that a reply without a question mark asks, the app keeps that only
   if it read Claude Code's list before the process exited.

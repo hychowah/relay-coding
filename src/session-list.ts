@@ -77,15 +77,16 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
   function finishing() {
     const now = Date.now();
     return { days: cleanup.days, of({ agent, candidate: { id, lastWriteAt }, warning }: Answer) {
-      const at = cleanup.restsSince(agent, id, lastWriteAt), finishesAt = cleanup.finishesAt(agent, id, lastWriteAt, { pinned: pins.has(agent, id), uncertain: !!warning });
+      const at = cleanup.restsSince(agent, id, lastWriteAt), finishesAt = cleanup.finishesAt(agent, id, lastWriteAt, pins.has(agent, id));
       const revision = warning ? undefined : cleanup.choice(agent, id)?.finishedAtByte;
       return { at, byHand: revision !== undefined,
         /** How the looked-at row is finished, if it is. A newer message ends a finish by hand. */
         async how(row: Row, messages: { since(after: number): Promise<boolean> } | undefined): Promise<"hand" | "cleanup" | undefined> {
           if (!canFinish(row)) return;
           if (revision !== undefined && messages && !await messages.since(revision).catch(() => true)) return "hand";
-          // Only a conversation that still runs asks past this time (reply-questions.ts).
-          if (!row.asking && finishesAt <= now) return "cleanup";
+          // Only a conversation that still runs asks past this time (reply-questions.ts), and one whose agent cannot say
+          // what runs may do so.
+          if (!row.asking && !warning && finishesAt <= now) return "cleanup";
         } };
     } };
   }

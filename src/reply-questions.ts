@@ -7,7 +7,8 @@ import type { Agent } from "./config.ts";
 import type { ConversationPins, DismissedQuestions, GraphChoices, SessionCleanup } from "./store.ts";
 import type { LatestReply } from "./transcripts.ts";
 
-const FENCE = /^\s*(`{3,}|~{3,})(.*)$/, LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/, INDENTED = /^(?: {4}|\t)/;
+// [^] also takes the line separators that . does not, so a long run of marks never fails to match and is read once.
+const FENCE = /^\s*(`{3,}|~{3,})([^]*)/, LIST_MARKS = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+/, LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/, INDENTED = /^(?: {4}|\t)/;
 const CLOSING = new Set("*_~\"'”’»“‘)]}"); // Markdown's emphasis, quotes and closing brackets; not `, which ends code
 const LINE_END = 1000; // characters of the last line looked at: a reply is untrusted, and only its end counts
 
@@ -20,14 +21,16 @@ export function endsWithQuestion(text: string): boolean {
   const lines = text.trimEnd().split(/\r?\n/), last = lines.length - 1;
   let fence = "", list = false;
   for (const [index, line] of lines.entries()) {
-    const [, marks = "", rest = ""] = FENCE.exec(line) ?? [];
+    const item = LIST_ITEM.test(line);
+    // A fence can open on a list item's own line, but not close there.
+    const [, marks = "", rest = ""] = FENCE.exec(fence || !item ? line : line.replace(LIST_MARKS, "")) ?? [];
+    if (!fence) list ||= item;
     if (fence) {
       if (marks[0] === fence[0] && marks.length >= fence.length && !rest.trim()) {
         if (index === last) return false;
         fence = "";
       }
     } else if (marks && !(marks[0] === "`" && rest.includes("`"))) fence = marks;
-    else list ||= LIST_ITEM.test(line);
   }
   if (fence || /^\s*>/.test(lines[last]!)) return false;
   // An indented block after a blank line is code, except inside a list, where it goes on with an item.
@@ -50,9 +53,9 @@ export function createReplyQuestions({ dismissed, cleanup, closed, pins }: { dis
   cleanup: Pick<SessionCleanup, "days" | "choice" | "restsSince" | "finishesAt">; closed: Pick<GraphChoices, "get">; pins: Pick<ConversationPins, "has"> }) {
   /** Whether a question of a conversation without a process still counts, by its age: until cleanup finishes it, so that
       an old one does not come back. One that cleanup never finishes counts for QUESTION_DAYS, or the user's days if
-      more, so that a pin never shortens it. `uncertain`: its agent cannot say now which conversations run. */
-  function mayAsk(agent: Agent, id: string, lastWriteAt: number, { uncertain = false } = {}) {
-    const finishesAt = cleanup.finishesAt(agent, id, lastWriteAt, { pinned: pins.has(agent, id), uncertain });
+      more, so that a pin never shortens it. */
+  function mayAsk(agent: Agent, id: string, lastWriteAt: number) {
+    const finishesAt = cleanup.finishesAt(agent, id, lastWriteAt, pins.has(agent, id));
     return Date.now() < (finishesAt < Infinity ? finishesAt
       : cleanup.restsSince(agent, id, lastWriteAt) + Math.max(cleanup.days ?? 0, QUESTION_DAYS) * DAY);
   }
@@ -63,9 +66,9 @@ export function createReplyQuestions({ dismissed, cleanup, closed, pins }: { dis
      * its question counts at any age.
      */
     of(agent: Agent, { id, lastWriteAt, reply }: { id: string; lastWriteAt: number; reply: LatestReply },
-      { said = false, running = false, uncertain = false } = {}): Pick<SessionActivity, "asking" | "asked"> {
+      { said = false, running = false } = {}): Pick<SessionActivity, "asking" | "asked"> {
       const { replyRevision: position, answered, endsAsking } = reply;
-      if (answered || !(said || endsAsking) || !(running || mayAsk(agent, id, lastWriteAt, { uncertain }))) return {};
+      if (answered || !(said || endsAsking) || !(running || mayAsk(agent, id, lastWriteAt))) return {};
       if (!position) return asks({ asking: true }, undefined);
       // Finish and Close hold for the replies there were, so for this one unless it is newer.
       const choice = closed.get(agent, id), ended = Math.max(cleanup.choice(agent, id)?.finishedAtByte ?? 0, choice?.choice === "closed" ? choice.replyRevision : 0);

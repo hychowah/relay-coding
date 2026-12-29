@@ -137,7 +137,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
     async now(id) {
       const found = await find(id);
       if (!found) return;
-      const { summary, file } = found, live = acp.live(id), { status, asking } = activityOf(summary, file, live);
+      const { summary, file } = found, newest = await page(file, decode), live = acp.live(id), { status, asking } = activity(summary, file, live, newest);
       const open = !!live?.requests.size || !!live?.preparing || !!live?.turnStartedAt || (summary.working && notOwn(summary, live));
       return { folder: summary.folder, runs: open ? "turn" : "nothing", needsUser: !!asking || status === "waiting" };
     },

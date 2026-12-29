@@ -40,21 +40,22 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
   { before = file.size, bodies = true }: { before?: number; bodies?: boolean } = {}) {
   const handle = await open(file.path, "r");
   try {
-    let start = before, decoded = 0, kept: Paged<E>[] = [], reply: E | undefined, replyAt = 0, answered = false;
+    let start = before, decoded = 0, kept: Paged<E>[] = [], reply: E | undefined, replyAt = 0, answered = false, worked = false;
     for (let window = bodies ? WINDOW : LISTED_WINDOW; start > 0 && decoded <= ENTRIES_SHOWN && (bodies || replyAt < 2); window *= 2) {
       start = Math.max(0, before - window);
       decoded = 0;
       kept = [];
       reply = undefined;
       replyAt = 0;
-      answered = false;
+      answered = worked = false;
       const decode = decoder();
       for await (const batch of lineBatches(handle, start, before)) for (const line of batch) {
         const entry = decode(line);
         if (!entry) continue;
         decoded++;
-        if (entry.unread) { reply = entry; replyAt = decoded; answered = false; }
+        if (entry.unread) { reply = entry; replyAt = decoded; answered = worked = false; }
         else if (entry.parts.some((part) => part.type === "user")) answered = true;
+        if (!entry.plan && entry.parts.some((part) => part.type === "call" || part.type === "result")) worked = true;
         if (kept.push({ ...entry, ...(bodies ? {} : { parts: [] }), source: line.at, position: line.at + 1 }) >= 2 * ENTRIES_SHOWN)
           kept.splice(0, kept.length - ENTRIES_SHOWN);
       }
@@ -63,7 +64,7 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
     const replyRevision = entries.findLast((entry) => entry.unread)?.position ?? 0;
     return { entries, replyRevision, lastReply: replyRevision && reply ? replyLine(reply) : "", answered,
       hasText: !!replyRevision && !!reply?.parts.some((part) => part.type === "text"),
-      endsAsking: !!replyRevision && !!reply && endsWithQuestion(reply.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n")),
+      endsAsking: !!replyRevision && !!reply && !worked && endsWithQuestion(reply.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n")),
       lastEntryAt: entries.findLast((entry) => entry.time)?.time ?? 0, before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
   } finally { await handle.close(); }
 }
@@ -143,7 +144,8 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
     `lastEntryAt`: when its latest message or step was written (ms), or zero. The file can be written later than that:
     an agent also adds titles, modes and costs to an idle transcript. `answered`: a prompt came after the reply;
     `hasText`: the agent wrote it, so it is not only a notice of an error;
-    `endsAsking`: its text ends with a question (reply-questions.ts). */
+    `endsAsking`: its text ends with a question (reply-questions.ts), and no tool call or result stands beside or after
+    it, so it is no remark in the middle of a turn. */
 export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number; answered: boolean; hasText: boolean; endsAsking: boolean }
 export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "", lastEntryAt: 0, answered: false, hasText: false, endsAsking: false };
 

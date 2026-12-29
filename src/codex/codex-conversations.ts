@@ -138,8 +138,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       : { status: conversation.busy ? "running" : "idle" };
     const open = (conversation.followUps ?? []).some((question) => !dismissedFollowUps.has(conversation.id, question));
     if (open && own.status !== "running") return { status: "waiting", asking: true, followed: !!live };
-    // A question call the user set aside is still what the conversation asked last.
-    const reply = own.status === "idle" && !own.asking && !conversation.asking ? questions.of("codex", conversation, { running: !!live }) : {};
+    const reply = own.status === "idle" && !own.asking ? questions.of("codex", conversation, { running: !!live }) : {};
     return { ...own, ...reply, followed: !!live };
   }
 

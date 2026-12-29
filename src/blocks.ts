@@ -74,7 +74,9 @@ export type Part =
  * as the conversation's last used model), its context use (the latest one shown), whether it holds a reply the user may
  * not have seen yet, and its parts.
  */
-export interface Entry { time: number; model?: string; context?: { used: number; window: number | null }; unread: boolean; parts: Part[] }
+export interface Entry { time: number; model?: string; context?: { used: number; window: number | null }; unread: boolean; parts: Part[];
+  /** Its call is a plan the agent wrote out, drawn as a step: no tool ran. */
+  plan?: true }
 
 /** What a page of entries shows. */
 export interface PageBlocks { blocks: Block[]; contextUsed?: number; lastUsedModel?: string }

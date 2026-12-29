@@ -7,7 +7,7 @@ import { openLog, openMessages, postStatus, record, type Address } from "../pack
 import { claimRole, releaseRole } from "../packages/coding-mailbox/src/roles.ts";
 import { TEXTS } from "../src/orchestrator.ts";
 import { HOLD } from "./agy-stand-in.ts";
-import { agyLines, agyTyped, antigravityStore, at, claudeAgents, codexLines, gitTarget, said, setup, standInDaemon, transcript } from "./fixture.ts";
+import { agyLines, agyStep, agyTyped, antigravityStore, at, claudeAgents, codexItem, codexLines, gitTarget, said, setup, standInDaemon, transcript } from "./fixture.ts";
 
 const minute = 60_000;
 
@@ -22,8 +22,8 @@ async function led(t: TestContext) {
   writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
   claudeAgents.ran();
   /** A session's transcript, with how full its context is. */
-  const wrote = (id: string, used = .5) => {
-    const [first, last] = [said("u1", 1, "user", "Lead."), said("a1", 2, "assistant", [{ type: "text", text: "I lead." }])].map((line) => ({ ...line, cwd: repo })) as any[];
+  const wrote = (id: string, used = .5, reply = "I lead.") => {
+    const [first, last] = [said("u1", 1, "user", "Lead."), said("a1", 2, "assistant", [{ type: "text", text: reply }])].map((line) => ({ ...line, cwd: repo })) as any[];
     Object.assign(last.message, { model: "claude-test", usage: { input_tokens: used * 100_000, output_tokens: 0, context_window: 100_000 } });
     transcript(dir, "claude", id, [first, last], Date.now() - minute);
     return `claude:${id}` as Address;
@@ -223,6 +223,31 @@ test("a turn that was left open long ago still counts, so nothing is sent into i
     assert.deepEqual([step, oldBusy, sent()], ["waiting", "working", 0], old);
     write(false);
     await check();
+    assert.deepEqual([(await read()).takeover.step, sent()], ["asked", 1], old);
+    // The next agent's round begins without it.
+    hold(`claude:${randomUUID()}`);
+    await check();
+    await press("leave");
+  }
+});
+
+test("a handover waits for the answer to a sleeping orchestrator's question, and Ask now skips it", async (t) => {
+  const { act, read, codex, agy, daemon, hold, wrote, oldId, dir, repo, check, press } = await led(t), asked = Date.now() - 40 * minute, question = "Shall I merge the first?";
+  const codexId = "019f0000-0000-7000-8000-00000000abce", agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
+  wrote(oldId, .5, question);
+  transcript(dir, "codex", codexId, [...codexLines(codexId).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line),
+    codexItem(4, "AgentMessage", question), { timestamp: at(5), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } }], asked);
+  store.conversation(agyId, { workspace: repo, modified: asked });
+  store.steps(agyId, [agyStep(0, 0, "USER_INPUT", { content: "<USER_REQUEST>\nLead.\n</USER_REQUEST>" }), agyStep(1, 1, "PLANNER_RESPONSE", { content: question })], asked);
+  for (const { old, sent } of [{ old: `claude:${oldId}`, sent: () => daemon.requests.length },
+    { old: `codex:${codexId}`, sent: () => codex.calls.filter(({ method }) => method === "turn/start").length },
+    { old: `antigravity:${agyId}`, sent: () => agy.sent("session/prompt").length }]) {
+    hold(old as Address);
+    assert.equal((await act("handover", { session: old })).status, 200);
+    await check();
+    const { step, oldBusy, offers } = (await read()).takeover;
+    assert.deepEqual([step, oldBusy, offers, sent()], ["waiting", "asking", ["ask-now", "cancel"], 0], old);
+    assert.equal((await press("ask-now")).status, 200);
     assert.deepEqual([(await read()).takeover.step, sent()], ["asked", 1], old);
     // The next agent's round begins without it.
     hold(`claude:${randomUUID()}`);

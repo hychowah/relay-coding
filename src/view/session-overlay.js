@@ -65,17 +65,21 @@ function Summary({ graph, found, names, snapshot, cards, app }) {
   const step = stage === 'fixing-findings' ? 0 : STAGES.findIndex(([id]) => id === stage);
   const context = orchestrates && snapshot?.session.contextUsed;
   const lines = graph.lines.filter(({ a, b }) => a === session.key || b === session.key).sort((x, y) => y.newest.at - x.newest.at).slice(0, 4);
+  // The card above shows the agent's latest words whole when they ask. A reply that is only an error or a notice is not
+  // among them, so it stays here.
+  const newest = snapshot?.blocks?.findLast((block) => block.kind === 'agent' || (block.kind === 'note' && ['error', 'event'].includes(block.type)));
+  const replyAbove = !!session.asked && newest?.kind !== 'note' && graph.waiting.some((item) => item.kind === 'request' && item.session === session.key);
   return html`<div class="overlay-body">
     ${report?.purpose ? html`<p class="purpose">${report.purpose}</p>` : ''}
     ${cards}
-    <section><h3>Progress</h3>
+    ${(stage || report || !replyAbove) && html`<section><h3>Progress</h3>
       ${stage && html`<ol class="stages">${STAGES.map(([id, label], index) => html`<li key=${id} class=${index < step ? 'past' : index === step ? `here ${session.state}` : ''}
         aria-current=${index === step ? 'step' : undefined}>${index === 0 && stage === 'fixing-findings' ? 'Fixing findings' : label}</li>`)}</ol>`}
       ${report ? html`<ul class="steps">${report.done.map((text) => html`<li class="done">${text}</li>`)}
           ${report.now && html`<li class="now">${report.now}</li>`}${report.next.map((text) => html`<li>${text}</li>`)}</ul>
         <p class="quiet">Written ${since(report.at)}</p>`
-        : html`<p>${session.lastReply || 'It has written no summary and no reply yet.'}</p>`}
-    </section>
+        : !replyAbove && html`<p>${session.lastReply || 'It has written no summary and no reply yet.'}</p>`}
+    </section>`}
     ${typeof context === 'number' && html`<section><h3>Context</h3><div class="context-bar ${context >= .8 ? 'full' : ''}" role="img" aria-label=${`Context ${Math.round(context * 100)}% full`}>
       <span style=${{ width: `${Math.round(context * 100)}%` }}></span></div><p>${Math.round(context * 100)}% full</p></section>`}
     ${report?.decided.length ? html`<section><h3>You decided</h3>${report.decided.map((text) => html`<p>${text}</p>`)}</section>` : ''}

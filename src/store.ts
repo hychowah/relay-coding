@@ -115,10 +115,10 @@ export class SessionCleanup {
   /** Since when the conversation counts as inactive: its last write, or the user's later choice about it. */
   restsSince(agent: Agent, id: string, lastWriteAt: number) { return Math.max(lastWriteAt, this.choice(agent, id)?.at ?? 0); }
 
-  /** From when automatic cleanup finishes the conversation, while it is at rest: never while cleanup is off, for a pinned
-      one, or while its agent cannot say which conversations run (`uncertain`). */
-  finishesAt(agent: Agent, id: string, lastWriteAt: number, { pinned, uncertain }: { pinned: boolean; uncertain: boolean }) {
-    return this.days === null || pinned || uncertain ? Infinity : this.restsSince(agent, id, lastWriteAt) + this.days * 86_400_000;
+  /** From when automatic cleanup finishes the conversation, while it is at rest: never while cleanup is off or
+      for a pinned one. */
+  finishesAt(agent: Agent, id: string, lastWriteAt: number, pinned: boolean) {
+    return this.days === null || pinned ? Infinity : this.restsSince(agent, id, lastWriteAt) + this.days * 86_400_000;
   }
 
   setDays(days: number | null) { this.update({ ...this.state, days }); }

@@ -49,14 +49,11 @@ interface Conversation {
   lastWriteAt: number; // ms
   reply: LatestReply;
   running: boolean; // in Claude Code's list of running sessions
-  uncertain: boolean; // that list could not be read, so it may run all the same
   busy: boolean; // working now
   blocked: boolean; // a prompt waits for an answer in its own terminal
   asking: boolean; // Claude Code says its latest reply asks the user something, or said so before its process exited
   terminal: boolean; // running interactively in a terminal, which alone takes its input
 }
-
-interface Running { map: claudeCode.Roster; failed: boolean }
 
 /** A conversation and its newest page's entries. */
 interface Transcript extends Conversation {
@@ -183,13 +180,10 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     });
   }
 
-  /** Claude Code's list of running sessions, empty when it cannot be read. */
-  const running = (): Promise<Running> => claudeCode.roster(claudePath).then((map) => ({ map, failed: false }), () => ({ map: new Map(), failed: true }));
-
-  function conversation(file: TranscriptFile, about: { folder: string; title: string; startedAt: number }, { map, failed }: Running, reply: LatestReply): Conversation {
-    const live = map.get(file.id);
+  function conversation(file: TranscriptFile, about: { folder: string; title: string; startedAt: number }, running: claudeCode.Roster, reply: LatestReply): Conversation {
+    const live = running.get(file.id);
     return { id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
-      running: !!live, uncertain: failed, busy: !!live?.busy, blocked: !!live?.blocked,
+      running: !!live, busy: !!live?.busy, blocked: !!live?.blocked,
       asking: !!live?.asking || keptAsking(file.id, reply), terminal: !!live?.terminal };
   }
 
@@ -207,9 +201,9 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   // Claude Code's rule, from its list of running sessions: a prompt in its own terminal blocks a conversation; else it
   // works, or it is idle while listed and stopped when not. At rest, its latest reply may ask.
   function activity(conversation: Conversation) {
-    const { blocked, busy, running, uncertain } = conversation;
+    const { blocked, busy, running } = conversation;
     const now: SessionActivity = blocked ? { status: "blocked" } : busy ? { status: "running" }
-      : { status: running ? "idle" : "stopped", ...questions.of("claude", conversation, { said: conversation.asking, running, uncertain }) };
+      : { status: running ? "idle" : "stopped", ...questions.of("claude", conversation, { said: conversation.asking, running }) };
     return { ...now, running };
   }
 
@@ -219,13 +213,13 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   };
 
   // A listed transcript's row for the sidebar, described through this listing's cache.
-  async function look(file: TranscriptFile, running: Running, described: Listing<About>,
+  async function look(file: TranscriptFile, running: claudeCode.Roster, described: Listing<About>,
     accept: (folder: string) => boolean) {
     const entry = await described(file, () => describe(file));
     if (!entry) return;
     const { about } = entry;
-    const listed = accept(about.folder), live = running.map.get(file.id);
-    if (!listed && !live && !questions.mayAsk("claude", file.id, file.mtime, { uncertain: running.failed })) return;
+    const listed = accept(about.folder), live = running.get(file.id);
+    if (!listed && !live && !questions.mayAsk("claude", file.id, file.mtime)) return;
     // One not listed needs its reply only at rest, to tell whether it asks.
     const reply = !listed && (live?.busy || live?.blocked) ? NO_REPLY : await latestReply(entry, file, () => claudeTranscript.decoder());
     keepAsking(file, live, reply);
@@ -259,27 +253,28 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   const conversations: AgentConversations = {
     // Every root transcript, and Claude Code's list of running sessions: a conversation in it may run wherever it is.
     async candidates() {
-      const [files, listedRunning] = await Promise.all([transcriptFiles(), running()]);
+      const [files, running] = await Promise.all([transcriptFiles(),
+        claudeCode.roster(claudePath).then((map) => ({ map }), () => ({ map: new Map() as claudeCode.Roster, failed: true }))]);
       const described = listing(files);
       return { candidates: files.map((file) => ({ id: file.id, lastWriteAt: file.mtime,
-          look: (accept: (folder: string) => boolean) => look(file, listedRunning, described, accept) })),
-        ...(listedRunning.failed ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
+          look: (accept: (folder: string) => boolean) => look(file, running.map, described, accept) })),
+        ...("failed" in running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
     },
 
     async read(id) {
-      const asking = running();
+      const list: Promise<claudeCode.Roster> = claudeCode.roster(claudePath).catch(() => new Map());
       const file = await claudeTranscript.newest(id);
       const about = file && await describe(file);
       if (!file || !about) return;
       // The page keeps its entries' own type, which answering a question prompt needs.
       const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
-      const listedRunning = await asking, live = listedRunning.map.get(id);
+      const running = await list, live = running.get(id);
       keepAsking(file, live, newest);
-      const listed = conversation(file, about, listedRunning, newest);
+      const listed = conversation(file, about, running, newest);
       const prompt = listed.blocked ? await claudeCode.pendingPrompt(id, live, claudeTranscript.questionTurn(newest.entries)) : undefined;
       const now = activity(listed);
       return { listed: rowOf(listed, now), before: newest.before,
-        page: await pageOf({ ...listed, prompt, listedName: claudeCode.listedName(listedRunning.map, id), entries: newest.entries }) };
+        page: await pageOf({ ...listed, prompt, listedName: claudeCode.listedName(running, id), entries: newest.entries }) };
     },
 
     // Its own fresh list says what runs, and without it nobody can say; a session it does not name has no process.
@@ -287,7 +282,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const running = await claudeCode.rosterFor(claudePath, id).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); });
       const file = await claudeTranscript.newest(id), about = file && await describe(file);
       if (!file || !about) return;
-      const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot)), listed = conversation(file, about, { map: running, failed: false }, newest);
+      const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot)), listed = conversation(file, about, running, newest);
       return { folder: about.folder, runs: listed.busy || listed.blocked ? "turn" : listed.running ? "process" : "nothing",
         needsUser: listed.blocked || !!activity(listed).asking, contextUsed: pageBlocks(newest.entries, about.folder).contextUsed };
     },

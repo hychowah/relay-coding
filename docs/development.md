@@ -415,6 +415,7 @@ Whether Claude Code's list or saved job still says `blocked` once a job's proces
 said (`ClaudeAsked`), tested only with the stand-in list (`tests/reply-questions.test.ts`). That a closing question in a reply asks, for each
 agent, is tested there with synthetic transcripts and stores only; answering a stopped session from its card in the graph,
 and Not waiting there, in `tests/browser/reply-questions.test.ts` with a stand-in Claude Code, at a desktop's and a phone's size.
+Known gap: a prompt that was open when its process died keeps a session in the graph only while it counts as unfinished work.
 
 A failed `claude agents --json` before **Resume** is tested with the stand-in exiting with an error. The 10-second
 timeout's wording is tested only against the fields Node's `execFile` gave for a real timeout, because Node's mock

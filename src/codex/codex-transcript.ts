@@ -325,7 +325,7 @@ export function decoder() {
       const plan = type === "plan" && nonEmpty(item.text);
       if (plan && plan.trim() && nonEmpty(payload.turn_id ?? payload.turnId)) {
         const id = `codex-proposed-plan:${at}`;
-        return entry([{ type: "call", id, name: "ExitPlanMode", input: { plan } }, { type: "result", id, output: "", error: false }]);
+        return entry([{ type: "call", id, name: "ExitPlanMode", input: { plan } }, { type: "result", id, output: "", error: false }], { plan: true });
       }
       return;
     }

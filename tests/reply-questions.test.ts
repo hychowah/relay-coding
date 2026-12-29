@@ -17,14 +17,17 @@ import { agyStep, antigravityStore, at, claudeAgents, claudeLines, codexItem, co
 test("a reply asks when its closing paragraph ends with a question, and not when it only looks like one", () => {
   for (const text of ["Shall I?", "Done.\n\nShall I go on?\n", "One line,\nand shall I go on?", "**Shall I go on?**", "_Shall I?_ ", "He asked “why?”", "(Or both?)",
     "Shall I (as [the plan](https://example.org/a?b=c) says?)", "See [what is left?](https://example.org/x)", "Really?!", "続けますか？", "## Which one?", "- a\n- or b?",
-    "1. First\n\n    And the second?", "```\ncode\n```\nShall I run it?", "> You said so.\n\nIs that right?", "Use `a?.b` here?", "```js``` or not?"])
+    "1. First\n\n    And the second?", "- ```sh\n  ls\n  ```\n\nShall I run it?", "1. ```sh\n   ls\n   ```\n\nShall I run it?", "- 1. ~~~\n~~~\nOr this?", "```\ncode\n```\nShall I run it?", "> You said so.\n\nIs that right?", "Use `a?.b` here?", "```js``` or not?"])
     assert.equal(endsWithQuestion(text), true, text);
   for (const text of ["", "   ", "Done.", "Shall I? I did it.", "Shall I go on?\n\nI will wait.", "Which one?\n\n- a\n- b", "Run `git log -S what?`", "```\nwhy?\n```", "~~~\nwhy?", "````\n```\nwhy?\n```\n````",
-    "Like this:\n\n    why?", "You wrote:\n> why?", "> why?", "It says:\n\n<?php ?>", "See [this](https://example.org/x?)."])
+    "- ```\n  why?\n  ```", "- ```\n  why?", "```\n- ```\nwhy?", "Like this:\n\n    why?", "You wrote:\n> why?", "> why?", "It says:\n\n<?php ?>", "See [this](https://example.org/x?)."])
     assert.equal(endsWithQuestion(text), false, text);
   // Untrusted text of any form is read in time that follows its length.
   const started = performance.now();
-  for (const mark of ["*", "[", "](", "`", " ", "?"]) endsWithQuestion(mark.repeat(400_000) + "?x");
+  for (const mark of ["*", "[", "](", "`", "~", " ", "?", "- ", "1", "1. "]) for (const end of ["?x", "\u2028?", "\u2029?"]) {
+    endsWithQuestion(mark.repeat(60_000) + end);
+    endsWithQuestion("- " + mark.repeat(60_000) + end);
+  }
   assert.ok(performance.now() - started < 2_000);
 });
 
@@ -64,7 +67,7 @@ async function world(t: TestContext) {
     assert.deepEqual([counted, drawn?.state === "asking", graph.waiting.some(({ session }: any) => session === key)], Array(3).fill(!!session.asking), "the counts and the graph agree");
     return { asked: session.asked as string | undefined, asking: !!session.asking, status: session.status, finished: !!finished, inGraph: !!drawn, lastUsedAt: (row ?? finished).lastUsedAt, replyRevision: session.replyRevision };
   };
-  return { ...app, repo, roster, write, look, json, now: () => now, tick: (ms: number) => t.mock.timers.setTime(now += ms),
+  return { ...app, repo, store, roster, write, look, json, now: () => now, tick: (ms: number) => t.mock.timers.setTime(now += ms),
     act: async (agent: Agent, id: string, action: string, body: object) => assert.equal((await post(`/api/conversations/${agent}/${id}/${action}`, body)).status, 200) };
 }
 
@@ -158,21 +161,45 @@ test("Claude Code's own word that a reply asks outlives its process and a restar
 
 test("a Codex question call the user set aside does not come back through the reply before it", async (t) => {
   const w = await world(t), id = randomUUID();
-  transcript(w.dir, "codex", id, [{ timestamp: at(1), type: "session_meta", payload: { id, cwd: w.repo, timestamp: at(1), source: "cli" } },
+  const write = (...after: object[]) => transcript(w.dir, "codex", id, [{ timestamp: at(1), type: "session_meta", payload: { id, cwd: w.repo, timestamp: at(1), source: "cli" } },
     codexItem(2, "UserMessage", "Fix it."), codexItem(3, "AgentMessage", "Which one?"),
-    { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask", arguments: "{}" } }], w.now() - HOUR);
+    { type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "ask", arguments: "{}" } }, ...after], w.now() - HOUR);
+  write();
   assert.equal((await w.look("codex", id)).asked, "ask");
   await w.act("codex", id, "not-waiting", { asked: "ask" });
   assert.equal((await w.look("codex", id)).asking, false);
+  // Nor once its turn is aborted, which closes the call.
+  write({ timestamp: at(5), type: "event_msg", payload: { type: "turn_aborted" } });
+  assert.equal((await w.look("codex", id)).asking, false);
 });
 
-test("a question outlives cleanup's days while its agent cannot say what runs, or while it runs", () => {
+test("text written in the middle of a turn asks nothing, for each agent, and a question before a Codex plan does", async (t) => {
+  const w = await world(t), ids = Object.fromEntries(AGENTS.map((agent) => [agent, randomUUID()])) as Record<Agent, string>, planned = randomUUID(), beside = randomUUID();
+  const why = "Why does the build fail?", when = w.now() - HOUR, text = { type: "text", text: why }, call = { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } };
+  const meta = (id: string) => ({ timestamp: at(1), type: "session_meta", payload: { id, cwd: w.repo, timestamp: at(1), source: "cli" } });
+  const claude = (id: string, ...entries: object[][]) => transcript(w.dir, "claude", id, [said("l0", 1, "user", [{ type: "text", text: "Fix it." }]), ...entries.map((parts, n) => said(`l${n + 1}`, n + 2, "assistant", parts))]
+    .map((line) => ({ ...line, cwd: w.repo })), when);
+  claude(ids.claude, [text], [call]);
+  claude(beside, [text, call]);
+  transcript(w.dir, "codex", ids.codex, [meta(ids.codex), codexItem(2, "UserMessage", "Fix it."), codexItem(3, "AgentMessage", why),
+    { timestamp: at(4), type: "response_item", payload: { type: "function_call", name: "shell", call_id: "c1", arguments: "{}" } }, { timestamp: at(5), type: "event_msg", payload: { type: "turn_aborted" } }], when);
+  transcript(w.dir, "codex", planned, [meta(planned), codexItem(2, "UserMessage", "Plan it."), codexItem(3, "AgentMessage", "Shall I build this?"),
+    { timestamp: at(4), type: "event_msg", payload: { type: "item_completed", turn_id: "turn-1", item: { type: "Plan", text: "1. Build it." } } }, { timestamp: at(5), type: "event_msg", payload: { type: "task_complete" } }], when);
+  w.store.conversation(ids.antigravity, { title: "A session", workspace: w.repo });
+  w.store.steps(ids.antigravity, [agyStep(0, 0, "USER_INPUT", { content: "<USER_REQUEST>\nFix it.\n</USER_REQUEST>" }), agyStep(1, 1, "PLANNER_RESPONSE", { content: why, tool_calls: [{ name: "run_command", args: { CommandLine: "ls" } }] })], when);
+  for (const agent of AGENTS) assert.equal((await w.look(agent, ids[agent])).asking, false, agent);
+  assert.equal((await w.look("claude", beside)).asking, false);
+  const plan = (await w.json(`/api/conversations/codex/${planned}`)).blocks.at(-1);
+  assert.deepEqual([(await w.look("codex", planned)).asking, plan.proposal], [true, "1. Build it."]);
+});
+
+test("a question outlives cleanup's days while its session runs", () => {
   const now = Date.now(), reply = { ...NO_REPLY, replyRevision: 5, hasText: true, endsAsking: true }, dir = mkdtempSync(join(tmpdir(), "reply-questions-"));
   try {
     const cleanup = new SessionCleanup(dir), questions = createReplyQuestions({ dismissed: { get: () => undefined }, closed: { get: () => undefined }, pins: { has: () => false }, cleanup });
     cleanup.setDays(1);
     const asks = (days: number, how: object) => !!questions.of("claude", { id: "a", lastWriteAt: now - days * DAY, reply }, how).asking;
-    assert.deepEqual([asks(2, {}), asks(2, { uncertain: true }), asks(31, { uncertain: true }), asks(31, { running: true })], [false, true, false, true]);
+    assert.deepEqual([asks(.5, {}), asks(2, {}), asks(31, { running: true })], [true, false, true]);
   } finally { rmSync(dir, { recursive: true }); }
 });
 
@@ -209,6 +236,22 @@ test("automatic cleanup finishes a stopped session that asks, never a running on
   assert.deepEqual(await all(), Array(3).fill([true, false, true]));
   assert.equal((await w.post("/api/session-cleanup", { days: null })).status, 200);
   assert.deepEqual(await all(), Array(3).fill([false, false, false]));
+});
+
+test("while Claude Code cannot say what runs, cleanup finishes nothing of its sessions, and an old question stays away", async (t) => {
+  const w = await world(t), quiet = randomUUID(), asks = randomUUID(), fails = `${claudeAgents.list}.fails`;
+  t.after(() => rmSync(fails, { force: true }));
+  w.write("claude", quiet, [["user", "Fix it."], ["agent", "Done."]], w.now() - 9 * DAY);
+  w.write("claude", asks, ASKS, w.now() - 9 * DAY);
+  assert.equal((await w.post("/api/session-cleanup", { days: 7 })).status, 200);
+  const both = async () => [await w.look("claude", quiet), await w.look("claude", asks)].map(({ asking, finished }) => [asking, finished]);
+  assert.deepEqual(await both(), [[false, true], [false, true]]);
+  for (const id of [quiet, asks]) {
+    writeFileSync(fails, "Synthetic list failure.\n");
+    w.tick(60_000);
+    const { asking, finished } = await w.look("claude", id);
+    assert.deepEqual([asking, finished], [false, false]);
+  }
 });
 
 test("a question also open in the mailbox shows once, and a marked one leaves the graph by the hours", async (t) => {

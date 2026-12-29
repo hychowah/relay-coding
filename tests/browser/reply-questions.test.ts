@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { said, transcript } from '../fixture.ts';
 import { PHONE, closed, graphScene, overlay } from './graph-scene.ts';
 
 const DAYS = 3 * 24 * 60; // minutes, as the scene's ages: past the graph's hours
@@ -11,11 +12,28 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     // Titles of its own per size: the app keeps Claude Code's list, by the id a title makes, for some seconds.
     const answered = `Pick a map on ${size}`, marked = `Pick a scale on ${size}`;
     for (const title of [answered, marked]) s.session(title, join(s.dir, 'repo'), DAYS, undefined, 'I drew both versions.\n\n**Which one do you want?**');
+    s.session(`Pick a frame on ${size}`, join(s.dir, 'repo-fix-x'), DAYS, undefined, '**Which frame?**');
+    // Claude Code says that it asks after an API error too, which the card does not show.
+    // Under one title for both sizes, because it needs that list.
+    const failed = 'Pick a scale bar', id = s.session(failed, join(s.dir, 'repo'), DAYS, 'asks').slice('claude:'.length);
+    transcript(s.dir, 'claude', id, [{ type: 'ai-title', aiTitle: failed, sessionId: 'x' }, said('u1', 1, 'user', 'Draw it.'),
+      { ...said('a1', 2, 'assistant', [{ type: 'text', text: 'API Error: Overloaded' }]), error: 'overloaded' }].map((line) => ({ ...line, cwd: join(s.dir, 'repo') })), Date.now() - DAYS * 60_000);
     await s.openGraph();
     const press = (target: ReturnType<typeof page.locator>) => options ? target.tap() : target.click();
     const card = (title: string) => overlay(page).locator('.waiting-card').filter({ hasText: `from ${title}` });
-    await s.node(marked).waitFor();
-    await press(page.getByRole('button', { name: 'You, 3 waiting, 1 stopped' }));
+    // Progress leaves out the reply the card shows, and goes when nothing else stands in it.
+    const close = async () => { await press(overlay(page).getByRole('button', { name: 'Close', exact: true }).first()); await closed(page); };
+    for (const [title, text, sections] of [[marked, 'Which one do you want?', 0], [`Pick a frame on ${size}`, 'Which frame?', 1]] as const) {
+      await press(s.node(title));
+      await overlay(page).locator('.waiting-card').getByText(text).waitFor();
+      assert.deepEqual([await overlay(page).getByText(text).count(), await overlay(page).getByRole('heading', { name: 'Progress' }).count(), await overlay(page).locator('.stages').count()], [1, sections, sections]);
+      await close();
+    }
+    await press(s.node(failed));
+    await overlay(page).locator('.waiting-card').getByRole('textbox').waitFor();
+    await overlay(page).locator('section', { hasText: 'Progress' }).getByText('API Error: Overloaded').waitFor();
+    await close();
+    await press(page.getByRole('button', { name: 'You, 5 waiting, 1 stopped' }));
     await card(marked).getByText('Which one do you want?').waitFor();
     await press(card(marked).getByRole('button', { name: 'Not waiting' }));
     await card(marked).waitFor({ state: 'detached' });
@@ -27,8 +45,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await page.waitForTimeout(200);
     assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), ['The second one.']);
     // Marked, the other one leaves by the hours.
-    await press(overlay(page).getByRole('button', { name: 'Close', exact: true }).first());
-    await closed(page);
+    await close();
     await s.node(marked).waitFor({ state: 'detached' });
     assert.deepEqual(s.failures, []);
   });

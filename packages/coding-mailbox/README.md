@@ -1,6 +1,6 @@
 # Coding mailbox
 
-A local MCP server that sends messages directly into Codex, Claude Code and Antigravity conversations by provider and session ID. Each provider can be a worker or an orchestrator. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
+A local MCP server that sends messages directly into Codex, Claude Code and Antigravity conversations by provider and session ID. Each provider can be a worker or an orchestrator. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator, the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
 
 ## Install for your user account
 

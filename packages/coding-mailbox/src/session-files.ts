@@ -130,7 +130,7 @@ export async function addFiles(db: DatabaseSync, directory: string, session: Add
       const added = found.reduce((sum, { bytes }) => sum + bytes.length, 0);
       if (Number(kept.files) + found.length > SESSION_FILES) throw new Error(`A session can show ${SESSION_FILES} files at a time. Take one back with remove_file.`);
       if (Number(kept.bytes) + added > SESSION_BYTES) throw new Error(`A session can show ${SESSION_BYTES / MiB} MiB at a time. Take a file back with remove_file.`);
-      if (Number(all.bytes) + added > ALL_BYTES) throw new Error("The files of all sessions fill the 2 GiB kept for them. Close questions that are answered, or try again tomorrow.");
+      if (Number(all.bytes) + added > ALL_BYTES) throw new Error("The files of all sessions fill the 2 GiB kept for them. Most are other sessions' files, which end a day after they were shown or their question closed. Close your own answered questions, or try again tomorrow.");
       const questionId = question?.() ?? old?.question_id ?? null, now = Date.now();
       const insert = db.prepare("INSERT INTO session_files (id, session, question_id, shown_at, title, name, type, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
       for (const { id, title, name, type, bytes } of found) insert.run(id, session, questionId, now, title, name, type, bytes.length);

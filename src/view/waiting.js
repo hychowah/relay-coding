@@ -25,6 +25,8 @@ function answerTo({ id, text }, answer) {
 const SETTLE = PERMISSION_READ_TIME;
 // What a card's buttons stand in: its own row, an approval's, a grouped or follow-up answer's form, or a folder's trust.
 const FORMS = '.actions, .approval, .composer, .trust';
+// What gives a card its height: it moves the forms below when it comes or goes, also once its own form has gone.
+const PARTS = `.waiting-card, .asks, ${FORMS}`;
 /**
  * The ref of the list. It watches the forms themselves, because a card may lose its own and stay. A form added after the
  * others moves none, except in the orchestrator's section, which has more below it and whose buttons come late. Give a form that something may appear above a key: typing must not make it a new one.
@@ -32,11 +34,14 @@ const FORMS = '.actions, .approval, .composer, .trust';
 function useSettling() {
   const box = useRef(null);
   useLayoutEffect(() => {
-    const list = box.current, forms = () => [...list.querySelectorAll(FORMS)];
-    let before = forms(), timer;
+    const list = box.current, forms = () => [...list.querySelectorAll(FORMS)], parts = () => [...list.querySelectorAll(PARTS)];
+    let before = forms(), stood = parts(), timer;
     const observer = new MutationObserver(() => {
-      const now = forms(), moved = before.length ? before.some((form, index) => form !== now[index]) || now.some((form) => form.closest('.orchestrator') && !before.includes(form)) : now.length > 0;
+      const now = forms(), stand = parts(), last = now.findLast((form) => before.includes(form));
+      const above = (all) => all.slice(0, all.indexOf(last)), pushed = !!last && (above(stood).length !== above(stand).length || above(stood).some((part, index) => part !== stand[index]));
+      const moved = pushed || (before.length ? before.some((form, index) => form !== now[index]) || now.some((form) => form.closest('.orchestrator') && !before.includes(form)) : now.length > 0);
       before = now;
+      stood = stand;
       if (!moved) return;
       // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
       list.style.pointerEvents = 'none';

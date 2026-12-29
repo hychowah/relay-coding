@@ -13,12 +13,13 @@ import { PHONE, closed, graphScene, overlay } from './graph-scene.ts';
 
 const minute = 60_000;
 
+let scenes = 0;
 /** The graph's scene with Repo's orchestrator, 62% full, and what moves its handover on. */
 async function scene(t: TestContext, options?: BrowserContextOptions) {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6_000 }); // past what the app keeps of Claude Code's list
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6_000 * ++scenes }); // past what the app keeps of Claude Code's list, also from the test before
   const s = await graphScene(t, options), { page, dir, db, sides } = s, repo = join(dir, 'repo');
-  const wrote = (side: string, title: string, used: number) => {
-    const last: any = said('a1', 2, 'assistant', [{ type: 'text', text: 'The merge order is written down.' }]);
+  const wrote = (side: string, title: string, used: number, reply = 'The merge order is written down.') => {
+    const last: any = said('a1', 2, 'assistant', [{ type: 'text', text: reply }]);
     Object.assign(last.message, { model: 'claude-test', usage: { input_tokens: used * 100_000, output_tokens: 0, context_window: 100_000 } });
     transcript(dir, 'claude', side.slice('claude:'.length), [{ type: 'ai-title', aiTitle: title, sessionId: 'x' }, said('u1', 1, 'user', 'Lead.'), last].map((line) => ({ ...line, cwd: repo, timestamp: new Date(Date.now() - minute).toISOString() })), Date.now() - minute);
   };
@@ -323,6 +324,53 @@ test('a press in a mode that was changed elsewhere starts nothing, and its error
   await reading();
   await section.getByText('No workspace here lists this project').waitFor();
   assert.deepEqual([await button('Start fresh').isDisabled(), await button('Cancel handover').isDisabled()], [true, false]);
+  assert.deepEqual(s.failures, []);
+});
+
+test('a handover waits for the answer to a sleeping orchestrator, whose question Summary shows once', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, section, button, hub, repo, db, sides } = s, question = overlay(page).getByText('Shall I merge the first?');
+  s.wrote(sides.lead, 'Repo orchestrator', .62, 'Both branches are ready.\n\nShall I merge the first?');
+  writeFileSync(claudeAgents.list, JSON.stringify(JSON.parse(readFileSync(claudeAgents.list, 'utf8')).filter(({ sessionId }: any) => `claude:${sessionId}` !== sides.lead)));
+  db.prepare('DELETE FROM session_statuses WHERE session = ?').run(sides.lead);
+  await s.openGraph();
+  await hub.click();
+  await overlay(page).locator('.waiting-card').getByText('Shall I merge the first?').waitFor();
+  await button('Hand over to a new session').waitFor();
+  assert.equal(await question.count(), 1);
+  await s.settled();
+  await button('Hand over to a new session').click();
+  await section.getByText('It waits for your answer first. Then the app asks for the handover.').waitFor();
+  assert.deepEqual([await question.count(), await button('Ask now').count(), s.daemon.requests.length], [1, 1, 0]);
+
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.hub')].some((hub) => hub.textContent!.includes('Asks you'))), true);
+
+  // Marked as not waiting, it holds the handover no longer.
+  await s.settled();
+  await overlay(page).getByRole('button', { name: 'Not waiting' }).click();
+  await overlay(page).locator('.waiting-card').waitFor({ state: 'detached' });
+  for (let tries = 0; tries < 100 && !s.daemon.requests.length; tries++) await page.waitForTimeout(50);
+  assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), [TEXTS.request]);
+  assert.deepEqual(s.failures, []);
+});
+
+test('the section takes no click for a second when the answered card above it leaves', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, button, hub, sides } = s, card = overlay(page).locator('.waiting-card');
+  s.wrote(sides.lead, 'Repo orchestrator', .62, 'Shall I merge the first?');
+  s.rest();
+  await page.clock.install();
+  await s.openGraph();
+  await hub.click();
+  await card.getByRole('textbox').fill('Yes.');
+  await button('Hand over to a new session').waitFor();
+  await card.getByRole('button', { name: 'Send answer' }).click();
+  await card.getByText('Sent.').waitFor();
+  await page.clock.fastForward(2_000);
+  await s.settled();
+  s.wrote(sides.lead, 'Repo orchestrator', .62, 'I merge it.');
+  await page.clock.fastForward(16_000);
+  await page.waitForFunction(() => !document.querySelector('.waiting-card') && document.querySelector<HTMLElement>('.waiting-list')!.style.pointerEvents === 'none', undefined, { timeout: 5_000 });
+  await page.clock.fastForward(2_000);
+  await s.settled();
   assert.deepEqual(s.failures, []);
 });
 

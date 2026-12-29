@@ -258,6 +258,27 @@ test("a handover waits for the answer to a sleeping orchestrator's question, and
   }
 });
 
+test("a handover goes on once the question is marked as not waiting, and waits for one only Claude Code named, also after the process exits", async (t) => {
+  const { begin, claim, read, check, press, post, daemon, old, oldId, wrote, listed, later, request } = await led(t);
+  await claim(old);
+  wrote(oldId, .5, "Tell me which branch goes first.");
+  writeFileSync(claudeAgents.list, JSON.stringify(listed().map((agent) => ({ ...agent, pid: process.pid, status: "idle", state: "blocked" }))));
+  later(6_000);
+  assert.equal((await begin(old)).status, 200);
+  await check();
+  assert.equal((await read()).takeover.oldBusy, "asking");
+  writeFileSync(claudeAgents.list, "[]");
+  later(6_000);
+  await check();
+  assert.deepEqual([(await read()).takeover.oldBusy, daemon.requests.length], ["asking", 0]);
+  const { asked } = (await (await request(`/api/conversations/claude/${oldId}`)).json()).session;
+  // The panel still offers Ask now until its next reading, and pressing it then counts.
+  const { takeover: { id, rev } } = await read();
+  assert.equal((await post(`/api/conversations/claude/${oldId}/not-waiting`, { asked })).status, 200);
+  await press("ask-now", { id, rev });
+  assert.deepEqual([(await read()).takeover.step, daemon.requests.length], ["asked", 1]);
+});
+
 test("a request that waits in an Antigravity session's queue is not taken for sent", async (t) => {
   const { begin, act, read, agy, hold, dir, repo, press, later } = await led(t), id = randomUUID(), old = `antigravity:${id}` as Address, store = antigravityStore(join(dir, "antigravity"));
   store.conversation(id, { workspace: repo });

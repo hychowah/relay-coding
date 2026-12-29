@@ -27,7 +27,7 @@ function saying(session, names, failed) {
   return report?.now || lastReply || (state === 'working' ? 'Working' : 'Idle');
 }
 function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
-  if (takeover) return takeover.needsUser ? (takeover.from ? 'Handover needs you' : 'New orchestrator needs you') : takeover.from ? 'Handing over' : 'Starting an orchestrator';
+  if (takeover) return takeover.needsUser ? (takeover.from ? 'Handover needs you' : 'New orchestrator needs you') : orchestrator?.state === 'asking' ? 'Asks you' : takeover.from ? 'Handing over' : 'Starting an orchestrator';
   if (!orchestrator) return messagesWaiting ? `No orchestrator, ${messagesWaiting} message${messagesWaiting === 1 ? '' : 's'} waiting` : 'No orchestrator';
   const { state, since: at, report } = orchestrator;
   return state === 'asking' ? 'Asks you' : state === 'halted' ? `Stopped ${since(at)}, owes a reply` : state === 'working' ? report?.now || (reviews ? 'Dealing with a message' : 'Working')

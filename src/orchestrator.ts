@@ -448,6 +448,11 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
         await advance(project);
         return action === "cancel" && facts.role.kind === "released" ? { ...STALE, refused: "The old session already gave up the role, so the handover goes on." } : STALE;
       }
+      // Nothing holds the request back any more, as when the user has just marked the question as not waiting.
+      if (action === "ask-now" && then.kind === "act" && then.act === "ask") {
+        await advance(project);
+        return { ok: true };
+      }
       if (!offers(takeover, facts).includes(action)) return STALE;
       const other = startsOne(action, takeover) && asSeen(project, permissionMode);
       if (other) return other;

@@ -789,6 +789,16 @@ test("a handover starts with the choices the user saw at the press, also when th
   assert.deepEqual((await app().read(PROJECT)).choices, choices);
 });
 
+test("Ask now counts when nothing holds the request back any more", async (t) => {
+  const { world, handOver, did, check, press, view } = lifecycle(t);
+  world.old!.needsUser = true;
+  await handOver();
+  await check();
+  assert.deepEqual((await view())!.offers, ["ask-now", "cancel"]);
+  world.old!.needsUser = false;
+  assert.deepEqual([await press("ask-now"), did(), (await view())!.step], [{ ok: true }, ["ask old"], "asked"]);
+});
+
 test("a session not looked at yet, as after a restart, is not called unreadable", async (t) => {
   const { world, handOver, view, pass, restart, check } = lifecycle(t);
   world.reviewing = true;

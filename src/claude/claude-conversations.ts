@@ -282,7 +282,9 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const running = await claudeCode.rosterFor(claudePath, id).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); });
       const file = await claudeTranscript.newest(id), about = file && await describe(file);
       if (!file || !about) return;
-      const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot)), listed = conversation(file, about, running, newest);
+      const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
+      keepAsking(file, running.get(id), newest);
+      const listed = conversation(file, about, running, newest);
       return { folder: about.folder, runs: listed.busy || listed.blocked ? "turn" : listed.running ? "process" : "nothing",
         needsUser: listed.blocked || !!activity(listed).asking, contextUsed: pageBlocks(newest.entries, about.folder).contextUsed };
     },

@@ -1035,8 +1035,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.post(`${CONVERSATION}/not-waiting`, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id")!, { asked } = await body(c);
     if (typeof asked !== "string" || !asked || asked.length > QUESTION_LENGTH) return c.json({ error: "Invalid question." }, 400);
-    try { dismissed.set(agent, id, asked); return c.json({ ok: true }); }
+    try { dismissed.set(agent, id, asked); }
     catch { return c.json({ error: "The choice could not be saved." }, 500); }
+    void orchestrators.check(); // a handover may have waited for the answer
+    return c.json({ ok: true });
   });
   app.post(`${CONVERSATION}/finish`, async (c) => {
     const agent = c.req.param("agent") as Agent, id = c.req.param("id")!;

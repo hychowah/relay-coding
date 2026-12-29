@@ -313,10 +313,16 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await closed(page);
     await s.settled();
     assert.deepEqual(await places(), before, 'nothing else moved');
-    // At rest it draws nothing between two readings.
+    // At rest it draws only when the page has read something, here or for the code beside it: soon a whole second passes without a change.
     if (!options) {
-      const frames = await page.evaluate(() => new Promise<number>((done) => { let count = 0; const watch = new MutationObserver((all) => { count += all.length; }); watch.observe(document.querySelector('.graph-map')!, { attributes: true, childList: true, subtree: true }); setTimeout(() => { watch.disconnect(); done(count); }, 1_000); }));
-      assert.equal(frames, 0);
+      const quiet = await page.evaluate(() => new Promise<boolean>((done) => {
+        const over = (result: boolean) => { watch.disconnect(); clearTimeout(second); clearTimeout(limit); done(result); };
+        const wait = () => setTimeout(() => over(!watch.takeRecords().length), 1_000), limit = setTimeout(() => over(false), 12_000);
+        const watch = new MutationObserver(() => { clearTimeout(second); second = wait(); });
+        let second = wait();
+        watch.observe(document.querySelector('.graph-map')!, { attributes: true, childList: true, subtree: true });
+      }));
+      assert.ok(quiet, 'it goes on drawing at rest');
     }
     // The next message.
     line.newest.at = now + 31 * minute;

@@ -435,3 +435,65 @@ test("a half that left the graph long ago is still found, whole", async (t) => {
   const { features } = await graph(), half = features[0].halves.find(({ key }: any) => key === old.side);
   assert.deepEqual([features[0].first, half.away, half.project, half.session.conversation.id], [old.side, "left", "ledger", old.id]);
 });
+
+test("the first screen after an absence is told of it and one screen opens it, also when the mailbox can be read only later", async (t) => {
+  const { app, claude, say, db, graph, repo, linked, post, check, restart, request, dir } = await graphed(t);
+  const left = claude(linked, hour), lead = claude(repo, hour), events = (stream: Awaited<ReturnType<typeof updateStream>>) => stream.next();
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
+  const response = await app.request("http://127.0.0.1:3263/api/events", { headers: { "Sec-Fetch-Site": "same-origin" } }), reader = response.body!.getReader();
+  const ready = JSON.parse(new TextDecoder().decode((await reader.read()).value).split("data:")[1]!);
+  assert.equal((await post(`/api/events/${ready.streamId}/follow`, { agent: "claude", id: left.id })).status, 200);
+  await reader.cancel();
+  await new Promise((done) => setTimeout(done, 50));
+  const from = Date.now();
+  t.mock.timers.tick(8 * hour);
+  say(left.side, lead.side, "hand-back");
+  say(lead.side, left.side, "merged");
+  t.mock.timers.tick(hour);
+  db.exec("BEGIN EXCLUSIVE");
+  const back = await updateStream(app, t);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal((await graph()).away, undefined, "a recap without the mailbox would leave out what matters");
+  db.exec("ROLLBACK");
+  await check();
+  const { type, id } = await events(back);
+  assert.equal(type, "away");
+  const { away } = await graph();
+  assert.deepEqual([away.id, away.from, away.to - from], [id, from, 9 * hour]);
+  assert.equal(away.left.conversation.id, left.id);
+  assert.equal(away.more, undefined);
+  assert.deepEqual(away.changed.map(({ kind, conversation, projectName }: any) => [kind, conversation.id, projectName]), [["merged", left.id, "Repo"]]);
+  assert.ok(!JSON.stringify(away).includes(dir), "no folder in it");
+
+  assert.equal((await post("/api/graph/away", {})).status, 400);
+  assert.equal((await post("/api/graph/away", { id }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.deepEqual(await (await post("/api/graph/away", { id })).json(), { open: true });
+  assert.deepEqual(await (await post("/api/graph/away", { id })).json(), { open: false });
+  await post("/api/graph/hidden", { project: repo, hidden: true });
+  assert.equal((await graph()).away, undefined);
+  await post("/api/graph/hidden", { project: repo, hidden: false });
+  restart();
+  assert.deepEqual((await (await request("/api/graph")).json()).away, away);
+});
+
+test("a recap waits a while for an agent that cannot say what runs, names the session last written to, and counts what it does not list", async (t) => {
+  const { app, claude, graph, linked, post, check, dir, running } = await graphed(t), one = claude(linked, hour);
+  const daemon = await standInDaemon(t, join(dir, "claude"));
+  mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
+  writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  running(one.id);
+  daemon.answer({ ok: true, op: "reply" });
+  const visit = async () => { await (await app.request("http://127.0.0.1:3263/api/events", { headers: { "Sec-Fetch-Site": "same-origin" } })).body!.cancel(); await new Promise((done) => setTimeout(done, 50)); };
+  await visit();
+  assert.equal((await post(`${one.path}/messages`, { text: "Go on.", requestId: randomUUID() })).status, 200);
+  t.mock.timers.tick(hour);
+  for (let count = 0; count < 13; count++) claude(linked, 60_000);
+  writeFileSync(claudeAgents.list, "not a list");
+  await updateStream(app, t);
+  const recap = async () => { await check(); return (await graph()).away; };
+  assert.equal(await recap(), undefined);
+  t.mock.timers.tick(11 * 60_000);
+  const away = await recap();
+  assert.equal(away.left.conversation.id, one.id);
+  assert.deepEqual([away.changed.length, away.more], [12, 1]);
+});

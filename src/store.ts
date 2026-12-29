@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
 import { HOWS, SENDS, type AskRecord } from "./project-asks.ts";
 import { placeOf } from "./devices.ts";
+import type { VisitRecord } from "./visits.ts";
 import { DRIVEN_AGENTS, isDriven, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
@@ -319,6 +320,29 @@ export class GraphHideAfter {
     save(this.file, { hours });
     this.saved = hours;
   }
+}
+
+/** When the user was last here and their latest absence (visits.ts). A file that cannot be read, or holds something else,
+    counts as none: the next visit begins afresh. */
+export class VisitStore {
+  private readonly file: string;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "visits.json");
+  }
+
+  read(): VisitRecord {
+    try {
+      const saved = JSON.parse(readFileSync(this.file, "utf8")), absence = saved?.absence;
+      const named = (value: any) => value === undefined || (typeof value?.conversation?.agent === "string" && typeof value.conversation.id === "string");
+      if (Number.isFinite(saved?.seenAt) && named(saved.last) && (absence === undefined || (typeof absence?.id === "string" && Number.isFinite(absence.from) && Number.isFinite(absence.to)
+        && named(absence.last) && (absence.happened === undefined || (Array.isArray(absence.happened?.changed) && absence.happened.changed.every(named) && named(absence.happened.left)))))) return saved;
+    } catch { /* No file, or one that cannot be read. */ }
+    return {};
+  }
+
+  save(record: VisitRecord) { save(this.file, record); }
 }
 
 /** The projects the user hides from the graph (session-graph.ts), by main worktree's folder or place key: only what is

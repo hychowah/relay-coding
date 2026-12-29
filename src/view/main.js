@@ -36,7 +36,7 @@ const state = {
   newSessionNumber: 0, // Each explicit + remounts the form, clearing its error and trust prompt; its unstarted request returns.
   route: { view: 'home' }, // or {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
   // Workspace, or the graph of all projects. Both share the one open session, `route`. `panel` is what the user picked
-  // in the graph: {kind: 'you'}, {kind: 'pair', a, b}, {kind: 'feature', key, name, from} for one that sessions share, opened from the session `from`, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
+  // in the graph: {kind: 'you'}, with `away` for the recap of their absence, {kind: 'pair', a, b}, {kind: 'feature', key, name, from} for one that sessions share, opened from the session `from`, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
   view: 'workspace', panel: null,
   graphWaiting: undefined, // how much waits in the graph; null when that could not be told
   snapshot: null, snapshotError: '', notice: '', text: '',
@@ -500,10 +500,23 @@ if (restored) {
   }
   if (state.panel?.kind === 'session' && !opened()) state.panel = null; // its session is not known without the draft
 }
+// The recap opens by itself, once and on one page, where it covers nothing: no session, form or draft is open, and no panel.
+// Elsewhere it waits in You. It is not the user's choice of a view, so the next page opens in the one they chose.
+let recapOpenedAt = 0;
+async function openRecap(id) {
+  const free = () => state.route.view === 'home' && !state.panel && !state.folderPickerOpen && !document.hidden;
+  if (!free()) return;
+  const { ok, body } = await api('/api/graph/away', { id });
+  if (!ok || !body.open || !free()) return;
+  recapOpenedAt = Date.now();
+  show({ view: 'graph', panel: { kind: 'you', away: true } });
+  readGraph(); // a graph already on screen does not have this recap yet
+}
 // The page's own loads never wait for the stream, so a stream the browser holds back cannot hold up the screen.
 const updates = connectUpdates({
   conversation: () => loadSnapshot(),
   graph: () => readGraph(),
+  away: openRecap,
   // A bar still loading reads after the change anyway; a bar that failed loads again.
   missed: () => { loadSnapshot(); readGraph(); if (state.view === 'workspace' && (state.bar || state.barError)) readBar(); },
 });
@@ -517,14 +530,15 @@ if (window.parent !== window) {
   const previousContext = restored?.relayContext;
   bridge = connectBridge({
     token: params.get('token'), parentOrigin: params.get('parentOrigin'), getContext: context, initialGeneration: previousContext?.generation,
-    // What Relay presents always shows in Workspace, and is not the user's choice of a view.
+    // What Relay presents shows in Workspace, but for a recap that just opened (below), and is not the user's choice of a view.
     async present(intent, { signal }) {
       if (intent.viewId === 'home') {
         const targetId = intent.state?.targetId;
         const space = state.workspaces.some((workspace) => workspace.id === targetId) ? targetId : state.space;
         const moves = space !== state.space;
         if (moves) barFailed = false;
-        show({ view: 'workspace', route: { view: 'home' }, ...(moves ? { space, bar: null, filter: '', browserRoot: null } : {}) });
+        // Relay may present the workspace it last knew as the frame opens: a recap that opened by itself just before stays over it.
+        show({ ...(state.panel?.away && !moves && Date.now() - recapOpenedAt < 5_000 ? {} : { view: 'workspace' }), route: { view: 'home' }, ...(moves ? { space, bar: null, filter: '', browserRoot: null } : {}) });
         loadBar();
       } else if (intent.viewId === 'conversation') {
         const { agent, id } = intent.state ?? {};

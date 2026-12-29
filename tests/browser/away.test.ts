@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parent, updateStream } from '../fixture.ts';
+import { ORIGIN, PHONE, graphScene, overlay } from './graph-scene.ts';
+
+// The recap of the user's absence. What counts as one is in visits.test.ts, and what counts as a change in session-graph.test.ts.
+const minute = 60_000, viewport = { width: 1440, height: 900 };
+
+for (const [device, options] of [['a computer', { viewport }], ['a phone', PHONE]] as const)
+  test(`the recap opens by itself on one screen of ${device}, and You keeps the way back`, { timeout: 60_000 }, async (t) => {
+    const s = await graphScene(t, options, true, { awayFor: 60, at: 'Speed up the import' }), { page } = s, panel = overlay(page);
+    await s.open();
+    await panel.getByRole('heading', { name: 'While you were away' }).waitFor();
+    assert.deepEqual(await panel.getByRole('heading', { level: 3 }).allTextContents().then((all) => all.slice(0, 3)), ['Where you left off', 'Still waiting for you', 'What changed']);
+    await panel.getByText('You were at Speed up the import in Repo. It was working.').waitFor();
+    await panel.locator('.waiting-card', { hasText: 'Should a file without a version' }).waitFor();
+    const changed = await panel.locator('.away-changes li > span').allTextContents();
+    assert.ok(changed.includes('Fix the time zone was merged.') && changed.includes('Show totals per month was handed back for review.'), changed.join(' '));
+    assert.ok(changed.indexOf('Read the new export format asked you something.') < changed.indexOf('Fix the time zone was merged.'));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    // A second screen opens as ever.
+    const other = await page.context().browser()!.newPage(options);
+    other.setDefaultTimeout(5_000);
+    await other.goto(page.url());
+    await other.getByRole('group', { name: 'View', exact: true }).first().waitFor();
+    await other.waitForTimeout(500);
+    assert.equal(await overlay(other).count(), 0);
+    await other.close();
+
+    await panel.getByRole('button', { name: 'Fix the time zone' }).click();
+    await overlay(page).getByRole('heading', { name: 'Fix the time zone' }).waitFor();
+    await overlay(page).getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: /^You/ }).click();
+    await panel.getByRole('heading', { name: 'Waiting for you' }).waitFor();
+    await panel.getByRole('button', { name: /^While you were away/ }).click();
+    await panel.getByRole('heading', { name: 'What changed' }).waitFor();
+    assert.deepEqual(s.failures, []);
+  });
+
+test('a page that stayed open over the absence keeps its session or form, and the recap waits in You', { timeout: 60_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const s = await graphScene(t, { viewport }, true), { page } = s, asked: string[] = [];
+  page.on('request', (request) => { if (request.url().endsWith('/api/graph/away')) asked.push(request.url()); });
+  await s.openGraph();
+  await s.show('Workspace');
+  const absence = async () => {
+    await s.check();
+    t.mock.timers.tick(10 * minute);
+    await s.say(s.sides.lead, s.sides.works, 'findings', 'Two tests are missing.');
+    t.mock.timers.tick(10 * minute);
+    await s.check();
+    await page.waitForTimeout(400);
+  };
+  await page.getByRole('button', { name: 'New session' }).first().click();
+  const words = page.getByRole('textbox', { name: 'Request' });
+  await words.fill('Not sent yet');
+  await absence();
+  assert.deepEqual([await words.inputValue(), await overlay(page).count(), asked], ['Not sent yet', 0, []]);
+  await page.getByRole('button', { name: /^Sessions \d/ }).click();
+  await page.locator('.session-row .session').filter({ hasText: 'Repo orchestrator' }).click();
+  const heading = page.locator('.session-heading').getByText('Repo orchestrator');
+  await heading.waitFor();
+  await absence();
+  assert.deepEqual([await heading.isVisible(), await overlay(page).count(), asked], [true, 0, []]);
+  await s.show('Graph');
+  await page.getByRole('button', { name: /^You/ }).click();
+  await overlay(page).getByRole('button', { name: /^While you were away/ }).click();
+  await overlay(page).getByText('Speed up the import got review findings to fix.').waitFor();
+  assert.equal(asked.length, 1, 'read there, it opens by itself nowhere');
+  assert.deepEqual(s.failures, []);
+});
+
+test('what Relay presents wins over the recap, except the workspace the screen already shows', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, { viewport }, false, { awayFor: 60 }), { page } = s;
+  // The stream of the scene is a stub, so the absence comes from the app's own stream first.
+  const { ready, next } = await updateStream(s.app, t), away = await next();
+  await page.route(`${ORIGIN}/api/events`, (route) => route.fulfill({ contentType: 'text/event-stream', body: [ready, away].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') }));
+  await page.route(`${parent}/away-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
+    <script>addEventListener('message', ({ data }) => { if (data?.context) window.appContext = data.context; if (data?.type === 'relay.presented') window.presented = data; });</script>
+    <iframe style="width:1400px;height:860px" src="${ORIGIN}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  await page.goto(`${parent}/away-test`);
+  const frame = page.frameLocator('iframe'), recap = frame.getByRole('heading', { name: 'While you were away' });
+  await recap.waitFor();
+  const present = async (state: object) => {
+    await page.evaluate(({ origin, state }) => window.frames[0]!.postMessage({ version: 2, token: 'test', type: 'relay.present', commandId: JSON.stringify(state),
+      expectedGeneration: (window as any).appContext.generation, intent: { viewId: 'home', state } }, origin), { origin: ORIGIN, state });
+    await page.waitForFunction((id) => (window as any).presented?.commandId === id, JSON.stringify(state));
+  };
+  await present({});
+  assert.equal(await recap.count(), 1);
+  await present({ targetId: 'repo' });
+  assert.equal(await recap.count(), 0);
+  assert.deepEqual(s.failures, []);
+});

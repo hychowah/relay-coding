@@ -22,17 +22,28 @@ export const message = (page: Page) => page.getByRole('textbox', { name: 'Messag
  * The screen over three synthetic projects: Repo, a configured workspace, with an orchestrator, a session that asks
  * the user, one that waits for its orchestrator, one that stopped, one that works and one merged; Ledger, whose
  * orchestrator owes Repo's a reply; and Atlas, with no orchestrator. Its mailbox and agents are stand-ins.
- * `direct` opens the listener itself, for a test that needs a stream, such as a terminal's output.
+ * `direct` opens the listener itself, for a test that needs a stream, such as a terminal's output. `awayFor`: the user
+ * was last here that many minutes ago, at the session called `at`.
  */
-export async function graphScene(t: TestContext, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, direct = false) {
-  const app = await setup(t, (dir) => [gitTarget(dir)]), { dir } = app;
+export async function graphScene(t: TestContext, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, direct = false, { awayFor, at }: { awayFor?: number; at?: string } = {}) {
+  // One id per title: the app keeps Claude Code's list for 5 s, also from the scene before this one.
+  const idOf = (title: string) => {
+    const hash = createHash('sha256').update(title).digest('hex');
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  };
+  const app = await setup(t, (dir) => {
+    if (awayFor) {
+      mkdirSync(join(dir, 'data'), { recursive: true });
+      writeFileSync(join(dir, 'data', 'visits.json'), JSON.stringify({ seenAt: Date.now() - awayFor * minute, ...(at ? { last: { conversation: { agent: 'claude', id: idOf(at) }, was: 'working' } } : {}) }));
+    }
+    return [gitTarget(dir)];
+  }), { dir } = app;
   const repo = join(dir, 'repo'), linked = join(dir, 'repo-fix-x'), config = join(dir, 'claude');
   const db = openLog(join(dir, 'mailbox'));
   t.after(() => db.close());
   const agents: object[] = [];
   const session = (title: string, folder: string, age: number, run?: 'busy' | 'idle' | 'asks', reply = 'The parser reads the new format.') => {
-    // One id per title: the app keeps Claude Code's list for 5 s, also from the scene before this one.
-    const hash = createHash('sha256').update(title).digest('hex'), id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+    const id = idOf(title);
     transcript(dir, 'claude', id, [{ type: 'ai-title', aiTitle: title, sessionId: 'x' }, said('u1', 1, 'user', 'Look at this.'),
       said('a1', 2, 'assistant', [{ type: 'text', text: reply }])].map((line) => ({ ...line, ...('timestamp' in line ? { timestamp: new Date(Date.now() - age * minute).toISOString() } : {}), cwd: folder })), Date.now() - age * minute);
     if (run) agents.push({ kind: 'background', id: id.slice(0, 8), sessionId: id, pid: process.pid, cwd: folder, status: run === 'busy' ? 'busy' : 'idle', state: { busy: 'working', idle: 'done', asks: 'blocked' }[run] });

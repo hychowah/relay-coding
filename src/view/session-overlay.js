@@ -5,6 +5,7 @@ import { html, since, time, useEffect, useLayoutEffect, useRef, useState } from 
 import { WaitingList } from './waiting.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
+import { AwayChanges, AwayLeft, RecapLink, awayTitle } from './away.js';
 import { KIND_LABELS, MessageList, deliveryNote } from './messages.js';
 import { StageBar } from './change-progress.js';
 import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shared-feature.js';
@@ -31,9 +32,12 @@ export function Overlay({ panel, open, graph, names, sessions, found, stamp, sna
     : app.pick({ kind: 'project', key, name: takeovers.get(key)?.name });
   let title, sub, body;
   if (panel.kind === 'you') {
-    title = 'Waiting for you';
-    sub = graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : hiddenWords(graph.workspaces).waiting ? 'Nothing is waiting in the workspaces that show' : 'Nothing is waiting';
-    body = html`<div class="overlay-body"><${WaitingList} items=${graph.waiting} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
+    const recap = panel.away && graph.away;
+    title = recap ? awayTitle : 'Waiting for you';
+    sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : hiddenWords(graph.workspaces).waiting ? 'Nothing is waiting in the workspaces that show' : 'Nothing is waiting';
+    body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
+      <${WaitingList} key="waiting" items=${graph.waiting} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
+      ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}
       <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
   } else if (panel.kind === 'project') {
     const project = graph.projects.find(({ key }) => key === panel.key), waits = project?.messagesWaiting;

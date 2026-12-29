@@ -31,7 +31,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -41,6 +41,7 @@ import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
 import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
+import { createVisits } from "./visits.ts";
 import { createSessionGraph, placesOf, startsOrchestrator } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { projectIn, relistFor, sessionFolders, treeOf, type Change, type Worktree } from "./workspace.ts";
@@ -70,7 +71,7 @@ const version = (() => {
 })();
 
 const BODY_BYTES = 256 * 1024;
-const ORCHESTRATOR_CHECK = 15_000; // ms
+const TIMER = 15_000; // ms
 // A folder as the screen shows it: one in the home folder as `~/…`, any other in full.
 function homeLabel(folder: string) {
   const home = homedir().replace(/\/+$/, "");
@@ -678,7 +679,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // Antigravity decides by the request whether its first try may still arrive (AGENTS.md).
     sameRequest: (side) => conversationOf(side).agent === "antigravity" });
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
-    places, takeovers: () => orchestrators.underWay() });
+    places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
+  // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
+  const visits = createVisits({ store: new VisitStore(dataDir), look: ({ agent, id }) => agents[agent].now(id), happened: graph.happened });
   app.get("/api/graph", async (c) => {
     try { return c.json(await graph.read()); }
     catch (error) { return c.json(failed("The graph could not be read", error), 502); }
@@ -697,6 +700,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try { graphHidden.set(project, hidden); }
     catch { return c.json({ error: "The setting could not be saved." }, 500); }
     return c.json({ ok: true });
+  });
+  // The recap of an absence opens by itself on one page only, the first one that has room for it.
+  app.post("/api/graph/away", async (c) => {
+    const { id } = await body(c);
+    if (typeof id !== "string") return c.json({ error: "Not an absence." }, 400);
+    return c.json({ open: visits.claim(id) });
   });
   // Only how much waits, for the switch beside the sidebar, which asks apart so that no listing waits for it.
   app.get("/api/graph/waiting", async (c) => {
@@ -863,7 +872,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
   // It opens with {type: "ready", streamId}, then carries `conversation-changed` for the conversation the screen
-  // follows, and `graph-changed` after the mailbox changed, for a screen that shows the graph. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
+  // follows, `graph-changed` after the mailbox changed, for a screen that shows the graph, and `away` with the id of an
+  // absence whose recap no screen has opened yet. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
   type Followed = { agent: Agent; id: string };
   const updateStreams = new Map<string, (conversation: Followed | undefined, graph: boolean) => Promise<unknown>>();
   const watch = ({ agent, id }: Followed, onChange: () => void) => agents[agent].watch(id, onChange);
@@ -889,10 +899,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       showsGraph = graph;
       return Promise.all([following.follow(conversation), changed ? watching.follow(graph || undefined) : undefined]);
     });
+    let left = () => {};
     try {
       await send({ type: "ready", streamId });
+      left = visits.opened((id) => { void send({ type: "away", id }); });
       await closed;
     } finally {
+      left();
       clearInterval(alive);
       updateStreams.delete(streamId);
       await Promise.all([following.close(), watching.close()]);
@@ -907,6 +920,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { agent, id, graph } = await body(c);
     if (graph !== undefined && typeof graph !== "boolean") return c.json({ error: "Expected whether the graph shows." }, 400);
     if ((agent !== undefined || id !== undefined) && !isConversation(agent, id)) return c.json({ error: "Not a conversation." }, 400);
+    if (agent !== undefined) visits.at({ agent: agent as Agent, id: id as string });
     await follow(agent === undefined ? undefined : { agent: agent as Agent, id: id as string }, graph === true);
     return c.json({ ok: true });
   });
@@ -1027,6 +1041,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const send = (request: string, delivered?: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, delivered);
     // `more`: what the answer also says, whatever became of the message.
     const answer = (sent: Delivery, more: object = {}) => {
+      if (sent.kind === "sent" || sent.kind === "queued") visits.at({ agent, id });
       if (sent.kind === "sent") return c.json({ ...sent.answer, ...more });
       if (sent.kind === "queued") return c.json({ status: "queued", ...more });
       return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why ? 409 : 502);
@@ -1466,9 +1481,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // The reads at server start: agy's model list and usage, each only when due, as a page would start them. They answer
   // nothing and touch no conversation; one that fails or hangs changes only what is kept.
-  // From then on the orchestrators' handovers go on by themselves, with or without a screen (`check`).
-  return Object.assign(app, { check: orchestrators.check,
-    warm() { antigravityModels.kept(); usage.start(); void orchestrators.check(); setInterval(() => { void orchestrators.check(); }, ORCHESTRATOR_CHECK).unref(); } });
+  // From then on the timer moves the orchestrators' handovers on and notes the user's visits, with or without a screen (`check`).
+  const check = async () => { await Promise.all([orchestrators.check(), visits.check()]); };
+  return Object.assign(app, { check,
+    warm() { antigravityModels.kept(); usage.start(); void check(); setInterval(() => { void check(); }, TIMER).unref(); } });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

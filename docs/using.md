@@ -109,7 +109,7 @@ removed from the workspace menu, its sessions in subfolders or in worktrees outs
 one button holds both settings, with **Hide after** above the list. **Escape** or a press outside closes the list.
 
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
-terminal. What Relay opens always shows in Workspace.
+terminal. What Relay opens shows in Workspace; only **While you were away** (below), when it has just opened by itself, stays over the workspace you already had.
 
 In the graph each project has a ring for its orchestrator, with its sessions beside it and you in the middle (below the
 graph on a phone). The lines come from the coding mailbox:
@@ -171,6 +171,16 @@ orchestrator, and each Git project of the workspace menu on this computer that c
 an orchestrator opens it, with its **Summary**, **Chat** and handover, however long ago it last wrote. When
 that session is not found here, the panel says since when it has had the role. While the mailbox
 cannot be read, nobody can say who has an orchestrator, so the list is left out.
+
+**While you were away** opens by itself when you come back after a quarter of an hour or more without the app on any of
+your screens, if something happened. It names the session you were at and what it was doing when you left, shows the
+cards that still wait for you, and then says what each session did meanwhile: asked you something, was merged, stopped
+with work left, could not deliver a message, got review findings, was handed back, started or had other new activity. Each session is
+there once, with the most important of these, and choosing its name opens it. It is a record of that time, so it does not change as the sessions
+go on; only the cards do. It lists 12 sessions and counts the rest. A hidden workspace adds nothing to it.
+
+It opens on one screen only, once, and never over an open session, an unsent request or the **+** form. Later, and on your other
+screens, the button with its times at the top of **You** opens it, until you are away again. No agent or model is used for it.
 
 A ring without an orchestrator, or a quiet project without one, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the

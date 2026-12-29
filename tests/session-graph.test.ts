@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { LoggedMessage, MailboxState, Report } from "../src/mailbox-log.ts";
 import { createProjectAsks, type AskRecord } from "../src/project-asks.ts";
-import { graphOf, placesOf, recordsOf, type GraphFacts, type GraphSession } from "../src/session-graph.ts";
+import { graphOf, happenedIn, placesOf, recordsOf, type GraphFacts, type GraphSession } from "../src/session-graph.ts";
 import type { FullRow } from "../src/session-list.ts";
 import type { ChangeRecord, GraphChoice } from "../src/store.ts";
 
@@ -557,4 +557,48 @@ test("a half in a hidden workspace gives its name only, one at rest is there who
   assert.deepEqual(graph({ hidden: new Set([project, ledger]) }).features, []);
   log.reports.clear();
   assert.deepEqual(graph().features, []);
+});
+
+test("an absence tells the strongest thing each session did in it, and nothing from before, after or a hidden project", () => {
+  const w = world(), from = now - 14 * hour, to = now - minute, at = now - 3 * hour, before = now - 20 * hour;
+  const lead = w.orchestrator({ lastWriteAt: at }), change = (title: string, fields: Partial<FullRow> = {}) => w.session({ title, startedAt: before, lastWriteAt: at, ...fields });
+  const kinds = (fields: Partial<GraphFacts> = {}, last?: string) => happenedIn({ rows: w.rows, takeovers: new Map(), mailbox: w.log, recordOf: (side) => recordsOf(w.log, () => undefined).get(side), places, now, choiceOf: () => undefined,
+    stands: (id) => w.settled.has(id) ? "settled" : "open", hideAfterHours: 1, hidden: new Set(), ...fields }, { from, to, ...(last ? { last: { conversation: { agent: "claude", id: last.slice(7) } } } : {}) });
+  const said = () => kinds().changed.map(({ kind, title }) => `${title}: ${kind}`);
+
+  const asked = change("Asked"), merged = change("Merged", { lastWriteAt: now - 13 * hour, finished: true }), failed = change("Failed", { status: "running" }), found = change("Found", { status: "running" }), back = change("Back");
+  change("Stopped");
+  change("Stopped before", { lastWriteAt: before });
+  change("Started", { startedAt: at, status: "running" });
+  change("Active", { folder: project, lastWriteAt: at - 1 });
+  change("Working", { folder: project, status: "running" });
+  change("Finished", { folder: project, finished: true });
+  w.ask(asked, at);
+  w.say(role, merged, "merged", { at: now - 13 * hour });
+  w.say(failed, role, "question", { at, delivery: "failed" });
+  w.say(role, found, "findings", { at });
+  w.say(back, role, "hand-back", { at: at + 1, replyDue: true });
+  assert.deepEqual(said(), ["Asked: asked", "Merged: merged", "Relay orchestrator: stopped", "Stopped: stopped", "Failed: undelivered", "Found: findings", "Back: handed-back", "Started: started", "Finished: active", "Active: active"],
+    "also what merged longer ago than the graph shows it");
+
+  w.say(failed, role, "question", { at: at + 2 });
+  assert.ok(!said().includes("Failed: undelivered"), "it went after all");
+  w.settled.add(w.log.questions[0]!.id);
+  assert.ok(!said().includes("Asked: asked"), "answered from elsewhere");
+  w.ask(back, now);
+  assert.ok(said().includes("Back: handed-back"), "a question from after the return is not of the absence");
+
+  // An agent writes to an idle transcript: what counts is when the session came to rest.
+  const idle = { lastEntryAt: before, lastWriteAt: at };
+  change("Asked before", { ...idle, asking: true, asked: "Which?" });
+  change("Rested before", idle);
+  change("Unsure", { folder: project, uncertain: true });
+  w.say(role, back, "merged", { at: at + 3, delivery: "failed" });
+  assert.ok(!said().some((line) => /before|Unsure|orchestrator: undelivered/.test(line)), said().join());
+
+  for (let count = 0; count < 9; count++) change(`More ${count}`, { startedAt: at });
+  assert.equal(kinds().changed.length > 12, true);
+  assert.deepEqual(kinds({}, lead).left, { conversation: { agent: "claude", id: lead.slice(7) }, title: "Relay orchestrator", project, projectName: "Relay" });
+  assert.equal(kinds({}, `claude:${randomUUID()}`).left, undefined, "a session that is gone");
+  assert.deepEqual(kinds({ hidden: new Set([project]) }, lead), { changed: [] });
 });

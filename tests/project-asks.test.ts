@@ -26,7 +26,7 @@ function world(t: TestContext, agent = "claude") {
   return { dir, session, lead, log, need, start, queue, sent, unreadable: () => { readable = false; },
     file: join(dir, "project-asks.json"),
     of, one, possible: () => asks.possible(session, log, projects, { own: "/srv/repo" }),
-    covers: (question: { text: string; at: number; choices: string[] }) => asks.covers(session, question, of()),
+    covers: (question: { text: string; at: number; choices: string[]; files?: never[] }) => asks.covers(session, question, of()),
     press(step: AskStep, to: string, end: () => any = () => ({ kind: "sent" }), view: AskPress | AskView = one()) {
       const { id, rev } = view, own = typeof view.own === "object" ? view.own : undefined;
       return asks.press({ id, rev, session, own }, step, to, async (requestId, delivered) => { sent.push({ to, requestId }); const how = await end(); if (how.kind === "sent") delivered(); else if (how.late) how.late(delivered); return how; });
@@ -177,7 +177,7 @@ test("the user's own words never go twice to a project whose orchestrator has th
 test("only a question that is word for word the need counts as the same", async (t) => {
   const it = world(t), same = { text: "Its schema\nmust change too.", at: 5, choices: [] };
   assert.equal(it.covers(same), true);
-  for (const other of [{ ...same, text: `${why} Should I drop the old one?` }, { ...same, choices: ["Yes"] }]) assert.equal(it.covers(other), false);
+  for (const other of [{ ...same, text: `${why} Should I drop the old one?` }, { ...same, choices: ["Yes"] }, { ...same, files: [] }]) assert.equal(it.covers(other), false);
   await it.press("keep", it.session);
   assert.equal(it.covers(same), true);
   assert.equal(it.covers({ ...same, at: Date.now() + 1_000 }), false);

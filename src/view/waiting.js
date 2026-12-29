@@ -12,6 +12,7 @@ import { useAnswer } from './answers.js';
 import { showStatus } from './drafts.js';
 import { namesSessions } from './mentions.js';
 import { saysOf } from './takeover-words.js';
+import { FileCard } from './shown-files.js';
 
 /** The one message Continue sends. */
 const CONTINUE = 'Please continue from where you stopped. Finish the work that is left, or reply to the session that waits for you.';
@@ -28,7 +29,7 @@ const SETTLE = PERMISSION_READ_TIME;
 // What a card's buttons stand in: its own row, an approval's, a grouped or follow-up answer's form, or a folder's trust.
 const FORMS = '.actions, .approval, .composer, .trust';
 // What gives a card its height: it moves the forms below when it comes or goes, also once its own form has gone.
-const PARTS = `.waiting-card, .asks, ${FORMS}`;
+const PARTS = `.waiting-card, .asks, .shown-file, ${FORMS}`;
 /**
  * The ref of the list. It watches the forms themselves, because a card may lose its own and stay. A form added after the
  * others moves none, except in the orchestrator's section, which has more below it and whose buttons come late. Give a form that something may appear above a key: typing must not make it a new one.
@@ -87,6 +88,7 @@ function QuestionCard({ item, session, app, ...frame }) {
   const later = item.laterMessages, busy = answer.sending || dismissing;
   return html`<${Card} kind=${item.answering ? 'Answer on its way' : 'Question'} ...${frame} when=${`Asked ${time(item.at)}${later ? `, before ${later} newer message${later === 1 ? '' : 's'}` : ''}`}>
     <p class="asked">${item.text}</p>
+    ${item.files?.map((file) => html`<${FileCard} key=${file.id} file=${file} from=${session.title} />`)}
     ${item.answering ? html`<p class="quiet" role="status">Your answer waits in this session’s queue, or is being sent. To change it, remove it from the queue in Chat.</p>`
       : answer.sent ? '' : html`${item.choices.length > 0 && html`<div class="choices">${item.choices.map((choice) => html`<button type="button" aria-pressed=${answer.text === choice}
         disabled=${busy} onClick=${() => edit(choice)}>${choice}</button>`)}</div>`}

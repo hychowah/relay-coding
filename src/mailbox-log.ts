@@ -46,8 +46,8 @@ export interface Report { at: number; purpose?: string; now?: string; done: stri
 /** Why the mailbox says nothing, a sentence for the screen. `missing`: there is none. Otherwise it could not be read
     now, so what it holds is not known. */
 export interface Unavailable { unavailable: string; missing?: true }
-/** A question to the user that its session has not closed. */
-export interface AskedQuestion { id: string; session: Side; at: number; text: string; choices: string[] }
+/** A question to the user that its session has not closed. `files`: what the session gave the user to read with it, only where the whole state is read. */
+export interface AskedQuestion { id: string; session: Side; at: number; text: string; choices: string[]; files?: ShownFile[] }
 
 const FILE_TYPES = ["pdf", "png", "jpeg", "gif", "webp", "html", "markdown", "text"] as const;
 /** A file a session gave the user to read: what its card says. `type` agrees with the bytes. `gone`: why it can no longer be opened. */
@@ -72,7 +72,7 @@ export type Role = { kind: "held"; by: Side; since: number } | { kind: "released
 
 const BUSY_MS = 200; // a write under way makes a read wait this long, then the read says the mailbox is unavailable
 const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts as unconfirmed
-const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, NEWEST_SHOWN = 300, QUESTIONS_SHOWN = 500, FILES_SHOWN = 100;
+const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, NEWEST_SHOWN = 300, QUESTIONS_SHOWN = 500, FILES_SHOWN = 100, QUESTION_FILES_SHOWN = 5;
 
 // How long the user can open a file, as the mailbox's contract says. Its processes delete the copies, and none may be running.
 const FILE_OPEN = 24 * 60 * 60 * 1000;
@@ -141,6 +141,21 @@ export function mailboxLog(directory: string) {
   // The table is a later addition: a mailbox that no newer process has opened yet lacks it.
   const keepsFiles = (db: DatabaseSync) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_files'").get();
 
+  const FILE_ROW = `rowid AS seq, id, shown_at, substr(title, 1, 500) AS title, substr(name, 1, 500) AS name, type, size, NOT ${CAN_OPEN} AS is_gone, gone`;
+  const shownFile = (row: Record<string, unknown>): ShownFile[] => {
+    const type = FILE_TYPES.find((known) => known === row.type), gone = (["removed", "replaced"] as const).find((known) => known === row.gone) ?? "expired";
+    return type ? [{ id: String(row.id), at: Number(row.shown_at), title: text(row.title, 120), name: text(row.name, 255), type, size: Number(row.size), ...(row.is_gone ? { gone } : {}) }] : [];
+  };
+  /** The files given with each open question, by the question's id, in the order given. One that was replaced is left out:
+      the newer one has its place on the question. */
+  const questionFiles = (db: DatabaseSync) => {
+    const files = new Map<string, ShownFile[]>();
+    if (keepsFiles(db)) for (const row of db.prepare(`SELECT question_id, ${FILE_ROW} FROM session_files
+      WHERE question_id IN (SELECT id FROM user_questions WHERE closed_at IS NULL) AND gone IS NOT 'replaced' ORDER BY shown_at, seq`).all({ since: Date.now() - FILE_OPEN }))
+      files.set(String(row.question_id), [...files.get(String(row.question_id)) ?? [], ...shownFile(row)]);
+    return files;
+  };
+
   const askedQuestion = (row: Record<string, unknown>): AskedQuestion[] => typeof row.session !== "string" || !SESSION.test(row.session) ? []
     : [{ id: String(row.id), session: row.session, at: Number(row.asked_at), text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, 200) }];
   const OPEN_QUESTIONS = "SELECT id, session, asked_at, substr(question, 1, 2000) AS question, choices FROM user_questions WHERE closed_at IS NULL";
@@ -164,6 +179,8 @@ export function mailboxLog(directory: string) {
       }));
       // The newest ones: the mailbox keeps those the user settled in this app open for good.
       const questions = db.prepare(`${OPEN_QUESTIONS} ORDER BY asked_at DESC, rowid DESC LIMIT ${QUESTIONS_SHOWN}`).all().reverse().flatMap(askedQuestion);
+      const files = questionFiles(db);
+      for (const question of questions) if (files.has(question.id)) question.files = files.get(question.id)!.slice(0, QUESTION_FILES_SHOWN);
       const holders = holdersOf(orchestrators);
       const formerOrchestrators = new Set(db.prepare(`SELECT DISTINCT sender AS session FROM session_messages WHERE sender_role IS NOT NULL
         UNION SELECT DISTINCT recipient FROM session_messages WHERE recipient_role IS NOT NULL AND recipient IS NOT NULL`).all()
@@ -199,11 +216,8 @@ export function mailboxLog(directory: string) {
     /** The newest files `session` showed the user, oldest first. A mailbox from before files has none. */
     files: (session: Side): ShownFile[] | Unavailable => reading((db) => !keepsFiles(db) ? []
       // Those that can be opened first, so that many gone ones never push one out.
-      : db.prepare(`SELECT * FROM (SELECT rowid AS seq, id, shown_at, substr(title, 1, 500) AS title, substr(name, 1, 500) AS name, type, size, NOT ${CAN_OPEN} AS is_gone, gone FROM session_files
-          WHERE session = :session ORDER BY is_gone, shown_at DESC, seq DESC LIMIT ${FILES_SHOWN}) ORDER BY shown_at, seq`).all({ session, since: Date.now() - FILE_OPEN }).flatMap((row): ShownFile[] => {
-        const type = FILE_TYPES.find((known) => known === row.type), gone = (["removed", "replaced"] as const).find((known) => known === row.gone) ?? "expired";
-        return type ? [{ id: String(row.id), at: Number(row.shown_at), title: text(row.title, 120), name: text(row.name, 255), type, size: Number(row.size), ...(row.is_gone ? { gone } : {}) }] : [];
-      })),
+      : db.prepare(`SELECT * FROM (SELECT ${FILE_ROW} FROM session_files
+          WHERE session = :session ORDER BY is_gone, shown_at DESC, seq DESC LIMIT ${FILES_SHOWN}) ORDER BY shown_at, seq`).all({ session, since: Date.now() - FILE_OPEN }).flatMap(shownFile)),
 
     /** The copy of the shown file `id`, a UUID the caller checked: only what the mailbox made and still keeps, else `gone`. */
     async fileBytes(id: string): Promise<{ bytes: Buffer<ArrayBuffer> } | { gone: true } | Unavailable> {

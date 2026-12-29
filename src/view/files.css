@@ -1,6 +1,7 @@
 /* A file a session showed: its card in the conversation (shown-files.js), and the viewer over the screen. */
 .shown-file { display: grid; grid-template-columns: 1fr auto; gap: 0 16px; width: fit-content; min-width: min(320px, 100%); max-width: 100%; margin: 0 0 12px;
   padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
+.waiting-card > .shown-file { margin: 0; }
 .shown-file > * { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
 .shown-file .quiet { font-size: 12.5px; }
 .shown-file .shown-file-open { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--accent); font-weight: 600; }

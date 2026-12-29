@@ -8,6 +8,8 @@ import { build } from "esbuild";
 import { openLog, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { KEPT_DAYS } from "../packages/coding-mailbox/src/session-files.ts";
+import { createAssistantFacts } from "../src/assistant-facts.ts";
+import { mailboxLog } from "../src/mailbox-log.ts";
 import { claudeLines, gitTarget, setup, transcript } from "./fixture.ts";
 
 async function showing(t: TestContext) {
@@ -140,4 +142,29 @@ test("what pdf.js loads is served from this app, with a policy that keeps its wo
   for (const path of ["pdf-0/worker.js", "..%2Fmanifest.json", "%2E%2E/%2E%2E/package.json", "manifest.json"]) assert.equal((await request(`/view/${path}`)).status, 404, path);
   const { preload, entry } = JSON.parse(readFileSync(new URL("../build/view/manifest.json", import.meta.url), "utf8"));
   for (const name of [entry, ...preload]) assert.doesNotMatch(readFileSync(new URL(`../build/view/${name}`, import.meta.url), "utf8"), /PasswordException/, "pdf.js is not in what the page loads at first");
+});
+
+test("a question in the graph lists the files it came with, in order, and the page assistant's check carries none", async (t) => {
+  const { show, session, db, request, dir } = await showing(t), at = Date.now();
+  const id = askUser(db, session, { question: "Which layout?", choices: [] }), plain = askUser(db, session, { question: "Which name?", choices: [] });
+  const first = show(session, "a", { title: "Layout A", question: id, at }), second = show(session, "", { title: "Layout B", question: id, at: at + 1, gone: "removed" });
+  show(session, "c", { title: "Not with a question" });
+  const graph = async () => (await request("/api/graph")).json(), asked = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question");
+  const items = await asked();
+  assert.deepEqual(items.find((item: any) => item.id === id).files.map(({ id, title, type, gone }: any) => [id, title, type, gone]), [[first, "Layout A", "html", undefined], [second, "Layout B", "html", "removed"]]);
+  assert.equal(items.find((item: any) => item.id === plain).files, undefined);
+
+  const look = await createAssistantFacts({ graph, mailbox: mailboxLog(join(dir, "mailbox")), read: async () => undefined })();
+  const facts = JSON.stringify(await look!.facts(0));
+  assert.match(facts, /Which layout/);
+  assert.doesNotMatch(facts, /Layout A|Layout B|page\.html/);
+
+  // Revised often and long ago: the newest revision stands there and opens, while the question is open.
+  for (let count = 0; count < 12; count++) show(session, "", { title: "An older layout", question: plain, at: at - 9 * 86_400_000 + count, gone: "replaced" });
+  const newest = show(session, "d", { title: "The newest layout", question: plain, at: at - 8 * 86_400_000 });
+  assert.deepEqual((await asked()).find((item: any) => item.id === plain).files.map(({ id, gone }: any) => [id, gone]), [[newest, undefined]]);
+
+  // A mailbox that no newer process has opened yet.
+  db.exec("DROP TABLE session_files");
+  assert.deepEqual((await asked()).map(({ files }: any) => files), [undefined, undefined]);
 });

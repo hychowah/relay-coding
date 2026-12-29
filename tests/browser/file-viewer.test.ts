@@ -10,6 +10,7 @@ import { test, type TestContext } from "node:test";
 import type { BrowserContextOptions } from "playwright";
 import { openLog } from "../../packages/coding-mailbox/src/message-log.ts";
 import { chooseWorkspace, gitTarget, parent, said, setup, transcript } from "../fixture.ts";
+import { graphScene } from "./graph-scene.ts";
 import { servedPage } from "./served-page.ts";
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 };
@@ -313,3 +314,35 @@ test("Asian text without its font and a fax-coded scan are drawn, a password is 
   await page.waitForTimeout(300);
   assert.ok((await at()).width > before.width);
 });
+
+for (const [name, options] of Object.entries({ computer: { viewport: { width: 1440, height: 900 } }, phone: PHONE }))
+  test(`a question's file opens from its card in the graph, and closing keeps the answer begun (${name})`, { timeout: 60_000 }, async (t) => {
+    const s = await graphScene(t, options), { page } = s, folder = join(s.dir, "mailbox", "files"), file = randomUUID();
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(join(folder, file), "# Two formats", { mode: 0o600 });
+    s.db.prepare("INSERT INTO session_files VALUES (?, ?, ?, ?, 'Both formats', 'formats.md', 'markdown', 13, NULL, NULL)").run(file, s.sides.asks, s.question, Date.now());
+    await s.openGraph();
+    await s.node("Read the new export format").click();
+    const card = page.locator(".waiting-card", { hasText: "Should a file without a version" }), viewer = page.locator(".file-viewer");
+    await card.getByRole("textbox", { name: "Your answer" }).fill("Refuse it, because");
+    await card.locator(".shown-file", { hasText: "Both formats" }).click();
+    await viewer.getByRole("heading", { name: "Two formats" }).waitFor();
+    assert.match(await viewer.locator("header").innerText(), /From Read the new export format/);
+    await page.keyboard.press("Escape");
+    await viewer.waitFor({ state: "detached" });
+    assert.equal(await card.getByRole("textbox", { name: "Your answer" }).inputValue(), "Refuse it, because");
+    // A newer file moves the buttons below it, so a press on its way to Send answer lands on nothing for a moment.
+    const list = page.locator(".waiting-list", { has: card }), resting = () => list.evaluate((el) => (el as HTMLElement).style.pointerEvents);
+    assert.equal(await resting(), "");
+    const newer = randomUUID();
+    writeFileSync(join(folder, newer), "# Three formats", { mode: 0o600 });
+    s.db.prepare("INSERT INTO session_files VALUES (?, ?, ?, ?, 'A third format', 'third.md', 'markdown', 15, NULL, NULL)").run(newer, s.sides.asks, s.question, Date.now());
+    await page.evaluate(() => { new MutationObserver((_, observer) => { if (document.querySelectorAll(".waiting-card .shown-file").length < 2) return; observer.disconnect();
+      setTimeout(() => { (window as any).rested = document.querySelector<HTMLElement>(".waiting-list:has(.shown-file)")!.style.pointerEvents; }, 50); }).observe(document.body, { childList: true, subtree: true }); });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await card.locator(".shown-file", { hasText: "A third format" }).waitFor({ timeout: 15_000 });
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => (window as any).rested), "none");
+    assert.equal(await card.getByRole("textbox", { name: "Your answer" }).inputValue(), "Refuse it, because");
+    assert.deepEqual(s.failures, []);
+  });

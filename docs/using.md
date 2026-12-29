@@ -346,6 +346,7 @@ A session can show you a PDF, a picture, an HTML page, a Markdown document or a 
 conversation, where the session showed it, with its title, kind, size and file name. Press the card to open the file over
 the whole screen, on a computer or a phone. **Close** or Escape returns you to the same place.
 
+- A file that came with a question also stands on the question's card in the graph, under its text. Reading it keeps the answer you began.
 - Zoom a PDF or a picture with two fingers, a trackpad pinch, Ctrl and the wheel, or the buttons. **Fit** shows the whole width.
 - An HTML page is a still picture of itself: its scripts, buttons, forms and links do nothing, and it loads nothing from outside.
 - Links and fields in a PDF do not work, and its text cannot be selected. A PDF with a password or more than 2,000 pages does not open.

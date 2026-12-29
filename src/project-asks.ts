@@ -165,10 +165,10 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
     },
     /** The sessions with an ask that is not over. */
     sessions: (): Side[] => store.all().filter(({ how }) => how !== "done").map(({ session }) => session),
-    /** Whether a question of `session`'s is an ask in other clothes: word for word its reason, with no choices, while the
+    /** Whether a question of `session`'s is an ask in other clothes: word for word its reason, with no choices or files, while the
         user can press on that ask or once its message answered it. Anything less alike may be another question. */
-    covers(session: Side, { text, at, choices }: Pick<AskedQuestion, "text" | "at" | "choices">, open: AskView[]): boolean {
-      const same = ({ why }: { why: string }) => !choices.length && oneLine(text, WHY_LENGTH) === why;
+    covers(session: Side, { text, at, choices, files }: Pick<AskedQuestion, "text" | "at" | "choices" | "files">, open: AskView[]): boolean {
+      const same = ({ why }: { why: string }) => !choices.length && !files && oneLine(text, WHY_LENGTH) === why;
       return open.some((view) => !view.problem && same(view))
         || store.all().some((record) => record.session === session && record.how === "done" && !record.dismissed && record.endedAt! > at && same(record));
     },

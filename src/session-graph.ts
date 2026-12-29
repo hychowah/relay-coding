@@ -2,7 +2,7 @@
 // the user. Every rule about that is decided here, once, from the sessions' listing, the mailbox's record and the user's
 // own choices; the screen only draws the answer (`Graph`, GET /api/graph). Reading starts and sends nothing.
 import { agentNames, type Agent } from "./config.ts";
-import { roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type Side } from "./mailbox-log.ts";
+import { roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
 import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
 import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.ts";
@@ -88,7 +88,7 @@ export interface GraphFeature { key: string; name: string; halves: GraphHalf[]; 
 
 /** Something for the user to deal with, about the session with key `session`. */
 export type GraphWaiting =
-  | { kind: "question"; session: Side; at: number; id: string; text: string; choices: string[]; laterMessages: number;
+  | { kind: "question"; session: Side; at: number; id: string; text: string; choices: string[]; files?: ShownFile[]; laterMessages: number;
       answering?: true } // the user's answer is on its way, or waits in this app's Antigravity queue
   | { kind: "project"; session: Side; at: number; ask: GraphAsk; answering?: true } // the session needs another project; `answering`: a message of it is on its way
   | { kind: "request"; session: Side; at: number } // a prompt, approval or asking reply: its snapshot says what
@@ -392,7 +392,7 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
   function waitingIn(entries: typeof shown, within: (project: string) => boolean) {
     const forUser = entries.flatMap(({ drawn, project, row, asked, needs, request, own }): GraphWaiting[] => {
       const session = drawn.key;
-      return [...asked.map(({ id, at, text, choices }) => ({ kind: "question" as const, session, at, id, text, choices, laterMessages: own.filter((message) => message.at > at).length,
+      return [...asked.map(({ id, at, text, choices, files }) => ({ kind: "question" as const, session, at, id, text, choices, ...(files ? { files } : {}), laterMessages: own.filter((message) => message.at > at).length,
           ...(stands(id) === "answering" ? { answering: true as const } : {}) })),
         ...needs.map((ask) => ({ kind: "project" as const, session, at: ask.at, ask: named(ask, project, rows, nameOf), ...(ask.offers.length ? {} : { answering: true as const }) })),
         ...(request ? [{ kind: "request" as const, session, at: row.lastWriteAt }] : [])];

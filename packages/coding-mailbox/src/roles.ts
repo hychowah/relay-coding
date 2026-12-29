@@ -39,7 +39,7 @@ export async function projectOf(folder: string): Promise<{ project: string; main
  * The working folder of the repository git lists as `project`, asked from `folder`; `project` when it is that folder, or
  * when nothing says for certain. Only a folder that leads back to the Git data by itself counts: `core.worktree` can be
  * missing or name a folder of something else. A submodule stays as git lists it. The Relay app holds the same rule
- * (src/workspace.ts), and tests/repositories.ts tests both.
+ * (src/workspaces/worktrees.ts), and tests/repositories.ts tests both.
  */
 async function workingFolder(project: string, folder: string): Promise<string> {
   if (await stat(join(project, ".git")).catch(() => undefined)) return project;

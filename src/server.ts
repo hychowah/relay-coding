@@ -1466,7 +1466,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return { kind: sent.kind, reason: sent.reason, ...(sent.why === "stale-claim" || sent.why === "cannot-continue" ? { lost: true } : {}) };
     },
     stop: ({ agent, id }) => stopSession(agent, id),
-    async end(short) { await codex.endSealed(); await claudeConversations.stopAssistants(short); },
+    async end(what) { await codex.endSealed(); await claudeConversations.stopAssistants(what); },
     async look({ agent, id }) {
       const now = await agents[agent].now(id);
       if (!now) return;

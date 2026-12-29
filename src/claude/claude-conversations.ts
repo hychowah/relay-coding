@@ -10,7 +10,7 @@ import { keepRunningState, savedSelections, watchSavedSelections, type SavedSele
 import * as claudeTranscript from "./claude-transcript.ts";
 import { confirmSealed, startSealed } from "./claude-sealed.ts";
 import { ASSISTANT, readyAssistantFolder } from "../assistant-folder.ts";
-import type { MessageFile, StartOutcome } from "../config.ts";
+import { phraseOf, type MessageFile, type StartOutcome } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import { replyQuestion, type ReplyQuestions } from "../reply-questions.ts";
 import type { ClaudeAsked } from "../store.ts";
@@ -173,11 +173,19 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   }
 
   /** Stops every session of the page assistant that runs in the background, whichever it is, and the one with the short id of
-      an unconfirmed start, which the list may not show. */
-  async function stopAssistants(short?: string) {
-    if (short) await claudeCode.halt(claudePath, short);
-    for (const [id, running] of await claudeCode.roster(claudePath, true))
-      if (!running.terminal && running.id !== short && await isAssistant(id)) await claudeCode.halt(claudePath, running.id);
+      an unconfirmed start, which the list may not show. It tries each, then throws a phrase when one may still run; a list
+      that could not be read counts only when `known` says that one may. Without a `claude` command there is nothing to stop. */
+  async function stopAssistants({ short, known }: { short?: string; known: boolean }) {
+    const stops = new Set(short ? [short] : []), failures: string[] = [];
+    try {
+      for (const [id, running] of await claudeCode.roster(claudePath, true))
+        if (!running.terminal && await isAssistant(id).catch(() => false)) stops.add(running.id);
+    } catch (error) {
+      if (((error as Error).cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return;
+      if (known) failures.push(phraseOf(error));
+    }
+    for (const id of stops) await claudeCode.halt(claudePath, id).catch((error) => { failures.push(phraseOf(error)); });
+    if (failures.length) throw new Error(failures.join("; "));
   }
 
   /** `idleOnly`: a stop this app makes by itself, which ends no turn (`working`). */

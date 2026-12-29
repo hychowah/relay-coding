@@ -52,6 +52,7 @@ export function Assistant({ app, stamp }) {
       ${on ? html`${!session && !trustDirectory && html`<button type="button" class="primary" disabled=${busy || starting === 'now'} onClick=${() => start()}>${starting === 'unknown' ? 'Start again' : 'Try again'}</button>`}
           ${session && html`<button type="button" onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session)}>Ask</button>`}`
         : html`<button type="button" class="primary" disabled=${busy || starting === 'now'} onClick=${() => start()}>Turn on</button>`}
+      ${!on && problem?.unstopped && html`<button type="button" disabled=${busy} onClick=${() => send('pause')}>Stop again</button>`}
       <button type="button" onClick=${() => { setFailure(''); setOpen(true); }}>Settings</button>
       ${on && html`<button type="button" onClick=${() => send('pause')}>Pause</button>`}</div>
       ${!on && html`<p class="quiet">${SHARES} It is ${AGENT_NAMES[settings.agent]}.</p>`}`}

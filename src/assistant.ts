@@ -22,7 +22,8 @@ export interface AssistantSession { agent: AssistantAgent; id: string; startedAt
 }
 /** A check that was sent, or may have been. */
 interface Check { id: string; at: number; sources: Source[]; sessions: ReportSession[] }
-interface Problem { text: string; at: number; trustDirectory?: string }
+/** `unstopped`: a session of its own may still run, because a stop failed. */
+interface Problem { text: string; at: number; trustDirectory?: string; unstopped?: true }
 export interface AssistantRecord {
   on?: boolean;
   settings?: AssistantSettings;
@@ -53,8 +54,9 @@ export interface AssistantSessions {
   tell(session: AssistantSession, text: string, wanted: () => boolean): Promise<{ kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string; lost?: true }>;
   /** Ends its turn and its process, at once. Throws a phrase when it may go on. */
   stop(session: AssistantSession): Promise<void>;
-  /** Ends all that runs of the assistant, known here or not: Codex's own process, and its Claude Code sessions, with the one that has this short id. */
-  end(short?: string): Promise<void>;
+  /** Ends all that runs of the assistant, known here or not: Codex's own process, and its Claude Code sessions, with the one that has this short id. Throws a phrase when
+      one may still run; `known`: something says that one may, so not being able to look is a failure too. */
+  end(what: { short?: string; known: boolean }): Promise<void>;
   /** Whether it runs a turn, and how full its context is; undefined when there is no such session. Throws when that cannot be told now. */
   look(session: AssistantSession): Promise<{ turn: boolean; contextUsed?: number } | undefined>;
   /** Whether the message with `check` is in the session, and what it replied, if anything. */
@@ -92,18 +94,18 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
   /** Stops the session; answers whether nothing of it goes on. */
   async function stop(session: AssistantSession) {
     try { await sessions.stop(session); return true; }
-    catch (error) { keep({ problem: problem(`The assistant’s session could not be stopped: ${phraseOf(error)}`) }); return false; }
+    catch (error) { keep({ problem: problem(`The assistant’s session could not be stopped: ${phraseOf(error)}`, { unstopped: true }) }); return false; }
   }
   // Pause may come while a start or a message is under way: what it left running stops then.
   const stopIfOff = async () => { if (!isOn()) await stopAll(); };
   async function stopAll() {
     const { session, starting: unknown, left } = store.read();
     const stopped = !session || await stop(session);
-    try { await sessions.end(unknown === undefined ? undefined : left); }
-    // Without a start of unknown outcome, nothing says that anything still runs.
-    catch (error) { if (stopped && unknown !== undefined) keep({ problem: problem(`What the assistant’s last start left could not be stopped: ${phraseOf(error)}`) }); return; }
+    try { await sessions.end({ short: unknown === undefined ? undefined : left, known: unknown !== undefined }); }
+    catch (error) { if (stopped) mayRun(error); return; }
     if (left) keep({ left: undefined });
   }
+  const mayRun = (error: unknown) => keep({ problem: problem(`A session of the assistant may still run, because it could not be stopped: ${phraseOf(error)}`, { unstopped: true }) });
   /** Ends a session that takes no more checks; `why` is a phrase. Answers whether a new one may start now. One that never
       replied to a check may only be the first of many, so then the user's press starts the next. */
   async function retire({ id }: AssistantSession, why: string): Promise<boolean> {
@@ -185,13 +187,13 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     const { text, sources } = reportFor({ ...facts, earlier: answer?.items.filter((item) => !isDismissed(item, dismissed)) ?? [], recap: answer?.recap }, id);
     const told = [...new Set([...(session.told ?? []), ...facts.sessions.map(({ project }) => project.key), ...(answer?.projects ?? [])])];
     // The user may have hidden one while the texts were read.
-    const mark = hiddenMark(), hidesNow = await hiddenNow();
+    const mark = hiddenMark(), before = pauses, hidesNow = await hiddenNow();
     if (!hidesNow || told.some((key) => hidesNow.has(key))) return;
     // Between here and the message nothing is waited for, so a pause has either stopped it or stops the session after it.
     if (!isOn()) return;
     keep({ check: { id, at: now, sources, sessions: facts.sessions }, last: { at: now, mark: seen.mark }, session: { ...session, told, checks: (session.checks ?? 0) + 1 } });
-    // Hiding a project while the message is on its way calls it off too, up to the moment it is written.
-    const wanted = () => isOn() && hiddenMark() === mark;
+    // Hiding a project while the message is on its way calls it off, and so does a pause, also once it is on again.
+    const wanted = () => isOn() && pauses === before && hiddenMark() === mark;
     const sent = await sessions.tell(session, text, wanted).catch((error) => ({ kind: "unconfirmed" as const, reason: phraseOf(error) }));
     // Nothing was sent, so what it carried is still to be told. It is tried again after the usual time.
     if (sent.kind === "refused" && store.read().check?.id === id) {
@@ -199,7 +201,8 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
       keep({ check: undefined, last, session, problem: wanted() ? problem(why) : undefined });
       if ("lost" in sent && sent.lost) {
         await retire(session, why);
-        await sessions.end().catch(() => {}); // a copy of it that Claude Code made may run
+        // A copy of it that Claude Code made may run.
+        await sessions.end({ known: true }).catch(() => keep({ problem: { ...(store.read().problem ?? problem(why)), unstopped: true } }));
       }
     }
     await stopIfOff();
@@ -213,7 +216,7 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
       let hides: ReadonlySet<Side> = new Set(), blocked: Problem | undefined;
       try { hides = await hidden(); } catch (error) { blocked = problem(phraseOf(error)); }
       const hiding = (keys: Side[]) => !!blocked || keys.some((key) => hides.has(key));
-      const record = store.read(), { session, check, answer, dismissed = [], problem: said } = record, shown = blocked ?? said;
+      const record = store.read(), { session, check, answer, dismissed = [], problem: said } = record, shown = said?.unstopped ? said : blocked ?? said;
       return { on: isOn(), settings: settingsOf(record), ...(session ? { session: { agent: session.agent, id: session.id } } : {}), ...(check ? { checking: check.at } : {}),
         ...(record.starting !== undefined ? { starting: starting ? "now" as const : "unknown" as const } : {}), ...(answer ? { checked: answer.at, ...(hiding(answer.projects) ? {} : { recap: answer.recap }) } : {}),
         // What it says in its own words may speak of anything it was told of; a quote is only of its own text.
@@ -237,9 +240,12 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
         if (session && suits(session, settingsOf())) return;
         if (session && !await stop(session)) return;
         // What an unknown start left would run beside the new one. The press tries again also when it cannot be ended.
-        if (unknown !== undefined) await sessions.end(left).catch(() => {});
+        let leftover: unknown;
+        if (unknown !== undefined) await sessions.end({ short: left, known: true }).catch((error) => { leftover = error; });
         if (!isOn()) return;
-        return start(trustDirectory);
+        const outcome = await start(trustDirectory);
+        if (leftover && outcome.kind === "started" && isOn()) mayRun(leftover);
+        return outcome;
       });
     },
     /** The user's pause: nothing more is sent, and what runs stops now, also when it cannot be saved, which it then

@@ -31,7 +31,7 @@ function assisted(t: TestContext) {
       start: async (settings, _text, _wanted, trust) => { world.starts.push({ settings, trust }); return world.begin ? world.begin() : { kind: "started", conversationId: `s${world.starts.length}` }; },
       tell: async (session, text, wanted) => { const id = /^Check (\S+)/.exec(text)![1]!; world.checks.push({ session: session.id, id, text }); return world.tell(id, wanted); },
       stop: async ({ id }: AssistantSession) => { world.stops.push(id); await world.stop(); },
-      end: async (short) => { world.ends.push(short); await world.end(); },
+      end: async ({ short }) => { world.ends.push(short); await world.end(); },
       look: async () => world.gone ? undefined : { turn: world.turn, contextUsed: world.full },
       reply: async (_, check) => ({ arrived: world.replies.has(check), ...(world.replies.get(check) ? { text: world.replies.get(check)! } : {}) }) } });
   let assistant = build();
@@ -430,6 +430,42 @@ test("a finding about a message to a project goes when that project is hidden, a
   assert.doesNotMatch(a.world.checks.at(-1)!.text, /Borealis|signing key/);
 });
 
+test("a check called off by Pause is not revived by Turn on", async (t) => {
+  const a = await running(t);
+  a.says("News.");
+  const asked: boolean[] = [];
+  let on: Promise<unknown> | undefined;
+  a.world.tell = async (_, wanted) => { asked.push(wanted()); await a.it.pause(); on = a.it.on(); asked.push(wanted()); return { kind: "refused", reason: "called off" }; };
+  await a.pass(5 * minute);
+  await on;
+  a.world.tell = async () => ({ kind: "sent" });
+  await a.pass(15_000);
+  assert.deepEqual([asked, a.world.checks.length, (await a.it.view()).problem], [[true, false], 3, undefined]);
+  assert.match(a.world.checks.at(-1)!.text, /News\./);
+});
+
+test("a repeated finding keeps its recipient's project after that session left the graph", async (t) => {
+  const a = await running(t), two: ReportSession = { ...one, key: "claude:two", project: { key: "orchestrator:/srv/b", name: "Borealis" } };
+  a.world.sessions = [one, two];
+  a.says("Rotate the signing key of Borealis.");
+  Object.assign(a.world.texts.at(-1)!, { kind: "message", to: two.key });
+  const found = () => a.answer([{ kind: "problem", source: "T1", quote: "Rotate the signing key", text: "It waits." }]);
+  await a.pass(5 * minute);
+  found();
+  await a.pass(15_000);
+  a.world.sessions = [one];
+  a.says("Something else.");
+  await a.pass(5 * minute);
+  found();
+  await a.pass(15_000);
+  assert.equal((await a.it.view()).items.length, 1);
+  a.world.hides.add(two.project.key);
+  assert.deepEqual((await a.it.view()).items, []);
+  a.says("Still Atlas.");
+  await a.pass(6 * minute);
+  assert.doesNotMatch(a.world.checks.at(-1)!.text, /signing key/);
+});
+
 test("hiding a project while a check is on its way calls it off", async (t) => {
   const a = await running(t);
   a.says("News.");
@@ -466,7 +502,9 @@ test("Pause ends what a start of unknown outcome may have left", async (t) => {
   a.restart();
   a.world.end = async () => { throw new Error("it did not answer"); };
   await a.it.pause();
-  assert.match((await a.it.view()).problem!.text, /could not be stopped: it did not answer/);
+  const { problem } = await a.it.view();
+  assert.match(problem!.text, /could not be stopped: it did not answer/);
+  assert.equal(problem!.unstopped, true);
   a.world.end = async () => {};
   await a.it.pause();
   await a.it.pause();

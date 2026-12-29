@@ -53,7 +53,7 @@ export function shells(dir: string) {
  * may also seed the data folder there.
  */
 export async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => [],
-  options: { remote?: (dir: string) => RemoteWorkspaces; deviceCodexPath?: () => string } = {}) {
+  options: { remote?: (dir: string) => RemoteWorkspaces; deviceCodexPath?: () => string; claudePath?: string } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "coding-sessions-")));
   t.after(() => rmSync(dir, { recursive: true }));
   const extra = extraTargets(dir);
@@ -94,7 +94,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
     t.after(() => { remote.close(); codexes.close(); });
     return createCodingApp({ remote, claudePermissions, hosts: ["127.0.0.1:3263", "localhost:3263", "coding.example.test"], targets: [...targets, ...extra],
       parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
-      pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: claudeAgents.command, codexPath: join(dir, "codex-cli"),
+      pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: options.claudePath ?? claudeAgents.command, codexPath: join(dir, "codex-cli"),
       codex: codexes,
       mailboxDir: join(dir, "mailbox"), antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
       terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });

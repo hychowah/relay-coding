@@ -18,9 +18,9 @@ const minute = 60_000;
 let days = 0;
 const ANSWER = '{"check":"{check}","recap":"A session asks something.","items":[{"kind":"question","source":"T1","quote":"Which format?","text":"It asks for a format."}]}';
 
-async function assisted(t: TestContext) {
+async function assisted(t: TestContext, options: { claudePath?: string } = {}) {
   let sealed!: ReturnType<typeof standInSealedCodex>;
-  const app = await setup(t, (dir) => { sealed = standInSealedCodex(dir); return [gitTarget(dir)]; }, { deviceCodexPath: () => sealed.command }), { dir, request, post, check } = app;
+  const app = await setup(t, (dir) => { sealed = standInSealedCodex(dir); return [gitTarget(dir)]; }, { ...options, deviceCodexPath: () => sealed.command }), { dir, request, post, check } = app;
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + (days += 24 * 60 * minute) }); // past earlier tests' reads of Claude Code's list and version
   const version = `${claudeAgents.list}.version`;
   writeFileSync(version, "2.1.358 (Claude Code)");
@@ -315,6 +315,40 @@ test("Claude Code: Pause stops what an unconfirmed start left, though nobody nam
   assert.equal((await view()).starting, "unknown");
   assert.equal((await act("pause"))[0], 200);
   assert.deepEqual(claudeAgents.ran().map(({ args }) => args), [["stop", short]], "and no other session");
+});
+
+test("Claude Code: Pause tries every session of its own, whatever fails, and says so", { timeout: 60_000 }, async (t) => {
+  const { dir, folder, id, short, worker, act, view, restart } = await withClaude(t), file = join(dir, "data", "assistant.json"), other = randomUUID(), fails = `${claudeAgents.list}.stop-fails`;
+  transcript(dir, "claude", other, claudeLines.map((line: any) => ({ ...line, cwd: folder })), Date.now());
+  const row = (id: string) => ({ id: id.slice(0, 8), kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "done", cwd: folder });
+  writeFileSync(claudeAgents.list, JSON.stringify([worker, row(id), row(other)]));
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...saved, session: undefined, starting: 1, left: "gone1234" }));
+  writeFileSync(fails, "");
+  t.after(() => rmSync(fails, { force: true }));
+  restart();
+  claudeAgents.ran();
+  await act("pause");
+  assert.deepEqual(claudeAgents.ran().map(({ args }) => args), [["stop", "gone1234"], ["stop", short], ["stop", other.slice(0, 8)]]);
+  assert.equal((await view()).problem.unstopped, true);
+
+  // No start is unconfirmed and no session is saved, but one that is known to be the assistant's goes on.
+  writeFileSync(file, JSON.stringify({ ...saved, session: undefined }));
+  restart();
+  await act("pause");
+  assert.equal((await view()).problem.unstopped, true);
+  rmSync(fails);
+  await act("pause");
+  assert.equal((await view()).problem, undefined);
+});
+
+test("Codex: without a claude command, Pause after an unconfirmed start reports no failure", { timeout: 60_000 }, async (t) => {
+  const { dir, act, view, restart } = await assisted(t, { claudePath: "/nowhere/claude" });
+  writeFileSync(join(dir, "data", "assistant.json"), JSON.stringify({ on: true, settings: { agent: "codex", minutes: 5 }, starting: 1 }));
+  restart();
+  assert.equal((await act("pause"))[0], 200);
+  const { on, starting, problem } = await view();
+  assert.deepEqual([on, starting, problem], [false, "unknown", undefined]);
 });
 
 test("Claude Code: a copy that could not be stopped is not made again", { timeout: 60_000 }, async (t) => {

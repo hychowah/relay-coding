@@ -209,7 +209,8 @@ effort and how often it looks. The text of all shown sessions goes to the chosen
 - It looks every 5 minutes unless you change that, and only when a session wrote something, or changed while one worked. The first look
   comes as soon as you turn it on. One look sends at most 60 KB of text, the newest and what is still open first.
 - **Ask** opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
-- **Pause** stops it at once, and what it last said stays with its time. After four looks, at half of its context, or for another agent, model or effort, a
+- **Pause** stops it at once, and what it last said stays with its time. When a session could not be stopped, the panel says so and
+  **Stop again** tries once more. After four looks, at half of its context, or for another agent, model or effort, a
   new session takes over at the next look and gets the last recap and findings. After you hide a workspace it was told of, a
   new one takes over too, without that recap, and what it found elsewhere keeps only its quote. A session that has to end before it answered a look is stopped, and the next
   one waits for **Try again**.

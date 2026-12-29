@@ -565,6 +565,7 @@ flags. codex-cli 0.180.0: a private app-server with the features, settings and s
 `environments: []`, a conversation told to call that tool and to run a shell command tried none and none ran, also when loaded again by a new app-server; an empty turn used about 7,000 input tokens.
 Add a version to `SEALED_VERSIONS` in either `-sealed.ts` file only after the same check. Verified only against stand-ins:
 the timer, a real check's size in tokens, a message of 60 KB over Claude Code's daemon socket and the quality of the answers.
-Not verified: Claude Code after its daemon restarts. What the app cannot prevent: someone who resumes the
+Not verified: Claude Code after its daemon restarts. A known limit: only one session runs at a time, so a saved session that can never be
+stopped blocks a new one, also after a change of agent, until `assistant.json` is moved out of the data folder. What the app cannot prevent: someone who resumes the
 assistant's conversation from their own terminal or Codex runs it with what that program gives it. The coding mailbox refuses it, by the
 originator in its Codex rollout (`relay_coding_sessions_assistant`; the live check named its client `live_check`, so the app's own name was not part of it) or the flags in its Claude Code saved job.

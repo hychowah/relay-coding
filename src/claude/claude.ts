@@ -120,7 +120,7 @@ export function listFailure(error: { killed?: boolean; signal?: string | null; c
 async function ask(claudePath: string): Promise<Listing> {
   const listedAt = Date.now();
   const { stdout } = await run(claudePath, ["agents", "--json"], { timeout: LIST_TIMEOUT, maxBuffer: 2 * 1024 * 1024 })
-    .catch((error) => { throw new Error(listFailure(error)); });
+    .catch((error) => { throw new Error(listFailure(error), { cause: error }); });
   const running: Roster = new Map(), withoutProcess = new Set<string>();
   const sessionClaims = new Map<string, number>(), addressClaims = new Map<string, number>();
   for (const agent of JSON.parse(stdout)) {

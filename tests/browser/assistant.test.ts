@@ -84,5 +84,12 @@ test('a start that did not work says why, and a changed setting is saved', { tim
   await every.press('Enter');
   await every.waitFor({ state: 'detached' });
   assert.equal((await (await s.request('/api/assistant')).json()).settings.minutes, 20);
+  // A stop that failed can be tried again.
+  await page.route('**/api/assistant', async (route) => { const response = await route.fetch(), body = await response.json(); await route.fulfill({ json: body.on ? body : { ...body, problem: { text: 'It could not be stopped', at: Date.now(), unstopped: true } } }); });
+  await part.getByRole('button', { name: 'Pause' }).click();
+  await part.getByText('It could not be stopped.').waitFor();
+  const again = page.waitForRequest(/\/api\/assistant\/pause$/);
+  await part.getByRole('button', { name: 'Stop again' }).click();
+  await again;
   assert.deepEqual(s.failures, []);
 });

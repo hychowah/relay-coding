@@ -21,7 +21,7 @@ export interface ReportText { id: string; kind: "question" | "status" | "message
 export interface ReportFacts { sessions: ReportSession[]; texts: ReportText[]; earlier: Finding[]; recap?: string }
 
 /** A text one check carried, under the label its answer names it by. */
-export interface Source extends ReportText { label: string }
+export interface Source extends ReportText { label: string; about?: Side[] } // `about`: an earlier finding's, whose sessions may be gone by now
 export const FINDINGS = ["question", "problem", "stopped", "changed"] as const;
 /** Something the assistant found: a question that may be buried, a possible problem, why a session stopped and what comes
     next, or a change. `quote` is in `source`, and `about` holds the projects of its author and its recipient. `text`, the
@@ -66,7 +66,7 @@ const timeOf = (at: number) => new Date(at).toISOString().slice(0, 16) + "Z";
 export function reportFor({ sessions, texts, earlier, recap }: ReportFacts, check: string): { text: string; sources: Source[] } {
   const known = new Map(sessions.map((session) => [session.key, session])), labels = new Map<Side, string>();
   const head = instructions(check) + (recap ? lineOf({ yourLastRecap: recap }) + "\n" : "");
-  const sources: Source[] = [], lines: string[] = [];
+  const sources: Source[] = [], lines: string[] = [], abouts = new Map(earlier.map(({ source, about }) => [source.id, about]));
   let left = CHECK_BYTES - bytes(head) - 100, out = 0; // the last line, about what was left out, has its own room
   /** Adds the lines together, or none when they do not fit. */
   function add(...more: string[]) {
@@ -84,7 +84,7 @@ export function reportFor({ sessions, texts, earlier, recap }: ReportFacts, chec
   }
   function addText(text: ReportText, found?: Finding) {
     if (!known.has(text.session) || sources.some(({ id }) => id === text.id)) return;
-    const intro = introduce([text.session, ...(text.to ? [text.to] : [])]), source: Source = { ...text, text: clip(text.text), label: `T${sources.length + 1}` };
+    const intro = introduce([text.session, ...(text.to ? [text.to] : [])]), source: Source = { ...text, text: clip(text.text), label: `T${sources.length + 1}`, ...(abouts.has(text.id) ? { about: abouts.get(text.id) } : {}) };
     const line = lineOf({ source: source.label, session: intro.label(text.session), kind: text.kind, ...(text.to && intro.label(text.to) ? { to: intro.label(text.to) } : {}),
       at: timeOf(text.at), text: source.text, ...(found ? { yourEarlierItem: { kind: found.kind, quote: found.quote } } : {}) });
     if (!add(...intro.lines, line)) { out++; return; }
@@ -122,9 +122,9 @@ export function readAnswer(reply: string, check: string, sources: Source[], sess
     if (!kind || !source || !session || typeof item.quote !== "string" || typeof item.text !== "string" || !item.text.trim()) continue;
     const quote = plain(item.quote);
     if (quote.length < QUOTE_LEAST || quote.length > QUOTE || !plain(source.text).includes(quote)) continue;
-    const { label: _, ...text } = source, { conversation, title, project } = session;
+    const { label: _, about = [], ...text } = source, { conversation, title, project } = session;
     const found: Finding = { id: createHash("sha256").update(JSON.stringify([source.id, quote])).digest("hex").slice(0, 32), kind, text: oneLine(item.text, ITEM), quote, source: text,
-      about: [...new Set([project.key, ...sessions.filter(({ key }) => key === source.to).map((to) => to.project.key)])], session: { conversation, title, project } };
+      about: [...new Set([...about, project.key, ...sessions.filter(({ key }) => key === source.to).map((to) => to.project.key)])], session: { conversation, title, project } };
     if (!items.some((one) => same(dismissalOf(one), dismissalOf(found)))) items.push(found);
     if (items.length === ITEMS) break;
   }

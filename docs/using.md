@@ -124,10 +124,26 @@ graph on a phone). The lines come from the coding mailbox:
 
 Nothing moves while the page is hidden or your system asks for reduced motion.
 
-Choose a session to open its panel beside it. **Summary** shows what the session is for, how far its change is, its
+On a computer the graph is a map. Drag to move it, also from on top of a session, and scroll or pinch to zoom at the pointer; the buttons at the
+bottom right zoom too. As you zoom out, names lose their second line and then hide, except those of the sessions that ask you. Close up, each session
+also shows how far its change is. The graph keeps everything in view by itself until you move it. After that the view is
+yours, also after a look at Workspace, until you press **Show all** or reload.
+
+A session that asks you something travels to a queue under you, the longest wait first, and says which project it is from.
+A small ring keeps its place in its project, and it goes back there after the answer. An orchestrator that asks keeps its
+place, with an amber line to you. When what asks is outside the view, an amber label at that edge names it; press the
+label to go there. Everything else stays where it is: a new session takes the place farthest from you in its project, and when one leaves, only those beyond it
+close the gap.
+
+With the keyboard, **Tab** goes to the map, to you, to the queue and then through the projects. On the map the arrow keys
+move it; on a session or ring they go to the next one in that direction. **+** and **-** zoom, and **0** shows all. A phone keeps
+its lanes, which scroll, and there a session that asks stays in its project.
+
+Choose a session to open its panel, on a computer at the right. The graph moves aside for it and stays in use, so you can
+choose the next session straight away; it moves back when the panel closes, unless you moved it. **Chat** is wider and lies over the graph. **Summary** shows what the session is for, how far its change is, its
 own list of steps, what you decided and its latest messages. **Chat** is the conversation itself, with the same unsent
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
-sessions. **Escape**, **✕** or a click beside the panel closes it.
+sessions. **Escape**, **✕** or a click on the empty graph closes it.
 
 When sessions of several projects say in their status that they build one feature, the **Summary** of each links to
 **Part of a shared feature**. It shows every session with its project, stage and current step, who waits for whose reply,

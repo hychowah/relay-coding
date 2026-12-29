@@ -11,8 +11,10 @@ test('a session opens from the graph as Summary, then Chat; Escape closes it and
   await s.node('Speed up the import').click();
   await overlay(page).getByText('The import takes minutes.').waitFor();
   assert.equal(await overlay(page).locator('.stages .here').innerText(), 'Building');
-  assert.equal(await page.locator('.graph-space').evaluate((space: HTMLElement) => space.inert), true);
+  const inert = () => page.locator('.graph-space').evaluate((space: HTMLElement) => space.inert);
+  assert.equal(await inert(), false, 'the graph stays in use beside Summary');
   await tab(page, 'Chat').click();
+  assert.equal(await inert(), true, 'and lies under Chat');
   await overlay(page).getByText('The parser reads the new format.').waitFor();
   await message(page).fill('Half a thought');
   await tab(page, 'Summary').click();
@@ -33,10 +35,14 @@ test('a session opens from the graph as Summary, then Chat; Escape closes it and
   assert.equal(await message(page).inputValue(), 'Half a thought');
   await overlay(page).getByRole('button', { name: 'Close' }).click();
   await closed(page);
-  // The veil closes it too, and the same draft is in Workspace.
+  // A press on the background closes it too, or on the veil beside Chat, and the same draft is in Workspace.
   await s.node('Speed up the import').click();
   await overlay(page).waitFor();
-  await page.mouse.click(1420, 500);
+  await page.mouse.click(500, 780);
+  await closed(page);
+  await s.node('Speed up the import').click();
+  await tab(page, 'Chat').click();
+  await page.mouse.click(200, 780);
   await closed(page);
   await s.node('Speed up the import').click();
   await overlay(page).getByRole('button', { name: 'Open in Workspace' }).click();

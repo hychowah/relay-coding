@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import type { BrowserContextOptions, Page } from 'playwright';
+import { closed, graphScene, overlay, tab } from './graph-scene.ts';
+
+const ASKS = 'Read the new export format', WORKS = 'Speed up the import';
+
+/** The scene with a graph the test changes: `change` edits the server's answer and lets the screen read it. */
+async function mapScene(t: TestContext, options?: BrowserContextOptions) {
+  const s = await graphScene(t, options), { page } = s, answer = await (await s.request('/api/graph')).json();
+  await page.route('**/api/graph', (route) => route.fulfill({ json: answer }));
+  // The stream comes back every 50 ms, and says once for each change that the graph changed.
+  let changed = false;
+  await page.route('**/api/events', async (route) => { const body = `retry: 50\n${changed ? 'data: {"type":"graph-changed"}\n' : ''}\n`; changed = false; await route.fulfill({ contentType: 'text/event-stream', body }); });
+  await s.openGraph();
+  const place = async (title: string) => { const { x, y, width, height } = (await s.node(title).locator('.node-dot').boundingBox())!; return { x: x + width / 2, y: y + height / 2 }; };
+  const settled = async (work?: () => Promise<unknown>) => { await work?.(); await rest(page); };
+  await settled();
+  return { ...s, answer, place, settled,
+    session: (title: string) => answer.projects.flatMap(({ sessions }: any) => sessions).find((session: any) => session.title === title),
+    change: async (edit: () => void) => { edit(); await Promise.all([page.waitForResponse('**/api/graph'), changed = true]); },
+    asks(title: string) { const session = this.session(title); session.state = 'asking'; answer.waiting.unshift({ kind: 'request', session: session.key, at: Date.now() - 5 * 60_000 }); answer.counts.asking++; },
+    answered(title: string) { const session = this.session(title); session.state = 'working'; answer.waiting = answer.waiting.filter((item: any) => item.session !== session.key); answer.counts.asking--; } };
+}
+/** Waits until nothing on the map has moved for a while. */
+const rest = (page: Page) => page.evaluate(() => new Promise<void>((done) => {
+  const where = () => Array.from(document.querySelectorAll<HTMLElement>('.graph-map [data-place]'), (place) => place.style?.translate).join() + document.querySelector('.leaving [data-place]')?.outerHTML;
+  let last = where(), same = 0;
+  const look = () => { const now = where(); same = now === last ? same + 1 : 0; last = now; if (same > 12) done(); else setTimeout(look, 20); };
+  look();
+}));
+const near = (a: { x: number; y: number }, b: { x: number; y: number }, by = 3) => Math.hypot(a.x - b.x, a.y - b.y) <= by;
+const drag = async (page: Page, from: [number, number], by: [number, number]) => {
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  for (let step = 1; step <= 5; step++) await page.mouse.move(from[0] + by[0] * step / 5, from[1] + by[1] * step / 5);
+  await page.waitForTimeout(80); // held still, so it does not run on
+  await page.mouse.up();
+};
+
+test('a question travels to the queue under You and goes home after the answer; nothing else moves', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, others = ['Show totals per month', 'Clean up the date helpers', 'Draw the coast lines', 'Publish the export schema'];
+  const home = await s.place(WORKS), before = await Promise.all(others.map(s.place)), first = await s.place(ASKS);
+  await s.node(ASKS).getByText('Repo, asked just now').waitFor();
+  await page.evaluate(() => { (window as any).element = [...document.querySelectorAll('.node')].find((node) => node.textContent!.includes('Speed up the import')); });
+  await s.change(() => s.asks(WORKS));
+  await s.node(WORKS).getByText('Repo, asked 5m ago').waitFor();
+  const way = await s.place(WORKS);
+  await s.settled();
+  const there = await s.place(WORKS);
+  assert.ok(!near(way, there), 'it is on its way first');
+  assert.ok(near(there, first), 'the longest wait stands first');
+  assert.ok((await s.place(ASKS)).y > there.y + 20);
+  assert.ok((await Promise.all(others.map(s.place))).every((now, index) => near(now, before[index]!)), 'the others stay');
+  assert.equal(await page.locator('.home').count(), 2);
+  assert.equal(await page.evaluate(() => (window as any).element.isConnected), true, 'the same element travels');
+  await s.change(() => s.answered(WORKS));
+  await s.node(WORKS).getByText('Measuring the import').waitFor();
+  await s.settled();
+  assert.ok(near(await s.place(WORKS), home), 'home again');
+  assert.deepEqual(s.failures, []);
+});
+
+test('the view is the user’s once they moved it, and Show all brings everything back', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, start = await s.place(WORKS), level = page.locator('[data-zoom=level]');
+  await s.settled(() => drag(page, [500, 750], [140, -90]));
+  const moved = await s.place(WORKS);
+  assert.ok(near(moved, { x: start.x + 140, y: start.y - 90 }), 'the graph goes with the pointer');
+  await s.settled(() => s.change(() => { for (let more = 0; more < 6; more++) s.answer.projects[0].sessions.push({ ...s.session('Fix the time zone'), key: `claude:more${more}`, title: `More ${more}`, state: 'working' }); }));
+  await s.node('More 5').waitFor();
+  assert.ok(near(await s.place(WORKS), moved), 'a new reading moves no view');
+  // The wheel zooms around the pointer; a drag that starts on a session moves the map and opens nothing.
+  await page.mouse.move(moved.x, moved.y);
+  await s.settled(() => page.mouse.wheel(0, -200));
+  assert.ok(near(await s.place(WORKS), moved), 'what is under the pointer stays there');
+  await s.settled(() => drag(page, [moved.x, moved.y], [60, 40]));
+  assert.ok(near(await s.place(WORKS), { x: moved.x + 60, y: moved.y + 40 }));
+  assert.equal(await overlay(page).count(), 0);
+  const zoomed = await level.innerText();
+  await s.show('Workspace');
+  await s.show('Graph');
+  await s.settled();
+  assert.deepEqual([await level.innerText(), near(await s.place(WORKS), { x: moved.x + 60, y: moved.y + 40 })], [zoomed, true], 'a look at Workspace keeps it');
+  await s.settled(() => page.getByRole('button', { name: 'Show all' }).click());
+  for (const node of await page.locator('.graph .node').all()) { const box = (await node.boundingBox())!; assert.ok(box.x >= 0 && box.x + box.width <= 1440 && box.y >= 58 && box.y + box.height <= 900); }
+  assert.deepEqual(s.failures, []);
+});
+
+test('what asks outside the view has a label at the edge that leads there, an orchestrator too', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, labels = page.locator('.edge-label:visible');
+  assert.equal(await labels.count(), 0);
+  await s.settled(() => drag(page, [500, 750], [900, 0]));
+  assert.equal(await labels.innerText(), ASKS);
+  await s.change(() => s.asks('Draw the coast lines'));
+  await labels.getByText('2 waiting for you').waitFor();
+  await s.settled(() => labels.click());
+  assert.equal(await labels.count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.matches('.node[data-queued]')), true);
+  // An orchestrator keeps its ring, with a line to You.
+  await s.change(() => { s.answer.projects.find(({ name }: any) => name === 'ledger').orchestrator.state = 'asking'; });
+  await page.locator('.hub.asking').waitFor();
+  await s.settled(() => drag(page, [500, 750], [-1100, 0]));
+  await labels.filter({ hasText: /waiting for you|ledger orchestrator/ }).first().waitFor();
+  assert.equal(await page.locator('.link.asking').count(), 3);
+  assert.deepEqual(s.failures, []);
+});
+
+test('a panel docks at the right: the map moves aside and back, but not once the user moved it', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, coast = 'Draw the coast lines', start = await s.place(coast), level = await page.locator('[data-zoom=level]').innerText();
+  await s.settled(() => s.node(coast).click());
+  const panel = (await overlay(page).boundingBox())!, beside = (await s.node(coast).boundingBox())!;
+  assert.ok(Math.abs(panel.x + panel.width - 1424) <= 2 && beside.x + beside.width <= panel.x, `${beside.x + beside.width} is clear of ${panel.x}`);
+  assert.equal(await page.locator('[data-zoom=level]').innerText(), level, 'nothing zooms');
+  const aside = await s.place(coast);
+  await s.settled(() => tab(page, 'Chat').click());
+  assert.ok(near(await s.place(coast), aside), 'Chat moves nothing');
+  await tab(page, 'Summary').click();
+  // Another session opens straight from the map.
+  await s.settled(() => s.node(ASKS).click());
+  await overlay(page).getByRole('heading', { name: ASKS }).waitFor();
+  await s.settled(() => page.keyboard.press('Escape'));
+  await closed(page);
+  await s.settled();
+  assert.ok(near(await s.place(coast), start), 'back where it was');
+  await s.settled(() => s.node(coast).click());
+  await s.settled(() => drag(page, [500, 750], [-80, -30]));
+  const kept = await s.place(coast);
+  await page.keyboard.press('Escape');
+  await closed(page);
+  await s.settled();
+  assert.ok(near(await s.place(coast), kept), 'the user’s view stays');
+  assert.deepEqual(s.failures, []);
+});
+
+test('the keyboard reaches, moves and zooms, and keeps its place when things move or leave', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, map = page.locator('.graph-map'), level = page.locator('[data-zoom=level]');
+  const has = () => page.evaluate(() => document.activeElement?.querySelector('strong')?.textContent ?? document.activeElement?.className);
+  const start = await s.place(WORKS), before = await level.innerText();
+  await map.focus();
+  await s.settled(() => page.keyboard.press('ArrowRight'));
+  assert.ok(near(await s.place(WORKS), { x: start.x - 110, y: start.y }));
+  await s.settled(() => page.keyboard.press('+'));
+  assert.notEqual(await level.innerText(), before);
+  await s.settled(() => page.keyboard.press('0'));
+  assert.equal(await level.innerText(), before);
+  await page.keyboard.press('Tab');
+  assert.equal(await has(), 'You');
+  await page.keyboard.press('Tab');
+  assert.equal(await has(), ASKS, 'then what waits');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await has(), 'You');
+  await s.node(WORKS).focus();
+  await s.settled(() => s.change(() => s.asks(WORKS)));
+  await s.node(WORKS).getByText('asked').waitFor();
+  assert.equal(await has(), WORKS, 'it travels with the session');
+  await s.change(() => { s.answered(WORKS); const [repo] = s.answer.projects; repo.sessions = repo.sessions.filter(({ title }: any) => title !== WORKS); });
+  await s.node(WORKS).waitFor({ state: 'detached' });
+  assert.equal(await has(), 'Repo', 'and goes to its project when the session leaves');
+  assert.deepEqual(s.failures, []);
+});
+
+test('changes in a row end in the right places, a session that comes back is drawn once, and nothing runs at rest', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, home = await s.place(WORKS), session = s.session(WORKS), [repo] = s.answer.projects, line = s.answer.lines.length;
+  await s.change(() => s.asks(WORKS));
+  await page.waitForTimeout(120);
+  await s.change(() => { s.answered(WORKS); repo.sessions = repo.sessions.filter((one: any) => one !== session); });
+  await page.waitForTimeout(60);
+  await s.change(() => { repo.sessions.push(session); });
+  await s.settled();
+  assert.deepEqual([await s.node(WORKS).count(), await page.locator('.graph .leaving > *').count(), await page.locator('.graph-map .link .touch').count()], [1, 0, line]);
+  const row = await s.place(WORKS);
+  assert.ok(Math.abs(row.x - home.x) < 40, 'beside its project again');
+  const frames = await page.evaluate(() => new Promise<number>((done) => {
+    let count = 0;
+    const ask = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (run) => { count++; return ask(run); };
+    setTimeout(() => { window.requestAnimationFrame = ask; done(count); }, 400);
+  }));
+  assert.equal(frames, 0);
+  // With reduced motion everything is where it belongs at once.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await s.change(() => s.asks(WORKS));
+  await s.node(WORKS).getByText('asked').waitFor();
+  const at = await s.place(WORKS);
+  await s.settled();
+  assert.ok(near(at, await s.place(WORKS), .5));
+  assert.deepEqual(s.failures, []);
+});
+
+test('a touch drags from on top of a session, and a press that ends outside the map holds nothing', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t, { hasTouch: true }), { page } = s, start = await s.place(WORKS), touch = await page.context().newCDPSession(page);
+  const finger = (type: string, ...points: [number, number][]) => touch.send('Input.dispatchTouchEvent', { type: type as any, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  await finger('touchStart', [start.x, start.y]);
+  for (let step = 1; step <= 6; step++) await finger('touchMove', [start.x + step * 20, start.y + step * 10]);
+  await page.waitForTimeout(80);
+  await finger('touchEnd');
+  await s.settled();
+  const moved = await s.place(WORKS);
+  assert.ok(near(moved, { x: start.x + 120, y: start.y + 60 }, 4), `${JSON.stringify(start)} to ${JSON.stringify(moved)}`);
+  assert.equal(await overlay(page).count(), 0);
+  // Two fingers: what is between them stays there while it grows.
+  const level = async () => Number.parseInt(await page.locator('[data-zoom=level]').innerText()), before = await level();
+  await finger('touchStart', [moved.x - 40, moved.y], [moved.x + 40, moved.y]);
+  for (let step = 1; step <= 5; step++) await finger('touchMove', [moved.x - 40 - step * 8, moved.y], [moved.x + 40 + step * 8, moved.y]);
+  await finger('touchEnd');
+  await s.settled();
+  assert.ok(Math.abs(await level() - before * 2) <= 3 && near(await s.place(WORKS), moved, 4), 'twice as large, in place');
+  const kept = await s.place(WORKS);
+  await page.mouse.move(700, 61);
+  await page.mouse.down();
+  await page.mouse.move(700, 40);
+  await page.mouse.up();
+  await page.mouse.move(600, 300);
+  await s.settled();
+  assert.ok(near(await s.place(WORKS), kept), 'the map does not stick to the pointer');
+  assert.deepEqual(s.failures, []);
+});
+
+test('without the mailbox the queue stays as it stood, and names go and stages come with the zoom', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s, queued = () => page.locator('.node[data-queued] strong').allInnerTexts(), [repo] = s.answer.projects;
+  await s.change(() => s.asks(WORKS));
+  await page.locator('.node[data-queued]').nth(1).waitFor();
+  assert.deepEqual(await queued(), [WORKS, ASKS]);
+  const role = repo.orchestrator, all = s.answer.waiting;
+  // Nobody knows who has a role, so an orchestrator with a prompt comes as a session, and a mailbox question is missing.
+  await s.change(() => { s.answer.incomplete = true; s.answer.waiting = []; s.session(WORKS).state = 'idle'; repo.orchestrator = null; repo.sessions.push({ ...role, key: `claude:${role.conversation.id}`, title: 'The lead', state: 'asking' }); });
+  await s.node('The lead').waitFor();
+  assert.deepEqual(await queued(), [WORKS, ASKS]);
+  await s.change(() => { delete s.answer.incomplete; s.answer.waiting = all; s.session(WORKS).state = 'asking'; repo.orchestrator = role; repo.sessions.pop(); });
+  await s.node('The lead').waitFor({ state: 'detached' });
+  const node = s.node('Draw the coast lines'), shows = async (part: string) => node.locator(part).evaluate((element) => element.checkVisibility({ opacityProperty: true }));
+  assert.deepEqual([await shows('strong'), await shows('small')], [true, true]);
+  await page.locator('.graph-map').focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press('-');
+  await s.settled();
+  assert.deepEqual([await shows('strong'), await shows('small'), await page.locator('.node[data-queued] strong').first().isVisible()], [false, false, true]);
+  await page.locator('.graph-map').focus();
+  for (let i = 0; i < 12; i++) await page.keyboard.press('+');
+  await s.settled();
+  assert.equal(await page.locator('.node .stages').first().evaluate((element) => getComputedStyle(element).display), 'grid');
+  assert.deepEqual(s.failures, []);
+});

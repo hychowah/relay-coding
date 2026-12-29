@@ -43,6 +43,8 @@ export async function titles() {
  * another device, even where this app's record of which device is missing (the coding mailbox, a lost data folder).
  */
 export const DEVICE_CLIENT = "relay_coding_sessions_device";
+/** The same for the page assistant's app-server (codex-sealed.ts): its conversations run nowhere else, or they would have tools. */
+export const ASSISTANT_CLIENT = "relay_coding_sessions_assistant";
 
 // A title read can end inside a large image. Keep the complete text parts before it without
 // reading the image into memory. Only use this abbreviated record to recover a user prompt.
@@ -102,14 +104,15 @@ export async function describe(path: string, size: number, name: string | undefi
 }
 
 /**
- * Whether a rollout, a subagent's included (Codex gives a subagent its parent's originator), records this app's device
- * client as its originator.
+ * Which of this app's private app-servers a rollout, a subagent's included (Codex gives a subagent its parent's
+ * originator), records as its originator, if any.
  */
-export async function originatedOnDevice(path: string, size: number) {
+export async function privateOrigin(path: string, size: number) {
   for await (const record of openingRecords(path, size)) {
-    if (record?.type === "session_meta") return record.payload?.originator === DEVICE_CLIENT;
+    if (record?.type !== "session_meta") continue;
+    const originator = record.payload?.originator;
+    return originator === DEVICE_CLIENT ? "device" as const : originator === ASSISTANT_CLIENT ? "assistant" as const : undefined;
   }
-  return false;
 }
 
 /** Whether the latest turn works, is over, or waits for the answer to a question call. */

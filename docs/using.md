@@ -209,14 +209,17 @@ effort and how often it looks. The text of all shown sessions goes to the chosen
 - It looks every 5 minutes unless you change that, and only when a session wrote something, or changed while one worked. The first look
   comes as soon as you turn it on. One look sends at most 60 KB of text, the newest and what is still open first.
 - **Ask** opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
-- **Pause** stops it at once, and what it last said stays with its time. At half of its context, or for another agent, model or effort, a
+- **Pause** stops it at once, and what it last said stays with its time. After four looks, at half of its context, or for another agent, model or effort, a
   new session takes over at the next look and gets the last recap and findings. After you hide a workspace it was told of, a
-  new one takes over too, without that recap.
+  new one takes over too, without that recap. A session that has to end before it answered a look is stopped, and the next
+  one waits for **Try again**.
 - When it cannot be shown to have no tools, nothing is sent and the panel says why. This happens after an update of Claude
-  Code or Codex to a version this app was not checked with.
+  Code or Codex to a version this app was not checked with. Nothing is sent or shown either while the list of hidden
+  workspaces cannot be read.
 - When a start or a check may or may not have arrived, it is not sent again. **Start again** tries a new start.
+- No session can message it through the coding mailbox.
 
-Its sessions are not on the graph and count nowhere. The recent sessions of all projects show them as **Assistant**, and so does the
+Its sessions are not on the graph and count nowhere. The recent sessions of all projects show the newest as **Assistant**, and so does the
 workspace that holds this app's data folder, if one does. With Claude Code the assistant works only on Linux, and it may ask you once to trust
 its empty folder.
 

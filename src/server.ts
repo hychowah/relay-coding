@@ -22,7 +22,7 @@ import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
 import { ATTACHMENT_LIMITS, isMedia, attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, PERMISSION_MODES as CODEX_MODES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
-import { createCodexConversations } from "./codex/codex-conversations.ts";
+import { createCodexConversations, ranPrivately } from "./codex/codex-conversations.ts";
 import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
@@ -688,7 +688,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
   // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
   // The assistant's own chat, or an earlier one, is not where they left off.
-  const userAt = (conversation: { agent: Agent; id: string }) => { if (!assistant.owns(conversation.id)) visits.at(conversation); };
+  let noted = Promise.resolve(); // in the order the user went to them
+  const isAssistants = async ({ agent, id }: { agent: Agent; id: string }) => agent === "claude" ? claudeConversations.isAssistant(id) : agent === "codex" && await ranPrivately(id) === "assistant";
+  const userAt = (conversation: { agent: Agent; id: string }) =>
+    noted = noted.then(async () => { if (!await isAssistants(conversation).catch(() => false)) visits.at(conversation); }).catch(() => {});
   const assistantWatchers = new Set<() => void>(); // each update stream's
   const visits = createVisits({ store: new VisitStore(dataDir), look: ({ agent, id }) => agents[agent].now(id), happened: graph.happened });
   app.get("/api/graph", async (c) => {
@@ -707,7 +710,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { project, hidden } = await body(c);
     if (!GraphHidden.valid(project) || typeof hidden !== "boolean") return c.json({ error: "Choose a workspace, and whether to hide it." }, 400);
     try { graphHidden.set(project, hidden); }
-    catch { return c.json({ error: "The setting could not be saved." }, 500); }
+    catch { return c.json({ error: graphHidden.unreadable ? `${graphHidden.unreadable}.` : "The setting could not be saved." }, 500); }
     return c.json({ ok: true });
   });
   // The recap of an absence opens by itself on one page only, the first one that has room for it.
@@ -930,7 +933,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { agent, id, graph } = await body(c);
     if (graph !== undefined && typeof graph !== "boolean") return c.json({ error: "Expected whether the graph shows." }, 400);
     if ((agent !== undefined || id !== undefined) && !isConversation(agent, id)) return c.json({ error: "Not a conversation." }, 400);
-    if (agent !== undefined) userAt({ agent: agent as Agent, id: id as string });
+    if (agent !== undefined) await userAt({ agent: agent as Agent, id: id as string });
     await follow(agent === undefined ? undefined : { agent: agent as Agent, id: id as string }, graph === true);
     return c.json({ ok: true });
   });
@@ -1050,8 +1053,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if ("refused" in options) return c.json({ error: options.refused }, 400);
     const send = (request: string, delivered?: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, delivered);
     // `more`: what the answer also says, whatever became of the message.
-    const answer = (sent: Delivery, more: object = {}) => {
-      if (sent.kind === "sent" || sent.kind === "queued") userAt({ agent, id });
+    const answer = async (sent: Delivery, more: object = {}) => {
+      if (sent.kind === "sent" || sent.kind === "queued") await userAt({ agent, id });
       if (sent.kind === "sent") return c.json({ ...sent.answer, ...more });
       if (sent.kind === "queued") return c.json({ status: "queued", ...more });
       return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why && sent.why !== "cannot-continue" ? 409 : 502);
@@ -1444,7 +1447,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The page assistant (assistant.ts), one session without tools, by its agents' own starts and the sends and stops of the
   // screen's. Off until the user turns it on; only the screen's routes below change it, and the server's timer runs it.
   const readFacts = createAssistantFacts({ graph: graph.read, mailbox, read: ({ agent, id }) => agents[agent].read(id) });
-  const assistant = createAssistant({ store: new AssistantStore(dataDir), look: readFacts, hidden: async () => new Set([...hiddenIn(graphHidden.projects, await places())].map(roleSide)), changed: () => { for (const tell of assistantWatchers) tell(); }, sessions: {
+  const assistant = createAssistant({ store: new AssistantStore(dataDir), look: readFacts, hidden: async () => {
+    if (graphHidden.unreadable) throw new Error(graphHidden.unreadable);
+    return new Set([...hiddenIn(graphHidden.projects, await places())].map(roleSide));
+  }, changed: () => { for (const tell of assistantWatchers) tell(); }, sessions: {
     async start({ agent, model, effort }, text, wanted, acceptedDirectory) {
       const choice = { model, effort, wanted };
       switch (agent) {
@@ -1460,6 +1466,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return { kind: sent.kind, reason: sent.reason, ...(sent.why === "stale-claim" || sent.why === "cannot-continue" ? { lost: true } : {}) };
     },
     stop: ({ agent, id }) => stopSession(agent, id),
+    async end(short) { await codex.endSealed(); if (short) await claudeConversations.stopShort(short); },
     async look({ agent, id }) {
       const now = await agents[agent].now(id);
       if (!now) return;

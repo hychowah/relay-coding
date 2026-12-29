@@ -566,4 +566,5 @@ flags. codex-cli 0.180.0: a private app-server with the features, settings and s
 Add a version to `SEALED_VERSIONS` in either `-sealed.ts` file only after the same check. Verified only against stand-ins:
 the timer, a real check's size in tokens, a message of 60 KB over Claude Code's daemon socket and the quality of the answers.
 Not verified: Claude Code after its daemon restarts. What the app cannot prevent: someone who resumes the
-assistant's conversation from their own terminal, or writes to it through the coding mailbox, runs it with what that program gives it.
+assistant's conversation from their own terminal or Codex runs it with what that program gives it. The coding mailbox refuses it, by the
+originator in its Codex rollout (`relay_coding_sessions_assistant`, a client name the live check did not use) or the flags in its Claude Code saved job.

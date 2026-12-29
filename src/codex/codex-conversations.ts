@@ -88,10 +88,10 @@ export async function recordedPolicy(id: string): Promise<{ load: Policy } | { r
   return { unrecorded: true, ...(latest ? { folder: latest.folder } : {}) };
 }
 
-/** Whether Codex ran the conversation on another device, as its rollout records (codex-remote.ts, codex-delivery.ts). */
-export async function ranOnDevice(id: string) {
+/** Whether the conversation belongs to a private app-server, as its rollout records: a `device`'s or the page `assistant`'s. The shared one must not load it (codex-remote.ts, codex-delivery.ts). */
+export async function ranPrivately(id: string) {
   const file = await find(id);
-  return !!file && await codexTranscript.originatedOnDevice(file.path, file.size);
+  return file && await codexTranscript.privateOrigin(file.path, file.size);
 }
 
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;

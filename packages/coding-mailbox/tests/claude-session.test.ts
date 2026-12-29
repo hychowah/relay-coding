@@ -116,6 +116,15 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   assert.deepEqual(claudeAgents.ran(), [{ cwd: folder, args: ["--bg", "--resume", stopped] }]);
   assert.deepEqual(daemon.requests.splice(0).map(({ short }) => short), [stopped.slice(0, 8)]);
 
+  // The page assistant's session, by its saved job's settings, takes no message: nothing resumes it.
+  const assistant = conversation(), job = join(config, "jobs", assistant.slice(0, 8));
+  mkdirSync(job, { recursive: true });
+  writeFileSync(join(job, "state.json"), JSON.stringify({ sessionId: assistant, template: "bg",
+    respawnFlags: ["--settings", JSON.stringify({ disableAllHooks: true, permissions: { deny: ["*"] } }), "--strict-mcp-config"] }));
+  const refused = await send(assistant);
+  assert.match(refused.text, new RegExp(`delivery_failed for ${assistant}.*page assistant`));
+  assert.deepEqual([claudeAgents.ran(), daemon.requests.length], [[], 0]);
+
   // An idle worker left on an earlier Claude Code build: stopped and resumed once, and the message goes to the new one.
   const skewed = conversation();
   listed(worker(skewed));

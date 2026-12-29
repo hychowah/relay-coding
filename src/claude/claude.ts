@@ -236,7 +236,7 @@ async function recordTrust(command: string, cwd: string, directory: string) {
 
 /** Starts a background session in `folder` and answers its conversation id once Claude Code's list shows it. */
 export async function start(claudePath: string, folder: string, text: string,
-  { permissionMode, model, effort, name, acceptedDirectory, attachments, flags = [] }: { permissionMode: string; model?: string; effort?: string; name?: string; flags?: string[]; // more of Claude Code's own
+  { permissionMode, model, effort, name, acceptedDirectory, attachments, flags = [], wanted = () => true }: { wanted?: () => boolean; permissionMode: string; model?: string; effort?: string; name?: string; flags?: string[]; // more of Claude Code's own
     acceptedDirectory?: string; attachments?: { root: string; files: MessageFile[] } }): Promise<StartOutcome> {
   if (acceptedDirectory !== undefined) {
     if (await trustScope(claudePath, folder) !== acceptedDirectory)
@@ -251,6 +251,10 @@ export async function start(claudePath: string, folder: string, text: string,
     try { staged = await stageClaudeAttachments(attachments.root, attachments.files, text); }
     catch { return { kind: "refused", reason: "The attached files could not be saved for Claude Code" }; }
   }
+  if (!wanted()) {
+    if (staged) await discardAttachments(staged.directory);
+    return { kind: "refused", reason: NOT_WANTED };
+  }
   const ran = await background(claudePath, folder, ["--permission-mode", permissionMode, ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []), ...(name ? ["--name", name] : []), ...flags], staged?.text ?? text);
   const refused = async (outcome: StartOutcome) => { if (staged) await discardAttachments(staged.directory); return outcome; };
@@ -259,7 +263,7 @@ export async function start(claudePath: string, folder: string, text: string,
   if (!ran.id) return ran.late ? { kind: "unknown", reason: "Claude Code did not answer in time" } : refused({ kind: "refused", reason: phrase(ran.said) });
   const listed = await waitForBackground(claudePath, ran.id);
   return listed ? { kind: "started", conversationId: listed[0] }
-    : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it` };
+    : { kind: "unknown", reason: `Claude Code started session ${ran.id}, but its list does not show it`, short: ran.id };
 }
 const LIST_WAIT = 5_000; // ms
 const RECHECK = 1_000; // ms, before a conversation listed without a process counts as not running
@@ -524,7 +528,8 @@ export async function stop(claudePath: string, conversationId: string, idleOnly 
   return "stopped";
 }
 
-async function halt(claudePath: string, id: string) {
+/** Stops the background session with this short id. */
+export async function halt(claudePath: string, id: string) {
   const ran = await cli(claudePath, ["stop", id]);
   if (!ran.ok) throw new Error(phrase(ran.said));
 }

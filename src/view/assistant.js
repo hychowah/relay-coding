@@ -30,11 +30,11 @@ export function Assistant({ app, stamp }) {
   const { on, settings, session, checking, starting, checked, recap, items, problem, unavailable } = state, { trustDirectory } = problem ?? {};
   const failed = failure && html`<p class="error" role="status">${failure}</p>`;
   if (unavailable) return html`<section class="assistant"><h3>Assistant</h3><p class="error">${unavailable}</p></section>`;
-  const fresh = !on && !checked && !session, start = (directory) => send('on', directory ? { trustDirectory: directory } : {});
+  const fresh = !on && !checked && !session && !starting, start = (directory) => send('on', directory ? { trustDirectory: directory } : {});
   const form = (fresh || open) && html`<${Settings} state=${state} busy=${busy} on=${on} cancel=${fresh ? undefined : () => setOpen(false)}
     save=${async (chosen) => { const error = await send('settings', chosen) || (on ? '' : await send('on')); if (!error) setOpen(false); return error; }} />`;
   const says = !on ? 'Paused.' : checking ? `Checking since ${since(checking)}.` : checked ? `Checked ${since(checked)}. It looks every ${minutesOf(settings.minutes)} while something changes.`
-    : session ? 'Its first check comes within a minute.' : busy ? 'Starting…' : '';
+    : session ? 'Its first check comes within a minute.' : busy || starting === 'now' ? 'Starting…' : '';
   return html`<section class="assistant"><h3>${checked ? 'Found by the assistant' : 'Assistant'}</h3>
     ${fresh && html`<p>It reads what your sessions write and tells you what you may have missed, such as a question under newer messages. It only reads: it has no tools and writes to no session.</p>`}
     ${recap && html`<p class="assistant-recap">${recap}</p>`}
@@ -49,9 +49,9 @@ export function Assistant({ app, stamp }) {
     ${on && trustDirectory && html`<${TrustFolder} directory=${trustDirectory} disabled=${busy} approve=${() => start(trustDirectory)} />`}
     ${form}${!form && failed}
     ${!fresh && !open && html`<div class="actions">
-      ${on ? html`${!session && !trustDirectory && html`<button type="button" class="primary" disabled=${busy} onClick=${() => start()}>${starting ? 'Start again' : 'Try again'}</button>`}
+      ${on ? html`${!session && !trustDirectory && html`<button type="button" class="primary" disabled=${busy || starting === 'now'} onClick=${() => start()}>${starting === 'unknown' ? 'Start again' : 'Try again'}</button>`}
           ${session && html`<button type="button" onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session)}>Ask</button>`}`
-        : html`<button type="button" class="primary" disabled=${busy} onClick=${() => start()}>Turn on</button>`}
+        : html`<button type="button" class="primary" disabled=${busy || starting === 'now'} onClick=${() => start()}>Turn on</button>`}
       <button type="button" onClick=${() => { setFailure(''); setOpen(true); }}>Settings</button>
       ${on && html`<button type="button" onClick=${() => send('pause')}>Pause</button>`}</div>
       ${!on && html`<p class="quiet">${SHARES} It is ${AGENT_NAMES[settings.agent]}.</p>`}`}

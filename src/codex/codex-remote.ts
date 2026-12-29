@@ -32,7 +32,7 @@ import type { RemoteWorkspaces } from "../remote/remote-workspace.ts";
 import type { StreamLink } from "../remote/worker.ts";
 import { DeviceBindings } from "../store.ts";
 import { createCodex, type Codex, type CodexRuntime } from "./codex.ts";
-import { ranOnDevice } from "./codex-conversations.ts";
+import { ranPrivately } from "./codex-conversations.ts";
 import { openSwitchedOff, reachOf, switchedOff } from "./codex-private.ts";
 import { openPrivateCodex, type CodexChannel } from "./codex-rpc.ts";
 import { createSealedCodex, type SealedCodex } from "./codex-sealed.ts";
@@ -88,6 +88,7 @@ export interface Codexes extends Codex {
   place(id: string, folder: string, onDevice: boolean): string;
   /** Starts a conversation without tools for the page assistant (codex-sealed.ts), which every later action keeps so. */
   startSealed: SealedCodex["start"];
+  endSealed: SealedCodex["end"];
 }
 
 export interface CodexesOptions {
@@ -249,11 +250,12 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
     if (!codex) throw new RpcUnavailable("This conversation's device is no longer configured for Codex");
     return codex;
   }
-  // An action that may load a conversation also refuses one that ran on a device with no record of it here, which
+  // An action that may load a conversation also refuses one of a private app-server with no record of it here, which
   // Codex's shared app-server would run on this computer.
   async function placed(id: string) {
     const codex = recorded(id);
-    if (codex === local && await ranOnDevice(id)) throw new RpcUnavailable(UNBOUND);
+    const own = codex === local ? await ranPrivately(id) : undefined;
+    if (own) throw new RpcUnavailable(own === "assistant" ? "This is an assistant conversation this app has no record of, so it is not opened with tools" : UNBOUND);
     return codex;
   }
   // Answers, status and watches only touch what a client's own connection holds, and no client has joined a
@@ -272,6 +274,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
     send: async (id, message, policy) => (await placed(id)).send(id, message, policy),
     stop: async (id) => (await placed(id)).stop(id),
     startSealed: sealed.start,
+    endSealed: sealed.end,
     async setSettings(id, settings, policy) {
       const codex = await placed(id);
       if (!("setSettings" in codex)) throw new RpcUnavailable("The assistant's settings are in You");

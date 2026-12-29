@@ -18,6 +18,7 @@ import * as claudeTranscript from "./claude-transcript.ts";
 
 // The failures the mailbox tells apart (the screen imports its own from claude.ts and claude-claims.ts).
 export { NoWorker, UnconfirmedSend } from "./claude.ts";
+export { startedSealed } from "./claude-sealed.ts";
 /** No transcript here names the conversation, so nothing was resumed or sent. */
 export class NoTranscript extends Error {}
 

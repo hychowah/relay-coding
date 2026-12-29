@@ -61,7 +61,7 @@ export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryA
  * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
  * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order.
  *
- * The page assistant's sessions, those in `assistantFolder`, show in the sidebar under one name and count nowhere.
+ * The page assistant's sessions, those in `assistantFolder`, count nowhere; the sidebar shows the newest one, under one name.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement, assistantFolder?: string) {
@@ -121,18 +121,20 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       candidates.map((candidate) => ({ agent, candidate, ...of({ agent, candidate, warning }) }))).sort((a, b) => b.at - a.at);
     const rows: Row[] = [], finished: Row[] = [], unlisted: Row[] = [];
     // Track the two cuts before cleanup. Neither a lookup nor its activity depends on the age setting.
-    let recentCount = 0, manualCount = 0;
+    let recentCount = 0, manualCount = 0, assistantListed = false;
     const latest = new Map<string, number>();
     for (const { agent, candidate, byHand, how } of candidates) {
       const pinned = pins.has(agent, candidate.id);
       const inRecent = pinned || recentCount < LISTED_SESSIONS;
       const listable = inRecent || (byHand && manualCount < LISTED_SESSIONS);
       const looked = await candidate.look((folder) => {
-        if (folder !== assistantFolder) latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
+        if (folder === assistantFolder) { if (assistantListed) return false; }
+        else latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
         return listable && accept(folder);
       });
       if (!looked) continue;
       const row = rowOf(agent, looked.row);
+      if (looked.listed && row.assistant) assistantListed = true;
       if (!looked.listed) {
         unlisted.push(row);
         continue;

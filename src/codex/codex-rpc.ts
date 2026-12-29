@@ -17,7 +17,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import WebSocket from "ws";
 import { agentEnvironment, inOwnScope } from "../config.ts";
-import { DEVICE_CLIENT } from "./codex-transcript.ts";
+import { ASSISTANT_CLIENT, DEVICE_CLIENT } from "./codex-transcript.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, type Handlers, type Link, type RequestId } from "../json-rpc.ts";
 
 const run = promisify(execFile);
@@ -132,7 +132,7 @@ export async function spawnCodex(codexPath: string): Promise<CodexChannel> {
 export async function openPrivateCodex(codexPath: string, args: string[], env: Record<string, string>, cwd: string, handlers: Handlers, device = false): Promise<CodexChannel> {
   // spawn, with an argument list: a long-lived stream cannot go through execFile, which buffers its output.
   const child = spawn(codexPath, ["app-server", ...args], { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
-  return initialize(childLink(child), handlers, REPLY_WAIT, `Codex's app-server for the ${device ? "device" : "assistant"} did not start`, device ? DEVICE_CLIENT : undefined);
+  return initialize(childLink(child), handlers, REPLY_WAIT, `Codex's app-server for the ${device ? "device" : "assistant"} did not start`, device ? DEVICE_CLIENT : ASSISTANT_CLIENT);
 }
 
 // The peer over either connection, initialized: Codex's handshake is `initialize`, then the `initialized` notification.

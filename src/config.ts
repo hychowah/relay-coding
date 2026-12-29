@@ -20,7 +20,7 @@ export const QUESTION_LENGTH = 200;
 /** How starting a session ended. Every reason is a phrase without a final full stop, safe to show the user. */
 export type StartOutcome =
   | { kind: "refused"; reason: string; trustDirectory?: string } // nothing was created; the draft can be started again
-  | { kind: "unknown"; reason: string } // a session may or may not exist
+  | { kind: "unknown"; reason: string; short?: string } // a session may or may not exist; `short`: Claude Code's short id of one it named
   | { kind: "started"; conversationId: string };
 
 /** An error's message as such a reason. */

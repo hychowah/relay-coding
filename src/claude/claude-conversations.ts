@@ -165,11 +165,15 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     return inTurn(id, async () => {
       const context = await conversationContext(id, false);
       if (!context) return { kind: "missing" as const };
+      if (context.folder === assistantFolder) await confirmSealed(claudePath, id);
       await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim });
       onWork?.(id);
       return { kind: "running" as const };
     });
   }
+
+  /** Stops a session known only by its short id: one whose start was not confirmed. */
+  const stopShort = (short: string) => claudeCode.halt(claudePath, short);
 
   /** `idleOnly`: a stop this app makes by itself, which ends no turn (`working`). */
   function stop(id: string, idleOnly = false) {
@@ -321,5 +325,5 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       () => watchTranscript(async () => (await claudeTranscript.newest(id))?.path, onChange)]),
   };
 
-  return { ...conversations, startAssistant, send, resume, stop, setSetting };
+  return { ...conversations, isAssistant, startAssistant, send, resume, stop, stopShort, setSetting };
 }

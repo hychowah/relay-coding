@@ -66,8 +66,14 @@ test('a start that did not work says why, and a changed setting is saved', { tim
   await part.getByRole('button', { name: 'Codex' }).click();
   await part.getByRole('button', { name: 'Turn on' }).click();
   await part.getByText('Codex did not confirm that this session has no tools. Still on: its shell_tool feature.').waitFor();
-  sealed.set({ reply: answer([]) });
+  // While a start runs, a screen that is loaded again offers no second one.
+  sealed.set({ hold: true });
   await part.getByRole('button', { name: 'Try again' }).click();
+  await page.reload();
+  await page.getByRole('button', { name: /^You/ }).click();
+  await part.getByText('Starting…').waitFor();
+  assert.equal(await part.getByRole('button', { name: 'Try again' }).isDisabled(), true);
+  sealed.set({ reply: answer([]) });
   await part.getByText('Its first check comes within a minute.').waitFor();
   await part.getByRole('button', { name: 'Settings' }).click();
   const every = part.getByRole('spinbutton', { name: 'Minutes between checks' });

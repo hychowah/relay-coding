@@ -31,6 +31,8 @@ export interface SealedCodex extends Pick<Codex, "send" | "answer" | "live" | "w
   start(text: string, choice: { model?: string; effort?: string; wanted: () => boolean }): Promise<StartOutcome>;
   /** Ends the conversation's turn, if it has one, and the app-server. */
   stop(id: string): Promise<void>;
+  /** Ends the app-server, whatever runs there. */
+  end(): Promise<void>;
   close(): void;
 }
 
@@ -70,7 +72,7 @@ export function createSealedCodex({ codexPath, folder, dataDir, codexHome }: { c
       let reason: string | undefined;
       try { reason = refusal(await reach(rpc)) ?? (method === "turn/start" ? refusal({ servers: await serversWithTools(rpc, params.threadId), others: [] }) : undefined); }
       catch (error) { reason = `Codex could not say whether this session has tools: ${(error as Error).message}`; }
-      if (!reason && wanting.get(method === "turn/start" ? params.clientUserMessageId ?? "" : "")?.() === false) throw new RpcRefused(NOT_WANTED);
+      if (wanting.get(method === "turn/start" ? params.clientUserMessageId ?? "" : "")?.() === false) reason ??= NOT_WANTED;
       if (reason) { rpc.close(); await rpc.closed; throw new RpcRefused(reason); } // closed, so the next one opens anew
       return rpc.request(method, method === "turn/start" ? { ...params, environments: [] } : { ...params, cwd: folder, approvalPolicy, sandbox, ...(method === "thread/start" ? { environments: [] } : {}) });
     },
@@ -99,6 +101,12 @@ export function createSealedCodex({ codexPath, folder, dataDir, codexHome }: { c
     stage: async () => { throw new RpcUnavailable("The assistant takes no files"); },
   };
   const codex = createCodex(codexPath, runtime);
+  /** Ends the app-server, and with it whatever runs there. */
+  async function end() {
+    const open = running;
+    open?.close();
+    await open?.closed;
+  }
   return {
     has: (id) => kept.get("codex", id) !== undefined,
     async start(text, { wanted, ...choice }) {
@@ -112,12 +120,10 @@ export function createSealedCodex({ codexPath, folder, dataDir, codexHome }: { c
       try { await codex.send(id, message, async () => PERMISSION_MODES["read-only"].policy); } finally { wanting.delete(message.requestId); }
     },
     async stop(id) {
-      const open = running;
-      if (!open) return;
-      await codex.stop(id).catch(() => {}); // the end of the app-server ends the turn all the same
-      open.close();
-      await open.closed;
+      if (running) await codex.stop(id).catch(() => {}); // the end of the app-server ends the turn all the same
+      await end();
     },
+    end,
     answer: codex.answer, live: codex.live, watch: codex.watch, close: codex.close,
   };
 }

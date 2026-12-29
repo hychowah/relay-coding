@@ -15,7 +15,11 @@ export type AssistantAgent = typeof ASSISTANT_AGENTS[number];
 export interface AssistantSettings { agent: AssistantAgent; model?: string; effort?: string; minutes: number }
 export const MINUTES = { usual: 5, most: 1440 };
 /** Its session, with the choices it was started with. */
-export interface AssistantSession { agent: AssistantAgent; id: string; startedAt: number; model?: string; effort?: string }
+export interface AssistantSession { agent: AssistantAgent; id: string; startedAt: number; model?: string; effort?: string;
+  checks?: number; // that were sent, or may have been
+  replied?: true; // to a check, so another session may follow it without the user
+  told?: Side[]; // every project a check of its spoke of: they stay in its context
+}
 /** A check that was sent, or may have been. */
 interface Check { id: string; at: number; sources: Source[]; sessions: ReportSession[] }
 interface Problem { text: string; at: number; trustDirectory?: string }
@@ -24,20 +28,23 @@ export interface AssistantRecord {
   settings?: AssistantSettings;
   session?: AssistantSession;
   starting?: number; // when a start began that has not ended as far as this app knows
+  left?: string; // the short id of what that start may have left running, when Claude Code named one
+  waits?: true; // no session starts by itself: the last one ended before it replied to a check
   check?: Check;
   last?: { at: number; mark: Mark }; // the newest check that may have been sent
   covered?: number; // up to when the last good answer read
   answer?: Answer & { at: number; projects: Side[] }; // the projects it may speak of
   dismissed?: Dismissed[];
   problem?: Problem;
-  ids?: string[]; // its sessions so far, the newest last
 }
 
 const HOUR = 60 * 60_000;
 const FIRST = 24 * HOUR; // how far back the first check reads
 const ARRIVES = 2 * 60_000; // ms in which a check that may have arrived shows in the session, and its reply begins
-const FULL = 0.5; // of its context, at which a new session takes over
-const DISMISSED_KEPT = 300, IDS_KEPT = 200;
+// When a new session takes over: at this much of its context, or after this many checks, since every check reads the ones
+// before it again and half of a large context is a great deal.
+const FULL = 0.5, MOST_CHECKS = 4;
+const DISMISSED_KEPT = 300;
 
 export interface AssistantSessions {
   /** `wanted`, here and in `tell`, is asked right before anything is written; false writes nothing. */
@@ -46,6 +53,8 @@ export interface AssistantSessions {
   tell(session: AssistantSession, text: string, wanted: () => boolean): Promise<{ kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string; lost?: true }>;
   /** Ends its turn and its process, at once. Throws a phrase when it may go on. */
   stop(session: AssistantSession): Promise<void>;
+  /** Ends what may run without a session this app knows: Codex's own process, and the Claude Code session with this short id. */
+  end(short?: string): Promise<void>;
   /** Whether it runs a turn, and how full its context is; undefined when there is no such session. Throws when that cannot be told now. */
   look(session: AssistantSession): Promise<{ turn: boolean; contextUsed?: number } | undefined>;
   /** Whether the message with `check` is in the session, and what it replied, if anything. */
@@ -56,7 +65,7 @@ export interface AssistantView {
   on: boolean; settings: AssistantSettings;
   session?: Pick<AssistantSession, "agent" | "id">;
   checking?: number; // since when a check runs
-  starting?: true; // a start whose end is not known
+  starting?: "now" | "unknown"; // a start under way, or one whose end is not known
   checked?: number; // the last good answer
   recap?: string; items: Finding[];
   problem?: Problem;
@@ -64,13 +73,14 @@ export interface AssistantView {
 
 /** `look` says what the sessions stand at, `changed` tells the screens to read again. */
 export function createAssistant({ store, look, hidden, sessions, changed = () => {} }: { store: Pick<AssistantStore, "read" | "save" | "unreadable">;
-  look: () => Promise<Look | undefined>; /** The keys of the projects the user hides now. */ hidden: () => Promise<ReadonlySet<Side>>; sessions: AssistantSessions; changed?: () => void }) {
-  let lookedAt = 0, working: Promise<unknown> = Promise.resolve(), busy = 0, starting = false, halted = false; // halted: paused, which could not be saved
+  look: () => Promise<Look | undefined>; /** The keys of the projects the user hides now. Throws a phrase when that cannot be told: then nothing is sent or shown. */ hidden: () => Promise<ReadonlySet<Side>>; sessions: AssistantSessions; changed?: () => void }) {
+  let lookedAt = 0, working: Promise<unknown> = Promise.resolve(), busy = 0, starting = false, halted = false, pauses = 0, failures = 0; // halted: paused, which could not be saved; failures: starts that ended without a session, but for a pause
   const isOn = () => !!store.read().on && !halted && !store.unreadable;
   const settingsOf = (record = store.read()): AssistantSettings => record.settings ?? { agent: "claude", minutes: MINUTES.usual };
   /** Changes the record; an undefined field goes. Throws, with nothing changed, when it cannot be saved. */
   function keep(change: Partial<AssistantRecord>) { store.save({ ...store.read(), ...change }); changed(); }
   const problem = (text: string, more: Partial<Problem> = {}): Problem => ({ text, at: Date.now(), ...more });
+  const hiddenNow = () => hidden().catch(() => undefined);
   /** One thing at a time. */
   function inTurn<T>(work: () => Promise<T>): Promise<T> {
     busy++;
@@ -85,18 +95,34 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     catch (error) { keep({ problem: problem(`The assistant’s session could not be stopped: ${phraseOf(error)}`) }); return false; }
   }
   // Pause may come while a start or a message is under way: what it left running stops then.
-  const stopIfOff = async () => { const { session } = store.read(); if (!isOn() && session) await stop(session); };
+  const stopIfOff = async () => { if (!isOn()) await stopAll(); };
+  async function stopAll() {
+    const { session, starting: unknown, left } = store.read();
+    const stopped = !session || await stop(session);
+    try { await sessions.end(unknown === undefined ? undefined : left); }
+    catch (error) { if (stopped) keep({ problem: problem(`What the assistant’s last start left could not be stopped: ${phraseOf(error)}`) }); return; }
+    if (left) keep({ left: undefined });
+  }
+  /** Ends a session that takes no more checks; `why` is a phrase. Answers whether a new one may start now. One that never
+      replied to a check may only be the first of many, so then the user's press starts the next. */
+  async function retire({ id }: AssistantSession, why: string): Promise<boolean> {
+    const { session } = store.read();
+    if (session?.id !== id || !await stop(session)) return false;
+    keep({ session: undefined, check: undefined, ...(session.replied || !isOn() ? {} : { waits: true, problem: problem(`${why}. It had not answered a check, so no new session starts until you press Try again`) }) });
+    return !!session.replied && isOn();
+  }
 
   /** Starts the session, once: it is saved first, and one whose end is not known stays saved. */
   async function start(trustDirectory?: string): Promise<StartOutcome> {
-    const settings = settingsOf(), { agent, model, effort } = settings;
-    keep({ starting: Date.now(), session: undefined, check: undefined, problem: undefined });
+    const settings = settingsOf(), { agent, model, effort } = settings, before = pauses;
+    keep({ starting: Date.now(), left: undefined, waits: undefined, session: undefined, check: undefined, problem: undefined });
     starting = true;
     const outcome = await sessions.start(settings, START_TEXT, isOn, trustDirectory).catch((error): StartOutcome => ({ kind: "unknown", reason: phraseOf(error) }));
     starting = false;
-    if (outcome.kind === "started") keep({ starting: undefined, ids: [...(store.read().ids ?? []), outcome.conversationId].slice(-IDS_KEPT), session: { agent, id: outcome.conversationId, startedAt: Date.now(), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } });
-    else if (outcome.kind === "refused") keep({ starting: undefined, problem: !isOn() ? undefined : problem(outcome.reason, outcome.trustDirectory ? { trustDirectory: outcome.trustDirectory } : {}) });
-    else keep({ problem: problem(`It is not known whether the assistant’s session started: ${outcome.reason}`) });
+    if (outcome.kind === "unknown" || (outcome.kind === "refused" && pauses === before)) failures++;
+    if (outcome.kind === "started") keep({ starting: undefined, session: { agent, id: outcome.conversationId, startedAt: Date.now(), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } });
+    else if (outcome.kind === "refused") keep({ starting: undefined, problem: pauses !== before ? undefined : problem(outcome.reason, outcome.trustDirectory ? { trustDirectory: outcome.trustDirectory } : {}) });
+    else keep({ left: outcome.short, problem: problem(`It is not known whether the assistant’s session started: ${outcome.reason}`) });
     await stopIfOff();
     return outcome;
   }
@@ -106,14 +132,17 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     const now = await sessions.look(session), found = now ? await sessions.reply(session, check.id) : { arrived: false };
     // Pause, or a new session, ended it meanwhile: its answer no longer counts.
     if (store.read().check?.id !== check.id || now?.turn) return;
+    if (!now) return void await retire(session, "The assistant’s session is gone");
+    const { session: latest = session } = store.read();
     if (found.text === undefined) {
-      if (now && Date.now() - check.at < ARRIVES) return;
-      return keep({ check: undefined, ...(now ? {} : { session: undefined }), problem: problem(!now ? "The assistant’s session is gone" : found.arrived ? "The assistant ended its turn without an answer"
+      if (Date.now() - check.at < ARRIVES) return;
+      return keep({ check: undefined, problem: problem(found.arrived ? "The assistant ended its turn without an answer"
         : "It is not known whether the last check reached the assistant, so it is not sent again") });
     }
     const answer = readAnswer(found.text, check.id, check.sources, check.sessions);
-    if ("bad" in answer) return keep({ check: undefined, problem: problem(`The assistant’s last answer was left out: ${answer.bad}`) });
-    keep({ check: undefined, problem: undefined, covered: check.at, answer: { ...answer, at: Date.now(), projects: [...new Set(check.sessions.map(({ project }) => project.key))] } });
+    if ("bad" in answer) return keep({ check: undefined, session: { ...latest, replied: true }, problem: problem(`The assistant’s last answer was left out: ${answer.bad}`) });
+    // Its recap may speak of all the session was ever told of.
+    keep({ check: undefined, session: { ...latest, replied: true }, problem: undefined, covered: check.at, answer: { ...answer, at: Date.now(), projects: latest.told ?? [] } });
   }
 
   const suits = ({ agent, model, effort }: AssistantSession, settings: AssistantSettings) => agent === settings.agent && model === settings.model && effort === settings.effort;
@@ -122,22 +151,29 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     if (!isOn()) return;
     const { check, session } = store.read();
     if (check && session) return settle(session, check);
-    if (store.read().starting !== undefined) return; // only the user's press tries again
+    if (store.read().starting !== undefined || store.read().waits) return; // only the user's press tries again
     const { last } = store.read(), now = Date.now();
     if (now - Math.max(last?.at ?? 0, lookedAt) < settingsOf().minutes * 60_000) return;
     const stands = session && await sessions.look(session);
     if (stands?.turn) return; // its first turn, or the user asked it something
     if (session && !stands && now - session.startedAt < ARRIVES) return; // its record may take a moment
-    const seen = await look();
+    const hides = await hiddenNow(); // while that cannot be told, the panel says so
+    const seen = hides && await look();
     if (!seen || !isOn()) return;
     lookedAt = now;
     if (!changedSince(last?.mark, seen.mark)) return;
     // What it was told of a project the user hides since is in its context, and may be in its recap.
-    const { answer: said } = store.read(), hides = await hidden(), tells = said?.projects.some((key) => hides.has(key));
-    if (!isOn()) return;
-    if (said && tells) keep({ answer: { ...said, recap: "", projects: [], items: said.items.filter(({ session: { project } }) => !hides.has(project.key)) } });
-    if (!session || !stands || tells || !suits(session, settingsOf()) || (stands.contextUsed ?? 0) >= FULL) {
-      if (session && stands && !await stop(session)) return;
+    const { answer: said } = store.read(), hiding = (keys: Side[] = []) => keys.some((key) => hides.has(key));
+    if (said && hiding(said.projects)) {
+      const items = said.items.filter(({ session: { project } }) => !hides.has(project.key));
+      keep({ answer: { ...said, recap: "", projects: [...new Set(items.map(({ session: { project } }) => project.key))], items } });
+    }
+    // A choice of the user's never repeats by itself; the other reasons might, one session after another (`retire`).
+    const chosen = session && (hiding(session.told) || !suits(session, settingsOf()));
+    const over = !session || chosen ? undefined : !stands ? "The assistant’s session is gone" : (stands.contextUsed ?? 0) >= FULL ? "The assistant’s session was half full"
+      : (session.checks ?? 0) >= MOST_CHECKS ? `The assistant’s session had ${MOST_CHECKS} checks` : undefined;
+    if (!session || chosen || over) {
+      if (session && !(over ? await retire(session, over) : await stop(session))) return;
       if (!isOn()) return;
       // The new session gets its check once its first turn is over.
       if ((await start()).kind === "started") lookedAt = 0;
@@ -146,14 +182,19 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     const { covered, answer, dismissed = [] } = store.read(), id = randomUUID();
     const facts = await seen.facts(covered ?? now - FIRST);
     const { text, sources } = reportFor({ ...facts, earlier: answer?.items.filter((item) => !isDismissed(item, dismissed)) ?? [], recap: answer?.recap }, id);
+    const told = [...new Set([...(session.told ?? []), ...facts.sessions.map(({ project }) => project.key), ...(answer?.projects ?? [])])];
+    // The user may have hidden one while the texts were read.
+    const hidesNow = await hiddenNow();
+    if (!hidesNow || told.some((key) => hidesNow.has(key))) return;
     // Between here and the message nothing is waited for, so a pause has either stopped it or stops the session after it.
     if (!isOn()) return;
-    keep({ check: { id, at: now, sources, sessions: facts.sessions }, last: { at: now, mark: seen.mark } });
-    const told = await sessions.tell(session, text, isOn).catch((error) => ({ kind: "unconfirmed" as const, reason: phraseOf(error) }));
+    keep({ check: { id, at: now, sources, sessions: facts.sessions }, last: { at: now, mark: seen.mark }, session: { ...session, told, checks: (session.checks ?? 0) + 1 } });
+    const sent = await sessions.tell(session, text, isOn).catch((error) => ({ kind: "unconfirmed" as const, reason: phraseOf(error) }));
     // Nothing was sent, so what it carried is still to be told. It is tried again after the usual time.
-    if (told.kind === "refused" && store.read().check?.id === id) {
-      keep({ check: undefined, last, problem: problem(`The assistant’s check was not sent: ${told.reason}`) });
-      if ("lost" in told && told.lost && await stop(session)) keep({ session: undefined });
+    if (sent.kind === "refused" && store.read().check?.id === id) {
+      const why = `The assistant’s check was not sent: ${sent.reason}`;
+      keep({ check: undefined, last, session, problem: problem(why) });
+      if ("lost" in sent && sent.lost) await retire(session, why);
     }
     await stopIfOff();
   }
@@ -161,28 +202,31 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
   return {
     get unavailable() { return store.unreadable ? "The assistant’s record could not be read, so it stays off. Move assistant.json out of this app’s data folder to begin anew." : undefined; },
     get settings() { return settingsOf(); },
-    /** Whether a conversation is or was its session. */
-    owns: (id: string) => !!store.read().ids?.includes(id),
     /** What the screen shows: nothing of a project the user hides now. */
     async view(): Promise<AssistantView> {
-      const hides = await hidden();
-      const record = store.read(), { session, check, answer, dismissed = [], problem } = record;
+      let hides: ReadonlySet<Side> = new Set(), blocked: Problem | undefined;
+      try { hides = await hidden(); } catch (error) { blocked = problem(phraseOf(error)); }
+      const record = store.read(), { session, check, answer, dismissed = [], problem: said } = record, shown = blocked ?? said;
       return { on: isOn(), settings: settingsOf(record), ...(session ? { session: { agent: session.agent, id: session.id } } : {}), ...(check ? { checking: check.at } : {}),
-        ...(record.starting !== undefined && !starting ? { starting: true as const } : {}), ...(answer ? { checked: answer.at, ...(answer.projects.some((key) => hides.has(key)) ? {} : { recap: answer.recap }) } : {}),
-        items: answer?.items.filter((item) => !hides.has(item.session.project.key) && !isDismissed(item, dismissed)) ?? [], ...(problem ? { problem } : {}) };
+        ...(record.starting !== undefined ? { starting: starting ? "now" as const : "unknown" as const } : {}), ...(answer ? { checked: answer.at, ...(blocked || answer.projects.some((key) => hides.has(key)) ? {} : { recap: answer.recap }) } : {}),
+        items: blocked ? [] : answer?.items.filter((item) => !hides.has(item.session.project.key) && !isDismissed(item, dismissed)) ?? [], ...(shown ? { problem: shown } : {}) };
     },
     /** The user's choices. They hold from the next check. */
     set(settings: AssistantSettings) { keep({ settings }); },
     /** The user turns it on, or presses to try a start again. Answers how a start it needed ended. */
     async on(trustDirectory?: string): Promise<StartOutcome | undefined> {
-      keep({ on: true, problem: undefined });
+      const failed = failures;
+      keep({ on: true, problem: undefined, waits: undefined });
       halted = false;
       return inTurn(async () => {
-        const { session } = store.read();
-        if (!isOn()) return;
+        const { session, starting: unknown, left } = store.read();
+        // A start that was under way at the press ended without a session: only a press made after that tries again.
+        if (!isOn() || failures !== failed) return;
         lookedAt = 0;
         if (session && suits(session, settingsOf())) return;
         if (session && !await stop(session)) return;
+        // What an unknown start left would run beside the new one. The press tries again also when it cannot be ended.
+        if (unknown !== undefined) await sessions.end(left).catch(() => {});
         if (!isOn()) return;
         return start(trustDirectory);
       });
@@ -190,10 +234,11 @@ export function createAssistant({ store, look, hidden, sessions, changed = () =>
     /** The user's pause: nothing more is sent, and what runs stops now, also when it cannot be saved, which it then
         throws. What a check under way carried goes with the next, which comes once it is on again, change or not. */
     async pause() {
-      const { session, check, last } = store.read();
+      const { check, last } = store.read();
       halted = true;
+      pauses++;
       try { keep({ on: false, check: undefined, last: check ? undefined : last, problem: undefined }); }
-      finally { if (session) await stop(session); }
+      finally { await stopAll(); }
     },
     dismiss(id: string) {
       const { answer, dismissed = [] } = store.read(), found = answer?.items.find((item) => item.id === id);

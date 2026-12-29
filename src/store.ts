@@ -364,11 +364,11 @@ export class AssistantStore {
     this.file = join(dataDir, "assistant.json");
     if (!existsSync(this.file)) return;
     try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, answer, last, dismissed, ids } = saved;
+      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, answer, last, dismissed } = saved;
       const named = (value: any) => value === undefined || (typeof value?.agent === "string" && typeof value.id === "string");
       if ((on !== undefined && typeof on !== "boolean") || (settings !== undefined && (typeof settings?.agent !== "string" || !Number.isSafeInteger(settings.minutes))) || !named(session)
         || (check !== undefined && (typeof check?.id !== "string" || !Array.isArray(check.sources) || !Array.isArray(check.sessions))) || (answer !== undefined && (typeof answer?.recap !== "string" || !Array.isArray(answer.items) || !Array.isArray(answer.projects)))
-        || (last !== undefined && (!Number.isFinite(last?.at) || !last.mark?.texts)) || (dismissed !== undefined && !Array.isArray(dismissed)) || (ids !== undefined && !Array.isArray(ids))) throw new Error("Not the assistant's record.");
+        || (last !== undefined && (!Number.isFinite(last?.at) || !last.mark?.texts)) || (dismissed !== undefined && !Array.isArray(dismissed)) || (session?.told !== undefined && !Array.isArray(session.told))) throw new Error("Not the assistant's record.");
       this.record = saved;
     } catch { this.unreadable = true; }
   }
@@ -384,7 +384,8 @@ export class AssistantStore {
 }
 
 /** The projects the user hides from the graph (session-graph.ts), by main worktree's folder or place key: only what is
-    drawn, apart from the menu's hidden targets. A file that cannot be read, or says anything else, counts as none hidden. */
+    drawn, and what the page assistant is told of, apart from the menu's hidden targets. While the file exists and cannot
+    be read, or says anything else, the graph draws all, nothing is saved over it, and the assistant sends nothing. */
 export class GraphHidden {
   /** Whether it has the form of a project; one no workspace lists any more can still be hidden or shown again. */
   static valid(project: unknown): project is string {
@@ -392,20 +393,35 @@ export class GraphHidden {
   }
   private readonly file: string;
   private saved: ReadonlySet<string> = new Set();
+  private damaged = false;
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.file = join(dataDir, "graph-hidden.json");
+    this.load();
+  }
+
+  private load() {
+    this.damaged = false;
+    if (!existsSync(this.file)) return;
     try {
       const projects: unknown = JSON.parse(readFileSync(this.file, "utf8"));
-      if (Array.isArray(projects) && projects.every(GraphHidden.valid)) this.saved = new Set(projects);
-    } catch { /* No file, or one that cannot be read. */ }
+      if (!Array.isArray(projects) || !projects.every(GraphHidden.valid)) throw new Error("Not a list of projects.");
+      this.saved = new Set(projects);
+    } catch { this.damaged = true; }
+  }
+
+  /** Why nobody knows what is hidden, a phrase, or nothing. It looks again, so a repaired or removed file counts at once. */
+  get unreadable(): string | undefined {
+    if (this.damaged) this.load();
+    return this.damaged ? "The list of hidden workspaces could not be read. Repair or remove graph-hidden.json in this app’s data folder" : undefined;
   }
 
   get projects() { return this.saved; }
 
   /** Throws, with nothing changed, when it cannot be saved. */
   set(project: string, hidden: boolean) {
+    if (this.unreadable) throw new Error(this.unreadable);
     if (this.saved.has(project) === hidden) return;
     const projects = new Set(this.saved);
     if (hidden) projects.add(project);

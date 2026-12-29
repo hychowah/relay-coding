@@ -23,14 +23,16 @@ function assisted(t: TestContext) {
     turn: false, full: 0.1, replies: new Map<string, string>(),
     begin: undefined as undefined | (() => Promise<StartOutcome>),
     tell: async (_: string, _wanted: () => boolean): Promise<any> => ({ kind: "sent" }), stop: async () => {},
+    ends: [] as (string | undefined)[], end: async () => {}, gone: false, sessions: [one], readHides: undefined as undefined | (() => void),
   };
-  const build = () => createAssistant({ store: new AssistantStore(dir), hidden: async () => world.hides, changed: () => { world.changes++; },
-    look: async () => ({ mark: { texts: { [key]: world.revision }, message: 0, state: world.state, working: world.working }, facts: async (since) => { world.sinces.push(since); return { sessions: [one], texts: world.texts.filter(({ at }) => at > since) }; } }),
+  const build = () => createAssistant({ store: new AssistantStore(dir), hidden: async () => { world.readHides?.(); return world.hides; }, changed: () => { world.changes++; },
+    look: async () => ({ mark: { texts: { [key]: world.revision }, message: 0, state: world.state, working: world.working }, facts: async (since) => { world.sinces.push(since); return { sessions: world.sessions, texts: world.texts.filter(({ at }) => at > since) }; } }),
     sessions: {
       start: async (settings, _text, _wanted, trust) => { world.starts.push({ settings, trust }); return world.begin ? world.begin() : { kind: "started", conversationId: `s${world.starts.length}` }; },
       tell: async (session, text, wanted) => { const id = /^Check (\S+)/.exec(text)![1]!; world.checks.push({ session: session.id, id, text }); return world.tell(id, wanted); },
       stop: async ({ id }: AssistantSession) => { world.stops.push(id); await world.stop(); },
-      look: async () => ({ turn: world.turn, contextUsed: world.full }),
+      end: async (short) => { world.ends.push(short); await world.end(); },
+      look: async () => world.gone ? undefined : { turn: world.turn, contextUsed: world.full },
       reply: async (_, check) => ({ arrived: world.replies.has(check), ...(world.replies.get(check) ? { text: world.replies.get(check)! } : {}) }) } });
   let assistant = build();
   const api = { world, dir, get it() { return assistant; }, restart: () => { assistant = build(); },
@@ -246,7 +248,7 @@ test("an unknown start waits for the user's press, and a refused one offers the 
   await a.it.on();
   a.restart();
   await a.pass(60 * minute);
-  assert.deepEqual([a.world.starts.length, (await a.it.view()).starting, a.world.checks.length], [1, true, 0]);
+  assert.deepEqual([a.world.starts.length, (await a.it.view()).starting, a.world.checks.length], [1, "unknown", 0]);
   a.world.begin = async () => ({ kind: "refused", reason: "Workspace not trusted", trustDirectory: "/srv/data" });
   await a.it.on();
   assert.deepEqual([(await a.it.view()).starting, (await a.it.view()).problem!.trustDirectory], [undefined, "/srv/data"]);
@@ -328,11 +330,109 @@ test("Pause while Turn on still stops the old session starts no new one, and wha
 test("once a project it was told of is hidden, a new session takes over without the recap", async (t) => {
   const a = await running(t);
   a.world.hides.add(one.project.key);
+  a.world.sessions = [{ ...one, project: { key: "orchestrator:/srv/b", name: "Borealis" } }]; // what still shows
   a.says("News.");
   await a.pass(6 * minute);
   assert.deepEqual([a.world.stops, a.world.starts.length, a.world.checks.at(-1)!.session], [["s1"], 2, "s2"]);
   assert.doesNotMatch(a.world.checks.at(-1)!.text, /yourLastRecap/);
-  assert.deepEqual([a.it.owns("s1"), a.it.owns("s2"), a.it.owns("other")], [true, true, false]);
+});
+
+test("a press made while a start runs starts no second one when that start ends unknown", async (t) => {
+  const a = assisted(t);
+  let go = () => {};
+  a.world.begin = async () => { await new Promise<void>((done) => { go = done; }); return { kind: "unknown", reason: "no answer in time" }; };
+  const first = a.it.on();
+  await new Promise((done) => setImmediate(done));
+  assert.equal((await a.it.view()).starting, "now", "a reloaded screen sees it");
+  const second = a.it.on();
+  go();
+  await Promise.all([first, second]);
+  assert.deepEqual([a.world.starts.length, (await a.it.view()).starting], [1, "unknown"]);
+  a.world.begin = undefined;
+  await a.it.on();
+  assert.deepEqual([a.world.starts.length, a.world.ends.length], [2, 1], "a later press tries again, after what the first may have left was ended");
+});
+
+test("a session that has to go before it replied to a check is stopped, and the next waits for the user's press", async (t) => {
+  for (const [why, spoil, mend] of [
+    [/is gone/, (a: ReturnType<typeof assisted>) => { a.world.gone = true; }, (a: ReturnType<typeof assisted>) => { a.world.gone = false; }],
+    [/was half full/, (a) => { a.world.full = 0.7; }, (a) => { a.world.full = 0.1; }],
+    [/was not sent: no tools not confirmed/, (a) => { a.world.tell = async () => ({ kind: "refused", reason: "no tools not confirmed", lost: true }); }, (a) => { a.world.tell = async () => ({ kind: "sent" }); }],
+  ] as [RegExp, (a: ReturnType<typeof assisted>) => void, (a: ReturnType<typeof assisted>) => void][]) {
+    t.mock.timers.reset();
+    const a = assisted(t);
+    spoil(a);
+    a.says("News.");
+    await a.it.on();
+    a.restart();
+    for (let count = 0; count < 12; count++) { a.says("More."); await a.pass(5 * minute); }
+    const { problem, session } = await a.it.view();
+    assert.deepEqual([a.world.starts.length, a.world.stops, session], [1, ["s1"], undefined]);
+    assert.match(problem!.text, why);
+    assert.match(problem!.text, /until you press Try again/);
+    mend(a);
+    await a.it.on();
+    await a.pass(minute);
+    assert.deepEqual([a.world.starts.length, a.world.checks.at(-1)!.session], [2, "s2"]);
+  }
+});
+
+test("one session gets at most four checks", async (t) => {
+  const a = await running(t);
+  for (let count = 0; count < 8; count++) { a.says("More."); await a.pass(6 * minute); a.answer(); await a.pass(15_000); }
+  assert.deepEqual(a.world.checks.map(({ session }) => session), ["s1", "s1", "s1", "s1", "s2", "s2", "s2", "s2", "s3"]);
+  assert.deepEqual(a.world.stops, ["s1", "s2"]);
+});
+
+test("a session keeps what it was told of, also by a check without an answer, until a hidden project ends it", async (t) => {
+  const a = await running(t);
+  a.world.sessions = [one, { ...one, key: "claude:two", project: { key: "orchestrator:/srv/b", name: "Borealis" } }];
+  a.says("News.");
+  await a.pass(5 * minute); // never answered
+  await a.pass(5 * minute);
+  a.world.sessions = [one];
+  a.says("News of Atlas alone.");
+  await a.pass(5 * minute);
+  a.answer([], "Borealis goes on too.");
+  await a.pass(15_000);
+  assert.equal((await a.it.view()).recap, "Borealis goes on too.");
+  a.world.hides.add("orchestrator:/srv/b");
+  assert.equal((await a.it.view()).recap, undefined);
+  a.says("Still Atlas.");
+  await a.pass(6 * minute);
+  assert.deepEqual([a.world.stops, a.world.checks.at(-1)!.session], [["s1"], "s2"]);
+  assert.doesNotMatch(a.world.checks.at(-1)!.text, /Borealis/);
+});
+
+test("nothing is sent of a project hidden while the texts are read, or while nobody can tell what is hidden", async (t) => {
+  const a = await running(t);
+  a.says("News.");
+  let reads = 0;
+  a.world.readHides = () => { if (++reads === 2) a.world.hides.add(one.project.key); };
+  await a.pass(5 * minute);
+  assert.deepEqual([reads, a.world.checks.length], [2, 1]);
+  a.world.hides.clear();
+  a.world.readHides = () => { throw new Error("The list of hidden workspaces could not be read"); };
+  await a.pass(30 * minute);
+  const { recap, items, problem } = await a.it.view();
+  assert.deepEqual([a.world.checks.length, recap, items, problem!.text], [1, undefined, [], "The list of hidden workspaces could not be read"]);
+  a.world.readHides = undefined;
+  await a.pass(15_000);
+  assert.equal(a.world.checks.length, 2, "and it goes on once that can be told");
+});
+
+test("Pause ends what a start of unknown outcome may have left", async (t) => {
+  const a = assisted(t);
+  a.world.begin = async () => ({ kind: "unknown", reason: "its list does not show it", short: "abc123" });
+  await a.it.on();
+  a.restart();
+  a.world.end = async () => { throw new Error("it did not answer"); };
+  await a.it.pause();
+  assert.match((await a.it.view()).problem!.text, /could not be stopped: it did not answer/);
+  a.world.end = async () => {};
+  await a.it.pause();
+  await a.it.pause();
+  assert.deepEqual([a.world.ends, (await a.it.view()).problem], [["abc123", "abc123", undefined], undefined]);
 });
 
 test("Pause holds when it cannot be saved, and a record that cannot be read keeps it off", async (t) => {

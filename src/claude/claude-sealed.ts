@@ -4,7 +4,7 @@
 // names none. `dontAsk` alone would still run what the user's own rules allow. So nothing is sent unless the Claude Code
 // version is one on which this was seen to hold, and the saved job still has those settings.
 import type { StartOutcome } from "../config.ts";
-import { CannotContinue, NOT_WANTED, start } from "./claude.ts";
+import { CannotContinue, start } from "./claude.ts";
 import { holdsFlags } from "./claude-retention.ts";
 import { versionGate } from "./claude-version.ts";
 
@@ -23,19 +23,31 @@ async function sealUnavailable(claudePath: string): Promise<string | undefined> 
 
 /** Starts a conversation without tools in `folder`, or nothing. `text` is the app's own: the seal is only confirmed
     (`confirmSealed`) once the session is there. */
-export async function startSealed(claudePath: string, folder: string, text: string, { wanted, ...choice }: { model?: string; effort?: string; name: string; acceptedDirectory?: string; wanted: () => boolean }): Promise<StartOutcome> {
-  const reason = await sealUnavailable(claudePath) ?? (wanted() ? undefined : NOT_WANTED);
+export async function startSealed(claudePath: string, folder: string, text: string, choice: { model?: string; effort?: string; name: string; acceptedDirectory?: string; wanted: () => boolean }): Promise<StartOutcome> {
+  const reason = await sealUnavailable(claudePath);
   return reason ? { kind: "refused", reason } : start(claudePath, folder, text, { ...choice, permissionMode: "dontAsk", flags: FLAGS });
 }
 
-/** Throws a phrase unless the conversation has no tools, now and once it is resumed; CannotContinue when its own saved job says otherwise. */
+const noTools = (flags: string[]) => {
+  const settings = flags.flatMap((flag, index) => {
+    if (flag !== SETTINGS) return [];
+    try { return [JSON.parse(flags[index + 1]!)]; } catch { return [undefined]; }
+  });
+  return flags.includes(STRICT) && !flags.some((flag) => flag.startsWith("--mcp-config") || flag.startsWith(`${SETTINGS}=`))
+    && settings.length === 1 && settings[0]?.disableAllHooks === true && !!settings[0].permissions?.deny?.includes?.("*");
+};
+
+/** Whether the conversation's saved job shows that it was started without tools. A job that cannot be read shows nothing. */
+export const startedSealed = (id: string): Promise<boolean> => holdsFlags(id, noTools).catch(() => false);
+
+/** Throws a phrase unless the conversation has no tools, now and once it is resumed; CannotContinue when its saved job is
+    gone or says otherwise, and not when the job could not be read this time. */
 export async function confirmSealed(claudePath: string, id: string): Promise<void> {
   const reason = await sealUnavailable(claudePath);
   if (reason) throw new Error(reason);
-  const held = await holdsFlags(id, (flags) => {
-    const settings = flags.flatMap((flag, index) => flag === SETTINGS ? [JSON.parse(flags[index + 1])] : []);
-    return flags.includes(STRICT) && !flags.some((flag) => flag.startsWith("--mcp-config") || flag.startsWith(`${SETTINGS}=`))
-      && settings.length === 1 && settings[0]?.disableAllHooks === true && !!settings[0].permissions?.deny?.includes("*");
-  }).catch(() => false);
+  const held = await holdsFlags(id, noTools).catch((error) => {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
+    throw new Error("Claude Code's saved job of this session could not be read, so it is not confirmed to have no tools");
+  });
   if (!held) throw new CannotContinue("Claude Code's saved job does not show that this session has no tools");
 }

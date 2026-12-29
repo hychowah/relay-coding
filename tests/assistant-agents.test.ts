@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CHECK_BYTES } from "../src/assistant-report.ts";
+import { start } from "../src/claude/claude.ts";
+import { deliverToCodex } from "../src/codex/codex-delivery.ts";
 import { openLog, postStatus, record, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { claudeAgents, claudeLines, gitTarget, said, setup, standInDaemon, transcript } from "./fixture.ts";
@@ -96,6 +98,18 @@ test("Codex: one session without tools in its own process, a check with the sess
   assert.ok(!codex.calls.some(({ params }: any) => JSON.stringify(params ?? "").includes(id)), "the shared app-server never hears of it");
   assert.equal((await request(`/api/conversations/codex/${id}`).then((answer) => answer.json())).session.title, "Assistant");
 
+  // Codex's shared app-server would give it the user's tools, so neither the mailbox nor this app without its record loads it there.
+  const visits = join(dir, "data", "visits.json");
+  assert.ok(!existsSync(visits) || !readFileSync(visits, "utf8").includes(id), "nor is it where the user left off");
+  await assert.rejects(deliverToCodex(codex.socketPath, id, { text: "hello", messageId: "m1", resume: true }), /page assistant's conversation/);
+  const kept = join(dir, "data", "assistant-codex.json"), record = readFileSync(kept);
+  writeFileSync(kept, "{}");
+  restart();
+  const lost = await post(`/api/conversations/codex/${id}/messages`, { text: "Hello.", requestId: randomUUID() });
+  assert.match((await lost.json()).error, /assistant conversation this app has no record of/);
+  assert.ok(!codex.calls.some(({ params }: any) => JSON.stringify(params ?? "").includes(id)));
+  writeFileSync(kept, record);
+
   // After a restart the same conversation is loaded again, with the same seal.
   restart();
   says("The parser is next.");
@@ -145,6 +159,38 @@ test("Codex: Pause ends the turn with its process", { timeout: 60_000 }, async (
   const { length } = sealed.calls();
   await pass(10 * minute);
   assert.deepEqual([(await view()).on, sealed.calls().length], [false, length]);
+});
+
+test("Codex: a start paused before anything was written leaves no process, and an unreadable list of hidden projects stops the checks", { timeout: 60_000 }, async (t) => {
+  const { dir, view, act, pass, says, sealed, restart } = await assisted(t);
+  await act("settings", { agent: "codex", minutes: 1 });
+  sealed.set({ hold: true });
+  const on = act("on");
+  while (!sealed.calls().some(({ method }) => method === "config/read")) await new Promise((done) => setTimeout(done, 5));
+  await act("pause");
+  sealed.set({});
+  await on;
+  assert.deepEqual([sealed.calls().at(-1)!.ended, sealed.calls().some(({ method }) => method === "thread/start")], [true, false]);
+
+  writeFileSync(join(dir, "data", "graph-hidden.json"), "[5]");
+  restart();
+  await act("on");
+  says("News.");
+  await pass(5 * minute);
+  const turns = () => sealed.calls().filter(({ method }) => method === "turn/start").length;
+  assert.equal(turns(), 1, "its start, which carries nothing of the sessions");
+  assert.match((await view()).problem.text, /graph-hidden\.json/);
+  writeFileSync(join(dir, "data", "graph-hidden.json"), "[]");
+  await pass(minute);
+  assert.equal(turns(), 2);
+});
+
+test("only the newest of its sessions is in the sidebar", { timeout: 60_000 }, async (t) => {
+  const { dir, folder, request } = await assisted(t), ids = Array.from({ length: 35 }, () => randomUUID());
+  for (const [index, id] of ids.entries()) transcript(dir, "claude", id, claudeLines.map((line: any) => ({ ...line, cwd: folder })), Date.now() + (index + 1) * 1000);
+  const rows = (await (await request("/api/sessions")).json()).groups.flatMap((group: any) => group.sessions);
+  assert.deepEqual(rows.filter((row: any) => row.assistant).map((row: any) => row.conversation.id), [ids.at(-1)]);
+  assert.ok(rows.some((row: any) => row.title === "Login fix"));
 });
 
 test("Codex: nothing of a hidden project goes to it", { timeout: 60_000 }, async (t) => {
@@ -243,8 +289,8 @@ test("Claude Code: one session with every tool denied, a check over its own chan
   assert.ok(readFileSync(join(dir, "data", "assistant.json"), "utf8").includes(id));
 });
 
-test("Claude Code: a session it would only copy is replaced at the next check", { timeout: 60_000 }, async (t) => {
-  const { dir, id, worker, daemon, says, pass, view } = await withClaude(t);
+test("Claude Code: a session it would only copy gets no message and is stopped", { timeout: 60_000 }, async (t) => {
+  const { dir, id, worker, daemon, says, pass, view, act } = await withClaude(t);
   // As after a restart of the computer: not listed, and a record of another pid namespace names it.
   writeFileSync(claudeAgents.list, JSON.stringify([worker]));
   mkdirSync(join(dir, "claude", "sessions"), { recursive: true });
@@ -255,8 +301,35 @@ test("Claude Code: a session it would only copy is replaced at the next check", 
   assert.match(seen.problem.text, /started a copy/);
   assert.deepEqual([seen.session, daemon.requests.length], [undefined, 0]);
   assert.deepEqual(claudeAgents.ran().map(({ args }) => args[0]), ["--bg", "stop"]);
+  // It had not answered a check, so the next session waits for the user's press.
   await pass(2 * minute);
+  assert.equal((await view()).session, undefined);
+  await act("on");
   assert.notEqual((await view()).session.id, id);
+});
+
+test("Claude Code: a saved job that cannot be read this time costs no session", { timeout: 60_000 }, async (t) => {
+  const { dir, id, short, flags, job, daemon, says, pass, view } = await withClaude(t);
+  writeFileSync(join(dir, "claude", "jobs", short, "state.json"), '{"sessionId":');
+  says("News.");
+  await pass(minute);
+  assert.match((await view()).problem.text, /could not be read/);
+  job(flags);
+  await pass(minute);
+  assert.deepEqual([(await view()).session.id, daemon.requests.length], [id, 1]);
+});
+
+test("Claude Code: a start is asked whether it is still wanted after the folder's trust, and an unconfirmed one names its session", { timeout: 30_000 }, async (t) => {
+  const { dir } = await setup(t), folder = join(dir, "new"), untrusted = join(folder, "untrusted");
+  mkdirSync(folder);
+  writeFileSync(untrusted, folder);
+  claudeAgents.ran();
+  assert.equal((await start(claudeAgents.command, folder, "Hello.", { permissionMode: "auto", acceptedDirectory: folder, wanted: () => existsSync(untrusted) })).kind, "refused");
+  assert.deepEqual([existsSync(untrusted), claudeAgents.ran()], [false, []]);
+  const command = join(dir, "claude-unlisted");
+  writeFileSync(command, '#!/bin/sh\n[ "$1" = agents ] && echo "[]" || echo "backgrounded · abc123"\n', { mode: 0o755 });
+  const { kind, short } = await start(command, folder, "Hello.", { permissionMode: "auto" }) as any;
+  assert.deepEqual([kind, short], ["unknown", "abc123"]);
 });
 
 test("Claude Code: nothing is sent to a session that may have tools, by the timer or by the user", { timeout: 60_000 }, async (t) => {
@@ -270,6 +343,10 @@ test("Claude Code: nothing is sent to a session that may have tools, by the time
     const seen = await view();
     assert.match(seen.problem.text, /saved job does not show that this session has no tools/, JSON.stringify(wrong));
     assert.equal(seen.session, undefined, "it never gets a message again");
+    const { length } = claudeAgents.ran();
+    says("News."); // and no other starts by itself
+    await pass(5 * minute);
+    assert.deepEqual([(await view()).session, claudeAgents.ran().length, length > 0], [undefined, 0, true]);
     assert.ok((await post(`/api/conversations/claude/${id}/messages`, { text: "Hello.", requestId: randomUUID() })).status >= 400);
     await act("on");
     ({ id, job } = await adopt());
@@ -280,6 +357,11 @@ test("Claude Code: nothing is sent to a session that may have tools, by the time
   assert.match((await view()).problem.text, /Not yet checked with Claude Code 2\.1\.359/);
   assert.equal(daemon.requests.length, 0);
   claudeAgents.ran();
+  // Nor does the user's Resume run it.
+  const resumed = await post(`/api/conversations/claude/${id}/resume`, {});
+  assert.equal(resumed.status, 502);
+  assert.match((await resumed.json()).error, /Not yet checked with Claude Code 2\.1\.359/);
+  assert.deepEqual(claudeAgents.ran(), []);
   await act("pause");
   await act("settings", { agent: "claude", model: "sonnet", minutes: 1 });
   await act("on");

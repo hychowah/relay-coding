@@ -1,7 +1,7 @@
 // A stand-in for the page assistant's private Codex (src/codex/codex-sealed.ts): `codex --version`, and `codex
 // app-server` on stdio for conversations without an environment. It writes rollouts as Codex does and answers each turn
 // with one reply. How Codex really behaves was seen once, by hand (docs/development.md).
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -9,9 +9,9 @@ import { join } from "node:path";
  * whatever the arguments say. `servers`: the user's MCP servers, off when an argument names them, but for those in
  * `stubborn`. `tools`: servers that give a loaded conversation a tool. `config`: over config/read's answer. `project`: the
  * settings of a `.codex` folder above. `reply`: what each check is answered with, {check} being its id; none leaves the
- * turn open.
+ * turn open. `hold`: config/read waits while a test leaves it on.
  */
-export interface SealedSettings { version?: string; on?: string[]; servers?: string[]; stubborn?: string[]; tools?: string[]; config?: object; project?: object; reply?: string }
+export interface SealedSettings { version?: string; on?: string[]; servers?: string[]; stubborn?: string[]; tools?: string[]; config?: object; project?: object; reply?: string; hold?: boolean }
 
 export function standInSealedCodex(dir: string) {
   const folder = join(dir, "sealed-codex"), command = join(folder, "codex"), file = join(folder, "settings.json"), log = join(folder, "calls.jsonl");
@@ -26,13 +26,15 @@ if (args[0] !== "app-server") process.exit(2);
 note({ start: args.slice(1), cwd: process.cwd(), variables: Object.keys(process.env).filter((name) => /^(CODEX_|CODING_)/.test(name)).sort() });
 const given = Object.fromEntries(args.flatMap((arg, index) => args[index - 1] === "-c" ? [[arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]] : []));
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+let originator;
 const sessions = path.join(process.env.CODEX_HOME, "sessions", "2026", "12", "15"), threads = new Map();
 const rollout = (id) => path.join(sessions, "rollout-2026-12-15T00-00-00-" + id + ".jsonl");
 const record = (id, type, payload) => fs.appendFileSync(rollout(id), JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + "\\n");
 const item = (id, turn, type, text) => record(id, "event_msg", { type: "item_completed", turn_id: turn, item: { type, id: randomUUID(), content: [{ type: "text", text }], ...(type === "AgentMessage" ? { phase: "final_answer" } : {}) } });
 const handlers = {
-  initialize: () => ({ userAgent: "stand-in" }),
+  initialize: ({ clientInfo }) => { originator = clientInfo.name; return { userAgent: "stand-in" }; },
   "config/read": () => {
+    while (settings().hold) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     const { servers = [], stubborn = [], config = {}, project } = settings();
     return { config: { mcp_servers: Object.fromEntries(servers.map((name) => [name, { command: "x", enabled: stubborn.includes(name) || !(given.mcp_servers ?? "").includes('"' + name + '"={enabled=false}') }])),
       notify: JSON.parse(given.notify ?? '["say"]'), web_search: JSON.parse(given.web_search ?? '"live"'), agents: { enabled: given["agents.enabled"] !== "false" }, ...config },
@@ -48,7 +50,7 @@ const handlers = {
   "turn/start": ({ threadId: id, input }) => {
     const thread = threads.get(id), turn = randomUUID(), text = input.map((part) => part.text ?? "").join(""), { reply } = settings();
     fs.mkdirSync(sessions, { recursive: true });
-    if (!thread.started) record(id, "session_meta", { id, cwd: thread.cwd, timestamp: new Date().toISOString(), source: "vscode" });
+    if (!thread.started) record(id, "session_meta", { id, cwd: thread.cwd, timestamp: new Date().toISOString(), source: "vscode", originator });
     thread.started = true;
     record(id, "turn_context", { cwd: thread.cwd, approval_policy: thread.approvalPolicy, sandbox_policy: { type: thread.sandbox }, model: "gpt-5-codex" });
     record(id, "event_msg", { type: "task_started", turn_id: turn });
@@ -72,7 +74,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("close", (
 });
 `);
   chmodSync(command, 0o755);
-  const set = (settings: SealedSettings) => writeFileSync(file, JSON.stringify(settings));
+  const set = (settings: SealedSettings) => { writeFileSync(`${file}.new`, JSON.stringify(settings)); renameSync(`${file}.new`, file); };
   set({});
   return { command, set, calls: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { start?: string[]; cwd?: string; variables?: string[]; ended?: true; method?: string; params?: any }) };
 }

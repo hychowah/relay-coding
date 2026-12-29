@@ -61,7 +61,7 @@ const referenceLine = ({ token, agent, id, workspace, branch }) =>
   [`${token} = ${agent}:${id}`, workspace, branch].filter(Boolean).join(' · ');
 
 /** The message a send carries: the typed text and, when it names sessions, their references and the mailbox line. */
-const compose = (text, mentions) => mentions.length
+export const compose = (text, mentions) => mentions.length
   ? `${text.trimEnd()}\n\n${mentions.map(referenceLine).join('\n')}\n${MAILBOX_LINE}` : text;
 
 const sameConversation = (a, b) => a.agent === b.agent && a.id === b.id;

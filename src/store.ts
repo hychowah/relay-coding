@@ -3,6 +3,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, 
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
+import { HOWS, SENDS, type AskRecord } from "./project-asks.ts";
 import { placeOf } from "./devices.ts";
 import { DRIVEN_AGENTS, isDriven, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
@@ -378,6 +379,45 @@ export class SettledQuestions {
   addDelivered(id: string) {
     this.ids = new Set([...this.ids, id]);
     try { save(this.file, [...this.ids]); } catch { console.warn("A question was answered but that could not be saved."); }
+  }
+}
+
+/** The asks of another project (project-asks.ts), by id. A finished one stays, so that the same need never asks again. A
+    message of one may be out, so a file that is there but cannot be read, or holds something else, is not taken for empty:
+    nothing is then saved, and so nothing sent. */
+export class ProjectAsks {
+  private readonly file: string;
+  private readonly records = new Map<string, AskRecord>();
+  private readonly unreadable: boolean = false;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "project-asks.json");
+    if (!existsSync(this.file)) return;
+    try {
+      const saved = JSON.parse(readFileSync(this.file, "utf8")) as AskRecord[];
+      if (!Array.isArray(saved) || !saved.every((record) => [record?.id, record.session, record.named, record.why, record.requestId].every((value) => typeof value === "string")
+        && SENDS.includes(record.step) && HOWS.includes(record.how) && Number.isSafeInteger(record.rev))) throw new Error("Not the asks.");
+      // A stop of the app while a message was out, or in its queue, leaves the outcome unknown.
+      for (const record of saved) this.records.set(record.id, ["sending", "queued"].includes(record.how) ? { ...record, how: "unconfirmed", rev: record.rev + 1, reason: "The coding app stopped before it knew" } : record);
+    } catch { this.unreadable = true; }
+  }
+
+  all(): AskRecord[] { return [...this.records.values()]; }
+  get(id: string) { return this.records.get(id); }
+
+  /** Throws, with nothing changed, when it cannot be saved. */
+  set(record: AskRecord) {
+    if (this.unreadable) throw new Error("project-asks.json could not be read");
+    save(this.file, [...new Map(this.records).set(record.id, record).values()]);
+    this.records.set(record.id, record);
+  }
+
+  /** What became of a message that went, which no failed save undoes: it counts from now on, else a press would send it
+      again. The next save writes it too. */
+  keep(record: AskRecord) {
+    this.records.set(record.id, record);
+    try { this.set(record); } catch { console.warn("How far an ask of another project is could not be saved."); }
   }
 }
 

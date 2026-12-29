@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { LoggedMessage, MailboxState, Report } from "../src/mailbox-log.ts";
+import { createProjectAsks, type AskRecord } from "../src/project-asks.ts";
 import { graphOf, placesOf, recordsOf, type GraphFacts, type GraphSession } from "../src/session-graph.ts";
 import type { FullRow } from "../src/session-list.ts";
 import type { ChangeRecord, GraphChoice } from "../src/store.ts";
@@ -413,4 +414,56 @@ test("the list has every workspace of the menu, what else is on the graph, and h
   w.session({ folder: "/srv/new", lastWriteAt: now - minute });
   assert.deepEqual(names(), [["Beta", false], ["Alpha", false], ["new", false]], "two workspaces of one repository are one");
   assert.deepEqual(names("/srv/gone", "/srv/b"), [["Beta", true], ["Alpha", false], ["gone", true], ["new", false]]);
+});
+
+/** The asks over `log`, with these records. */
+const asksOver = (log: MailboxState, records: AskRecord[] = []) => createProjectAsks({ mailbox: { read: () => log }, projects: async () => places.projects, queued: () => false, sameRequest: () => false,
+  store: { all: () => records, get: () => undefined, set() {}, keep() {} } });
+const needsProject = { project: "ledger", why: "Its schema must change." }, ledger = "/srv/ledger";
+
+test("a need for another project waits for the user, keeps its session, and counts also in a hidden workspace", () => {
+  const it = world(), { session, report, graph, log } = it, own = world();
+  const one = session({ lastWriteAt: now - 40 * day, finished: true, title: "Read it" }), lead = session({ folder: ledger, title: "Ledger lead" });
+  report(one, { at: now - 40 * day, needsProject });
+  log.orchestrators.set(ledger, lead);
+  const asks = asksOver(log), { waiting, counts, projects } = graph({ asks });
+  assert.deepEqual(waiting.map((item) => [item.kind, item.session, item.at]), [["project", one, now - 40 * day]]);
+  assert.deepEqual(counts, { asking: 1, halted: 0 });
+  const { ask } = waiting[0] as Extract<typeof waiting[0], { kind: "project" }>;
+  assert.deepEqual([ask.from, ask.project, ask.orchestrator?.title, ask.offers], ["Relay", { key: `orchestrator:${ledger}`, name: "ledger" }, "Ledger lead", ["ask", "keep", "dismiss"]]);
+  const drawn = projects.flatMap(({ sessions }) => sessions).find(({ key }) => key === one)!;
+  assert.deepEqual([drawn.state, "needsProject" in drawn.report!], ["asking", false]);
+
+  const hidden = graph({ asks, hidden: new Set([project]) });
+  assert.deepEqual([hidden.waiting, hidden.counts, hidden.workspaces.find((entry) => entry.hidden)?.waiting], [[], { asking: 0, halted: 0 }, 1]);
+  const aside = graph({ asks, hidden: new Set([ledger]) }).waiting[0] as typeof waiting[0] & { ask: typeof ask };
+  assert.equal(aside.ask.orchestrator?.title, "Ledger lead", "an orchestrator in a hidden workspace can still be asked");
+
+  log.orchestrators.set(ledger, "claude:" + randomUUID());
+  const lost = graph({ asks }).waiting[0] as typeof aside;
+  assert.deepEqual([lost.ask.problem, lost.ask.offers], ["no-session", ["keep", "dismiss"]]);
+  log.reports.clear();
+  assert.deepEqual([graph({ asks }).waiting, it.find(one, { asks })], [[], undefined]);
+  assert.deepEqual(own.graph({ asks: asksOver(own.log) }).waiting, []);
+});
+
+test("a message of an ask that is on its way is listed, does not count and stops nothing; one not told stays past its status", () => {
+  const it = world(), { session, log, graph } = it, one = session();
+  const record: AskRecord = { id: "a", session: one, named: "ledger", project: ledger, why: needsProject.why, step: "ask", how: "sending", rev: 1, requestId: "r", at: now - minute, to: "claude:" + randomUUID() };
+  const sending = asksOver(log, [record]), told = asksOver(log, [{ ...record, step: "tell", how: "open" }]);
+  assert.deepEqual(graph({ asks: sending }).waiting.map((item) => "answering" in item), [true]);
+  assert.deepEqual([graph({ asks: sending }).counts, it.find(one, { asks: sending })?.state], [{ asking: 0, halted: 0 }, "idle"]);
+  assert.deepEqual([graph({ asks: told }).counts, it.find(one, { asks: told })?.state], [{ asking: 1, halted: 0 }, "asking"]);
+});
+
+test("a question that is the need itself shows once, and any other question stays", () => {
+  const { session, report, log, graph, orchestrator } = world(), one = session();
+  orchestrator();
+  report(one, { needsProject });
+  log.orchestrators.set(ledger, session({ folder: ledger }));
+  const ask = (text: string) => log.questions.push({ id: randomUUID(), session: one, at: now - minute, text, choices: [] });
+  ask(needsProject.why);
+  assert.deepEqual(graph({ asks: asksOver(log) }).waiting.map(({ kind }) => kind), ["project"]);
+  ask(`${needsProject.why} Should I also drop the old one?`);
+  assert.deepEqual(graph({ asks: asksOver(log) }).waiting.map(({ kind }) => kind).sort(), ["project", "question"]);
 });

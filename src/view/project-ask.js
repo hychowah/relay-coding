@@ -1,0 +1,149 @@
+// Bringing another project into a session's change: the card in the graph and the message box's Ask a project draw the
+// same ask here, with the messages it sends. The server decides how far an ask is and what can be pressed (`offers`,
+// src/project-asks.ts); this words it, and sends only on a press.
+import { api, html, pathOf, time, useEffect, useRef, useState } from './ui.js';
+import { postMessage } from './composer-send.js';
+import { uuid } from './drafts.js';
+import { compose } from './mentions.js';
+import { recordActivity } from './bridge.js';
+
+const quoted = (text) => text.split('\n').map((line) => `> ${line}`).join('\n');
+const tokenOf = (name) => `@${name.slice(0, 80)}`;
+const addressOf = (key) => { const [agent, id] = key.split(':'); return { agent, id }; };
+const other = ({ project, named }) => project?.name ?? named;
+
+/** The messages of an ask, whole: to the other project's orchestrator, to the asking session, and the one that keeps the change at home. */
+const TEXTS = {
+  ask: (ask, session) => compose(`The user approves one change session in ${other(ask)} for this request from a session in ${ask.from}:
+
+${quoted(ask.why)}
+
+This approves starting that one session and nothing else: no merge, push, deploy or permission mode. Work out the details with the asking session.`,
+  [{ token: tokenOf(session.title || 'The asking session'), ...session.conversation, workspace: ask.from }]),
+  tell: (ask) => compose(`The user asked the orchestrator of ${other(ask)} to start one change session for this request:
+
+${quoted(ask.why)}
+
+Work out the details with that orchestrator. If your status has needsProject for this, take it out.`,
+  [{ token: tokenOf(`${other(ask)} orchestrator`), ...addressOf(ask.holder), workspace: other(ask) }]),
+  keep: (ask) => `The user wants this change to stay in ${ask.from}. Do not ask ${other(ask)} for a change. Take needsProject out of your status and go on in ${ask.from}.`,
+};
+
+/** Sends the message of `step`. Answers the API's outcome; `ask` in its body says where the ask is then. */
+const post = (ask, session, step) => postMessage(step === 'ask' ? ask.orchestrator : session, { text: TEXTS[step](ask, session), requestId: uuid(),
+  projectAsk: { id: ask.id, rev: ask.rev, step, session: `${session.conversation.agent}:${session.conversation.id}`, ...(ask.own && step === 'ask' ? { own: ask.own } : {}) } });
+/** The user's Ask: the orchestrator first, and the asking session only once that has the message. It goes on when its card closes. */
+async function askBoth(ask, session) {
+  const first = await post(ask, session, 'ask'), now = first.body.ask;
+  if (!first.ok) return first;
+  return { ...now?.step === 'tell' && now.how === 'open' ? await post({ ...ask, rev: now.rev }, session, 'tell') : first, asked: true };
+}
+
+const PROBLEMS = {
+  unknown: ({ named }) => `The app knows no project called “${named}”, so there is nobody to ask.`,
+  several: ({ named }) => `More than one project is called “${named}”, so the app cannot tell which to ask.`,
+  own: ({ named }) => `“${named}” is this session’s own project, so there is nobody else to ask.`,
+  'no-orchestrator': (ask) => `${other(ask)} has no orchestrator to ask. Start one first, then ask here.`,
+  'no-session': (ask) => `The session of ${other(ask)}’s orchestrator was not found on this computer.`,
+};
+/** Where the ask stands, in words. */
+function standing(ask, name) {
+  const { step, how, problem, askedBefore } = ask, lead = `${other(ask)}’s orchestrator`, to = step === 'ask' ? lead : name;
+  if (how === 'sending') return `The message to ${to} is on its way.`;
+  if (how === 'queued') return `The message to ${to} waits in its queue.${step === 'ask' ? ` Once it is there, you can tell ${name}.` : ''}`;
+  if (how === 'unconfirmed') return `Nobody can say whether the message to ${to} arrived. Look in its chat before you choose.${step === 'ask' ? ` ${name} was not told.` : ''}`;
+  if (step === 'tell') return how === 'refused' ? `${lead} has your request, but ${name} was not told.` : `${lead} has your request. ${name} does not know yet.`;
+  if (problem) return PROBLEMS[problem](ask);
+  if (how === 'refused') return step === 'ask' ? `${lead} was not asked, and ${name} was not told.` : `${name} was not told.`;
+  return askedBefore ? `You already asked ${other(ask)} for this session ${time(askedBefore)}, with another reason.` : '';
+}
+
+/**
+ * One ask of `session`. `reload` reads where it stands again, after each press; `asked` hears after that that the
+ * orchestrator has the request. An ask that is over leaves with the next reading.
+ */
+export function ProjectAsk({ ask, session, app, reload, asked }) {
+  const [busy, setBusy] = useState(''), [error, setError] = useState(''), here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  useEffect(() => setError(''), [ask.rev]);
+  const name = session.title || 'this session', project = other(ask), { offers, orchestrator } = ask;
+  const press = async (action, work) => {
+    setBusy(action);
+    setError('');
+    const { ok, body, unanswered, asked: reached } = await work();
+    await reload();
+    if (reached) asked?.();
+    if (!here.current) return;
+    // What the server keeps says how a message ended. Without that, nothing was sent, or the answer was lost.
+    if (!ok && !body.ask) setError(unanswered ? 'The app did not answer. If this still offers to send, nothing was sent.' : body.error || 'The app did not take it.');
+    setBusy('');
+  };
+  const settle = (action) => press(action, async () => {
+    recordActivity('project.ask', { phase: 'started', target: action });
+    const outcome = await api(`${pathOf(session)}/asks`, { id: ask.id, rev: ask.rev, action });
+    recordActivity('project.ask', outcome.ok ? { phase: 'succeeded', target: action } : { phase: 'failed', target: action, code: outcome.unanswered ? 'network-error' : 'request-failed' });
+    return outcome;
+  });
+  const words = standing(ask, name), can = (offer) => offers.includes(offer);
+  const button = (offer, label, work, primary) => can(offer) && html`<button type="button" key=${offer} class=${primary ? 'primary' : ''} disabled=${!!busy} onClick=${work}>${busy === offer ? 'Sending…' : label}</button>`;
+  const receives = (label, step) => html`<div class="receives"><span>${label}</span><pre>${TEXTS[step](ask, session)}</pre></div>`;
+  const doubtful = ask.how === 'unconfirmed' && (ask.step === 'ask' ? ask.holder && addressOf(ask.holder) : session.conversation);
+  return html`<p class="asked">${ask.why}</p>
+    ${offers.some((offer) => TEXTS[offer]) && html`<div class="ask-texts">${can('ask') && html`${receives(`Ask ${project} sends its orchestrator:`, 'ask')}${receives('Then this session:', 'tell')}`}
+    ${can('tell') && receives('This session receives:', 'tell')}
+    ${can('keep') && receives(`Keep it in ${ask.from} sends this session:`, 'keep')}</div>`}
+    <div class="ask-foot">
+    ${words && html`<p role="status">${words}</p>`}
+    ${ask.reason && html`<p class=${ask.how === 'refused' ? 'error' : 'quiet'}>${ask.reason}.</p>`}
+    ${error && html`<p class="error" role="status">${error}</p>`}
+    ${offers.length > 0 && html`<div class="actions" key="actions">
+      ${button('ask', `Ask ${project}`, () => press('ask', () => askBoth(ask, session)), true)}
+      ${ask.problem === 'no-orchestrator' && ask.project && html`<button type="button" class="primary" disabled=${!!busy} title="Opens its settings. Nothing starts yet." onClick=${() => app.pick({ kind: 'project', key: ask.project.key, name: ask.project.name })}>Start orchestrator</button>`}
+      ${button('tell', ask.how === 'refused' ? 'Send it again' : 'Tell this session', () => press('tell', () => post(ask, session, 'tell')), true)}
+      ${button('keep', `Keep it in ${ask.from}`, () => press('keep', () => post(ask, session, 'keep')))}
+      ${doubtful && html`<button type="button" disabled=${!!busy} onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, doubtful)}>Open its chat</button>`}
+      ${button('arrived', 'It arrived', () => settle('arrived'))}
+      ${button('missed', 'It did not arrive', () => settle('missed'))}
+      ${button('dismiss', 'Dismiss', () => settle('dismiss'))}</div>`}</div>`;
+}
+
+/**
+ * The message box's Ask a project: the projects to ask, and the ask of the one chosen with `text`, what the user
+ * wrote. An ask of this session that is not over stands first. `sent` hears that the text went.
+ */
+export function AskAProject({ session, text, app, sent }) {
+  const [choices, setChoices] = useState(null), [error, setError] = useState(''), [chosen, setChosen] = useState(null), shown = useRef(true);
+  const load = async () => {
+    const { ok, body } = await api(`${pathOf(session)}/asks`);
+    if (!shown.current) return;
+    if (ok) {
+      setChoices(body);
+      // From here on it is one of `asks`, until it is over.
+      setChosen((current) => current && body.asks.some(({ id }) => id === current.id) ? null : current);
+    }
+    setError(ok ? '' : body.error || 'The projects could not be read.');
+  };
+  useEffect(() => { shown.current = true; load(); return () => { shown.current = false; }; }, []);
+  // A message on its way ends without this panel, as when Antigravity's queue delivers it.
+  const moving = !!choices?.asks.some(({ offers }) => !offers.length);
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 3_000);
+    return () => clearInterval(timer);
+  }, [moving]);
+  const reload = () => Promise.all([load(), app.refresh(), app.reloadBar()]);
+  const why = text.trim(), asks = choices?.asks ?? [], project = chosen && choices?.projects.find(({ path }) => path === chosen.path);
+  const fresh = project && !asks.some((ask) => ask.project?.key === project.key ) && {
+    id: chosen.id, rev: 0, step: 'ask', how: 'open', named: project.name, why, at: 0, from: choices.from, project, orchestrator: project.orchestrator, problem: project.problem,
+    holder: project.orchestrator && `${project.orchestrator.conversation.agent}:${project.orchestrator.conversation.id}`,
+    own: { project: project.path, why }, offers: project.problem ? [] : ['ask'] };
+  const ready = fresh && (fresh.problem || (why && why.length <= choices.whyLength));
+  return html`<div class="ask-project" role="group" aria-label="Ask a project">
+    ${error && html`<p class="error" role="status">${error}</p>`}
+    ${!choices && !error && html`<p class="quiet" role="status">Reading the projects…</p>`}
+    ${choices && html`<div class="ask-choices"><span>Ask the orchestrator of</span>${choices.projects.length ? choices.projects.map(({ path, name }) => html`<button type="button" key=${path} title=${path}
+      aria-pressed=${chosen?.path === path} onClick=${() => setChosen({ path, id: uuid() })}>${name}</button>`) : html`<span class="quiet">No other project here.</span>`}</div>`}
+    ${fresh && !ready && html`<p class="quiet">${why ? `Shorten your message to ${choices.whyLength.toLocaleString('en')} characters to ask with it.` : `Write below what ${project.name} should change.`}</p>`}
+    ${[...asks, ...ready ? [fresh] : []].map((ask) => html`<div class="waiting-card" key=${ask.id}><${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${reload} asked=${() => { setChosen((current) => current?.id === ask.id ? null : current); if (why === ask.why) sent(text); }} /></div>`)}
+  </div>`;
+}

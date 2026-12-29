@@ -31,13 +31,14 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
 import { isSide, mailboxLog, roleSide } from "./mailbox-log.ts";
 import { createMailboxQuestions, type Refusal } from "./mailbox-questions.ts";
+import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
 import { createSessionGraph, placesOf } from "./session-graph.ts";
@@ -659,16 +660,23 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const listed = await listings(workspaces());
     return listed.map(({ target, trees }) => ({ id: target.id, folders: foldersOf(target, trees) }));
   });
+  const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
   const mailbox = mailboxLog(mailboxDir), hideAfter = new GraphHideAfter(dataDir), graphHidden = new GraphHidden(dataDir);
-  const questions = createMailboxQuestions({ mailbox, settled: new SettledQuestions(dataDir), queued: ({ agent, id }, requestId) => {
-    // A halted queue keeps its entries and never sends them, so an answer in one is not on its way.
+  const inQueue = ({ agent, id }: { agent: Agent; id: string }, requestId: string) => {
+    // A halted queue keeps its entries and never sends them, so a message in one is not on its way.
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
-  } });
-  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, hideAfter, hidden: graphHidden,
-    places: async () => placesOf(await listings(workspaces()), existsSync), takeovers: () => orchestrators.underWay() });
+  };
+  const questions = createMailboxQuestions({ mailbox, settled: new SettledQuestions(dataDir), queued: inQueue });
+  // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.
+  const places = async () => placesOf(await listings(workspaces()), existsSync);
+  const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
+    // Antigravity decides by the request whether its first try may still arrive (AGENTS.md).
+    sameRequest: (side) => conversationOf(side).agent === "antigravity" });
+  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
+    places, takeovers: () => orchestrators.underWay() });
   app.get("/api/graph", async (c) => {
     try { return c.json(await graph.read()); }
     catch (error) { return c.json(failed("The graph could not be read", error), 502); }
@@ -1012,20 +1020,56 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { text, files } = parsed;
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
     const agent = c.req.param("agent") as DrivenAgent;
-    // The user's answer to a question in the mailbox: a message as any other, whose delivery also settles the question.
-    const send = async (delivered: () => void) => {
-      const options = sendOptions(agent, text, files, input);
-      if ("refused" in options) return c.json({ error: options.refused }, 400);
-      const sent = await deliverTo(agent, id, { text, files, requestId, ...options }, delivered);
-      if (sent.kind === "sent") return c.json(sent.answer);
-      if (sent.kind === "queued") return c.json({ status: "queued" });
-      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}) }, sent.why ? 409 : 502);
+    const options = sendOptions(agent, text, files, input);
+    if ("refused" in options) return c.json({ error: options.refused }, 400);
+    const send = (request: string, delivered?: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, delivered);
+    // `more`: what the answer also says, whatever became of the message.
+    const answer = (sent: Delivery, more: object = {}) => {
+      if (sent.kind === "sent") return c.json({ ...sent.answer, ...more });
+      if (sent.kind === "queued") return c.json({ status: "queued", ...more });
+      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...more }, sent.why ? 409 : 502);
     };
     const question = input.mailboxQuestion;
-    if (question === undefined) return send(() => {});
+    if (input.projectAsk !== undefined) {
+      const { step, ...press } = askPress(input.projectAsk, `${agent}:${id}`) ?? {};
+      if (!step || !SENDS.includes(step as AskStep) || files.length || question !== undefined || input.answerTo !== undefined) return c.json({ error: "Invalid ask of another project." }, 400);
+      const pressed = await asks.press(press as AskPress, step as AskStep, `${agent}:${id}`, send);
+      return "refused" in pressed ? askRefused(c, pressed) : answer(pressed.sent, { ask: pressed.ask });
+    }
+    if (question === undefined) return answer(await send(requestId));
+    // The user's answer to a question in the mailbox: a message as any other, whose delivery also settles the question.
     if (typeof question !== "string" || !CONVERSATION_ID.test(question) || input.answerTo !== undefined) return c.json({ error: "Invalid question." }, 400);
-    const answered = await questions.answer(question, { agent, id }, requestId, send);
-    return "refused" in answered ? questionRefused(c, answered.refused) : answered.sent;
+    const answered = await questions.answer(question, { agent, id }, requestId, (delivered) => send(requestId, delivered));
+    return "refused" in answered ? questionRefused(c, answered.refused) : answer(answered.sent);
+  });
+  const askRefused = (c: Context, { refused, why }: AskRefusal) => c.json({ error: refused }, why === "unreadable" ? 502 : why === "unsaved" ? 500 : 409);
+  /** The press on an ask of another project that a request holds, with its `step`, if it has the form of one. The message
+      to that project's orchestrator goes to another conversation than the asking one, so it names that (`session`). */
+  function askPress(value: unknown, to: string): (AskPress & { step?: unknown }) | undefined {
+    if (!value || typeof value !== "object") return;
+    const { id, rev, step, session = to, own } = value as Record<string, any>;
+    if (typeof id !== "string" || !/^[0-9a-f-]{36,64}$/.test(id) || !Number.isSafeInteger(rev) || !isSide(session) || session.startsWith("orchestrator:")) return;
+    if (own === undefined) return { id, rev, step, session };
+    const why = typed(own?.why)?.trim();
+    if (!CONVERSATION_ID.test(id) || typeof own.project !== "string" || !why || why.length > WHY_LENGTH) return;
+    return { id, rev, step, session, own: { project: own.project, why } };
+  }
+  // What the message box can ask of other projects, read when the user opens it; and what they say of an ask without a
+  // message: that one of unknown outcome arrived or did not, or that the ask is over.
+  app.get(`${CONVERSATION}/asks`, async (c) => {
+    const agent = c.req.param("agent") as Agent, id = c.req.param("id")!;
+    try {
+      const found = await agents[agent].read(id);
+      if (!found) return c.json({ error: "This conversation has no transcript here." }, 404);
+      const choices = await graph.askChoices(`${agent}:${id}`, found.listed.folder);
+      return "unavailable" in choices ? c.json({ error: choices.unavailable }, 502) : c.json(choices);
+    } catch (error) { return c.json(failed("The projects could not be read", error), 502); }
+  });
+  app.post(`${CONVERSATION}/asks`, async (c) => {
+    const { action, ...input } = await body(c), press = askPress({ ...input, session: undefined }, `${c.req.param("agent")}:${c.req.param("id")}`);
+    if (!press || press.own || !SETTLES.includes(action as Settle)) return c.json({ error: "Invalid ask of another project." }, 400);
+    const refused = await asks.settle(press, action as Settle);
+    return refused ? askRefused(c, refused) : c.json({ ok: true });
   });
   // The user's choice for a halted session in the graph: `later`, off their list until the next day, or `closed`, off
   // the graph. It changes nothing in the session. `replyRevision` is the reply they saw, so a newer one ends it.
@@ -1253,7 +1297,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const spaces = (await projectSpaces()).filter(({ trees }) => trees[0]!.folder === project);
     return spaces.find(({ target }) => target.directory === project) ?? spaces[0];
   }
-  const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
   const drivenOf = (side: string) => { const { agent, id } = conversationOf(side); return isDriven(agent) ? { agent, id } : undefined; };
   const orchestrators = createOrchestrators({ store: new OrchestratorStore(dataDir), mailbox,
     reviewing: graph.hasReview,

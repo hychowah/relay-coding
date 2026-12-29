@@ -74,6 +74,18 @@ test("statuses and open questions are bounded, and a form it does not know count
   assert.deepEqual(questions.map(({ id, text, choices }) => [id, text, choices]), [[open, "Which?\nThis one?", ["A", "B"]]]);
 });
 
+test("a need for another project is read bounded, and half a one or another form counts as none", (t) => {
+  const { read, db } = mailbox(t), needs = (needsProject: unknown) => {
+    const one = someone();
+    postStatus(db, one, { purpose: "Graph", needsProject } as any);
+    return read().reports.get(one)!.needsProject;
+  };
+  assert.deepEqual(needs({ project: " /srv/ledger ", why: "Its schema\nmust change." }), { project: "/srv/ledger", why: "Its schema must change." });
+  const long = needs({ project: "p".repeat(5_000), why: "w".repeat(5_000) })!;
+  assert.deepEqual([long.project.length, long.why.length], [300, 300]);
+  for (const other of [undefined, null, "ledger", { project: "ledger" }, { project: 5, why: "x" }, { project: "ledger", why: "  " }]) assert.equal(needs(other), undefined);
+});
+
 test("the newest open questions show however many older ones stay open, and any is found by its id", (t) => {
   const { read, db, log, directory } = mailbox(t), one = someone(), first = askUser(db, one, { question: "First?", choices: ["A"] });
   const add = db.prepare("INSERT INTO user_questions (id, session, asked_at, question, choices) VALUES (?, ?, ?, 'Old?', '[]')");

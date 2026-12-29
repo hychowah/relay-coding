@@ -322,7 +322,7 @@ export const statusInput = z.strictObject({
   needsProject: z.strictObject({
     project: z.string().min(1).max(300).describe("The project's folder name or full path."),
     why: z.string().min(1).max(300),
-  }).optional().describe("Another project that must also change."),
+  }).optional().describe("Another project that must also change. The coding app asks the user about it, so do not ask the same with ask_user or in a reply."),
   reviewing: z.array(sessionAddress).max(10).optional().describe("Orchestrator only: the sessions whose work it is reviewing now."),
 });
 

@@ -7,7 +7,7 @@ import { VersionDialog } from './design-versions.js';
 import { CanvasIcon, DesignSessions } from './design-canvas.js';
 import { DesignMode } from './design.js';
 import { CodePane } from './code-browser.js';
-import { followUpKind, postMessage } from './composer.js';
+import { followUpKind, postMessage } from './composer-send.js';
 
 // xterm loads only when the user first opens a terminal.
 const TerminalTab = lazy(() => import('./terminal.js'), 'TerminalTab', html`<p class="quiet line" role="status">Opening the terminal…</p>`);

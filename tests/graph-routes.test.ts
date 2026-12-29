@@ -391,3 +391,39 @@ test("a stream that shows the graph hears of a mailbox write, once for a burst, 
   transcript(dir, "claude", id, claudeLines);
   assert.deepEqual(await updates.next(), { type: "conversation-changed" });
 });
+
+test("the user asks another project's orchestrator and then tells the session, each by its own message, once", async (t) => {
+  const { claude, db, graph, linked, repo, post, request, dir } = await graphed(t), one = claude(linked, hour), lead = claude("/srv/example/ledger", hour);
+  const daemon = await standInDaemon(t, join(dir, "claude"));
+  mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
+  writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key");
+  daemon.answer({ ok: true, op: "reply" });
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES ('/srv/example/ledger', ?, 1)").run(lead.side);
+  postStatus(db, one.side, { needsProject: { project: "ledger", why: "Its schema must change." } });
+  const item = async () => (await graph()).waiting.find(({ kind }: any) => kind === "project"), first = (await item()).ask;
+  assert.deepEqual([first.project.name, first.orchestrator.conversation.id, first.from], ["ledger", lead.id, "Repo"]);
+  const press = (path: string, step: string, rev: number, more: object = {}) => post(`${path}/messages`, { text: `The ${step}`, requestId: randomUUID(), projectAsk: { id: first.id, rev, step, session: one.side }, ...more });
+  for (const wrong of [{ projectAsk: 5 }, { projectAsk: { id: "x", rev: 0, step: "ask" } }, { projectAsk: { id: first.id, rev: 0, step: "arrived" } }, { mailboxQuestion: randomUUID() }, { projectAsk: { id: randomUUID(), rev: 0, step: "ask", session: one.side, own: { project: repo, why: "x".repeat(2_001) } } }])
+    assert.equal((await press(lead.path, "ask", 0, wrong)).status, 400);
+  assert.equal((await press(one.path, "ask", 0)).status, 409);
+  assert.equal((await press(one.path, "tell", 0)).status, 409);
+  const refused = await press(lead.path, "ask", 0);
+  assert.deepEqual([refused.status >= 400, (await refused.json()).ask.how], [true, "refused"]);
+  assert.equal(daemon.requests.length, 0);
+
+  writeFileSync(claudeAgents.list, JSON.stringify([one, lead].map(({ id }) => ({ id: id.slice(0, 8), kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "done" }))));
+  t.mock.timers.tick(6_000);
+  const { rev } = (await item()).ask, asked = await (await press(lead.path, "ask", rev)).json();
+  assert.deepEqual([asked.ask.step, asked.ask.how], ["tell", "open"]);
+  assert.equal((await press(lead.path, "ask", rev)).status, 409);
+  assert.equal((await post(`${one.path}/asks`, { id: first.id, rev: asked.ask.rev, action: "arrived" })).status, 409);
+  assert.equal((await post(`${one.path}/asks`, { id: first.id, rev: asked.ask.rev, action: "ask" })).status, 400);
+  assert.equal((await press(one.path, "tell", asked.ask.rev)).status, 200);
+  assert.deepEqual([daemon.requests.length, await item()], [2, undefined]);
+
+  const choices = await (await request(`${one.path}/asks`)).json();
+  assert.deepEqual([choices.from, choices.asks, choices.projects.filter(({ name }: any) => ["ledger", "Repo"].includes(name)).map(({ name, problem }: any) => [name, problem])], ["Repo", [], [["ledger", undefined]]]);
+  assert.equal((await post("/api/graph/hidden", { project: "/srv/example/ledger", hidden: true })).status, 200);
+  assert.ok(!(await (await request(`${one.path}/asks`)).json()).projects.some(({ name }: any) => name === "ledger"));
+  assert.equal((await post(`${one.path}/asks`, { id: first.id, rev: 0, action: "dismiss" }, { "sec-fetch-site": "cross-site" })).status, 403);
+});

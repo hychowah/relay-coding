@@ -4,36 +4,10 @@ import { agentTarget, recordActivity } from './bridge.js';
 import { useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend } from './drafts.js';
 import { useAnswer } from './answers.js';
-import { withFiles, useAttachments } from './attachments.js';
+import { followUpKind, postMessage } from './composer-send.js';
+import { AskAProject } from './project-ask.js';
+import { useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
-
-/** What a plain message to this session does now: 'resume' a stopped Claude Code conversation first, 'queue' behind
- * the turn under way, or 'send'. */
-export function followUpKind({ conversation, status, turnStartedAt }) {
-  const agent = conversation?.agent;
-  if (agent === 'claude' && status === 'stopped') return 'resume';
-  if (agent === 'claude' && status === 'running') return 'queue';
-  if (agent === 'antigravity' && (status === 'running' || turnStartedAt)) return 'queue';
-  return 'send';
-}
-
-/** Posts the user's message to this session, resuming a stopped one as its button said. Answers the API's outcome, with
- * `read` when the files could not be read and nothing was posted. */
-export async function postMessage(session, payload, files = []) {
-  const target = agentTarget(session.conversation?.agent);
-  recordActivity('message.send', { phase: 'started', target });
-  if (followUpKind(session) === 'resume') payload = { ...payload, resume: true };
-  let outcome = null;
-  if (files.length) {
-    try { payload = await withFiles(payload, files); }
-    catch (error) { outcome = { ok: false, body: { error: error.message }, read: true }; }
-  }
-  outcome ??= await api(`${pathOf(session)}/messages`, payload);
-  if (outcome.ok) recordActivity('message.send', { phase: 'succeeded', target });
-  else recordActivity('message.send', { phase: 'failed', target, code: outcome.read ? 'file-read-failed'
-    : outcome.body.staleClaim ? 'stale-claim' : outcome.unanswered ? 'network-error' : 'send-failed' });
-  return outcome;
-}
 
 export function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
@@ -214,7 +188,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const attachments = useAttachments({ files, setFiles, limits: session.attachmentLimits, disabled: sending, setError });
   // Sessions named with @: the message a send carries adds their references under the typed text (mentions.js).
   const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
+  const latestMessage = useRef(''); // what a send would carry now
+  latestMessage.current = mentions.message;
   const canSend = !!files.length || !!text.trim();
+  // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with.
+  const canAsk = !session.device && !files.length, [asking, setAsking] = useState(false);
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
     if (resuming || sending) return;
@@ -276,11 +254,11 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (event.key === 'Escape' && busy) { event.preventDefault(); stop(); }
   };
   const used = session.contextUsed;
-  const asking = blocked && !!(question || session.prompt?.group);
+  const prompted = blocked && !!(question || session.prompt?.group);
   // A question shows its choices first, so only a plain message box takes the keyboard on opening.
   const unfold = () => {
     setOpen(true);
-    if (!asking) requestAnimationFrame(() => message.current?.focus());
+    if (!prompted) requestAnimationFrame(() => message.current?.focus());
   };
   return html`<div class=${open ? 'composer-area' : 'composer-area folded'}><div class="column">
     <div class="composer-meta">
@@ -298,6 +276,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     </div>`}
     ${blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
+    ${asking && canAsk && !session.cannotSend && html`<${AskAProject} key=${path} session=${session} text=${mentions.message} app=${app}
+      sent=${(sent) => setDraft((current) => latestMessage.current === sent ? { ...current, text: '' } : current)} />`}
     ${!session.cannotSend ? html`<div class="composer">
       ${mentions.picker}
       ${attachments.tray}
@@ -311,6 +291,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
         ${attachments.attach('ghost')}
+        ${canAsk && html`<button type="button" class="ghost" aria-expanded=${asking} onClick=${() => setAsking(!asking)}>Ask a project</button>`}
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
         ${blocked ? html`<button type="button" disabled=${sending} title="Dismiss the prompt and stop the run" onClick=${stop}>Stop run</button>` : ''}
@@ -327,8 +308,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to ${queueAgy ? 'queue' : 'send'} · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
       : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}
-    <button type="button" class=${asking ? 'composer-unfold primary' : 'composer-unfold'} onClick=${unfold}>
-      <span aria-hidden="true">✎</span> ${asking ? 'Reply' : text.trim() || files.length ? 'Draft' : 'Message'}</button>
+    <button type="button" class=${prompted ? 'composer-unfold primary' : 'composer-unfold'} onClick=${unfold}>
+      <span aria-hidden="true">✎</span> ${prompted ? 'Reply' : text.trim() || files.length ? 'Draft' : 'Message'}</button>
   </div></div>`;
 }
 

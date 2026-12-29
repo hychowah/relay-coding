@@ -1,10 +1,12 @@
-// What waits for the user, as cards that answer it: a session's question, a prompt or approval, and a session that
+// What waits for the user, as cards that answer it: a session's question, its need for another project, a prompt or approval, and a session that
 // stopped before it finished; and a card for an orchestrator's handover that needs them, which only leads to its buttons.
 // Shared by You, Summary and Chat in the graph. An unsent answer is a draft
 // (answers.js): the conversation's own where it is the session's next message, else the card's.
 import { Markdown, api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
-import { FollowUp, GroupReply, QuestionChoices, postMessage } from './composer.js';
+import { FollowUp, GroupReply, QuestionChoices } from './composer.js';
+import { postMessage } from './composer-send.js';
+import { ProjectAsk } from './project-ask.js';
 import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
 import { useAnswer } from './answers.js';
 import { showStatus } from './drafts.js';
@@ -98,6 +100,10 @@ function QuestionCard({ item, session, app, ...frame }) {
   </${Card}>`;
 }
 
+// The session needs another project. Its buttons send the messages the card shows (project-ask.js).
+const ProjectCard = ({ item: { ask, answering }, session, app, stamp: _, ...frame }) => html`<${Card} kind=${answering ? 'Your request is on its way' : 'Needs another project'} ...${frame}
+  when=${`${ask.rev ? 'You answered' : 'In its status, written'} ${time(ask.at)}`}><${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${app.reloadBar} /></${Card}>`;
+
 function HaltedCard({ item, session, app, ...frame }) {
   // Kept per stop: a retry repeats its request, and the next stop's Continue is a new message.
   const go = useAnswer(`continue:${session.key}:${session.replyRevision}`, { post: (payload) => postMessage(session, payload), done: app.reloadBar }), [saving, setSaving] = useState(false);
@@ -185,7 +191,7 @@ const HandoverCard = ({ takeover, see, ...frame }) => html`<${Card} kind=${takeo
   <p>${saysOf(takeover)}</p>${takeover.problem && html`<p class="asked">${takeover.problem}</p>`}
 </${Card}>`;
 
-const CARDS = { question: QuestionCard, request: RequestCard, halted: HaltedCard };
+const CARDS = { question: QuestionCard, project: ProjectCard, request: RequestCard, halted: HaltedCard };
 /**
  * The cards for `items`, some of the graph's `waiting`, in its order. `sessions` gives each its session by key. `see`
  * opens a card's session, or its project's panel, for a list of several sessions. Keep it mounted with no items too, so that a card that
@@ -199,7 +205,7 @@ export function WaitingList({ items, sessions, takeovers, app, stamp, see, child
       return project ? [{ item, found: { name: project.name }, takeover: project.takeover, key: `handover:${project.takeover.id}` }] : [];
     }
     const found = sessions.get(item.session);
-    return found ? [{ item, found, key: `${item.kind}:${item.id ?? item.session}:${item.kind === 'halted' ? found.session.replyRevision : ''}` }] : [];
+    return found ? [{ item, found, key: `${item.kind}:${item.id ?? item.ask?.id ?? item.session}:${item.kind === 'halted' ? found.session.replyRevision : ''}` }] : [];
   });
   const box = useSettling();
   // A keyboard that opens leaves the cards less room: the field it writes in stays in sight.

@@ -83,7 +83,8 @@ The switch above the sidebar changes between **Workspace**, the screen described
 the running and unfinished sessions of all projects at once. The number on **Graph** is how much waits for you there;
 it is left out while it is not known. A session under **Finished**, by hand or by automatic cleanup (also an older one the
 sidebar no longer has room for), is not in the graph and does not count, until something brings it back to **Recent**.
-One that asks you something through the mailbox stays until you answer or dismiss the question. A finished orchestrator
+One that asks you something through the mailbox stays until you answer or dismiss the question, and one that needs another project until both sessions are told, you
+dismiss it, or it takes the need out of its status before you asked. A finished orchestrator
 keeps its ring only while another session, a start or a handover keeps its project there, and never shows as stopped.
 
 **Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
@@ -132,6 +133,15 @@ Choose **You** for everything that waits, in all projects the graph shows:
   you send it. **Dismiss** takes the question off your list and sends nothing. A question whose answer waits in
   Antigravity's queue says so, and no longer counts as waiting for you unless that queue stops. If a send fails or is not confirmed, the question stays open: check Chat, then
   dismiss the question or send again.
+- **Needs another project**: a session wrote in its status that another project must change too. The card shows every
+  message before you send it. **Ask \<project>** tells that project's orchestrator that you approve one change session for
+  this request, and nothing else, and then tells the session whom to talk to. A sleeping orchestrator wakes. If the first
+  message fails, the second is not sent; if only the second fails, **Send it again** sends that one alone. When nobody can
+  say whether a message arrived, look in the chat and choose **It arrived** or **It did not arrive**; nothing is sent again
+  before you do. When Antigravity queues the first message, press **Tell this session** once it is delivered.
+  **Keep it in \<project>** tells the session to stay in its own project. **Dismiss** sends nothing. The card leaves when
+  both sessions are told, or when the session takes the need out of its status before you asked. A project without an
+  orchestrator has **Start orchestrator** instead, and a name the app cannot match to one project cannot be asked.
 - **Needs your answer**: a prompt, an approval or a reply that asks, with the same controls as in the conversation.
 - **Handover needs you** or **New orchestrator needs you**: a handover or start (below) that goes no further without you.
   **See session** opens the panel with its buttons.
@@ -139,6 +149,9 @@ Choose **You** for everything that waits, in all projects the graph shows:
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Close** stops counting it and takes it off the graph at most 12 hours later; the session itself does
   not change.
+
+**Ask a project** in any session's message box does the same with what you wrote there: choose the project, read both
+messages, then press **Ask \<project>**. It is not offered with files attached or for a session on another device.
 
 Under the cards, **Quiet projects** lists the Git projects on this computer that have no orchestrator and nothing on the graph, without the hidden ones.
 

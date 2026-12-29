@@ -105,6 +105,19 @@ test('what asks outside the view has a label at the edge that leads there, an or
   assert.deepEqual(s.failures, []);
 });
 
+test('the light on a line that waits has a colour, and the map hides none of the app’s own variables', { timeout: 60_000 }, async (t) => {
+  const s = await mapScene(t), { page } = s;
+  for (const kind of ['due', 'crossing', 'asking']) {
+    const strokes = await page.locator(`.link.${kind} .light path`).evaluateAll((paths) => paths.map((path) => getComputedStyle(path).stroke));
+    assert.ok(strokes.length && strokes.every((stroke) => /^(rgb|color)\(/.test(stroke)), `${kind}: ${[...new Set(strokes)]}`);
+  }
+  // What the map writes on itself, its children inherit: a name the app already uses would change there without a word.
+  const names = await page.locator('.graph-map').evaluate((map: HTMLElement) => [...map.style].filter((name) => name.startsWith('--')).map((name) => [name, getComputedStyle(map.parentElement!).getPropertyValue(name)]));
+  assert.ok(names.length >= 6);
+  assert.deepEqual(names.filter(([, value]) => value), []);
+  assert.deepEqual(s.failures, []);
+});
+
 test('a panel docks at the right: the map moves aside and back, but not once the user moved it', { timeout: 60_000 }, async (t) => {
   const s = await mapScene(t), { page } = s, coast = 'Draw the coast lines', start = await s.place(coast), level = await page.locator('[data-zoom=level]').innerText();
   await s.settled(() => s.node(coast).click());

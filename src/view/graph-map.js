@@ -164,7 +164,7 @@ function sceneIn(root, onBackground) {
     const { zoom } = camera, text = clamp(.93, zoom, 1.18), dot = clamp(.72, zoom * 1.15, 1.5), youSize = clamp(.62, zoom * 1.12, 1.35);
     // Details go before names get too small to read, and come when there is room for more.
     root.dataset.level = zoom < .32 ? 'far' : zoom < .56 ? 'middle' : zoom < 1.4 ? 'near' : 'close';
-    for (const [name, value] of Object.entries({ dot: dot.toFixed(3), you: youSize.toFixed(3), text: text.toFixed(3), name: `${nameWidth().toFixed(0)}px`,
+    for (const [name, value] of Object.entries({ dot: dot.toFixed(3), you: youSize.toFixed(3), 'text-scale': text.toFixed(3), name: `${nameWidth().toFixed(0)}px`,
       'ring-name': `${clamp(110, RING * zoom - 66, 205 * Math.max(1, text)).toFixed(0)}px`, 'queue-name': `${(zoom < .56 ? 215 : Math.max(250, 340 * zoom - 30)).toFixed(0)}px` })) if (written[name] !== value) root.style.setProperty(`--${name}`, written[name] = value);
     for (const place of places.values()) {
       const { x, y } = camera.onScreen(place), { spot, element } = place, seen = clamp(0, place.s, 1);

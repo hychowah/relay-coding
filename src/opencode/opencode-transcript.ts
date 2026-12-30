@@ -95,8 +95,8 @@ function sessionOf(database: DatabaseSync, row: Row): Session | undefined {
       // A prompt: it starts a turn, or it waits while the answer before it goes on.
       turn = "between";
       const answer = database.prepare(NEWEST).all(row.id).find((message) => isAnswer(data = json(message.data)));
-      if (answer && !isOver(data)) {
-        turn = "open";
+      if (answer) {
+        if (!isOver(data)) turn = "open";
         lastWriteAt = Math.max(lastWriteAt, num(answer.time_updated), num(answer.parts_written));
         mark += `:${[answer.id, answer.time_updated, answer.parts_written, answer.parts].join(":")}`;
       }
@@ -138,14 +138,15 @@ export function page(root: string, id: string, { before = Number.MAX_SAFE_INTEGE
     const cut = undone(database, id);
     const range = "session_id = ? AND time_created < ? AND (time_created, id) <= (?, ?)", within = [id, before, cut?.at ?? Number.MAX_SAFE_INTEGER, cut?.message ?? ""] as const;
     const first = num(database.prepare(`SELECT time_created FROM message WHERE ${range} ORDER BY time_created DESC, id DESC LIMIT 1 OFFSET ?`).get(...within, limit - 1)?.time_created);
-    const rows = database.prepare(`SELECT id, time_created, time_updated, data FROM message WHERE ${range} AND time_created >= ? ORDER BY time_created, id`).all(...within, first);
+    const rows = database.prepare(`SELECT id, time_created, time_updated, data, (SELECT max(time_updated) FROM part WHERE message_id = message.id) AS parts_written
+      FROM message WHERE ${range} AND time_created >= ? ORDER BY time_created, id`).all(...within, first);
     const parts = database.prepare(`SELECT id, CASE WHEN octet_length(data) <= ${PART_BYTES} THEN data
       WHEN json_valid(data) THEN json_remove(data, '$.url', '$.state.attachments', '$.state.metadata') END AS data FROM part WHERE message_id = ? ORDER BY id`);
     const messages = rows.flatMap((row) => {
       if (row.id === cut?.message && !cut?.part) return [];
       const kept = parts.all(row.id as string).filter((part) => row.id !== cut?.message || str(part.id) < cut!.part);
       const data = json(row.data), position = num(row.time_created);
-      return [{ position, writtenAt: isAnswer(data) ? num(data.time?.completed) || num(row.time_updated) : position, data, parts: kept.map((part) => ({ id: str(part.id), data: json(part.data) })) }];
+      return [{ position, writtenAt: isAnswer(data) ? num(data.time?.completed) || Math.max(num(row.time_updated), num(row.parts_written)) : position, data, parts: kept.map((part) => ({ id: str(part.id), data: json(part.data) })) }];
     });
     // Only the newest answer can still be at work.
     const newest = before === Number.MAX_SAFE_INTEGER ? messages.findLastIndex(({ data }) => isAnswer(data)) : -1;

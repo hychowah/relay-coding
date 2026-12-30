@@ -17,8 +17,9 @@ export function followUpKind({ conversation, status, turnStartedAt }) {
 // A session that cannot get a message has `instead` from the server (src/session-graph.ts): `to` is who gets the user's
 // words in its place, and without `to` nobody does. `why` is the reason. A form shows that before the press and passes on what it showed.
 const LOST = 'This session can no longer get messages, and this app finds no orchestrator of its project to ask instead.';
-const NOBODY = { 'folder-gone': LOST, over: LOST };
-const CANNOT = { 'folder-gone': 'The folder this session ran in was removed, so it cannot go on.' };
+const READ_ONLY = 'This app only shows OpenCode sessions for now. Continue it in OpenCode.';
+const NOBODY = { 'folder-gone': LOST, over: LOST, 'read-only': READ_ONLY };
+const CANNOT = { 'folder-gone': 'The folder this session ran in was removed, so it cannot go on.', 'read-only': READ_ONLY };
 /** Why the session itself gets no message. */
 export const cannotFor = ({ why }) => CANNOT[why];
 /** Why the user's words can go nowhere. */

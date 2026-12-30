@@ -346,7 +346,7 @@ listing took about 70 ms, against about 14 ms with only its own 8.
 OpenCode sessions are verified only against a synthetic database in `tests/fixture.ts` (`opencodeStore`), made from
 OpenCode's source at 1.18.32: the stored format, paging, undone messages, and a missing, locked, damaged, older or 2.x
 database in `tests/opencode-transcript.test.ts`; the listing, working and idle, Finish, the watch and the refused actions in
-`tests/opencode.test.ts`; and the page without a message box in `tests/browser/opencode.test.ts`. From a real 1.18.32
+`tests/opencode.test.ts`; and the page without a message box and the graph's card with nothing to send in `tests/browser/opencode.test.ts`. From a real 1.18.32
 database only the tables' names were read, once (2026-12-30), and no session. That 2.x can be known by a table named
 `session_v2` comes from its source; no 2.x database was seen.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),

@@ -24,7 +24,7 @@ type What =
   | { kind: "reply"; asked: string }
   | { kind: "project"; ask: GraphAsk }
   | { kind: "handover" }
-  /** With `instead` it cannot go on, and the user can only put it away: nobody else can go on for it. */
+  /** With `instead` this app cannot make it go on, and the user can only put it away here: nobody else can go on for it. */
   | { kind: "stopped"; replyRevision: number }
   /** What the assistant found: `quote` is in `text`, which the session wrote. Its answers are the assistant's (`explained`), and `about` has every session it is about. */
   | { kind: "found"; source: string; quote: string; text: string; about: Side[] };
@@ -173,7 +173,7 @@ function knownOf(decision: Decision, asking: Asking | undefined): KnownDecision 
   switch (decision.kind) {
     case "question": return known(decision.text, decision.choices);
     case "project": return known(`It needs a change in another project: ${decision.ask.why}`);
-    case "stopped": return known(decision.instead ? `It stopped with work left. It cannot go on, because ${WHY_NOT[decision.instead.why]}.` : "It stopped with work left, and nothing wakes it.", stoppedAnswers(decision));
+    case "stopped": return known(decision.instead ? `It stopped with work left. ${decision.instead.why === "read-only" ? "It can go on only in its own agent" : "It cannot go on"}, because ${WHY_NOT[decision.instead.why]}.` : "It stopped with work left, and nothing wakes it.", stoppedAnswers(decision));
     case "approval": return known(ask?.whole ?? says, ["Approve", "Deny"]);
     case "reply": return { ...known(says), own: true };
     default: return known(ask?.whole ?? says, ask?.options);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeLines, gitTarget, opencodeId, opencodeStore, parent, setup, transcript } from '../fixture.ts';
+import { decide, graphScene } from './graph-scene.ts';
 import { servedPage } from './served-page.ts';
 
 test('an OpenCode session shows its history and why it takes no message, and cannot be mentioned in another session', async (t) => {
@@ -31,4 +32,17 @@ test('an OpenCode session shows its history and why it takes no message, and can
   assert.equal(await option.getAttribute('aria-disabled'), 'true');
   await option.click({ force: true });
   assert.equal(await box.inputValue(), 'Ask @Trail');
+});
+
+test("the graph's card for an OpenCode session that asks says why, and offers nothing to send, also with an orchestrator", { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, at = Date.now() - 600_000, id = opencodeId('ses', 1), store = opencodeStore(join(s.dir, 'opencode'));
+  store.session(id, { title: 'Trail notes', folder: join(s.dir, 'repo'), at });
+  store.answer(id, 1, at, [{ type: 'text', text: 'Shall I sort the trails?' }]);
+  await s.openGraph();
+  await page.getByRole('button', { name: /^You, / }).click();
+  const card = await decide(page, 'Shall I sort the trails?');
+  await card.getByText('This app only shows OpenCode sessions for now. Continue it in OpenCode.').first().waitFor();
+  assert.equal(await card.getByRole('textbox').count(), 0);
+  assert.deepEqual((await card.getByRole('button').allInnerTexts()).filter((name) => !['See session', 'Later', 'Dismiss', 'Not waiting'].includes(name)), []);
+  assert.deepEqual([s.daemon.requests, s.failures], [[], []]);
 });

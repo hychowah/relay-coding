@@ -64,6 +64,8 @@ test("a session opens with its history, says why it takes no message, and every 
   for (let n = 1; n <= 250; n++) store.prompt(ses(1), n, at + n, `m${n}`);
   const { session, blocks, before } = await json(url(1));
   assert.deepEqual([session.title, session.agentName, session.status, session.cannotSend, session.model, session.effort, session.worktree], ["Notes", "OpenCode", "idle", READ_ONLY, "example-model", "high", repo]);
+  assert.deepEqual(session.instead, { why: "read-only" });
+  assert.deepEqual((await json("/api/graph")).projects.flatMap(({ sessions }: any) => sessions).map((one: any) => one.instead), [{ why: "read-only" }]);
   assert.deepEqual([blocks.length, blocks[0].text, blocks.at(-1).text], [200, "m51", "m250"]);
   const older = await json(`${url(1)}/history?before=${before}`);
   assert.deepEqual([older.blocks.length, older.blocks.at(-1).text, older.before], [50, "m50", null]);
@@ -107,6 +109,15 @@ test("for an action, an open turn runs however quiet it is, and a session at res
   store.answer(ses(2), 2, at, [{ type: "text", text: "Shall I go on?" }], {}, at + 5 * MINUTE);
   const { replyRevision, lastEntryAt } = (await read(ses(2)))!.listed;
   assert.deepEqual([replyRevision, lastEntryAt], [at, at + 5 * MINUTE]);
+  // So does one with a prompt that waited behind it, and one that never ended counts to its last part.
+  store.prompt(ses(2), 9, at + MINUTE, "And this.");
+  const behind = (await read(ses(2)))!.listed;
+  assert.deepEqual([behind.lastEntryAt, behind.lastWriteAt], [at + 5 * MINUTE, at + 5 * MINUTE]);
+  store.session(ses(5), { folder: repo, at });
+  store.message(ses(5), 5, at, { role: "assistant", time: { created: at } }, [{ type: "text", text: "Working" }]);
+  store.write((database) => database.prepare("UPDATE part SET time_updated = ? WHERE session_id = ?").run(at + 3 * MINUTE, ses(5)));
+  assert.equal((await read(ses(5)))!.listed.lastEntryAt, at + 3 * MINUTE);
+  store.write((database) => database.prepare("DELETE FROM message WHERE id = ?").run(opencodeId("msg", 9)));
   assert.deepEqual([await now(ses(1)), await now(ses(2)), await now(ses(3)), await now(ses(4))], [{ folder: repo, runs: "turn", needsUser: false },
     { folder: repo, runs: "nothing", needsUser: true }, { folder: repo, runs: "nothing", needsUser: false }, undefined]);
 });

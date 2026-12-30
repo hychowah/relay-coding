@@ -9,13 +9,24 @@ const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice
 /** A conversation with its activity and this app's name and pin; `running` is its agent's answer: its row shows as active. */
 type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
   & { agent: Agent; running: boolean; title: string; pinned: boolean; assistant?: true };
+/**
+ * Why a session cannot get the user's words. `folder-gone`: its folder was removed, and nothing runs it; `over`: it is merged
+ * or closed, which counts only for what the assistant found; `read-only`: its agent's conversations are only read (`isDriven`), so the user goes on in the agent itself.
+ */
+export type NoMessage = "folder-gone" | "over" | "read-only";
+/** Why this session cannot get a message now, if it cannot. `gone` has the folders that are not there. */
+export const noMessage = ({ agent, needsFolder, folder }: Pick<Row, "agent" | "needsFolder" | "folder">, gone?: ReadonlySet<string>): NoMessage | undefined =>
+  !isDriven(agent) ? "read-only" : needsFolder && gone?.has(folder) ? "folder-gone" : undefined;
 // `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach, and `assistant` the
 // page assistant's, which no other session is to write to (mentions.js). `instead` marks one that can get no message from
-// this app, with why: its agent's conversations are only read.
-export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, pinned, replyRevision, assistant }: Row) => ({
+// this app, with why; a removed folder is not looked for here.
+export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, pinned, replyRevision, assistant }: Row) => {
+  const why = noMessage({ agent, folder });
+  return {
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
     ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(asked ? { asked } : {}), ...(pinned ? { pinned } : {}),
-    ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}), ...(isDriven(agent) ? {} : { instead: { why: "read-only" as const } }), ...(assistant ? { assistant } : {}) });
+    ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}), ...(why ? { instead: { why } } : {}), ...(assistant ? { assistant } : {}) };
+};
 
 // A row's own identity, the same in every listing: its conversation's agent and id.
 const activityKey = (row: Row) => `${row.agent}:${row.id}`;

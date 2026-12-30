@@ -192,12 +192,11 @@ database shows reliably enough that a session is busy in another program.
 
 ## Open decisions
 
-- In phase 4: how the mailbox learns which session calls it.
+- In phase 4: how the mailbox learns which session calls it. And before OpenCode sessions can post a status, the
+  server must refuse to ask another project in the name of a session that can get no message (`projectAsk`, step `ask`).
 
 ## Next
 
-Finish phase 1: leave OpenCode sessions out of the graph's, For you's and the assistant's offers to send, by the field
-that says why a session gets no message (`instead`, reason `read-only`), and after a deploy the user opens one of their
-sessions. Then phase 2, which starts with a look at the model providers' terms and /strategic-design-plan. New rules in
+Finish phase 1: after a deploy the user opens one of their sessions. Then phase 2, which starts with a look at the model providers' terms and /strategic-design-plan. New rules in
 `AGENTS.md`, changes to its rules (it names only three agents and UUID ids today) and a `src/opencode/AGENTS.md` need the
 user's yes to the exact words.

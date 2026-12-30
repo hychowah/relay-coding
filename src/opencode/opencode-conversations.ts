@@ -33,7 +33,8 @@ export function createOpencodeConversations(root: string, questions: ReplyQuesti
   const replyOf = (entries: opencode.Positioned[]) => {
     const tracker = replyTracker();
     for (const entry of entries) tracker.take(entry, entry.position);
-    return { ...tracker.reply(), lastEntryAt: entries.at(-1)?.writtenAt ?? 0 }; // a message is a whole step, written long after its start
+    // A message is a whole step, written long after its start, and also after a prompt that waited behind it.
+    return { ...tracker.reply(), lastEntryAt: entries.reduce((last, { writtenAt }) => Math.max(last, writtenAt), 0) };
   };
   // Each row's latest reply, kept while its session's mark stays the same.
   const replies = new Map<string, { mark: string; reply: LatestReply }>();

@@ -1146,7 +1146,8 @@ A message whose answer did not come back is not sent again: check the conversati
 - **OpenCode sessions** (1.x, from 1.18.32) are only shown for now. The sidebar lists each one whose folder
   matches, under OpenCode's own title, and opening one shows its messages, thinking, replies and tool steps from
   OpenCode's own database, read without starting or attaching anything. Continue the session in OpenCode: it takes no
-  message here, and an @ mention cannot choose it. Pin, Rename, Finish and Not waiting work as for the other agents.
+  message here, and an @ mention cannot choose it. In the graph and For you its cards say so and offer nothing to send,
+  and nothing goes to its project's orchestrator in its place. Pin, Rename, Finish and Not waiting work as for the other agents.
   - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.
   - OpenCode's database does not say what runs. A session shows Working while its answer is unfinished and it, or a
     subagent of it, wrote in the last 15 minutes, and for a minute after a prompt or a tool step that an answer should

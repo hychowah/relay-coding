@@ -442,6 +442,9 @@ test("a stopped session that is cut off cannot go on, and its words go to nobody
   assert.deepEqual([text, answers], ["It stopped with work left. It cannot go on, because its folder was removed.", ["Mark as finished"]]);
   w.notes.explained[id] = over;
   assert.deepEqual((await card()).explained, over);
+  // One that goes on in its own agent is not said to be at its end.
+  w.cut.set(session, { why: "read-only" });
+  assert.equal((await told()).text, "It stopped with work left. It can go on only in its own agent, because this app only shows its agent's sessions.");
   w.cut.clear();
   assert.equal((await card()).explained, undefined, "nor the other way round");
   assert.equal(await w.forYou.dismiss(id), undefined);

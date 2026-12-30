@@ -87,7 +87,8 @@ press on **Hand over** covers all steps of that handover, unless one fails. Ther
 off until you set it up:
 
 - **Automatic handover**, for one project, when its orchestrator's context is 80% full.
-- **The assistant**, a session without tools that reads your sessions and tells you what you may have missed.
+- **The assistant**, a session without tools that reads your sessions, explains what needs you in plain words and
+  finds what you may have missed. Its words go to a session only when you press them.
 - **Another app of yours** that you name for one workspace. It may start sessions there and stop the ones it started.
 
 Relay's own agent can only list your repositories, save a draft and read its status. Nothing runs until you press

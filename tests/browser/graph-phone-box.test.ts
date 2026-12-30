@@ -214,7 +214,7 @@ test('on a phone both sessions of a feature get a message from the box, once eac
 test('on a phone the assistant is asked from You, and its chat opens for the answer', { timeout: 60_000 }, async (t) => {
   t.mock.method(console, 'info', () => {});
   const s = await graphScene(t, PHONE, true), { page } = s, part = overlay(page).locator('.assistant'), sent: any[] = [];
-  s.sealed.set({ reply: JSON.stringify({ check: '{check}', recap: 'One session asks.', items: [] }) });
+  s.sealed.set({ reply: JSON.stringify({ check: '{check}', summary: 'One session asks.' }) });
   await page.route('**/messages', (route) => { sent.push([new URL(route.request().url()).pathname, route.request().postDataJSON().text]); return route.fulfill({ json: { ok: true, status: 'sent' } }); });
   await s.openGraph();
   await page.getByRole('button', { name: /^You/ }).tap();

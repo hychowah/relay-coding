@@ -9,6 +9,7 @@ import { openLog, type Address } from "../packages/coding-mailbox/src/message-lo
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { KEPT_DAYS } from "../packages/coding-mailbox/src/session-files.ts";
 import { createAssistantFacts } from "../src/assistant-facts.ts";
+import { NO_NOTES } from "../src/assistant-notes.ts";
 import { mailboxLog } from "../src/mailbox-log.ts";
 import { claudeLines, gitTarget, setup, transcript } from "./fixture.ts";
 
@@ -154,8 +155,9 @@ test("a question in the graph lists the files it came with, in order, and the pa
   assert.deepEqual(items.find((item: any) => item.id === id).files.map(({ id, title, type, gone }: any) => [id, title, type, gone]), [[first, "Layout A", "html", undefined], [second, "Layout B", "html", "removed"]]);
   assert.equal(items.find((item: any) => item.id === plain).files, undefined);
 
-  const look = await createAssistantFacts({ graph: async () => { const shown = await graph(); return { ...shown, waiting: shown.forYou.decisions }; }, mailbox: mailboxLog(join(dir, "mailbox")), read: async () => undefined })();
-  const facts = JSON.stringify(await look!.facts(0));
+  const known = async (): Promise<any> => { const { forYou, ...shown } = await graph(); return { graph: shown, decisions: forYou.decisions.map((one: any) => ({ ...one, answers: one.choices })) }; };
+  const look = await createAssistantFacts({ known, mailbox: mailboxLog(join(dir, "mailbox")), read: async () => undefined })();
+  const facts = JSON.stringify(await look!.facts([...look!.now.keys()], NO_NOTES));
   assert.match(facts, /Which layout/);
   assert.doesNotMatch(facts, /Layout A|Layout B|page\.html/);
 

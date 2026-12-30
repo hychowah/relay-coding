@@ -8,8 +8,8 @@ import { join } from "node:path";
  * What a test sets, read again at every request. `version`: what --version prints. `on`: features Codex says stay on
  * whatever the arguments say. `servers`: the user's MCP servers, off when an argument names them, but for those in
  * `stubborn`. `tools`: servers that give a loaded conversation a tool. `config`: over config/read's answer. `project`: the
- * settings of a `.codex` folder above. `reply`: what each check is answered with, {check} being its id; none leaves the
- * turn open. `hold`: config/read waits while a test leaves it on.
+ * settings of a `.codex` folder above. `reply`: what each check is answered with, {check} being its id and {decision:words},
+ * {source:words} or {session:words} the label of the first such line of its data with those words; none leaves the turn open. `hold`: config/read waits while a test leaves it on.
  */
 export interface SealedSettings { version?: string; on?: string[]; servers?: string[]; stubborn?: string[]; tools?: string[]; config?: object; project?: object; reply?: string; hold?: boolean }
 
@@ -26,6 +26,8 @@ if (args[0] !== "app-server") process.exit(2);
 note({ start: args.slice(1), cwd: process.cwd(), variables: Object.keys(process.env).filter((name) => /^(CODEX_|CODING_)/.test(name)).sort() });
 const given = Object.fromEntries(args.flatMap((arg, index) => args[index - 1] === "-c" ? [[arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]] : []));
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const labelled = (text, reply) => reply.replace(/\\{(decision|source|session):([^}]*)\\}/g, (_, field, words) =>
+  text.split("\\n").filter((line) => line.startsWith('{"' + field + '"') && line.includes(words)).map((line) => JSON.parse(line)[field])[0] ?? "none");
 let originator;
 const sessions = path.join(process.env.CODEX_HOME, "sessions", "2026", "12", "15"), threads = new Map();
 const rollout = (id) => path.join(sessions, "rollout-2026-12-15T00-00-00-" + id + ".jsonl");
@@ -59,7 +61,7 @@ const handlers = {
     send({ method: "thread/status/changed", params: { threadId: id, status: { type: "active", activeFlags: [] } } });
     const check = /^Check (\\S+)/.exec(text)?.[1];
     if (check && reply === undefined) return { turn: { id: turn } };
-    item(id, turn, "AgentMessage", check ? reply.replaceAll("{check}", check) : "ready");
+    item(id, turn, "AgentMessage", check ? labelled(text, reply.replaceAll("{check}", check)) : "ready");
     record(id, "event_msg", { type: "task_complete", turn_id: turn });
     send({ method: "thread/status/changed", params: { threadId: id, status: { type: "idle" } } });
     return { turn: { id: turn } };

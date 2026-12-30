@@ -8,7 +8,7 @@ import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { sessionPlan, type SessionPlan } from "./claude-plan.ts";
 import { keepRunningState, savedSelections, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
 import * as claudeTranscript from "./claude-transcript.ts";
-import { confirmSealed, startSealed } from "./claude-sealed.ts";
+import { confirmSealed, startSealed, unfitClaude } from "./claude-sealed.ts";
 import { ASSISTANT, readyAssistantFolder } from "../assistant-folder.ts";
 import { phraseOf, type MessageFile, type StartOutcome } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
@@ -338,5 +338,5 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       () => watchTranscript(async () => (await claudeTranscript.newest(id))?.path, onChange)]),
   };
 
-  return { ...conversations, isAssistant, startAssistant, send, resume, stop, stopAssistants, setSetting };
+  return { ...conversations, isAssistant, startAssistant, unfitAssistant: () => unfitClaude(claudePath), send, resume, stop, stopAssistants, setSetting };
 }

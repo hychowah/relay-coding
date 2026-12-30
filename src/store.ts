@@ -5,7 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
 import { HOWS, SENDS, type AskRecord } from "./project-asks.ts";
 import { placeOf } from "./devices.ts";
-import type { AssistantRecord } from "./assistant.ts";
+import { USUAL, type AssistantRecord } from "./assistant.ts";
+import { NO_NOTES } from "./assistant-notes.ts";
 import type { VisitRecord } from "./visits.ts";
 import { DRIVEN_AGENTS, isDriven, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
 
@@ -353,11 +354,17 @@ export class VisitStore {
   save(record: VisitRecord) { save(this.file, record); }
 }
 
+/** A record from before the assistant kept notes (2026-12): its choices, its session and what the user dismissed stay.
+    What it found goes, and the first check tells it everything. Nobody had chosen a model where none is saved. */
+function fromFindings({ check: _, last: _last, covered: _covered, answer: _answer, settings, ...rest }: any): AssistantRecord {
+  return { ...rest, ...(settings ? { settings: { ...settings, ...(settings.agent === USUAL.agent && !settings.model ? { model: USUAL.model } : {}) } } : {}), notes: NO_NOTES };
+}
+
 /** The page assistant's one record (assistant.ts). While its file exists and cannot be read, nobody knows whether a check
     or a start is under way, so nothing is written and nothing runs. */
 export class AssistantStore {
   private readonly file: string;
-  private record: AssistantRecord = {};
+  private record: AssistantRecord = { notes: NO_NOTES };
   readonly unreadable: boolean = false;
 
   constructor(dataDir: string) {
@@ -365,11 +372,13 @@ export class AssistantStore {
     this.file = join(dataDir, "assistant.json");
     if (!existsSync(this.file)) return;
     try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, answer, last, dismissed } = saved;
-      const named = (value: any) => value === undefined || (typeof value?.agent === "string" && typeof value.id === "string");
+      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, notes, last, dismissed } = saved;
+      const named = (value: any) => value === undefined || (typeof value?.agent === "string" && typeof value.id === "string"), table = (value: any) => !!value && typeof value === "object" && !Array.isArray(value);
       if ((on !== undefined && typeof on !== "boolean") || (settings !== undefined && (typeof settings?.agent !== "string" || !Number.isSafeInteger(settings.minutes))) || !named(session)
-        || (check !== undefined && (typeof check?.id !== "string" || !Array.isArray(check.sources) || !Array.isArray(check.sessions))) || (answer !== undefined && (typeof answer?.recap !== "string" || !Array.isArray(answer.items) || !Array.isArray(answer.projects)))
-        || (last !== undefined && (!Number.isFinite(last?.at) || !last.mark?.texts)) || (dismissed !== undefined && !Array.isArray(dismissed)) || (session?.told !== undefined && !Array.isArray(session.told))) throw new Error("Not the assistant's record.");
+        || (check !== undefined && typeof check?.id !== "string") || (dismissed !== undefined && !Array.isArray(dismissed)) || (session?.told !== undefined && !Array.isArray(session.told))) throw new Error("Not the assistant's record.");
+      if (notes === undefined) { this.record = fromFindings(saved); return; }
+      if (![notes?.projects, notes?.sessions, notes?.explained].every(table) || !Array.isArray(notes.found) || (last !== undefined && !Number.isFinite(last))
+        || (check !== undefined && !["sessions", "projects", "decisions", "sources"].every((part) => Array.isArray(check.carried?.[part])))) throw new Error("Not the assistant's record.");
       this.record = saved;
     } catch { this.unreadable = true; }
   }

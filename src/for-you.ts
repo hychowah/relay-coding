@@ -1,8 +1,11 @@
 // The user's one list, For you: everything that needs them, each matter once, in the order to deal with it. The screen's
 // list, the number on You, the one on Graph and a hidden workspace's all come from here. What waits comes from the graph
-// (session-graph.ts) and from each asking session's own snapshot (session-asks.ts); whether an answer may go is
-// decided when it is sent, through decisions.ts.
+// (session-graph.ts) and from each asking session's own snapshot (session-asks.ts), and what the page assistant said of it
+// or found besides, from its notes (assistant-notes.ts). Whether an answer may go is decided when it is sent, through
+// decisions.ts.
 import type { Opened } from "./agent-conversations.ts";
+import type { ShownNotes } from "./assistant-notes.ts";
+import type { Explained, Quoted } from "./assistant-report.ts";
 import { agentNames, type Agent } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
 import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.ts";
@@ -20,7 +23,9 @@ type What =
   | { kind: "reply"; asked: string }
   | { kind: "project"; ask: GraphAsk }
   | { kind: "handover" }
-  | { kind: "stopped"; replyRevision: number };
+  | { kind: "stopped"; replyRevision: number }
+  /** What the assistant found: `quote` is in `text`, which the session wrote. Its answers are the assistant's (`explained`). */
+  | { kind: "found"; source: string; quote: string; text: string };
 /** One matter that needs the user. */
 export type Decision = What & {
   id: string; // another matter has another, and so has a later state of the same: a new request, a later reply, another stop
@@ -30,6 +35,8 @@ export type Decision = What & {
   blocks?: true; // other work waits for it
   later?: true; // the user put it off
   answering?: true; // the user's answer is on its way: listed, and not counted
+  explained?: Explained; // the assistant's words on it; untrusted, and never in place of what an approval asks
+  what?: string; // while it is not explained: what its session is for, in the assistant's words
 };
 /** `count` is how many need the user now. Absent while the mailbox cannot be read, when nobody can say. */
 export interface ForYou { decisions: Decision[]; count?: number }
@@ -46,11 +53,16 @@ interface Facts {
   stands: Decisions["stands"];
   justAnswered: Decisions["justAnswered"];
   saved: Pick<ForYouChoices, "later" | "dismissed">;
+  notes: ShownNotes;
 }
+/** `covers`: by a decision's id, what the assistant found that is the same matter, and so is not listed. */
+interface Listed { decisions: Decision[]; covers: Map<string, Quoted[]> }
 
 const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** Whether `text` has all of `part` in it, word for word. Nothing less alike counts: it may be another matter. */
 const saysToo = (text: string, part: string) => !!words(part) && ` ${words(text)} `.includes(` ${words(part)} `);
+/** Whether one says what the other does. A single word in the other's text is no sign of that. */
+const alike = (a: string, b: string) => [[a, b], [b, a]].some(([text, part]) => words(part!).length >= 8 && words(part!).includes(" ") && saysToo(text!, part!));
 const line = (text: string, otherwise: string) => text.replace(/\s+/g, " ").trim().slice(0, 300) || otherwise;
 
 /** A title can be a whole prompt. */
@@ -65,7 +77,7 @@ function blockers(projects: Graph["projects"]) {
 }
 
 /** The list those facts make, for some of the graph's `waiting`. */
-export function forYouOf({ waiting, graph, asking, questions, stands, justAnswered, saved }: Facts): Decision[] {
+export function forYouOf({ waiting, graph, asking, questions, stands, justAnswered, saved, notes }: Facts): Listed {
   const blocking = blockers(graph.projects);
   const found: Decision[] = [];
   const add = (decision: Decision) => {
@@ -98,40 +110,77 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
     else if (item.kind === "halted") add({ kind: "stopped", id: `${session}:stopped:${item.replyRevision}`, session, at, says: `Go on with “${short(item.title || "Untitled session")}”?`, replyRevision: item.replyRevision });
   }
   requests.forEach(add);
+  // What the assistant found shows only while it is no matter that is here already, or that the user settled: its text is
+  // the one that asks, or the words are the same, also as in another of its own. Two sessions never share a matter. Once the user wrote to the session, the next check says whether it still holds.
+  const covers = new Map<string, Quoted[]>(), present = new Map(graph.projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).map(({ key, conversation }) => [key, conversation]));
+  for (const { id, session, conversation, at, source, quote, text, explained, checked } of notes.found) {
+    const now = present.get(session), one = asking.get(session);
+    if (now?.id !== conversation.id || now.agent !== conversation.agent) continue; // another session has the role now
+    const known = found.find((other) => other.session === session && ((other.kind === "reply" && source === `reply:${session}:${one?.reply}`)
+      || (other.kind === "found" ? [other.quote] : [other.says, ...(other.kind === "question" ? [other.text, other.also ?? ""] : other.kind === "project" ? [other.ask.why] : one?.asks.flatMap(({ id, whole }) => whole && other.id === `${session}:${id}` ? [whole] : []) ?? [])]).some((said) => alike(said, quote))));
+    if (known) { covers.set(known.id, [...covers.get(known.id) ?? [], { source, quote }]); continue; }
+    if ((one?.answeredAt ?? 0) > checked || questions.some((question) => question.session === `${conversation.agent}:${conversation.id}` && alike(question.text, quote))) continue;
+    add({ kind: "found", id, session, at, says: explained.ask, source, quote, text, explained });
+  }
+  for (const decision of found) if (decision.kind !== "found") {
+    const explained = notes.explained[decision.id], what = notes.what[decision.session];
+    if (explained) decision.explained = explained; else if (what) decision.what = what;
+  }
   // What blocks other work, then by how long it waited; what the user put off comes last, in the order they did.
   const later = ({ id }: Decision) => saved.later.get(id) ?? 0;
-  return found.sort((a, b) => later(a) - later(b) || Number(!!b.blocks) - Number(!!a.blocks) || a.at - b.at || (a.id < b.id ? -1 : 1));
+  return { decisions: found.sort((a, b) => later(a) - later(b) || Number(!!b.blocks) - Number(!!a.blocks) || a.at - b.at || (a.id < b.id ? -1 : 1)), covers };
 }
 const countOf = (decisions: Decision[]) => decisions.filter(({ answering }) => !answering).length;
+
+/** What the assistant is told of a decision (assistant-facts.ts): the whole of what is asked and the answers its card has,
+    in the card's order. `own`: the card has none, and the assistant may write two. A handover shows its own messages instead. */
+export interface KnownDecision { id: string; session: Side; kind: Decision["kind"]; text: string; answers: string[]; own?: true }
+export interface Known { graph: Omit<ScreenGraph, "forYou">; decisions: KnownDecision[] }
+function knownOf(decision: Decision, asking: Asking | undefined): KnownDecision {
+  const { id, session, kind, says } = decision, ask = "requestId" in decision ? asking?.asks.find((one) => one.id === decision.requestId) : undefined;
+  const known = (text: string, answers: string[] = []): KnownDecision => ({ id, session, kind, text, answers });
+  switch (decision.kind) {
+    case "question": return known(decision.text, decision.choices);
+    case "project": return known(`It needs a change in another project: ${decision.ask.why}`);
+    case "stopped": return known("It stopped with work left, and nothing wakes it.", ["Continue", session.startsWith("orchestrator:") ? "Close" : "Mark as finished"]);
+    case "approval": return known(ask?.whole ?? says, ["Approve", "Deny"]);
+    case "reply": return { ...known(says), own: true };
+    default: return known(ask?.whole ?? says, ask?.options);
+  }
+}
 
 /** Why nothing was done with a decision. `ask`: what the rules of a need of another project say (project-asks.ts). */
 export type NotDone = { refused: Refusal } | { ask: AskRefusal };
 
 /**
  * `read` is one conversation's snapshot, `notWaiting` sets a reply's question aside, `dismissFollowUp` one of Codex's, and
- * `dismissAsk` ends a need of another project. Listing starts and sends nothing.
+ * `dismissAsk` ends a need of another project. `notes` are the assistant's, without what is of a hidden project, and
+ * `settle` keeps what it says of these words off the list for good. Listing starts and sends nothing.
  */
-export function createForYou({ graph, read, mailbox, decisions, store, notWaiting, dismissFollowUp, dismissAsk }: {
+export function createForYou({ graph, read, mailbox, decisions, store, notWaiting, dismissFollowUp, dismissAsk, notes, settle }: {
   graph: () => Promise<Graph>; read: (conversation: Conversation) => Promise<Pick<Opened, "listed" | "page"> | undefined>; mailbox: Pick<MailboxLog, "read">;
   decisions: Decisions; store: ForYouChoices;
   notWaiting: (conversation: Conversation, asked: string) => void; dismissFollowUp: (conversation: Conversation, requestId: string) => Promise<void>;
   dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>;
+  notes: () => Promise<ShownNotes>; settle: (matters: Quoted[]) => void;
 }) {
-  async function look() {
-    const { waiting, waitingHidden, workspaces, ...shown } = await graph(), log = mailbox.read();
+  const NONE: ShownNotes = { what: {}, explained: {}, found: [] };
+  async function look(noted = notes) {
+    const { waiting, waitingHidden, workspaces, ...shown } = await graph(), log = mailbox.read(), said = await noted();
     const everything = [...waiting, ...[...waitingHidden.values()].flat()], asking = new Map<Side, Asking | undefined>(), conversations = new Map<Side, Conversation>();
     for (const { key, conversation } of shown.projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions])) conversations.set(key, conversation);
-    await Promise.all(everything.map(async (item) => {
-      if (item.kind !== "request" || asking.has(item.session)) return;
-      asking.set(item.session, undefined);
-      const opened = await read(item.conversation).catch(() => undefined);
-      if (opened) asking.set(item.session, asksIn(opened, agentNames[item.conversation.agent]));
+    const reads = [...everything.flatMap((item) => item.kind === "request" ? [item] : []), ...said.found.filter(({ session }) => conversations.has(session))];
+    await Promise.all(reads.map(async ({ session, conversation }) => {
+      if (asking.has(session)) return;
+      asking.set(session, undefined);
+      const opened = await read(conversation).catch(() => undefined);
+      if (opened) asking.set(session, asksIn(opened, agentNames[conversation.agent]));
     }));
     const facts = { graph: shown, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
-    const listed = forYouOf({ ...facts, waiting });
+    const { decisions: listed, covers } = forYouOf({ ...facts, waiting, notes: said });
     const answer: ScreenGraph = { ...shown, forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
-      workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [] })); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
-    return { answer, asking, conversations };
+      workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [], notes: NONE }).decisions); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
+    return { answer, asking, conversations, covers };
   }
   /** The decision as it stands now, or why there is none. */
   async function find(id: string) {
@@ -139,8 +188,45 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     return decision ? { ...found, decision, conversation: found.conversations.get(decision.session) } : { refused: found.answer.incomplete ? "unreadable" as const : "gone" as const };
   }
 
+  /** The decision is over by the user's hand: what the assistant found of the same matter, now or in a later check, is too.
+      The user's act stands whether or not this can be saved. */
+  function over(decision: Decision, { covers, asking }: { covers: Map<string, Quoted[]>; asking: Map<Side, Asking | undefined> }) {
+    const one = asking.get(decision.session), asked = one?.asks.find(({ kind }) => kind === "reply");
+    const replied = asked && one?.reply && (decision.kind === "reply" || (decision.kind === "question" && (decision.also || saysToo(decision.text, asked.text))));
+    const matters = [...(decision.kind === "found" ? [decision] : []), ...covers.get(decision.id) ?? [], ...(replied ? [{ source: `reply:${decision.session}:${one.reply}`, quote: asked.text }] : [])];
+    try { if (matters.length) settle(matters); } catch (error) { console.warn(`What the assistant said of a settled decision could not be saved: ${(error as Error).message}`); }
+  }
+
+  /** Dismisses it where it comes from. */
+  async function setAside(decision: Decision, { answer, asking, conversation }: { answer: ScreenGraph; asking: Map<Side, Asking | undefined>; conversation?: Conversation }): Promise<NotDone | undefined> {
+    const { id } = decision;
+    switch (decision.kind) {
+      case "question": {
+        const refused = decisions.dismiss(id);
+        if (refused) return refused;
+        // The reply that asked the same, or showed on this card, goes with it, unless another question still stands for it.
+        const reply = asking.get(decision.session)?.asks.find(({ kind }) => kind === "reply");
+        if (reply && conversation && !answer.forYou.decisions.some((one) => one.id !== id && one.session === decision.session && (one.kind === "reply" || one.kind === "question"))) notWaiting(conversation, reply.id);
+        return;
+      }
+      case "reply": return void notWaiting(conversation!, decision.asked);
+      case "project": {
+        const ask = await dismissAsk({ id: decision.ask.id, rev: decision.ask.rev, session: `${conversation!.agent}:${conversation!.id}` });
+        return ask && { ask };
+      }
+      // Only Codex's question can be set aside with nothing said; Antigravity waits for its own.
+      case "follow-up": if (conversation!.agent === "codex") { await dismissFollowUp(conversation!, decision.requestId); return; } break;
+    }
+    store.dismiss(id);
+  }
+
   return {
     read: async (): Promise<ScreenGraph> => (await look()).answer,
+    /** The graph and the decisions this app knows by itself, for the assistant. */
+    async known(): Promise<Known> {
+      const { answer: { forYou, ...graph }, asking } = await look(async () => NONE);
+      return { graph, decisions: forYou.decisions.flatMap((decision) => decision.kind === "handover" ? [] : [knownOf(decision, asking.get(decision.session))]) };
+    },
     /** To the end of the list. Throws when that cannot be saved. */
     async later(id: string): Promise<NotDone | undefined> {
       const found = await find(id);
@@ -151,35 +237,25 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     async dismiss(id: string): Promise<NotDone | undefined> {
       const found = await find(id);
       if ("refused" in found) return { refused: found.refused! };
-      const { decision, conversation, asking } = found;
+      const { decision } = found;
       if (decision.answering) return { refused: "answering" };
-      switch (decision.kind) {
-        case "question": {
-          const refused = decisions.dismiss(id);
-          if (refused) return refused;
-          // The reply that asked the same, or showed on this card, goes with it, unless another question still stands for it.
-          const reply = asking.get(decision.session)?.asks.find(({ kind }) => kind === "reply");
-          if (reply && conversation && !found.answer.forYou.decisions.some((one) => one.id !== id && one.session === decision.session && (one.kind === "reply" || one.kind === "question"))) notWaiting(conversation, reply.id);
-          return;
-        }
-        case "reply": return void notWaiting(conversation!, decision.asked);
-        case "project": {
-          const ask = await dismissAsk({ id: decision.ask.id, rev: decision.ask.rev, session: `${conversation!.agent}:${conversation!.id}` });
-          return ask && { ask };
-        }
-        // Only Codex's question can be set aside with nothing said; Antigravity waits for its own.
-        case "follow-up": if (conversation!.agent === "codex") { await dismissFollowUp(conversation!, decision.requestId); return; } break;
-      }
-      store.dismiss(id);
+      if (decision.kind === "found") return void settle([decision, ...found.covers.get(id) ?? []]);
+      const refused = await setAside(decision, found);
+      if (!refused) over(decision, found);
+      return refused;
     },
     /** Sends the message that answers the decision with `send`, once from all pages, or answers why not. */
     async answer<T>(id: string, conversation: Conversation, requestId: string, send: (delivered: () => void) => Promise<T>): Promise<{ sent: T } | { refused: Refusal }> {
-      if (!id.includes(":")) return decisions.answer(id, conversation, requestId, send); // a mailbox question, by its own id
-      const found = await find(id);
+      // A mailbox question, by its own id, has its own rules for when it may go: the list only says what else it settles.
+      const found = await find(id).catch((error) => { if (id.includes(":")) throw error; return { refused: "unreadable" as const }; });
+      if (!id.includes(":")) return decisions.answer(id, conversation, requestId, (delivered) => send(() => { delivered(); if (!("refused" in found)) over(found.decision, found); }));
       if ("refused" in found) return { refused: found.refused! };
-      const { kind } = found.decision, own = found.conversation;
-      if (own?.agent !== conversation.agent || own.id !== conversation.id || (kind !== "reply" && kind !== "stopped")) return { refused: "gone" };
-      return decisions.reply(id, conversation, requestId, send);
+      const { decision, conversation: own } = found;
+      if (own?.agent !== conversation.agent || own.id !== conversation.id || !["reply", "stopped", "found"].includes(decision.kind)) return { refused: "gone" };
+      return decisions.reply(id, conversation, requestId, (delivered) => send(() => {
+        delivered();
+        over(decision, found);
+      }));
     },
   };
 }

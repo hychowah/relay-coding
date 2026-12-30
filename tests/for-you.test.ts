@@ -7,6 +7,8 @@ import { test, type TestContext } from "node:test";
 import type { Block } from "../src/blocks.ts";
 import { createDecisions } from "../src/decisions.ts";
 import { createForYou } from "../src/for-you.ts";
+import type { ShownNotes } from "../src/assistant-notes.ts";
+import type { Explained, Quoted } from "../src/assistant-report.ts";
 import type { AskedQuestion } from "../src/mailbox-log.ts";
 import { asksIn, closingQuestion } from "../src/session-asks.ts";
 import type { GraphWaiting } from "../src/session-graph.ts";
@@ -19,19 +21,22 @@ function world(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "for-you-"));
   t.after(() => rmSync(dir, { recursive: true }));
   const waiting: GraphWaiting[] = [], away: GraphWaiting[] = [], questions: AskedQuestion[] = [], pages = new Map<string, any>(), waitsFor = new Map<string, string>();
-  const state = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [];
+  const state = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [], present: string[] = [], matters: Quoted[] = [];
+  const lead: { id?: string } = {}, unsaved = { settle: false };
+  const notes: ShownNotes = { what: {}, explained: {}, found: [] };
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
     mailbox: { question: (id) => questions.find((question) => question.id === id) } });
-  const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys()])].filter((key) => !key.startsWith("orchestrator:"));
+  const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys(), ...present])].filter((key) => !key.startsWith("orchestrator:"));
   const list = (store = new ForYouChoices(dir)) => createForYou({ decisions, store,
     graph: async () => ({ ...(state.incomplete ? { incomplete: true } : {}), waiting: waiting.filter(({ kind, ...item }) => kind !== "question" || decisions.stands((item as any).id) !== "settled"), waitingHidden: new Map([["orchestrator:/srv/hidden", away]]),
-      projects: [{ key: "orchestrator:/srv/one", sessions: known().map((key) => ({ key, conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
+      projects: [{ key: "orchestrator:/srv/one", ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id } } } : {}), sessions: known().map((key) => ({ key, conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
       workspaces: [{ key: "orchestrator:/srv/one" }, { key: "orchestrator:/srv/hidden", hidden: true }] }) as any,
     read: async ({ agent, id }) => pages.get(`${agent}:${id}`), mailbox: { read: () => ({ questions }) as any },
-    notWaiting: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; } });
+    notWaiting: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; },
+    notes: async () => ({ ...notes, found: notes.found.filter(({ quote }) => !matters.some((one) => one.quote === quote)) }), settle: (some) => { if (unsaved.settle) throw new Error("The disk is full"); matters.push(...some); } });
   const forYou = list();
   const of = (key: string) => ({ agent: key.split(":")[0] as "claude", id: key.split(":")[1]! });
-  return { waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
+  return { lead, unsaved, notes, matters, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
     session: (agent = "claude") => `${agent}:${randomUUID()}`,
     question(session: string, at: number, text: string) {
       const id = randomUUID();
@@ -42,9 +47,17 @@ function world(t: TestContext) {
     /** A session whose own conversation asks: its latest reply, or what `page` adds. `userAt`: when the user last wrote. */
     asks(session: string, at: number, { reply = "Shall I go on?", userAt = 0, blocks = [], own = {}, activity = { status: "idle", asking: true, asked: "a".repeat(64) } }: { reply?: string; userAt?: number; blocks?: Block[]; own?: object; activity?: object } = {}, into = waiting) {
       into.push({ kind: "request", session, at: start + at * minute, conversation: of(session) });
-      pages.set(session, { listed: { replyRevision: at, lastEntryAt: start + at * minute, lastReply: reply, activity }, page: { own, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }, { kind: "agent", text: reply }, ...blocks] } });
+      pages.set(session, { listed: { replyRevision: at, lastEntryAt: start + at * minute, lastReply: reply, activity }, page: { own, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }, { kind: "agent", id: `r${at}`, text: reply }, ...blocks] } });
     },
     stop(session: string, at: number, title = "A change", into = waiting) { into.push({ kind: "halted", session, at: start + at * minute, title, replyRevision: at }); },
+    /** The assistant found `quote` in a text of the session, in a check `at`. `userAt`: when the user last wrote there, if its conversation can be read. */
+    finds(session: string, quote: string, { at = 50, source = `message:${notes.found.length}`, userAt }: { at?: number; source?: string; userAt?: number } = {}) {
+      present.push(session);
+      if (userAt !== undefined && !pages.has(session)) pages.set(session, { listed: { replyRevision: 1, activity: { status: "idle" } }, page: { own: {}, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }] } });
+      const id = `found:${notes.found.length}`;
+      notes.found.push({ id, source, quote, kind: "message", session, conversation: of(session), at: start + minute, text: `Well. ${quote} So.`, about: [session], checked: start + at * minute, told: [], explained: { ask: `Found ${id}?`, why: "Because.", leads: [null, null], answers: ["Yes", "No"] } });
+      return id;
+    },
     read: async () => (await forYou.read()).forYou,
     kinds: async () => (await forYou.read()).forYou.decisions.map(({ kind }) => kind) };
 }
@@ -220,4 +233,125 @@ test("the question at the end of a reply is its last sentence, and never empty",
     assert.equal(closingQuestion(text!), says);
   const { asks } = asksIn({ listed: { replyRevision: 1, lastReply: "", activity: { status: "idle", asking: true } }, page: { blocks: [] } } as any, "Codex");
   assert.deepEqual(asks.map(({ kind, text }) => [kind, text]), [["reply", "It asks you something"]]);
+});
+
+test("what the assistant found is one matter with a question, a reply or a need in the same words, and with nothing that only looks alike", async (t) => {
+  const w = world(t), asks = w.session(), replies = w.session(), other = w.session();
+  w.question(asks, 20, "May I use the small package? It has no dependencies.");
+  w.asks(replies, 21, { reply: "Both parts are done. I left the old folder. Shall I delete the old folder too?", userAt: 10 });
+  const known = await w.kinds();
+  w.finds(asks, "May I use the small package?"); // its own words again
+  w.finds(asks, "I asked: May I use the small package? It has no dependencies. Please tell me."); // the question inside a longer text
+  w.finds(replies, "I left the old folder.", { source: `reply:${replies}:r21` }); // from the very reply that asks
+  w.finds(replies, "Shall I delete the old folder too?", { source: "message:x" }); // the same, told to another session
+  assert.deepEqual(await w.kinds(), known);
+  assert.equal((await w.read()).count, 2);
+  // Alike, and not the same.
+  const others = [w.finds(other, "May I use the small package?"), w.finds(asks, "May I use the large package?"), w.finds(asks, "Which package?"), w.finds(replies, "Shall I delete the new folder too?")];
+  const { decisions, count } = await w.read();
+  assert.deepEqual(decisions.filter(({ kind }) => kind === "found").map(({ id }) => id).sort(), others.sort());
+  assert.equal(count, 6);
+});
+
+test("a finding does not come back with a question or reply the user just settled, and waits for the next check once they wrote", async (t) => {
+  const w = world(t), asks = w.session(), replies = w.session(), wrote = w.session();
+  const question = w.question(asks, 20, "May I use the small package?");
+  w.finds(asks, "May I use the small package?");
+  w.asks(replies, 21, { reply: "It is done. Shall I delete the old folder?", userAt: 10 });
+  w.finds(replies, "Shall I delete the old folder?");
+  assert.deepEqual(await w.kinds(), ["question", "reply"]);
+  await w.forYou.dismiss(question);
+  assert.deepEqual(await w.kinds(), ["reply"], "the question is settled, and so is what repeats it");
+  const [reply] = (await w.read()).decisions;
+  await w.forYou.dismiss(reply!.id);
+  w.waiting.length = 0;
+  assert.deepEqual(await w.kinds(), []);
+  assert.ok(w.matters.some(({ source, quote }) => source === `reply:${replies}:r21` && quote === "Shall I delete the old folder?"), "nor does a later check find that reply again");
+  // The user wrote there after the check that found it: nobody knows yet whether it still holds.
+  const found = w.finds(wrote, "Is the parser done now?", { at: 50, userAt: 60 });
+  assert.deepEqual(await w.kinds(), []);
+  w.notes.found.at(-1)!.checked = start + 70 * minute;
+  assert.deepEqual((await w.read()).decisions.map(({ id }) => id), [found]);
+});
+
+test("an answer to what the assistant found goes to its own session, once, and settles it", async (t) => {
+  const w = world(t), session = w.session(), sent: string[] = [], found = w.finds(session, "Is the parser done now?"), send = (how: string) => async (delivered: () => void) => { sent.push(how); if (how !== "fails") delivered(); return how; };
+  assert.deepEqual(await w.forYou.answer(found, w.of(w.session()), "r0", send("wrong")), { refused: "gone" });
+  assert.deepEqual(await w.forYou.answer(found, w.of(session), "r1", send("fails")), { sent: "fails" });
+  assert.equal((await w.read()).count, 1, "it stays open after a send that failed");
+  const both = await Promise.all([w.forYou.answer(found, w.of(session), "r2", send("one")), w.forYou.answer(found, w.of(session), "r3", send("two"))]);
+  assert.deepEqual([both.filter((one) => "sent" in one).length, sent, (await w.read()).count], [1, ["fails", "one"], 0]);
+  // Dismiss sends nothing, and Later puts it last. A session whose role another one took gets nothing.
+  const dismissed = w.finds(session, "Is the reader done now?");
+  await w.forYou.dismiss(dismissed);
+  assert.deepEqual([(await w.read()).count, w.matters.at(-1)!.quote], [0, "Is the reader done now?"]);
+  w.finds(session, "Is the writer done now?");
+  w.notes.found.at(-1)!.conversation = w.of(w.session());
+  assert.equal((await w.read()).count, 0);
+});
+
+test("a question of an orchestrator's session that the user settled hides what repeats it", async (t) => {
+  const w = world(t), role = "orchestrator:/srv/one", id = randomUUID();
+  w.lead.id = id;
+  w.questions.push({ id: randomUUID(), session: `claude:${id}`, at: start + 20 * minute, text: "May I use the small package?", choices: [] });
+  w.finds(role, "May I use the small package?");
+  w.finds(role, "May I use the large package?");
+  for (const one of w.notes.found) one.conversation = { agent: "claude", id };
+  assert.deepEqual((await w.read()).decisions.map((one) => one.kind === "found" && one.quote), ["May I use the large package?"]);
+});
+
+test("an answered reply or question settles its words for later checks, as Dismiss does, also when the assistant's record cannot be saved", async (t) => {
+  const w = world(t), session = w.session(), beside = w.session(), send = async (delivered: () => void) => { delivered(); return "sent"; };
+  w.asks(session, 21, { reply: "It is done. Shall I delete the `old` folder?", userAt: 10 });
+  const reply = (await w.read()).decisions[0]!;
+  assert.deepEqual(await w.forYou.answer(reply.id, w.of(session), "r1", send), { sent: "sent" });
+  assert.deepEqual(w.matters, [{ source: `reply:${session}:r21`, quote: "Shall I delete the old folder?" }]);
+  // The reply that showed on the question's card goes with the question.
+  const question = w.question(beside, 22, "May I use the small package?");
+  w.asks(beside, 23, { reply: "Shall I also remove the test?", userAt: 10 });
+  w.finds(beside, "May I use the small package? Please.", { source: "message:y" });
+  await w.forYou.answer(question, w.of(beside), "r2", send);
+  assert.deepEqual(w.matters.slice(1).map(({ quote }) => quote).sort(), ["May I use the small package? Please.", "Shall I also remove the test?"]);
+
+  const other = world(t), asks = other.session();
+  other.asks(asks, 21, { reply: "Shall I go on now?" });
+  other.unsaved.settle = true;
+  t.mock.method(console, "warn", () => {});
+  assert.equal(await other.forYou.dismiss((await other.read()).decisions[0]!.id), undefined);
+  assert.equal(other.aside.length, 1);
+});
+
+test("the same words found in two texts of a session are one decision, and Dismiss ends both", async (t) => {
+  const w = world(t), session = w.session();
+  w.finds(session, "Shall I delete the data?");
+  w.finds(session, "Shall I delete the data? It is old.");
+  w.finds(session, "Shall I restart the server?");
+  const { decisions } = await w.read();
+  assert.equal(decisions.length, 2);
+  await w.forYou.dismiss(decisions.find((one) => one.kind === "found" && one.quote.includes("delete"))!.id);
+  assert.deepEqual((await w.read()).decisions.map((one) => one.kind === "found" && one.quote), ["Shall I restart the server?"]);
+});
+
+test("the assistant is told of a question its text and choices, and of none of its files", async (t) => {
+  const w = world(t), session = w.session(), id = w.question(session, 20, "Which layout?");
+  Object.assign(w.waiting[0]!, { files: [{ id: "f1", title: "Layout A" }], choices: ["A", "B"] });
+  assert.deepEqual((await w.forYou.known()).decisions, [{ id, session, kind: "question", text: "Which layout?", answers: ["A", "B"] }]);
+});
+
+test("an explanation stands only at its own decision, and never at a hidden workspace's", async (t) => {
+  const w = world(t), session = w.session(), away = w.session(), explained: Explained = { ask: "Which format?", why: "Both work.", leads: [null, null], suggested: 0 };
+  w.asks(session, 20, { own: { permissionRequest: { requestId: "p1", tool: "Bash", input: "rm -r build" } }, activity: { status: "waiting" } });
+  w.stop(away, 30, "Hidden", w.away);
+  const id = `${session}:p1`;
+  w.notes.explained[id] = explained;
+  w.notes.what[session] = "Clears the old build.";
+  let [decision] = (await w.read()).decisions;
+  assert.deepEqual([decision!.explained, decision!.what, decision!.says], [explained, undefined, "Claude Code asks to use Bash"]);
+  // The next request of the same session is another decision.
+  w.pages.get(session)!.page.own.permissionRequest = { requestId: "p2", tool: "Bash", input: "rm -r /" };
+  [decision] = (await w.read()).decisions;
+  assert.deepEqual([decision!.explained, decision!.what], [undefined, "Clears the old build."]);
+  // What the assistant is told of it: the whole request, and the answers its card has.
+  const known = await w.forYou.known();
+  assert.deepEqual(known.decisions, [{ id: `${session}:p2`, session, kind: "approval", text: "Bash\nrm -r /", answers: ["Approve", "Deny"] }]);
 });

@@ -1,11 +1,10 @@
-// The page assistant's part of You (session-overlay.js): what it found, and its few settings. The server runs it and
-// checks what it says (src/assistant.ts). All of that is drawn as text, apart from the cards of what waits, and none of
-// it acts: a finding leads to its session, and only the user's press does anything.
+// The page assistant's part of You (session-overlay.js): its summary, how it stands and its few settings. What it says of
+// the decisions stands on their cards (for-you.js). The server runs it and checks what it says (src/assistant.ts), and
+// all of it is drawn as text.
 import { AGENT_NAMES, api, html, pathOf, since, useEffect, useNumberSetting, useRef, useState } from './ui.js';
 import { TrustFolder, useSessionChoices } from './session-choices.js';
 import { Composer } from './composer.js';
 
-const KINDS = { question: 'Still open?', problem: 'Possible problem', stopped: 'Stopped with work left', changed: 'Changed' };
 const SHARES = 'The text of all shown sessions goes to the chosen agent.';
 
 /** The message box of the assistant's conversation at the bottom of a phone's You, the same as in its chat, which opens with the answer. */
@@ -21,9 +20,11 @@ export function AssistantBox({ session: { agent, id }, app, stamp }) {
     panel=${{ reader: 'Assistant, reads only', placeholder: 'Ask what is going on', sent: () => app.pick({ kind: 'session', tab: 'chat' }, { agent, id }) }} />`;
 }
 
+const CHECKED = { nothing: 'Nothing changed since its last check.', soon: 'It checks as soon as it can.' };
+
 /** `stamp` changes when the graph's answer or the assistant did. `runs` hears which session it has, or none, while it is on. */
 export function Assistant({ app, stamp, runs }) {
-  const [state, setState] = useState(null), [failure, setFailure] = useState(''), [busy, setBusy] = useState(false), [open, setOpen] = useState(false);
+  const [state, setState] = useState(null), [failure, setFailure] = useState(''), [busy, setBusy] = useState(false), [open, setOpen] = useState(false), [told, setTold] = useState('');
   const asked = useRef(0), shown = useRef(true);
   const load = async () => {
     const mine = ++asked.current, { ok, body } = await api('/api/assistant');
@@ -35,15 +36,16 @@ export function Assistant({ app, stamp, runs }) {
   async function send(action, fields = {}) {
     setBusy(true);
     setFailure('');
+    setTold('');
     const { ok, body } = await api(`/api/assistant/${action}`, fields), error = ok ? '' : body.error || 'This did not work. Try again.';
     await load();
-    if (shown.current) { setBusy(false); setFailure(error); }
+    if (shown.current) { setBusy(false); setFailure(error); if (ok) setTold(CHECKED[body.how] ?? ''); }
     return error;
   }
   const running = state?.on && !state.unavailable ? state.session : undefined;
   useEffect(() => runs?.(running), [running?.agent, running?.id]);
   if (!state) return failure && html`<section class="assistant"><h3>Assistant</h3><p class="error" role="status">${failure}</p></section>`;
-  const { on, settings, session, checking, starting, checked, recap, items, problem, unavailable } = state, { trustDirectory } = problem ?? {};
+  const { on, settings, session, checking, starting, checked, summary, problem, unfit, unavailable } = state, { trustDirectory } = problem ?? {};
   const failed = failure && html`<p class="error" role="status">${failure}</p>`;
   if (unavailable) return html`<section class="assistant"><h3>Assistant</h3><p class="error">${unavailable}</p></section>`;
   const fresh = !on && !checked && !session && !starting, start = (directory) => send('on', directory ? { trustDirectory: directory } : {});
@@ -51,21 +53,20 @@ export function Assistant({ app, stamp, runs }) {
     save=${async (chosen) => { const error = await send('settings', chosen) || (on ? '' : await send('on')); if (!error) setOpen(false); return error; }} />`;
   const says = !on ? 'Paused.' : checking ? `Checking since ${since(checking)}.` : checked ? `Checked ${since(checked)}. It looks every ${minutesOf(settings.minutes)} while something changes.`
     : session ? 'Its first check comes within a minute.' : busy || starting === 'now' ? 'Starting…' : '';
-  return html`<section class="assistant"><h3>${checked ? 'Found by the assistant' : 'Assistant'}</h3>
-    ${fresh && html`<p>It reads what your sessions write and tells you what you may have missed, such as a question under newer messages. It only reads: it has no tools and writes to no session.</p>`}
-    ${recap && html`<p class="assistant-recap">${recap}</p>`}
-    ${items.length > 0 && html`<ul>${items.map((item) => html`<li key=${item.id}>
-      <strong>${KINDS[item.kind]}</strong>
-      ${item.text && html`<p>${item.text}</p>`}
-      <blockquote>${item.quote}</blockquote>
-      <div class="foot"><button type="button" class="link" onClick=${() => app.pick({ kind: 'session', tab: 'summary' }, item.session.conversation)}>${item.session.title}</button><span>${item.session.project.name}</span>
-        <button type="button" class="ghost" disabled=${busy} aria-label=${`Dismiss: ${item.text || item.quote}`} onClick=${() => send('dismiss', { id: item.id })}>Dismiss</button></div></li>`)}</ul>`}
-    ${problem && !busy && html`<p class="error" role="status">${problem.text}${/[.?!]$/.test(problem.text) ? '' : '.'}</p>`}
+  return html`<section class="assistant"><h3>Assistant</h3>
+    ${fresh && html`<p>It reads what your sessions write, explains in plain words what needs you, and finds what you may have missed. It has no tools and writes to no session: only your press on an answer sends one.</p>`}
+    ${summary && html`<p class="assistant-recap">${summary}</p>`}
+    ${unfit && !busy && html`<div class="assistant-trouble" role="status"><strong>It cannot run on ${AGENT_NAMES[settings.agent]} now</strong>
+      <p>${unfit.version ? `This computer now has ${AGENT_NAMES[settings.agent]} ${unfit.version}. This app was not checked with that version, so it cannot promise that the assistant only reads.` : `The version of ${AGENT_NAMES[settings.agent]} could not be read, so this app cannot promise that the assistant only reads.`} What needs you stays in the list, in the words of your sessions.</p>
+      ${unfit.other && html`<div class="actions"><button type="button" class="primary" onClick=${async () => { if (!await send('settings', { ...unfit.other, minutes: settings.minutes })) await start(); }}>Use ${AGENT_NAMES[unfit.other.agent]} instead</button></div>`}</div>`}
+    ${problem && !busy && (!unfit || problem.unstopped) && html`<p class="error" role="status">${problem.text}${/[.?!]$/.test(problem.text) ? '' : '.'}</p>`}
     ${!fresh && says && html`<p class="quiet" role="status">${says}${!on && checked ? ` This is from ${since(checked)}.` : ''}</p>`}
+    ${told && html`<p class="quiet" role="status">${told}</p>`}
     ${on && trustDirectory && html`<${TrustFolder} directory=${trustDirectory} disabled=${busy} approve=${() => start(trustDirectory)} />`}
     ${form}${!form && failed}
     ${!fresh && !open && html`<div class="actions">
       ${on ? html`${!session && !trustDirectory && html`<button type="button" class="primary" disabled=${busy || starting === 'now'} onClick=${() => start()}>${starting === 'unknown' ? 'Start again' : 'Try again'}</button>`}
+          ${session && !unfit && html`<button type="button" disabled=${busy || !!checking} onClick=${() => send('check')}>Check now</button>`}
           ${session && html`<button type="button" onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session)}>${app.phone ? 'Open chat' : 'Ask'}</button>`}`
         : html`<button type="button" class="primary" disabled=${busy || starting === 'now'} onClick=${() => start()}>Turn on</button>`}
       ${!on && problem?.unstopped && html`<button type="button" disabled=${busy} onClick=${() => send('pause')}>Stop again</button>`}

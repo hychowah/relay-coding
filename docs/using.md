@@ -226,6 +226,7 @@ off your list for good and sends nothing; a new question of that session comes a
   request. Two requests of one session are two decisions.
 - **A handover** or **a new orchestrator needs you**: a handover or start (below) that goes no further without you.
   **See what it needs** opens the panel with its buttons.
+- **What the assistant found** (**Assistant**, below), with two answers it wrote. The session gets exactly the words on the button.
 - **Go on with a session that stopped?** A session with work left that has been quiet for 15 minutes, asks nothing and waits for
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
@@ -252,24 +253,34 @@ go on; only the cards do. It lists 12 sessions and counts the rest. A hidden wor
 It opens on one screen only, once, and never over an open session, an unsent request or the **+** form. Later, and on your other
 screens, the button with its times at the top of **You** opens it, until you are away again. No agent or model is used for it.
 
-**Assistant**, in **You** under the cards, reads what your sessions write and tells you what you may have missed: a question
-that newer messages buried, a possible problem such as two sessions that wait for each other, why a session stopped and
-what comes next, and what changed. It is off until you press **Turn on**, and you choose its agent (Claude Code or Codex), model,
-effort and how often it looks. The text of all shown sessions goes to the chosen agent; nothing of a hidden workspace does.
+**Assistant**, in **You** under the cards, reads what your sessions write and explains it in plain words. It is off until you
+press **Turn on**, and you choose its agent (Claude Code or Codex), model, effort and how often it looks. For Claude Code it
+suggests sonnet. The text of all shown sessions goes to the chosen agent; nothing of a hidden workspace does.
 
-- It is one session without tools. Session text can hold instructions, but the assistant can run and send nothing, and
-  its answer is only shown as text. Each finding quotes the words it is about, with the session they are from; one whose
-  words are not there is left out. **Dismiss** takes it away, also from later checks.
-- It looks every 5 minutes unless you change that, and only when a session wrote something, or changed while one worked. The first look
-  comes as soon as you turn it on. One look sends at most 60 KB of text, the newest and what is still open first.
+- On a decision it writes the question in a few words, what it is about and what each answer leads to, and it may mark one as
+  **Suggested**. The answers stay the session's own. **Explain more** shows a longer explanation and the session's own
+  words with their time. A decision it has not explained yet shows as before, with a line on what the session is for.
+- On an approval its words stand under the whole request and the buttons, marked as the assistant's and folded on a phone. It
+  suggests nothing there.
+- For a reply that asks, it may write two answers. It may also add a decision of its own to the list: a question that newer
+  messages buried, or work that waits for nobody. It quotes the words this is about; one whose words are not there is left
+  out. **The session receives exactly the words on the button you press**, after the 5 seconds in which you can undo it.
+- It is one session without tools. Session text can hold instructions, but the assistant can run and send nothing: without
+  your press nothing it writes goes anywhere. All of it is shown as plain text.
+- **Dismiss** takes a decision of its own away, also from later checks. One you answered does not come back either. Once you
+  write to that session, it waits for the next check to say whether it still holds.
+- It looks every 5 minutes unless you change that, and only at sessions with something new: a message, a changed status or
+  another decision. The others keep their words and cost nothing. The first look comes as soon as you turn it on, and
+  **Check now** looks at once. One look sends at most 60 KB of text; what does not fit goes with the next.
 - **Ask** (**Open chat** on a phone) opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
 - **Pause** stops it at once, and what it last said stays with its time. When a session could not be stopped, the panel says so and
   **Stop again** tries once more. After four looks, at half of its context, or for another agent, model or effort, a
-  new session takes over at the next look and gets the last recap and findings. After you hide a workspace it was told of, a
-  new one takes over too, without that recap, and what it found elsewhere keeps only its quote. A session that has to end before it answered a look is stopped, and the next
+  new session takes over at the next look and gets what the last one wrote. After you hide a workspace it was told of, a
+  new one takes over too. What it wrote while it knew of that workspace no longer shows, and it reads the other sessions anew. A session that has to end before it answered a look is stopped, and the next
   one waits for **Try again**.
 - When it cannot be shown to have no tools, nothing is sent and the panel says why. This happens after an update of Claude
-  Code or Codex to a version this app was not checked with. Nothing is sent or shown either while the list of hidden
+  Code or Codex to a version this app was not checked with. If the other agent can run, **Use Codex instead** (or Claude Code)
+  switches to it. What needs you stays in the list, in the words of your sessions. Nothing is sent or shown either while the list of hidden
   workspaces cannot be read.
 - When a start or a check may or may not have arrived, it is not sent again. **Start again** tries a new start. After a start
   that was refused, the panel says why and **Try again** does so.

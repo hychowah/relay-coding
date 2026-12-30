@@ -675,7 +675,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The user's one list of what needs them (for-you.ts), with the graph the screen draws.
   const forYou = createForYou({ graph: graph.read, read: ({ agent, id }) => agents[agent].read(id), mailbox, decisions: questions, store: new ForYouChoices(dataDir),
     notWaiting: ({ agent, id }, asked) => { dismissed.set(agent, id, asked); void orchestrators.check(); },
-    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss") });
+    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"),
+    notes: () => assistant.notes(), settle: (matters) => assistant.settle(matters) });
   // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
   // The assistant's own chat, or an earlier one, is not where they left off.
   let noted = Promise.resolve(); // in the order the user went to them
@@ -1458,7 +1459,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The page assistant (assistant.ts), one session without tools, by its agents' own starts and the sends and stops of the
   // screen's. Off until the user turns it on; only the screen's routes below change it, and the server's timer runs it.
-  const readFacts = createAssistantFacts({ graph: graph.read, mailbox, read: ({ agent, id }) => agents[agent].read(id) });
+  const readFacts = createAssistantFacts({ known: forYou.known, mailbox, read: ({ agent, id }) => agents[agent].read(id) });
   const assistant = createAssistant({ store: new AssistantStore(dataDir), look: readFacts, hidden: async () => {
     if (graphHidden.unreadable) throw new Error(graphHidden.unreadable);
     return new Set([...hiddenIn(graphHidden.projects, await workspaces.places())].map(roleSide));
@@ -1479,6 +1480,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     },
     stop: ({ agent, id }) => stopSession(agent, id),
     async end(what) { await codex.endSealed(); await claudeConversations.stopAssistants(what); },
+    unfit: (agent) => agent === "claude" ? claudeConversations.unfitAssistant() : codex.unfitSealed(),
     async look({ agent, id }) {
       const now = await agents[agent].now(id);
       if (!now) return;
@@ -1498,7 +1500,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   app.get("/api/assistant", async (c) => {
     return c.json({ ...await assistant.view(), agents: ASSISTANT_AGENTS, ...(assistant.unavailable ? { unavailable: assistant.unavailable } : {}) });
   });
-  app.post("/api/assistant/:action{on|pause|settings|dismiss}", async (c) => {
+  app.post("/api/assistant/:action{on|pause|settings|check}", async (c) => {
     const input = await body(c), action = c.req.param("action");
     if (assistant.unavailable) return c.json({ error: assistant.unavailable }, 409);
     try {
@@ -1510,9 +1512,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json({ ok: true }); // how a start ended is in what the screen reads next
         }
         case "pause": await assistant.pause(); return c.json({ ok: true });
-        case "dismiss":
-          if (typeof input.id !== "string" || !/^[0-9a-f]{32}$/.test(input.id)) return c.json({ error: "Not a finding." }, 400);
-          return assistant.dismiss(input.id) ? c.json({ ok: true }) : c.json({ error: "The assistant no longer says this." }, 409);
+        // The same check the timer sends, now.
+        case "check": {
+          if (!assistant.isOn) return c.json({ error: "The assistant is paused." }, 409);
+          const how = await assistant.checkNow();
+          return how === "running" ? c.json({ error: "A check runs already." }, 409) : c.json({ ok: true, ...(how ? { how } : {}) });
+        }
         default: {
           const { minutes } = input, agent = ASSISTANT_AGENTS.find((known) => known === input.agent);
           if (!agent) return c.json({ error: "The assistant runs on Claude Code or Codex." }, 400);

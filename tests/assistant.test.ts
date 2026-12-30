@@ -4,13 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createAssistant, type AssistantSession, type AssistantSettings } from "../src/assistant.ts";
-import type { ReportSession, ReportText } from "../src/assistant-report.ts";
+import type { Notes } from "../src/assistant-notes.ts";
+import type { ReportDecision, ReportSession, ReportText } from "../src/assistant-report.ts";
 import type { StartOutcome } from "../src/config.ts";
 import { AssistantStore } from "../src/store.ts";
 
 // When the assistant runs and what it keeps, over a session that only this file plays. What the agents do is in assistant-agents.test.ts.
 const minute = 60_000;
-const key = "claude:one", one: ReportSession = { key, conversation: { agent: "claude", id: "one" }, title: "Read the format", project: { key: "orchestrator:/srv/a", name: "Atlas" }, state: "working" };
+type Row = Pick<ReportSession, "key" | "conversation" | "title" | "project" | "state">;
+const key = "claude:one", one: Row = { key, conversation: { agent: "claude", id: "one" }, title: "Read the format", project: { key: "orchestrator:/srv/a", name: "Atlas" }, state: "working" };
+const borealis = { key: "orchestrator:/srv/b", name: "Borealis" }, two: Row = { ...one, key: "claude:two", conversation: { agent: "claude", id: "two" }, title: "Draw the lights", project: borealis };
 
 function assisted(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "assistant-"));
@@ -18,31 +21,37 @@ function assisted(t: TestContext) {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
   t.mock.method(console, "warn", () => {});
   const world = {
-    working: true, state: "s", hides: new Set<string>(), revision: 1, texts: [] as ReportText[], sinces: [] as number[], changes: 0,
+    hides: new Set<string>(), texts: [] as ReportText[], decisions: {} as Record<string, ReportDecision[]>, changes: 0,
     starts: [] as { settings: AssistantSettings; trust?: string }[], stops: [] as string[], checks: [] as { session: string; id: string; text: string }[],
     turn: false, full: 0.1, replies: new Map<string, string>(),
     begin: undefined as undefined | (() => Promise<StartOutcome>),
     tell: async (_: string, _wanted: () => boolean): Promise<any> => ({ kind: "sent" }), stop: async () => {},
-    ends: [] as (string | undefined)[], end: async () => {}, gone: false, sessions: [one], mark: 0, readHides: undefined as undefined | (() => void),
+    unfit: {} as Record<string, { version?: string } | undefined>, ends: [] as (string | undefined)[], end: async () => {}, gone: false, sessions: [one] as Row[], mark: 0, readHides: undefined as undefined | (() => void),
   };
   const build = () => createAssistant({ store: new AssistantStore(dir), hiddenMark: () => world.mark, hidden: async () => { world.readHides?.(); return world.hides; }, changed: () => { world.changes++; },
-    look: async () => ({ mark: { texts: { [key]: world.revision }, message: 0, state: world.state, working: world.working }, facts: async (since) => { world.sinces.push(since); return { sessions: world.sessions, texts: world.texts.filter(({ at }) => at > since) }; } }),
+    look: async () => ({ now: new Map(world.sessions.map(({ key }) => [key, { basis: String(world.texts.filter(({ session }) => session === key).length), message: 0, decisions: (world.decisions[key] ?? []).map(({ id }) => id) }])),
+      facts: async (keys: string[], notes: Notes) => ({ projects: world.sessions.filter(({ key }) => keys.includes(key)).map(({ project }) => project.key), facts: { projects: {}, ...(notes.summary ? { summary: notes.summary.text } : {}),
+        sessions: keys.map((key) => ({ ...world.sessions.find((one) => one.key === key)!, ...(notes.sessions[key]?.account ? { said: notes.sessions[key]!.account } : {}), found: notes.found.filter(({ session }) => session === key),
+          decisions: (world.decisions[key] ?? []).map((one) => ({ ...one, ...(notes.explained[one.id] ? { explained: true as const } : {}) })), texts: world.texts.filter(({ session, at }) => session === key && at > (notes.sessions[key]?.at ?? 0)) })) } }) }),
     sessions: {
       start: async (settings, _text, _wanted, trust) => { world.starts.push({ settings, trust }); return world.begin ? world.begin() : { kind: "started", conversationId: `s${world.starts.length}` }; },
       tell: async (session, text, wanted) => { const id = /^Check (\S+)/.exec(text)![1]!; world.checks.push({ session: session.id, id, text }); return world.tell(id, wanted); },
       stop: async ({ id }: AssistantSession) => { world.stops.push(id); await world.stop(); },
       end: async ({ short }) => { world.ends.push(short); await world.end(); },
       look: async () => world.gone ? undefined : { turn: world.turn, contextUsed: world.full },
-      reply: async (_, check) => ({ arrived: world.replies.has(check), ...(world.replies.get(check) ? { text: world.replies.get(check)! } : {}) }) } });
+      reply: async (_, check) => ({ arrived: world.replies.has(check), ...(world.replies.get(check) ? { text: world.replies.get(check)! } : {}) }), unfit: async (agent) => world.unfit[agent] } });
   let assistant = build();
   const api = { world, dir, get it() { return assistant; }, restart: () => { assistant = build(); },
-    says(text: string) { world.revision++; world.texts.push({ id: `r${world.revision}`, kind: "reply", session: key, at: Date.now() + 1, text }); },
-    answer(items: object[] = [], recap = "One session works.") { const { id } = world.checks.at(-1)!; world.replies.set(id, JSON.stringify({ check: id, recap, items })); },
+    says(text: string, session = key) { world.texts.push({ id: `r${world.texts.length}`, kind: "reply", session, at: Date.now() + 1, text }); },
+    answer(decisions: object[] = [], summary = "One session works.", more: object = {}) { const { id } = world.checks.at(-1)!; world.replies.set(id, JSON.stringify({ check: id, summary, decisions, ...more })); },
+    found: async () => (await assistant.notes()).found,
     /** Time in the timer's steps. */
     async pass(ms: number) { for (let gone = 0; gone < ms; gone += 15_000) { t.mock.timers.tick(15_000); await assistant.check(); } },
     saved: () => JSON.parse(readFileSync(join(dir, "assistant.json"), "utf8")) };
   return api;
 }
+/** A decision of the assistant's own, about the text T1. */
+const keep = (quote = "Should old files stay readable?", source = "T1") => ({ source, quote, ask: "Keep old files readable?", why: "It asked this before.", answers: [{ text: "Yes, keep them", leads: null }, { text: "No, drop them", leads: null }] });
 /** Turned on, with its first check answered. */
 async function running(t: TestContext) {
   const a = assisted(t);
@@ -51,7 +60,7 @@ async function running(t: TestContext) {
   await a.pass(15_000);
   a.answer();
   await a.pass(15_000);
-  assert.deepEqual([a.world.starts.length, a.world.checks.length, (await a.it.view()).recap, (await a.it.view()).checking], [1, 1, "One session works.", undefined]);
+  assert.deepEqual([a.world.starts.length, a.world.checks.length, (await a.it.view()).summary, (await a.it.view()).checking], [1, 1, "One session works.", undefined]);
   return a;
 }
 
@@ -70,7 +79,7 @@ test("off until the user turns it on, also after a restart", async (t) => {
   assert.deepEqual([(await a.it.view()).on, a.world.starts.length, a.world.checks.length], [true, 1, 1], "once on, it goes on after a restart, in the same session");
 });
 
-test("no check without a change, none while no session works but the last one, and none before the time is up", async (t) => {
+test("no check without a change, none before the time is up, and a new decision is a change while one that is gone is none", async (t) => {
   const a = await running(t);
   await a.pass(60 * minute);
   assert.equal(a.world.checks.length, 1);
@@ -84,14 +93,67 @@ test("no check without a change, none while no session works but the last one, a
   await a.pass(2 * minute);
   assert.equal(a.world.checks.length, 3);
   a.answer();
-  a.world.working = false;
-  a.world.state = "stopped"; // without another word
+  a.world.decisions[key] = [{ id: "stop", kind: "stopped", text: "It stopped.", answers: ["Continue", "Mark as finished"] }]; // without another word
   await a.pass(6 * minute);
-  assert.equal(a.world.checks.length, 4, "once more when the last session stops");
+  assert.equal(a.world.checks.length, 4, "once more when the session stops");
   a.answer();
-  a.world.state = "gone";
+  a.world.decisions[key] = [];
   await a.pass(60 * minute);
-  assert.equal(a.world.checks.length, 4);
+  assert.equal(a.world.checks.length, 4, "the user's own answer costs nothing");
+});
+
+test("a check carries only the sessions with something new, and the others keep their words", async (t) => {
+  const a = await running(t), account = (what: string, session = "S1", source = "T1") => ({ session, source, what, now: "It goes on.", gets: "Files", says: "are read." });
+  a.world.sessions = [one, two];
+  a.says("The lights are drawn.", two.key);
+  await a.pass(5 * minute);
+  assert.doesNotMatch(a.world.checks[1]!.text, /Read the format|Atlas/);
+  a.answer([], "Two go on.", { accounts: [account("Draws the lights.")] });
+  await a.pass(15_000);
+  a.says("The format is read.");
+  await a.pass(5 * minute);
+  assert.doesNotMatch(a.world.checks[2]!.text, /Draw the lights/);
+  a.answer([], "Two go on.", { accounts: [account("Reads the format.")] });
+  await a.pass(15_000);
+  assert.deepEqual((await a.it.notes()).what, { [two.key]: "Draws the lights.", [key]: "Reads the format." });
+  a.restart();
+  assert.equal((await a.it.notes()).what[key], "Reads the format.", "also after a restart");
+});
+
+test("an open decision keeps its first explanation and is not asked about again, and one the assistant left out does not repeat the check", async (t) => {
+  const a = await running(t), pick = (id: string): ReportDecision => ({ id, kind: "question", text: `Which of ${id}?`, answers: ["Old", "New"] });
+  a.world.decisions[key] = [pick("q1"), pick("q2")];
+  await a.pass(5 * minute);
+  a.answer([], "It asks.", { explains: [{ decision: "D1", ask: "Which format?", why: "Both work.", leads: [null, null] }] });
+  await a.pass(60 * minute);
+  assert.deepEqual([a.world.checks.length, Object.keys((await a.it.notes()).explained)], [2, ["q1"]]);
+  a.says("I wait.");
+  await a.pass(5 * minute);
+  assert.match(a.world.checks[2]!.text, /"text":"Which of q1\?","answers":\["Old","New"\],"explained":true/);
+  a.answer([], "It asks.", { explains: [{ decision: "D1", ask: "Which one?", why: "Both work.", leads: [null, null] }] });
+  await a.pass(15_000);
+  assert.deepEqual(Object.values((await a.it.notes()).explained).map(({ ask }) => ask), ["Which format?", "Which one?"], "D1 is now the one without words");
+  a.world.decisions[key] = [pick("q2")];
+  a.says("One is settled.");
+  await a.pass(5 * minute);
+  assert.deepEqual(Object.keys((await a.it.notes()).explained), ["q2"], "what is over goes");
+});
+
+test("Check now sends what changed at once, also what an earlier check brought no answer on, and says when there is nothing", async (t) => {
+  const a = await running(t);
+  assert.equal(await a.it.checkNow(), "nothing");
+  a.says("The news.");
+  assert.equal(await a.it.checkNow(), undefined);
+  assert.equal(a.world.checks.length, 2);
+  assert.equal(await a.it.checkNow(), "running");
+  a.world.replies.set(a.world.checks[1]!.id, "Sure!");
+  await a.pass(60 * minute);
+  assert.equal(a.world.checks.length, 2, "not by itself");
+  a.world.turn = true;
+  assert.equal(await a.it.checkNow(), "soon");
+  a.world.turn = false;
+  await a.pass(15_000);
+  assert.match(a.world.checks[2]!.text, /The news\./);
 });
 
 test("one check at a time, and none while the user has it answer something", async (t) => {
@@ -119,7 +181,7 @@ test("a changed interval holds at once, and another agent, model or effort takes
   const a = await running(t);
   a.says("More.");
   await a.pass(minute);
-  a.it.set({ agent: "claude", minutes: 1 });
+  a.it.set({ agent: "claude", model: "sonnet", minutes: 1 });
   await a.pass(15_000);
   assert.equal(a.world.checks.length, 2);
   a.answer();
@@ -135,11 +197,11 @@ test("a changed interval holds at once, and another agent, model or effort takes
   }
 });
 
-test("a new session takes over at half context, with the last recap and what still holds", async (t) => {
+test("a new session takes over at half context, with the last summary and what still holds", async (t) => {
   const a = await running(t);
   a.says("Should old files stay readable?");
   await a.pass(5 * minute);
-  a.answer([{ kind: "question", source: "T1", quote: "Should old files stay readable?", text: "It asks about old files." }], "It asks something.");
+  a.answer([keep()], "It asks something.");
   a.world.full = 0.5;
   await a.pass(15_000);
   a.world.begin = async () => { a.world.full = 0; return { kind: "started", conversationId: "fresh" }; };
@@ -147,8 +209,8 @@ test("a new session takes over at half context, with the last recap and what sti
   await a.pass(6 * minute);
   const last = a.world.checks.at(-1)!;
   assert.deepEqual([a.world.stops, last.session, a.world.checks.length], [["s1"], "fresh", 3]);
-  assert.match(last.text, /"yourLastRecap":"It asks something\."/);
-  assert.match(last.text, /"yourEarlierItem":\{"kind":"question","quote":"Should old files stay readable\?"\}/);
+  assert.match(last.text, /"yourLastSummary":"It asks something\."/);
+  assert.match(last.text, /"yourDecision":\{"ask":"Keep old files readable\?","quote":"Should old files stay readable\?"\}/);
 });
 
 test("a session that cannot be stopped is not joined by a second one", async (t) => {
@@ -166,8 +228,8 @@ test("a bad reply keeps the last good answer, and what it was about goes with th
   await a.pass(5 * minute);
   a.world.replies.set(a.world.checks.at(-1)!.id, "Sure! Here is what I think.");
   await a.pass(15_000);
-  const { recap, problem, ...view } = (await a.it.view());
-  assert.deepEqual([recap, view.checked, problem!.text], ["One session works.", checked, "The assistant’s last answer was left out: it was not in the right form"]);
+  const { summary, problem, ...view } = (await a.it.view());
+  assert.deepEqual([summary, view.checked, problem!.text], ["One session works.", checked, "The assistant’s last answer was left out: it was not in the right form"]);
   await a.pass(30 * minute);
   assert.equal(a.world.checks.length, 2, "it is not asked again about the same");
   a.says("The second news.");
@@ -178,23 +240,68 @@ test("a bad reply keeps the last good answer, and what it was about goes with th
   assert.equal((await a.it.view()).problem, undefined);
 });
 
-test("an invented quote never shows, and a dismissed item stays away", async (t) => {
+test("an invented quote never shows, and what the user dismissed or answered stays away", async (t) => {
   const a = await running(t);
   a.says("Should old files stay readable? I need to know.");
   await a.pass(5 * minute);
-  const items = [{ kind: "question", source: "T1", quote: "Should old files stay readable?", text: "It asks." }, { kind: "problem", source: "T1", quote: "I will delete the folder.", text: "It deletes." }];
-  a.answer(items);
+  a.answer([keep(), keep("I will delete the folder.")]);
   await a.pass(15_000);
-  const [found, ...others] = (await a.it.view()).items;
-  assert.deepEqual([found!.text, others], ["It asks.", []]);
+  const [found, ...others] = await a.found();
+  assert.deepEqual([found!.explained.ask, others], ["Keep old files readable?", []]);
   a.world.hides.add(one.project.key);
-  assert.deepEqual([(await a.it.view()).items, (await a.it.view()).recap], [[], undefined], "nothing of a project the user hides");
+  assert.deepEqual([await a.found(), (await a.it.view()).summary], [[], undefined], "nothing of a project the user hides");
   a.world.hides.clear();
-  assert.deepEqual([a.it.dismiss("0".repeat(32)), a.it.dismiss(found!.id)], [false, true]);
-  assert.deepEqual((await a.it.view()).items, []);
+  a.it.settle([found!]);
+  assert.deepEqual(await a.found(), []);
   a.says("More.");
   await a.pass(5 * minute);
-  assert.doesNotMatch(a.world.checks.at(-1)!.text, /yourEarlierItem/);
+  assert.doesNotMatch(a.world.checks.at(-1)!.text, /"yourDecision":/);
+  Object.assign(a.world.texts[1]!, { at: Date.now() + 1 }); // its words are in another check
+  a.answer();
+  a.says("Still waiting.");
+  await a.pass(5 * minute + 15_000);
+  a.answer([keep("Should old files stay", "T2")]);
+  await a.pass(15_000);
+  assert.deepEqual(await a.found(), [], "also when a later check finds it again, in part of the words");
+});
+
+test("what it found stands until a check of that session answers without it", async (t) => {
+  const a = await running(t);
+  a.world.sessions = [one, two];
+  a.says("Should old files stay readable?");
+  await a.pass(5 * minute);
+  a.answer([keep(undefined, "T1")]);
+  a.says("The lights are drawn.", two.key);
+  await a.pass(6 * minute);
+  a.answer();
+  await a.pass(15_000);
+  const [found] = await a.found();
+  assert.ok(found, "a check of another session says nothing of it");
+  a.says("I still wait for that.");
+  await a.pass(5 * minute);
+  a.answer([keep("old files stay readable", "T2")]); // after its newest text
+  await a.pass(15_000);
+  assert.deepEqual((await a.found()).map(({ id }) => id), [found!.id], "in other words it is still the same card");
+  a.says("It is settled.");
+  await a.pass(5 * minute);
+  a.answer();
+  await a.pass(15_000);
+  assert.deepEqual(await a.found(), []);
+});
+
+test("two decisions that come of one earlier decision are two cards", async (t) => {
+  const a = await running(t);
+  a.says("Shall I delete the data? Shall I restart the server?");
+  await a.pass(5 * minute);
+  a.answer([keep("Shall I delete the data? Shall I restart the server?")]);
+  await a.pass(15_000);
+  const [before] = await a.found();
+  a.says("I still wait.");
+  await a.pass(5 * minute);
+  a.answer([keep("Shall I delete the data?", "T2"), keep("Shall I restart the server?", "T2")]);
+  await a.pass(15_000);
+  const ids = (await a.found()).map(({ id }) => id);
+  assert.deepEqual([ids.length, new Set(ids).size, ids.includes(before!.id)], [2, 2, true]);
 });
 
 test("a check is saved before it is sent, and one of unknown outcome is never sent again, also after a restart", async (t) => {
@@ -223,7 +330,7 @@ test("one of unknown outcome that did arrive counts, and its answer is read afte
   a.restart();
   a.answer([], "It is read.");
   await a.pass(15_000);
-  assert.deepEqual([a.world.checks.length, (await a.it.view()).recap], [2, "It is read."]);
+  assert.deepEqual([a.world.checks.length, (await a.it.view()).summary], [2, "It is read."]);
 });
 
 test("a check that was refused was not sent: the panel says why, and it is tried after the usual time", async (t) => {
@@ -273,7 +380,7 @@ test("Pause stops a check under way and drops its answer", async (t) => {
   a.world.turn = false;
   a.answer([], "Too late.");
   await a.pass(60 * minute);
-  assert.deepEqual([(await a.it.view()).recap, a.world.checks.length], ["One session works.", 2]);
+  assert.deepEqual([(await a.it.view()).summary, a.world.checks.length], ["One session works.", 2]);
   a.restart();
   await a.pass(60 * minute);
   assert.equal(a.world.checks.length, 2);
@@ -333,14 +440,14 @@ test("Pause while Turn on still stops the old session starts no new one, and wha
   assert.deepEqual([before, after, (await a.it.view()).problem], [true, false, undefined]);
 });
 
-test("once a project it was told of is hidden, a new session takes over without the recap", async (t) => {
+test("once a project it was told of is hidden, a new session takes over without its words", async (t) => {
   const a = await running(t);
   a.world.hides.add(one.project.key);
-  a.world.sessions = [{ ...one, project: { key: "orchestrator:/srv/b", name: "Borealis" } }]; // what still shows
+  a.world.sessions = [{ ...one, project: borealis }]; // what still shows
   a.says("News.");
   await a.pass(6 * minute);
   assert.deepEqual([a.world.stops, a.world.starts.length, a.world.checks.at(-1)!.session], [["s1"], 2, "s2"]);
-  assert.doesNotMatch(a.world.checks.at(-1)!.text, /yourLastRecap/);
+  assert.doesNotMatch(a.world.checks.at(-1)!.text, /yourLastSummary/);
 });
 
 test("a press made while a start runs starts no second one when that start ends unknown", async (t) => {
@@ -392,7 +499,7 @@ test("one session gets at most four checks", async (t) => {
 
 test("a session keeps what it was told of, also by a check without an answer, until a hidden project ends it", async (t) => {
   const a = await running(t);
-  a.world.sessions = [one, { ...one, key: "claude:two", project: { key: "orchestrator:/srv/b", name: "Borealis" } }];
+  a.world.sessions = [one, two];
   a.says("News.");
   await a.pass(5 * minute); // never answered
   await a.pass(5 * minute);
@@ -401,33 +508,34 @@ test("a session keeps what it was told of, also by a check without an answer, un
   await a.pass(5 * minute);
   a.answer([], "Borealis goes on too.");
   await a.pass(15_000);
-  assert.equal((await a.it.view()).recap, "Borealis goes on too.");
+  assert.equal((await a.it.view()).summary, "Borealis goes on too.");
   a.world.hides.add("orchestrator:/srv/b");
-  assert.equal((await a.it.view()).recap, undefined);
+  assert.equal((await a.it.view()).summary, undefined);
   a.says("Still Atlas.");
   await a.pass(6 * minute);
   assert.deepEqual([a.world.stops, a.world.checks.at(-1)!.session], [["s1"], "s2"]);
   assert.doesNotMatch(a.world.checks.at(-1)!.text, /Borealis/);
 });
 
-test("a finding about a message to a project goes when that project is hidden, and the others keep only their quote", async (t) => {
-  const a = await running(t), two: ReportSession = { ...one, key: "claude:two", project: { key: "orchestrator:/srv/b", name: "Borealis" } };
+test("nothing written by one that knew of a hidden project shows or is sent, and its sessions are told anew", async (t) => {
+  const a = await running(t);
   a.world.sessions = [one, two];
-  a.says("Rotate the signing key of Borealis.");
-  Object.assign(a.world.texts.at(-1)!, { kind: "message", to: two.key });
-  a.says("The parser needs a decision.");
+  a.says("Should old files stay readable?");
+  a.says("The lights are drawn.", two.key);
   await a.pass(5 * minute);
-  a.answer([{ kind: "problem", source: "T1", quote: "Rotate the signing key", text: "Atlas waits for Borealis." }, { kind: "question", source: "T2", quote: "The parser needs a decision.", text: "Borealis needs it too." }]);
+  a.answer([keep(undefined, "T2")], "Atlas waits for Borealis.", { accounts: [{ session: "S2", source: "T2", what: "Reads for Borealis.", now: "It asks.", gets: "Files", says: "are read." }], projects: [{ project: "P1", what: "A map for Borealis" }] });
   await a.pass(15_000);
-  assert.equal((await a.it.view()).items.length, 2);
-  a.world.hides.add(two.project.key);
-  assert.deepEqual((await a.it.view()).items.map(({ quote, text }) => [quote, text]), [["The parser needs a decision.", ""]]);
+  assert.equal((await a.found()).length, 1);
+  a.world.hides.add(borealis.key);
   a.world.sessions = [one];
-  a.says("Still Atlas.");
+  assert.deepEqual(await a.it.notes(), { what: {}, explained: {}, found: [] });
   await a.pass(6 * minute);
-  assert.equal(a.world.checks.at(-1)!.session, "s2");
-  assert.match(a.world.checks.at(-1)!.text, /"yourEarlierItem":\{"kind":"question"/);
-  assert.doesNotMatch(a.world.checks.at(-1)!.text, /Borealis|signing key/);
+  const last = a.world.checks.at(-1)!;
+  assert.deepEqual([last.session, a.world.checks.length], ["s2", 3], "without another word of the session");
+  assert.match(last.text, /Should old files stay readable\?/);
+  assert.doesNotMatch(last.text, /Borealis|"(yourDecision|yourAccount|yourWords|yourLastSummary)":/);
+  await a.pass(60 * minute);
+  assert.equal(a.world.checks.length, 3, "once, also when no answer comes");
 });
 
 test("a check called off by Pause is not revived by Turn on", async (t) => {
@@ -442,28 +550,6 @@ test("a check called off by Pause is not revived by Turn on", async (t) => {
   await a.pass(15_000);
   assert.deepEqual([asked, a.world.checks.length, (await a.it.view()).problem], [[true, false], 3, undefined]);
   assert.match(a.world.checks.at(-1)!.text, /News\./);
-});
-
-test("a repeated finding keeps its recipient's project after that session left the graph", async (t) => {
-  const a = await running(t), two: ReportSession = { ...one, key: "claude:two", project: { key: "orchestrator:/srv/b", name: "Borealis" } };
-  a.world.sessions = [one, two];
-  a.says("Rotate the signing key of Borealis.");
-  Object.assign(a.world.texts.at(-1)!, { kind: "message", to: two.key });
-  const found = () => a.answer([{ kind: "problem", source: "T1", quote: "Rotate the signing key", text: "It waits." }]);
-  await a.pass(5 * minute);
-  found();
-  await a.pass(15_000);
-  a.world.sessions = [one];
-  a.says("Something else.");
-  await a.pass(5 * minute);
-  found();
-  await a.pass(15_000);
-  assert.equal((await a.it.view()).items.length, 1);
-  a.world.hides.add(two.project.key);
-  assert.deepEqual((await a.it.view()).items, []);
-  a.says("Still Atlas.");
-  await a.pass(6 * minute);
-  assert.doesNotMatch(a.world.checks.at(-1)!.text, /signing key/);
 });
 
 test("hiding a project while a check is on its way calls it off", async (t) => {
@@ -488,8 +574,8 @@ test("nothing is sent of a project hidden while the texts are read, or while nob
   a.world.hides.clear();
   a.world.readHides = () => { throw new Error("The list of hidden workspaces could not be read"); };
   await a.pass(30 * minute);
-  const { recap, items, problem } = await a.it.view();
-  assert.deepEqual([a.world.checks.length, recap, items, problem!.text], [1, undefined, [], "The list of hidden workspaces could not be read"]);
+  const { summary, problem } = await a.it.view();
+  assert.deepEqual([a.world.checks.length, summary, await a.found(), problem!.text], [1, undefined, [], "The list of hidden workspaces could not be read"]);
   a.world.readHides = undefined;
   await a.pass(15_000);
   assert.equal(a.world.checks.length, 2, "and it goes on once that can be told");
@@ -520,11 +606,54 @@ test("Pause holds when it cannot be saved, and a record that cannot be read keep
   assert.deepEqual([(await a.it.view()).on, a.world.stops, a.world.checks.length], [false, ["s1"], 1]);
 
   mkdirSync(a.dir);
-  writeFileSync(join(a.dir, "assistant.json"), '{"on":true,"check":{}}');
+  writeFileSync(join(a.dir, "assistant.json"), '{"on":true,"check":{},"notes":{}}');
   a.restart();
   await a.pass(30 * minute);
   assert.ok(a.it.unavailable);
   assert.deepEqual([(await a.it.view()).on, a.world.starts.length, a.world.checks.length], [false, 1, 1]);
   await assert.rejects(a.it.on());
-  assert.equal(readFileSync(join(a.dir, "assistant.json"), "utf8"), '{"on":true,"check":{}}', "nothing is written over it");
+  assert.equal(readFileSync(join(a.dir, "assistant.json"), "utf8"), '{"on":true,"check":{},"notes":{}}', "nothing is written over it");
+});
+
+test("an agent that cannot run now is named with its version, and with the one that can", async (t) => {
+  const a = await running(t);
+  a.says("News.");
+  a.world.tell = async () => ({ kind: "refused", reason: "Not yet checked with Claude Code 9.9.9" });
+  await a.pass(5 * minute);
+  a.world.unfit = { claude: { version: "9.9.9" } };
+  assert.deepEqual((await a.it.view()).unfit, { version: "9.9.9", other: { agent: "codex" } });
+  a.world.unfit.codex = {};
+  assert.deepEqual((await a.it.view()).unfit, { version: "9.9.9" });
+  a.it.set({ agent: "codex", minutes: 5 });
+  a.world.unfit = { codex: {} };
+  assert.deepEqual((await a.it.view()).unfit, { other: { agent: "claude", model: "sonnet" } }, "with the model someone who never chose one gets");
+  a.world.unfit = {};
+  assert.equal((await a.it.view()).unfit, undefined, "any other problem says itself what it is");
+});
+
+test("a record from before the notes keeps the choices, the session and what was dismissed, and one full check follows", async (t) => {
+  const a = assisted(t), file = join(a.dir, "assistant.json"), source = { id: "r0", kind: "reply", session: key, at: 5, text: "Should old files stay readable?" };
+  const old = { on: true, settings: { agent: "claude", minutes: 7 }, session: { agent: "claude", id: "s0", startedAt: 1, checks: 2, replied: true, told: [one.project.key] }, last: { at: 5, mark: { texts: { [key]: 1 }, message: 0, state: "s", working: false } }, covered: 5,
+    check: { id: "old", at: 5, sources: [{ ...source, label: "T1" }], sessions: [one] }, answer: { recap: "Old words.", items: [{ id: "f", kind: "question", text: "It asks.", quote: "Should old files", source, about: [one.project.key], session: one }], at: 5, projects: [one.project.key] },
+    dismissed: [{ source: "r0", quote: "Should old files stay readable?" }] };
+  writeFileSync(file, JSON.stringify(old));
+  a.restart();
+  assert.deepEqual([a.it.unavailable, a.it.settings, (await a.it.view()).session, (await a.it.view()).summary, await a.found()], [undefined, { agent: "claude", model: "sonnet", minutes: 7 }, { agent: "claude", id: "s0" }, undefined, []]);
+  a.says("Should old files stay readable? I wait.");
+  a.world.replies.set("old", JSON.stringify({ check: "old", recap: "Late.", items: [] }));
+  await a.pass(30_000);
+  assert.deepEqual([a.world.stops, a.world.checks.length], [["s0"], 1], "another model takes a new session");
+  a.answer([keep()]);
+  await a.pass(15_000);
+  assert.deepEqual([(await a.it.view()).summary, await a.found()], ["One session works.", []], "Dismiss from before still holds");
+  // From now on no model means that the user chose Default.
+  a.it.set({ agent: "claude", minutes: 7 });
+  a.restart();
+  assert.deepEqual(a.it.settings, { agent: "claude", minutes: 7 });
+  writeFileSync(file, JSON.stringify({ ...old, settings: { agent: "claude", model: "haiku", minutes: 7 } }));
+  a.restart();
+  assert.equal(a.it.settings.model, "haiku");
+  rmSync(file);
+  a.restart();
+  assert.deepEqual(a.it.settings, { agent: "claude", model: "sonnet", minutes: 5 });
 });

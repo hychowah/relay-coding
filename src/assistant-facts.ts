@@ -1,68 +1,66 @@
-// What the page assistant is told about: the sessions the graph shows, with what they say now and what was written since
-// a time. Only what the graph shows goes in, so nothing of a hidden project does, nor of the assistant's own sessions,
-// which the server leaves out of the graph's listing. Reading starts and sends nothing.
+// What the page assistant is told about: the sessions the graph shows, what they say now and what was written since the
+// last check of each, with the decisions For you lists for them. Only what the graph shows goes in, so nothing of a
+// hidden project does, nor of the assistant's own sessions, which the server leaves out of the graph's listing. Reading
+// starts and sends nothing.
 import { createHash } from "node:crypto";
 import type { Opened } from "./agent-conversations.ts";
-import { clip, type ReportFacts, type ReportSession, type ReportText } from "./assistant-report.ts";
+import type { Notes, Stamp } from "./assistant-notes.ts";
+import type { ReportFacts, ReportSession, ReportText } from "./assistant-report.ts";
+import type { Known } from "./for-you.ts";
 import type { MailboxLog, Side } from "./mailbox-log.ts";
-import type { Graph, GraphSession } from "./session-graph.ts";
+import type { GraphSession } from "./session-graph.ts";
 
-const CONVERSATIONS = 40, TEXTS_EACH = 12; // the newest conversations read for a check, and the newest texts of each
+const TEXTS_EACH = 12; // the newest texts of a conversation a check reads
 
-/** What the sessions stood at, to tell whether anything changed. `texts`: each session's latest reply; `message`: the
-    newest message between them; `state`: a digest of what they are and say of themselves; `working`: one runs a turn. */
-export interface Mark { texts: Record<Side, number>; message: number; state: string; working: boolean }
-/** Whether sessions wrote anything since `last`, or changed while one ran. What only time or the user changed is neither.
-    Before the first check, all of it is new. */
-export function changedSince(last: Mark | undefined, now: Mark) {
-  if (!last) return Object.keys(now.texts).length > 0;
-  return now.message > last.message || Object.entries(now.texts).some(([key, at]) => at > (last.texts[key] ?? 0))
-    || (now.state !== last.state && (now.working || last.working));
+export interface Look {
+  now: ReadonlyMap<Side, Stamp>;
+  /** The texts of these sessions, read only for a check, with what `notes` say of them. `projects`: every one they speak of. */
+  facts(keys: Side[], notes: Notes): Promise<{ facts: ReportFacts; projects: Side[] }>;
 }
 
-export interface Look { mark: Mark; /** The texts themselves, read only for a check. */ facts(since: number): Promise<Pick<ReportFacts, "sessions" | "texts">> }
-
 /** Looks at the sessions; undefined, or a throw, while the mailbox cannot be read. */
-export function createAssistantFacts({ graph, mailbox, read }: { graph: () => Promise<Graph>; mailbox: Pick<MailboxLog, "newest">;
+export function createAssistantFacts({ known, mailbox, read }: { known: () => Promise<Known>; mailbox: Pick<MailboxLog, "newest">;
   read: (conversation: GraphSession["conversation"]) => Promise<Pick<Opened, "page"> | undefined> }) {
   return async (): Promise<Look | undefined> => {
-    const shown = await graph();
-    if (shown.incomplete) return;
-    const rows = shown.projects.flatMap(({ key, name, orchestrator, sessions }) => [...(orchestrator ? [orchestrator] : []), ...sessions].map((session) => ({ session, project: { key, name } })));
-    const keys = new Set(rows.map(({ session }) => session.key)), between = (after: number) => {
-      const found = mailbox.newest(after);
+    const { graph, decisions } = await known();
+    if (graph.incomplete) return;
+    const rows = new Map(graph.projects.flatMap(({ key, name, orchestrator, sessions }) => [...(orchestrator ? [orchestrator] : []), ...sessions].map((session) => [session.key, { session, project: { key, name } }] as const)));
+    const between = () => {
+      const found = mailbox.newest(0);
       if ("unavailable" in found) { if (found.missing) return []; throw new Error("The mailbox could not be read"); }
-      return found.messages.filter(({ from, to }) => keys.has(from) && (!to || keys.has(to)));
+      return found.messages.filter(({ from, to }) => rows.has(from) && (!to || rows.has(to)));
     };
-    const questions = shown.waiting.flatMap((item) => item.kind === "question" && !item.answering && keys.has(item.session) ? [item] : []);
-    const state = createHash("sha256").update(JSON.stringify([questions.map(({ id }) => id).sort(), rows.map(({ session: { key, state, stage, report } }) => {
+    const messages = between(), of = (key: Side) => decisions.filter(({ session }) => session === key);
+    const now = new Map([...rows].map(([key, { session: { replyRevision, stage, report } }]) => {
       const { at: _, ...said } = report ?? {};
-      return [key, state, stage, said];
-    }).sort(([a], [b]) => String(a) < String(b) ? -1 : 1)])).digest("hex");
+      return [key, { basis: createHash("sha256").update(JSON.stringify([replyRevision, stage, said])).digest("hex").slice(0, 32), message: Math.max(0, ...messages.filter(({ from }) => from === key).map(({ at }) => at)),
+        decisions: of(key).map(({ id }) => id) }] as const;
+    }));
     return {
-      mark: { state, working: rows.some(({ session }) => session.state === "working"), message: Math.max(0, ...between(0).map(({ seq }) => seq)),
-        texts: Object.fromEntries(rows.map(({ session: { key, replyRevision } }) => [key, replyRevision])) },
-      async facts(since) {
-        const sessions = rows.map(({ session: { key, conversation, title, state, stage }, project }): ReportSession => ({ key, conversation, title, project, state, ...(stage ? { stage } : {}) }));
-        const texts: ReportText[] = [
-          ...questions.map(({ id, session, at, text, choices }): ReportText => ({ id: `question:${id}`, kind: "question", session, at, text: clip([text, ...choices.map((choice) => `- ${choice}`)].join("\n")) })),
-          ...rows.flatMap(({ session: { key, report } }): ReportText[] => {
-            if (!report) return [];
+      now,
+      async facts(keys, notes) {
+        const speaks = new Set<Side>(), nameOf = (key: Side) => { const row = rows.get(key)!; speaks.add(row.project.key); return row.session.title || "Untitled session"; };
+        const sessions = await Promise.all(keys.map(async (key): Promise<ReportSession> => {
+          const { session: { conversation, title, state, stage, report, waitsFor }, project } = rows.get(key)!, note = notes.sessions[key], since = note?.at ?? 0;
+          speaks.add(project.key);
+          const texts: ReportText[] = messages.filter(({ from, to, at }) => (from === key || to === key) && at > since)
+            .map(({ id, from, to, at, text }) => ({ id: `message:${id}`, kind: "message", session: from, ...(to ? { to: nameOf(to) } : {}), at, text }));
+          if (report) {
             const { at, purpose, now, done, next, decided } = report, part = (name: string, items: string[]) => items.length ? [`${name}: ${items.join("; ")}`] : [];
             const text = [...part("Purpose", purpose ? [purpose] : []), ...part("Done", done), ...part("Now", now ? [now] : []), ...part("Next", next), ...part("The user decided", decided)].join("\n");
-            return text ? [{ id: `status:${key}:${at}`, kind: "status", session: key, at, text: clip(text) }] : [];
-          }),
-          ...between(since).map(({ id, from, to, at, text }): ReportText => ({ id: `message:${id}`, kind: "message", session: from, ...(to ? { to } : {}), at, text: clip(text) })),
-        ];
-        // One that is merged or closed says when that was, and may have written since.
-        const recent = rows.map(({ session }) => session).filter((session) => session.since > since || session.state === "merged" || session.state === "closed").sort((a, b) => b.since - a.since).slice(0, CONVERSATIONS);
-        for (const { key, conversation } of recent) {
+            if (text) texts.push({ id: `status:${key}`, kind: "status", session: key, at, text });
+          }
           // One that cannot be read now adds nothing; its next text comes with a later check.
-          const blocks = (await read(conversation).catch(() => undefined))?.page.blocks ?? [];
-          texts.push(...blocks.flatMap((block): ReportText[] => (block.kind === "agent" || block.kind === "user") && block.at > since && block.text.trim()
-            ? [{ id: `reply:${key}:${block.id}`, kind: block.kind === "agent" ? "reply" : "user", session: key, at: block.at, text: clip(block.text) }] : []).slice(-TEXTS_EACH));
-        }
-        return { sessions, texts };
+          const said = ((await read(conversation).catch(() => undefined))?.page.blocks ?? []).flatMap((block): ReportText[] => (block.kind === "agent" || block.kind === "user") && block.text.trim()
+            ? [{ id: `reply:${key}:${block.id}`, kind: block.kind === "agent" ? "reply" : "user", session: key, at: block.at, text: block.text }] : []);
+          const some = said.filter(({ at }) => at > since).slice(-TEXTS_EACH), last = said.findLast(({ kind }) => kind === "reply");
+          texts.push(...(last && !some.includes(last) ? [last] : []), ...some);
+          const other = waitsFor && rows.has(waitsFor) ? notes.sessions[waitsFor]?.account : undefined;
+          return { key, conversation, title: title || "Untitled session", project, state, ...(stage ? { stage } : {}), ...(waitsFor && rows.has(waitsFor) ? { waitsFor: other ? (nameOf(waitsFor), `${other.gets} ${other.says}`) : nameOf(waitsFor) } : {}),
+            ...(note?.account ? { said: note.account } : {}), found: notes.found.filter((one) => one.session === key),
+            decisions: of(key).map(({ id, kind, text, answers, own }) => ({ id, kind, text, answers, ...(own ? { own } : {}), ...(notes.explained[id] ? { explained: true as const } : {}) })), texts };
+        }));
+        return { facts: { sessions, projects: Object.fromEntries(Object.entries(notes.projects).map(([key, { what }]) => [key, what])), ...(notes.summary ? { summary: notes.summary.text } : {}) }, projects: [...speaks] };
       },
     };
   };

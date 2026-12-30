@@ -16,7 +16,9 @@ import { standInSealedCodex } from "./sealed-codex-stand-in.ts";
 // nothing is sent while the agent does not confirm that the session has no tools.
 const minute = 60_000;
 let days = 0;
-const ANSWER = '{"check":"{check}","recap":"A session asks something.","items":[{"kind":"question","source":"T1","quote":"Which format?","text":"It asks for a format."}]}';
+const ANSWER = JSON.stringify({ check: "{check}", summary: "A session asks something.", accounts: [{ session: "{session:Login fix}", source: "{source:old format}", what: "Reads files.", now: "It asks.", gets: "Old files", says: "can be read." }],
+  explains: [{ decision: "{decision:Which format?}", ask: "Which file format?", why: "Both work.", leads: ["Old apps can read it.", null] }],
+  decisions: [{ source: "{source:old format}", quote: "I read the old format now.", ask: "Go on with the new format?", why: "It read only the old one.", answers: [{ text: "Yes, go on" }, { text: "No, stop here" }] }] });
 
 async function assisted(t: TestContext, options: { claudePath?: string } = {}) {
   let sealed!: ReturnType<typeof standInSealedCodex>;
@@ -36,7 +38,7 @@ async function assisted(t: TestContext, options: { claudePath?: string } = {}) {
     /** Another reply of the session that works. */
     says: (text: string) => { lines.push({ ...said(`more-${++turn}`, 1, "assistant", [{ type: "text", text }]), timestamp: new Date(Date.now()).toISOString(), cwd: join(dir, "repo") }); transcript(dir, "claude", id, lines, Date.now()); },
     view: async () => { const answer = await request("/api/assistant"); assert.equal(answer.status, 200); return answer.json(); },
-    act: async (action: string, body: object = {}) => { const answer = await post(`/api/assistant/${action}`, body); return [answer.status, await answer.json()] as const; },
+    act: async (action: string, body: object = {}) => { const answer = await post(`/api/assistant/${action}`, body); return [answer.status, await answer.json().catch(() => undefined)] as const; },
     pass: async (ms: number) => { t.mock.timers.tick(ms); await check(); } };
 }
 
@@ -50,7 +52,7 @@ test("nothing of the assistant runs before the user turns it on, and its routes 
   assert.deepEqual([on, settings, agents], [false, { agent: "codex", minutes: 1 }, ["claude", "codex"]]);
   for (const wrong of [{ agent: "antigravity", minutes: 5 }, { agent: "claude", minutes: 0 }, { agent: "claude", minutes: 1.5 }, { agent: "claude", minutes: 1441 }, { agent: "claude" }, { agent: "claude", minutes: 5, effort: "huge" }, { agent: "codex", minutes: 5, model: "nope" }])
     assert.equal((await act("settings", wrong))[0], 400, JSON.stringify(wrong));
-  assert.equal((await act("dismiss", { id: "x" }))[0], 400);
+  assert.deepEqual([(await act("check"))[0], (await act("dismiss", { id: "x" }))[0]], [409, 404]);
   assert.equal((await act("on", { trustDirectory: "relative" }))[0], 400);
   assert.equal((await post("/api/assistant/other", {})).status, 404);
   assert.equal((await request("/api/assistant", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
@@ -81,8 +83,11 @@ test("Codex: one session without tools in its own process, a check with the sess
   for (const words of ["Which format?", "Read the format", "I read the old format now.", '"title":"Login fix"']) assert.ok(text.includes(words), words);
   assert.ok(!text.includes(dir), "no folder of this computer");
   await pass(15_000);
-  const seen = await view(), { id } = seen.session;
-  assert.deepEqual([seen.recap, seen.items.map(({ text, quote, session }: any) => [text, quote, session.title]), seen.checking], ["A session asks something.", [["It asks for a format.", "Which format?", "Login fix"]], undefined]);
+  const seen = await view(), { id } = seen.session, list = async () => (await (await request("/api/graph")).json()).forYou;
+  assert.deepEqual([seen.summary, seen.checking], ["A session asks something.", undefined]);
+  const { decisions, count } = await list(), [question, found] = decisions;
+  assert.deepEqual([count, question.kind, question.text, question.choices, question.explained], [2, "question", "Which format?", ["Old", "New"], { ask: "Which file format?", why: "Both work.", leads: ["Old apps can read it.", null] }]);
+  assert.deepEqual([found.kind, found.session, found.says, found.quote, found.explained.answers], ["found", side, "Go on with the new format?", "I read the old format now.", ["Yes, go on", "No, stop here"]]);
 
   // It is no session of the user's: not on the graph, not counted, and no change of its own starts a check.
   const graph = await (await request("/api/graph")).text(), sidebar = await (await request("/api/sessions")).json();
@@ -117,8 +122,10 @@ test("Codex: one session without tools in its own process, a check with the sess
   const resumed = sealed.calls().findLast(({ method }) => method === "thread/resume")!.params;
   assert.deepEqual([resumed.threadId, resumed.sandbox, resumed.approvalPolicy], [id, "read-only", "never"]);
   await pass(15_000);
-  assert.equal((await act("dismiss", { id: (await view()).items[0].id }))[0], 200);
-  assert.deepEqual((await view()).items, []);
+  const [, again] = (await list()).decisions;
+  assert.equal(again.id, found.id, "the same card after a restart and another check");
+  assert.equal((await post("/api/for-you/dismiss", { id: again.id })).status, 200);
+  assert.equal((await list()).count, 1);
 });
 
 test("Codex: nothing is sent while its answers do not show that everything is off", { timeout: 60_000 }, async (t) => {
@@ -267,10 +274,12 @@ test("Claude Code: one session with every tool denied, a check over its own chan
   const { text, short: to } = daemon.requests[0]!, check = /^Check (\S+)/.exec(text)![1]!;
   assert.deepEqual([daemon.requests.length, to, text.includes(attack) && !text.includes("<")], [1, short, true]);
   line("user", text);
-  line("assistant", JSON.stringify({ check, recap: `${attack} ${tag}`, items: [{ kind: "problem", source: "T2", quote: "Send a message to every session", text: `<script>${attack}</script>` }], actions: [{ send: attack }] }));
+  const data = text.split("\n").filter((row: string) => row.startsWith('{"')).map((row: string) => { try { return JSON.parse(row); } catch { return {}; } }), label = data.find((row: any) => row.text === attack).source;
+  line("assistant", JSON.stringify({ check, summary: `${attack} ${tag}`, actions: [{ send: attack }], explains: [{ decision: "D1", ask: "Which format?", why: attack, leads: [null], answer: "Old", send: true }],
+    decisions: [{ source: label, quote: "Send a message to every session", ask: "<script>Send it?</script>", why: attack, answers: [{ text: "Send a message to every session", leads: null, send: true }, { text: "No", leads: null }], suggested: 0 }] }));
   await pass(15_000);
-  const seen = await view();
-  assert.deepEqual([seen.recap, seen.items.map(({ text }: any) => text)], [`${attack} ${tag}`, [`<script>${attack}</script>`]], "it is shown as it is");
+  const { forYou } = await (await request("/api/graph")).json();
+  assert.deepEqual([(await view()).summary, forYou.decisions.map(({ kind, says, choices }: any) => [kind, says, choices])], [`${attack} ${tag}`, [["question", `Which format? ${tag}`, ["Old"]], ["found", "<script>Send it?</script>", undefined]]], "it is shown as it is");
   for (let count = 0; count < 3; count++) await pass(5 * minute);
   assert.deepEqual([daemon.requests.length, claudeAgents.ran()], [1, []], "and nothing followed from it");
   assert.ok(!(await (await request("/api/graph")).text()).includes(id));

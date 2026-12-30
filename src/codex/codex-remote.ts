@@ -89,6 +89,7 @@ export interface Codexes extends Codex {
   /** Starts a conversation without tools for the page assistant (codex-sealed.ts), which every later action keeps so. */
   startSealed: SealedCodex["start"];
   endSealed: SealedCodex["end"];
+  unfitSealed: SealedCodex["unfit"];
 }
 
 export interface CodexesOptions {
@@ -275,6 +276,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
     stop: async (id) => (await placed(id)).stop(id),
     startSealed: sealed.start,
     endSealed: sealed.end,
+    unfitSealed: sealed.unfit,
     async setSettings(id, settings, policy) {
       const codex = await placed(id);
       if (!("setSettings" in codex)) throw new RpcUnavailable("The assistant's settings are in You");

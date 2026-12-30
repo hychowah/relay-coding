@@ -6,7 +6,7 @@
 import type { StartOutcome } from "../config.ts";
 import { CannotContinue, start } from "./claude.ts";
 import { holdsFlags } from "./claude-retention.ts";
-import { versionGate } from "./claude-version.ts";
+import { claudeVersion, versionGate } from "./claude-version.ts";
 
 // Claude Code versions on which, in a live check, a session told to use tools ran none, at the start and after a stop
 // and a resume, with these flags in the saved job (docs/development.md). Add a version only after that check.
@@ -20,6 +20,10 @@ async function sealUnavailable(claudePath: string): Promise<string | undefined> 
   return gate.kind === "checked" ? undefined : gate.kind === "hidden" ? "Claude Code without tools was only checked on Linux"
     : `Claude Code is not confirmed to run without tools here: ${gate.reason.replace(/\.$/, "")}`;
 }
+
+/** The version that keeps Claude Code from running without tools here, or none when it could not be read; nothing when it can run so. */
+export const unfitClaude = async (claudePath: string): Promise<{ version?: string } | undefined> =>
+  (await versionGate(claudePath, SEALED_VERSIONS)).kind === "checked" ? undefined : { version: await claudeVersion(claudePath) };
 
 /** Starts a conversation without tools in `folder`, or nothing. `text` is the app's own: the seal is only confirmed
     (`confirmSealed`) once the session is there. */

@@ -31,6 +31,8 @@ export interface SealedCodex extends Pick<Codex, "send" | "answer" | "live" | "w
   start(text: string, choice: { model?: string; effort?: string; wanted: () => boolean }): Promise<StartOutcome>;
   /** Ends the conversation's turn, if it has one, and the app-server. */
   stop(id: string): Promise<void>;
+  /** The version that keeps Codex from running without tools here, or none when it could not be read; nothing when it is one that was checked. Starts no app-server. */
+  unfit(): Promise<{ version?: string } | undefined>;
   /** Ends the app-server, whatever runs there. */
   end(): Promise<void>;
   close(): void;
@@ -78,11 +80,13 @@ export function createSealedCodex({ codexPath, folder, dataDir, codexHome }: { c
     },
   });
 
+  const versionNow = () => run(codexPath, ["--version"], { env: agentEnvironment(), timeout: 5_000, maxBuffer: 4096 })
+    .then(({ stdout }) => /^codex-cli (\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(stdout.trim())?.[1], () => undefined);
+
   const runtime: CodexRuntime = {
     async connect(handlers, start) {
       if (!start) throw new RpcUnavailable("The assistant's Codex does not run now");
-      const version = await run(codexPath, ["--version"], { env: agentEnvironment(), timeout: 5_000, maxBuffer: 4096 })
-        .then(({ stdout }) => /^codex-cli (\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(stdout.trim())?.[1], () => undefined);
+      const version = await versionNow();
       if (!version || !SEALED_VERSIONS.has(version))
         throw new RpcUnavailable(version ? `Codex is not confirmed to run without tools here: Not yet checked with Codex ${version}` : "Codex's version could not be read, so it is not confirmed to run without tools");
       // Its environment has no CODEX_ variable but CODEX_HOME, one of which could name an environment to run in.
@@ -123,6 +127,7 @@ export function createSealedCodex({ codexPath, folder, dataDir, codexHome }: { c
       if (running) await codex.stop(id).catch(() => {}); // the end of the app-server ends the turn all the same
       await end();
     },
+    async unfit() { const version = await versionNow(); return version && SEALED_VERSIONS.has(version) ? undefined : { version }; },
     end,
     answer: codex.answer, live: codex.live, watch: codex.watch, close: codex.close,
   };

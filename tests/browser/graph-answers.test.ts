@@ -36,6 +36,41 @@ test('a long question and bold text show whole in the panel', { timeout: 60_000 
   assert.deepEqual(s.failures, []);
 });
 
+test('an explained question keeps its own words in reach, answers that change take no press meant for the ones before, and typed words stay', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, id = s.session('Pick a colour', '/srv/example/atlas', 5, 'busy', 'I ask below.').slice('claude:'.length), key = `claude:${id}`;
+  await page.route(`**/api/conversations/claude/${id}`, async (route) => {
+    const snapshot = await (await s.request(`/api/conversations/claude/${id}`)).json();
+    Object.assign(snapshot.session, { status: 'blocked', prompt: { question: { id: 'q1', text: 'Which colour has the button?', options: [{ label: 'Green' }] } } });
+    await route.fulfill({ json: snapshot });
+  });
+  const explained = (ask: string, answers?: string[]) => ({ ask, why: 'It matters.', leads: (answers ?? ['one']).map(() => null), ...(answers ? { answers } : {}) });
+  const answer = await (await s.request('/api/graph')).json(), found = (answers: string[]) => ({ kind: 'found', id: 'found:1', session: key, at: Date.now(), says: 'Keep the files?', source: 'm', quote: 'the files', text: 'About the files.', explained: explained('Keep the files?', answers) });
+  let answers = ['Yes, keep them', 'No, drop them'];
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { count: 2, decisions: [{ ...form(key, 'q1'), explained: explained('Which paint?') }, found(answers)] } } }));
+  await s.openGraph();
+  await s.node('Pick a colour').click();
+  const card = await decide(page, 'Which paint?');
+  assert.equal(await card.getByText('Which colour has the button?').count(), 0);
+  await card.getByRole('button', { name: 'Explain more' }).click();
+  await card.locator('.more').getByText('Which colour has the button?').waitFor();
+  assert.equal(await card.locator('.answers button').innerText(), 'Green');
+
+  const own = await decide(page, 'Keep the files?'), list = own.locator('.answers');
+  await own.getByRole('button', { name: 'Other answer' }).click();
+  await own.getByRole('textbox').fill('Ask me on Friday.');
+  await decide(page, 'Which paint?');
+  assert.equal(await (await decide(page, 'Keep the files?')).getByRole('textbox').inputValue(), 'Ask me on Friday.');
+  await page.waitForTimeout(1_500); // the cards settle
+  const blocked = () => list.evaluate((element) => { for (let at: Element | null = element; at; at = at.parentElement) if ((at as HTMLElement).style.pointerEvents === 'none') return true; return false; });
+  assert.equal(await blocked(), false);
+  // Seen in the page itself, at the drawing that swaps them.
+  await list.evaluate((element) => { const box = element.closest('.overlay')!; new MutationObserver(() => { const first = box.querySelector('.answers button'); if (first?.textContent!.includes('No, drop them')) (window as any).swapped ??= [...box.querySelectorAll<HTMLElement>('*')].some(({ style }) => style.pointerEvents === 'none'); }).observe(box, { childList: true, subtree: true, characterData: true }); });
+  answers = ['No, drop them', 'Yes, keep them'];
+  await page.waitForFunction(() => (window as any).swapped !== undefined, undefined, { timeout: 30_000 });
+  assert.equal(await page.evaluate(() => (window as any).swapped), true);
+  assert.deepEqual(s.failures, []);
+});
+
 test('an answer to the session’s own words is the conversation’s one draft, in Summary, Chat and Workspace', { timeout: 60_000 }, async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 18_000 }); // past what the app keeps of Claude Code's list
   const s = await graphScene(t), { page } = s, sent: any[] = [];

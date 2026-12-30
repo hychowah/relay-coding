@@ -57,6 +57,9 @@ export function openDraft(path, status, settled, dropped) {
     error: record?.error ?? '', sending: out.has(path) };
 }
 
+/** The text kept for `path`, also while nothing shows it. */
+export const draftText = (path) => read(path)?.text ?? '';
+
 /**
  * The page's status while a composer shows the conversation. A change to stopped is the record's too, so a listing that
  * sees the stop only after the composer closed does not drop the draft. A page that opened as stopped says nothing: that

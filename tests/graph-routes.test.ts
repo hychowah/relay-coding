@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openLog, postStatus, record, type Address } from "../packages/coding-mailbox/src/message-log.ts";
+import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
-import { agyLines, antigravityStore, claudeAgents, claudeLines, codexLines, gitTarget, said, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
+import { agyLines, agyStep, antigravityStore, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, said, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
 import { HOLD } from "./agy-stand-in.ts";
 
 const hour = 3_600_000;
@@ -516,4 +517,60 @@ test("a recap waits a while for an agent that cannot say what runs, names the se
   const away = await recap();
   assert.equal(away.left.conversation.id, one.id);
   assert.deepEqual([away.changed.length, away.more], [12, 1]);
+});
+
+test("a session the user gave new work after its merge stays by its last message, for each agent, and one that only ends its merge does not", async (t) => {
+  const { claude, say, db, graph, repo, linked, dir, post, restart } = await graphed(t), minute = hour / 60;
+  const lead = claude(repo, hour), ids = { claude: randomUUID(), codex: randomUUID(), antigravity: randomUUID() }, store = antigravityStore(join(dir, "antigravity"));
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
+  store.conversation(ids.antigravity, { title: "Agy's", workspace: linked });
+  const old = <T extends object>(line: T) => ({ ...line, ...("created_at" in line ? { created_at: new Date(Date.now() - hour).toISOString() } : { timestamp: new Date(Date.now() - hour).toISOString() }) });
+  const files = { claude: transcript(dir, "claude", ids.claude, claudeLines.map((line) => ({ ...old(line), cwd: linked }))),
+    codex: transcript(dir, "codex", ids.codex, codexLines(ids.codex).map((line) => ({ ...old(line), ...(line.type === "session_meta" ? { payload: { ...line.payload, cwd: linked } } : {}) }))),
+    antigravity: store.steps(ids.antigravity, agyLines().map(old)) };
+  let step = 10;
+  /** Each session gets this prompt now and answers it. */
+  const turn = (prompt: string, reply: string) => {
+    const timestamp = new Date().toISOString(), created_at = timestamp;
+    const lines = { claude: [said(randomUUID(), 1, "user", prompt), said(randomUUID(), 1, "assistant", [{ type: "text", text: reply }])].map((line) => ({ ...line, cwd: linked, timestamp })),
+      codex: [{ type: "event_msg", payload: { type: "task_started" } }, codexItem(1, "UserMessage", prompt), codexItem(1, "AgentMessage", reply), { type: "event_msg", payload: { type: "task_complete" } }].map((line) => ({ ...line, timestamp })),
+      antigravity: [agyStep(step++, 1, "USER_INPUT", { content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>` }), agyStep(step++, 1, "PLANNER_RESPONSE", { content: reply })].map((line) => ({ ...line, created_at })) };
+    for (const agent of ["claude", "codex", "antigravity"] as const) {
+      appendFileSync(files[agent], lines[agent].map((line) => JSON.stringify(line) + "\n").join(""));
+      utimesSync(files[agent], Date.now() / 1000, Date.now() / 1000);
+    }
+  };
+  const sides = Object.entries(ids).map(([agent, id]) => `${agent}:${id}` as Address);
+  const shown = async () => { const { projects } = await graph(); return sides.map((side) => { const found = projects.flatMap(({ sessions }: any) => sessions).find(({ key }: any) => key === side); return found && [found.state, found.stage, found.lastReply]; }); };
+  const each = (...what: unknown[]) => sides.map(() => what);
+  const sent = (body: string, kind: any) => envelope(lead.side, body, { messageId: randomUUID(), role: `orchestrator:${repo}`, kind });
+
+  await post("/api/graph/hide-after", { hours: 4 });
+  for (const side of sides) say(lead.side, side, "merged");
+  t.mock.timers.tick(minute);
+  turn(sent("Your change is in. Remove the worktree.", "merged"), "Goodbye.");
+  assert.deepEqual(await shown(), each("merged", "merged", "Goodbye."));
+  t.mock.timers.tick(5 * hour);
+  turn(sent("Which file was it?", "question"), "The first one.");
+  assert.deepEqual(await shown(), [undefined, undefined, undefined], "a goodbye and an answer to another session are no new work");
+
+  t.mock.timers.tick(16 * hour);
+  turn("Now add the export too.", "The export is there.");
+  t.mock.timers.tick(20 * minute);
+  assert.deepEqual(await shown(), each("idle", undefined, "The export is there."));
+  restart();
+  turn(sent("Thanks.", "note"), "You are welcome.");
+  db.exec("DELETE FROM session_messages");
+  assert.deepEqual(await shown(), each("idle", undefined, "You are welcome."), "also after a restart, and once the mailbox dropped the merge");
+  t.mock.timers.tick(4 * hour);
+  assert.deepEqual(await shown(), [undefined, undefined, undefined], "from its last message");
+
+  for (const side of sides) say(side, lead.side, "hand-back");
+  turn("Say when it is in.", "I will.");
+  assert.deepEqual(await shown(), each("waiting", "handed-back", "I will."));
+  t.mock.timers.tick(minute);
+  for (const side of sides) say(lead.side, side, "merged");
+  t.mock.timers.tick(minute);
+  turn(sent("In.", "merged"), "Bye.");
+  assert.deepEqual(await shown(), each("merged", "merged", "Bye."), "the new work is merged too");
 });

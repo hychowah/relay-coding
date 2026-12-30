@@ -51,8 +51,12 @@ export interface Candidate {
       A row not listed comes back only while it runs or asks (it counts in its workspace's activity). A row the sidebar
       never shows (a subagent's) never comes back. */
   look(accept: (folder: string) => boolean): Promise<{
-    row: Listed; listed: boolean; messages?: { end: number; since(after: number): Promise<boolean> } } | undefined>;
+    row: Listed; listed: boolean; messages?: { end: number; since(after: number): Promise<boolean>; firstPrompt: FirstPrompt } } | undefined>;
 }
+
+/** When the first prompt after `time` (ms) that `counts` was written, if there is one. `end`: where this look stopped;
+    given as `from` to a later look for the same, it reads only what was written since. */
+export type FirstPrompt = (time: number, from: number, counts: (text: string) => boolean) => Promise<{ at?: number; end: number }>;
 
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with
     `oneLine` (agent-shared.ts). `startedAt`: when it started (ms), or zero. `replyRevision`: the position of its latest

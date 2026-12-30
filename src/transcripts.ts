@@ -4,9 +4,10 @@
 // files and decodes them with its own format module into blocks.ts entries; this file knows no agent.
 import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, stat } from "node:fs/promises";
+import type { FirstPrompt } from "./agent-conversations.ts";
 import { oneLine } from "./agent-shared.ts";
 import type { Entry } from "./blocks.ts";
-import { lineBatches, WINDOW, type Line } from "./jsonl.ts";
+import { lineBatches, lines, WINDOW, type Line } from "./jsonl.ts";
 import { endsWithQuestion } from "./reply-questions.ts";
 
 const ENTRIES_SHOWN = 200;
@@ -118,9 +119,31 @@ export type Listing<About, Kept extends object = {}> = ReturnType<ReturnType<typ
 /** Finish records the transcript end. Only check bytes appended since then, independently of the page
  * shown. A shorter or unreadable file cannot confirm the mark. Keep the check with the listing's other
  * reads until the file changes. A new Finish on the same file has its own offset.
+ * `firstPrompt` tells the graph of new work after a merge (`FirstPrompt`).
  */
 export function messages(entry: Described<unknown>, file: TranscriptFile, decoder: () => (line: Line) => Entry | undefined) {
-  return { end: file.size, async since(after: number) {
+  // Reads back from the end only as far as `time` or `from`, so what an old and long transcript holds before that costs nothing.
+  const firstPrompt: FirstPrompt = async (time, from, counts) => {
+    const decode = decoder();
+    if (from > file.size) from = 0; // written anew
+    let at: number | undefined, next = from, end = file.size, window = LISTED_WINDOW;
+    for (let reached = false; end > from && !reached;) {
+      const start = Math.max(from, end - window), found = await lines(file.path, start, end);
+      // The last line may still be being written, so the next look reads it again, from the newline before it.
+      if (end === file.size && found.length) next = Math.max(from, found.at(-1)!.at - 1);
+      for (const line of found) {
+        const entry = decode(line);
+        if (!entry?.time) continue;
+        if (entry.time <= time) reached = true;
+        else if (entry.parts.some((part) => part.type === "user" && counts(part.text))) at = Math.min(at ?? Infinity, entry.time);
+      }
+      if (start === from) break;
+      // Without a line in it, the window lies within one.
+      if (found.length) { end = found[0]!.at; window = WINDOW; } else window *= 2;
+    }
+    return { ...(at !== undefined ? { at } : {}), end: next };
+  };
+  return { end: file.size, firstPrompt, async since(after: number) {
     if (after >= file.size) return after > file.size;
     if (entry.checked?.after === after) return entry.checked.found;
     const handle = await open(file.path, "r");

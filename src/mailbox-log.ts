@@ -23,6 +23,10 @@ export const roleSide = (project: string): Side => ROLE + project;
 export const isSide = (value: unknown): value is Side => typeof value === "string" && value.length <= 4096
   && (SESSION.test(value) || value.startsWith(`${ROLE}/`));
 
+/** Whether a prompt in a transcript is a message of another session, by the first line the mailbox gives each one
+    (`envelope` in packages/coding-mailbox/src/session-message.ts), and so not the user's own. */
+export const fromSession = (prompt: string) => /^\s*Sent by (?:Claude|Codex|Antigravity) session [0-9a-f-]{36}\s*(?:\n|$)/.test(prompt);
+
 export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
 
 export interface LoggedMessage {

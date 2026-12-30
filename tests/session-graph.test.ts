@@ -67,8 +67,42 @@ test("a change's stage follows the messages between it and its orchestrator", ()
   assert.equal(stage(), "in-review");
   w.say(role, one, "merged", { delivery: "failed" });
   assert.equal(stage(), "merged", "a merge counts however its message went");
+  w.say(one, role, "hand-back");
+  assert.equal(stage(), "merged", "what crosses the merge does not undo it");
   w.say(role, one, "brief");
+  assert.equal(stage(), "building", "a later brief is new work");
+  w.say(one, role, "hand-back");
+  assert.equal(stage(), "in-review");
+  w.say(role, one, "merged");
   assert.equal(stage(), "merged");
+});
+
+test("a session the user gave new work after its merge is one at rest, with no stage until the work is handed back", () => {
+  const w = world(), merge = now - 21 * hour, resumedAt = now - hour, one = w.session({ lastWriteAt: now - 30 * minute }), hidden = { hideAfterHours: 4 };
+  w.orchestrator();
+  w.say(role, one, "merged", { at: merge });
+  w.report(one, { at: merge + minute, purpose: "Fix x", now: "Merged" });
+  assert.equal(w.find(one, hidden), undefined, "it wrote since, but not for the user");
+  w.kept.set(one, { project, stage: "merged", at: merge, resumedAt });
+  const found = w.find(one, hidden)!;
+  assert.deepEqual([found.state, found.stage, found.since, found.report?.purpose, found.report?.now], ["idle", undefined, now - 30 * minute, "Fix x", undefined], "nor does its status from the merge say what it does now");
+  assert.deepEqual(w.graph(hidden).waiting, [], "it is not unfinished");
+  assert.equal(w.find(one, { ...hidden, now: now + 4 * hour }), undefined, "from its last message");
+  w.report(one, { at: now - 40 * minute, now: "Adding the export" });
+  assert.equal(w.find(one, hidden)?.report?.now, "Adding the export");
+  w.choices.set(one, { choice: "closed", at: now - minute, replyRevision: 10 });
+  assert.equal(w.find(one, hidden)?.state, "closed");
+  w.choices.clear();
+
+  w.say(one, role, "hand-back", { at: now - 30 * minute });
+  assert.deepEqual([w.find(one, hidden)?.state, w.find(one, hidden)?.stage], ["idle", "handed-back"]);
+  w.say(role, one, "findings", { at: now - 20 * minute });
+  assert.equal(w.find(one, hidden)?.stage, "fixing-findings");
+  w.say(role, one, "merged", { at: now - 10 * minute });
+  assert.deepEqual([w.find(one, hidden)?.state, w.find(one, hidden)?.since], ["merged", now - 10 * minute]);
+  // What was kept from all of this gives the same answer when the same messages are gone through again.
+  w.kept.set(one, recordsOf(w.log, (side) => w.kept.get(side)).get(one)!);
+  assert.deepEqual([w.find(one, hidden)?.state, w.find(one, hidden)?.since], ["merged", now - 10 * minute]);
 });
 
 test("a session with work left that nothing will wake is halted, however old, and one that waits is not", () => {
@@ -400,8 +434,10 @@ test("what the messages said of a change outlives them", () => {
   w.log.messages.length = 0;
   w.log.formerOrchestrators.clear();
   assert.deepEqual([w.find(merged), w.find(lead), w.find(handedBack, { hideAfterHours: 41 * 24 })?.stage, w.graph().waiting], [undefined, undefined, "handed-back", []]);
+  w.say(role, merged, "brief", { at: now - 41 * day });
+  assert.equal(w.find(merged), undefined, "a brief from before a merge the mailbox forgot does not undo it");
   w.say(role, merged, "brief");
-  assert.equal(w.find(merged), undefined, "a new brief does not undo a merge the mailbox forgot");
+  assert.equal(w.find(merged)?.stage, "building", "a later one is new work");
 });
 
 test("a change keeps its project once git no longer lists its worktree", () => {
@@ -635,6 +671,12 @@ test("an absence tells the strongest thing each session did in it, and nothing f
   change("Unsure", { folder: project, uncertain: true });
   w.say(role, back, "merged", { at: at + 3, delivery: "failed" });
   assert.ok(!said().some((line) => /before|Unsure|orchestrator: undelivered/.test(line)), said().join());
+
+  // A merge in the absence is told of also when new work came after it.
+  const again = change("Merged, then briefed");
+  w.say(role, again, "merged", { at });
+  w.say(role, again, "brief", { at: at + 4, replyDue: true });
+  assert.ok(said().includes("Merged, then briefed: merged"));
 
   for (let count = 0; count < 9; count++) change(`More ${count}`, { startedAt: at });
   assert.equal(kinds().changed.length > 12, true);

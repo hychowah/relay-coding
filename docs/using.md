@@ -92,7 +92,10 @@ Otherwise its project is at rest (below), from where it opens.
 **Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
 message. Press it and enter 1 to 720 whole hours; it holds for every screen of the app. It counts for every session
 that is idle, waits for another session or was put off until tomorrow. A merged or closed one leaves after 12 hours or
-after your number, whichever comes first. A session that works, asks you something or shows as stopped always stays, so
+after your number, whichever comes first, counted from the merge or from when you closed it. When you write to a session
+after its merge, or its orchestrator sends it a new brief, that is new work: it no longer says Merged, and at rest it
+stays for your number of hours after its last message, like any other. A goodbye after the merge or an answer to another
+session is no new work. A session that works, asks you something or shows as stopped always stays, so
 the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator
 keeps its ring for as long as its project shows. A project leaves with the last session, unless its orchestrator still has something to do;
 one with an orchestrator then goes to the row of projects at rest. When nothing is left and nothing rests, the graph says so, and **See the quiet projects** opens **You**,
@@ -303,7 +306,7 @@ When a step fails, the panel says why, and nothing is done twice by itself:
 
 An unsent answer is kept like an unsent message. An answer to a session's own words is that conversation's unsent message,
 so it is the same in Chat and in Workspace; when that message has files or mentions, the card opens Chat to finish it. When
-a card leaves, comes in above others or has nothing more to answer, the cards take no click for a second. A merged change leaves the graph at most 12 hours after the merge. When the
+a card leaves, comes in above others or has nothing more to answer, the cards take no click for a second. A merged change leaves the graph at most 12 hours after the merge, unless its session gets new work. When the
 mailbox cannot be read, the graph shows the sessions without lines, and says why.
 
 ### Mention another session

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { places } from "../src/claude/claude-transcript.ts";
-import { present, watchTranscript } from "../src/transcripts.ts";
+import { decoder, places } from "../src/claude/claude-transcript.ts";
+import { messages, present, watchTranscript } from "../src/transcripts.ts";
 import { at, base, claudeAgents, claudeLines, codexItem, codexLines, recentConversation, said, setup, transcript, updateStream } from "./fixture.ts";
 
 test("a watch of a transcript that does not exist yet fires when it appears", async (t) => {
@@ -270,4 +272,27 @@ test("a Codex conversation this app's connection follows takes Codex's own statu
   for (let tries = 0; JSON.stringify(await statuses()) !== JSON.stringify([["waiting", true], ["waiting", true]]) && tries < 200; tries++)
     await new Promise((done) => setTimeout(done, 10));
   assert.deepEqual(await statuses(), [["waiting", true], ["waiting", true]]);
+});
+
+test("the first prompt after a time is found however much came after it, and a later look reads on from the last", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "first-prompt-")), path = join(dir, "one.jsonl");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const line = (second: number, role: "user" | "assistant", text: string) => JSON.stringify(said(randomUUID(), second, role, [{ type: "text", text }])) + "\n";
+  const time = (second: number) => Date.parse(at(second)), long = "x".repeat(700_000);
+  const look = (after: number, from = 0, refused = "sent") => {
+    const file = { id: "one", path, mtime: 0, size: statSync(path).size };
+    return messages({ size: file.size, mtime: 0, about: {} }, file, () => decoder()).firstPrompt(time(after), from, (text) => !text.startsWith(refused));
+  };
+  writeFileSync(path, line(1, "user", "Before") + line(2, "user", "sent one") + line(3, "assistant", long) + line(4, "assistant", "Done."));
+  const none = await look(1);
+  assert.equal(none.at, undefined);
+  // Lines from before the last look are not read again: this one would count there.
+  assert.equal((await look(1, none.end, "nothing")).at, undefined);
+  const next = line(5, "user", "First"), half = next.length >> 1;
+  appendFileSync(path, next.slice(0, half));
+  const cut = await look(1, none.end);
+  assert.equal(cut.at, undefined);
+  appendFileSync(path, next.slice(half) + line(6, "assistant", long) + line(7, "user", "Second") + line(8, "assistant", "Done."));
+  assert.equal((await look(1, cut.end)).at, time(5), "also one that was half written at the last look");
+  assert.deepEqual([(await look(1)).at, (await look(5)).at, (await look(7)).at], [time(5), time(7), undefined]);
 });

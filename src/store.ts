@@ -217,9 +217,10 @@ export class AppStarts extends ConversationValues {
 /** How far a change is, by the messages between it and its project's orchestrator (session-graph.ts). */
 export type Stage = "building" | "handed-back" | "in-review" | "fixing-findings" | "merged";
 /** What the mailbox's messages said of a session, kept because the mailbox drops them after 30 days: its project and
-    how far its change was, since when for a merged one, and whether it was an orchestrator (`led`). A
+    how far its change was, when it was last merged (`at`), and whether it was an orchestrator (`led`). `resumedAt`: when
+    the user first wrote to it after a merge, as its transcript says; it counts while it is later than `at`. A
     file that cannot be read counts as empty: the messages of the last 30 days say most of it again. */
-export interface ChangeRecord { project?: string; stage?: Exclude<Stage, "in-review">; at?: number; led?: true }
+export interface ChangeRecord { project?: string; stage?: Exclude<Stage, "in-review">; at?: number; resumedAt?: number; led?: true }
 export class ChangeRecords {
   private readonly file: string;
   private records: Record<string, ChangeRecord> = {};

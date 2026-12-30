@@ -2,7 +2,7 @@
 // the user. Every rule about that is decided here, once, from the sessions' listing, the mailbox's record and the user's
 // own choices; the screen only draws the answer (`Graph`, GET /api/graph). Reading starts and sends nothing.
 import { agentNames, type Agent } from "./config.ts";
-import { roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
+import { fromSession, roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
 import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
 import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.ts";
@@ -154,12 +154,16 @@ function named({ project, ...ask }: AskView, own: string, rows: FullRow[], nameO
   return { ...ask, from: nameOf(own), ...(project !== undefined ? { project: { key: roleSide(project), name: nameOf(project) } } : {}), ...(row ? { orchestrator: recipientOf(row) } : {}) };
 }
 
+/** When the user first gave a session new work after its latest merge, if they did. */
+const resumedOf = (record: ChangeRecord | undefined) => record?.resumedAt !== undefined && record.resumedAt > (record.at ?? 0) ? record.resumedAt : undefined;
+
 const CHANGE_KINDS = ["brief", "hand-back", "findings", "merged"];
 /**
  * What the mailbox's messages say of each session that worked for a project's orchestrator or was one, over what was
- * `kept` from messages it has dropped since. Merged is merged: no later message changes it, and it counts however its
- * delivery ended, because the change's worktree is often gone by then. Any other message that never arrived changes
- * nothing.
+ * `kept` from messages it has dropped since. A merge counts however its delivery ended, because the change's worktree is
+ * often gone by then, and what follows it is mostly its end, so it stands until new work: a later brief, or what is
+ * handed back or found after the user gave it work themselves (`resumedAt`). Any other message that never arrived
+ * changes nothing.
  */
 export function recordsOf(mailbox: MailboxState, kept: (session: Side) => ChangeRecord | undefined): Map<Side, ChangeRecord> {
   const records = new Map<Side, ChangeRecord>();
@@ -172,11 +176,14 @@ export function recordsOf(mailbox: MailboxState, kept: (session: Side) => Change
     // Between two orchestrators, or two sessions, no change moves on.
     if ((sent === undefined) === (got === undefined)) continue;
     const before = recordOf(session), next = { ...before, project: sent ?? got! };
-    if (before.stage !== "merged" || kind === "merged") {
+    // By time, because the messages from before a kept merge are gone through again.
+    const resumedAt = resumedOf(before), briefed = kind === "brief" && sent !== undefined;
+    const newWork = before.stage === "merged" && at > (before.at ?? 0) && (briefed || (resumedAt !== undefined && at > resumedAt));
+    if (before.stage !== "merged" || kind === "merged" || newWork) {
       if (kind === "merged" && sent !== undefined) Object.assign(next, { stage: "merged", at });
       else if (kind === "findings" && sent !== undefined) next.stage = "fixing-findings";
       else if (kind === "hand-back" && got !== undefined) next.stage = "handed-back";
-      else next.stage ??= "building";
+      else next.stage = newWork && briefed ? "building" : next.stage ?? "building";
     }
     records.set(session, next);
   }
@@ -228,7 +235,11 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const report = mailbox?.reports.get(session), own = about.get(key) ?? [];
     const needs = mailbox && rules ? rules.of(session, mailbox, places.projects, { own: project, found: (side) => found.has(side) }) : [];
     const asked = (questions.get(session) ?? []).filter((question) => !rules?.covers(session, question, needs));
-    const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building", merged = held === undefined && said === "merged";
+    const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building";
+    // What the user gave it after its merge is no change with a stage until it is handed back or briefed: often it is only
+    // a question, and nothing says that it is unfinished. So it is a session like any other at rest.
+    const resumedAt = said === "merged" ? resumedOf(record) : undefined;
+    const merged = held === undefined && said === "merged" && resumedAt === undefined;
     const stage: Stage = inReview(mailbox, lead, session, said) ? "in-review" : said;
     // Sessions write a question in their reply too, so a reply that only asks is that question. A prompt is its own.
     const request = needsUser(row) && !(asked.length && row.status !== "waiting" && row.status !== "blocked");
@@ -242,7 +253,7 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
       && (saved.choice === "closed" || new Date(saved.at).toDateString() === new Date(now).toDateString()) ? saved : undefined;
     const closed = choice?.choice === "closed";
     // A session that gave its role to another has handed its work over.
-    const change = held === undefined && !record?.led && (!!report || place.linked);
+    const change = held === undefined && !record?.led && resumedAt === undefined && (!!report || place.linked);
     const unfinished = change && !merged && !closed;
 
     const waits = own.filter((message) => message.from === key && message.to && message.replyDue), owes = own.filter((message) => message.to === key && message.replyDue);
@@ -278,11 +289,13 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const restShown = Math.min(hideAfterHours * HOUR, state === "closed" || state === "merged" ? DONE_SHOWN : Infinity);
     const shown = !finished && (stays || (!rests && now - restsSince < restShown));
     const { reviewing: _, needsProject: __, feature: ___, ...summary } = report ?? { reviewing: [] };
+    // Its step from before the new work is over, and is most often the merge.
+    if (report && resumedAt !== undefined && report.at < resumedAt) delete (summary as Partial<Report>).now;
     const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, agentName: agentNames[row.agent],
       status: row.status, state, since, lastUsedAt: row.lastWriteAt, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
       ...(row.asked ? { asked: row.asked } : {}), ...(row.lastReply ? { lastReply: row.lastReply } : {}), replyRevision: row.replyRevision,
       ...(report ? { report: summary as Omit<Report, "reviewing" | "needsProject" | "feature"> } : {}), ...(place.onDevice ? { onDevice: true as const } : {}) };
-    return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, needs, request, own, restedAt, stoppedAt: halted ? Math.max(restedAt, ...otherSigns) + QUIET : undefined, mergedAt: merged ? record!.at : undefined };
+    return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, needs, request, own, restedAt, stoppedAt: halted ? Math.max(restedAt, ...otherSigns) + QUIET : undefined, mergedAt: held === undefined ? record?.at : undefined };
   }
 
   return { all: rows.map(sessionOf), roleOf };
@@ -427,6 +440,24 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
   choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; asks: Pick<ProjectAskRules, "of" | "covers" | "sessions" | "possible">; hideAfter: Pick<GraphHideAfter, "hours">; hidden: Pick<GraphHidden, "projects">; places: () => Promise<Places>;
   takeovers: () => Promise<Map<string, TakeoverView>>; absence: () => (Absence & { happened: Happened }) | undefined;
 }) {
+  // How far each merged session's transcript was looked through for new work, and when it was last written then, so that
+  // only what is written since is read, and nothing while it is unchanged.
+  const looked = new Map<Side, { merge: number; end: number; writtenAt: number }>();
+  /** The records of the merged sessions that the user first wrote to since, where that was not known yet. */
+  async function resumed(rows: FullRow[], recordOf: (session: Side) => ChangeRecord | undefined) {
+    const found = new Map<Side, ChangeRecord>();
+    await Promise.all(rows.map(async (row) => {
+      const session = sideOf(row), record = recordOf(session), merge = record?.at;
+      if (record?.stage !== "merged" || merge === undefined || resumedOf(record) !== undefined || row.lastEntryAt <= merge) return;
+      const known = looked.get(session), last = known?.merge === merge ? known : undefined;
+      if (last?.writtenAt === row.lastWriteAt) return;
+      // One that cannot be read now is looked at again at the next reading.
+      const answer = await row.firstPrompt?.(merge, last?.end ?? 0, (text) => !fromSession(text)).catch(() => undefined);
+      if (answer) looked.set(session, { merge, end: answer.end, writtenAt: row.lastWriteAt });
+      if (answer?.at !== undefined) found.set(session, { ...record, resumedAt: answer.at });
+    }));
+    return found;
+  }
   /** What every answer rests on, over each session a rule could show and each one `also` takes. */
   async function factsNow(also: (conversation: { agent: Agent; id: string; lastWriteAt: number }) => boolean = () => false): Promise<{ facts: GraphFacts; notice?: string; warning?: string }> {
     const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), under = await takeovers(), now = Date.now(), hideAfterHours = hideAfter.hours, incomplete = "unavailable" in found && !found.missing;
@@ -435,7 +466,10 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       ...[...log?.reports.values() ?? []].flatMap(({ feature }) => feature?.sessions ?? []), ...[...log?.orchestrators.values() ?? []].flatMap((session) => session ?? []), ...log?.messages.flatMap(({ from, to }) => [from, to ?? from]) ?? []]);
     const { rows, warning } = await listing((conversation) => named.has(sideOf(conversation)) || now - conversation.lastWriteAt < hideAfterHours * HOUR
       || known.placeOf(conversation.folder).linked || choices.get(conversation.agent, conversation.id) !== undefined || also(conversation));
-    const records = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>();
+    let records = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>();
+    const again = await resumed(rows, (session) => records.get(session) ?? kept.get(session));
+    // What was handed back since the user wrote now counts.
+    if (again.size) records = new Map([...again, ...log ? recordsOf(log, (session) => again.get(session) ?? kept.get(session)) : []]);
     // Unsaved, it is worked out again from the messages at the next read, for as long as the mailbox has them.
     try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
     return { facts: { rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, asks, hideAfterHours, hidden: hidden.projects, takeovers: under, incomplete },

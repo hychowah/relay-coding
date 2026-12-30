@@ -218,6 +218,7 @@ for (const [size, options] of [['a computer', { viewport: { width: 1440, height:
     await s.node(TITLE).click();
     const line = overlay(page).locator('.overlay-about');
     await overlay(page).getByText(phone ? /summary written just now/ : /^Written just now$/).waitFor();
+    if (phone) await box(page).waitFor();
     assert.deepEqual([await overlay(page).getByText(/written/i).count(), /summary written/.test(await line.innerText()), await box(page).count()], [1, phone, phone ? 1 : 0]);
     await s.node('Draw the coast lines').evaluate((node: HTMLElement) => node.click()); // it has written none
     await overlay(page).getByRole('heading', { name: 'Draw the coast lines' }).waitFor();

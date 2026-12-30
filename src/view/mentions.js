@@ -162,7 +162,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
   ];
   const shown = sections.filter((section) => section.entries.length);
   const options = shown.flatMap((section) => section.entries);
-  const reachable = (entry) => !entry.row.onDevice;
+  const reachable = ({ row }) => !row.onDevice && !row.instead;
   const pending = scope === 'workspace' ? lists.workspace === null : lists.all === null;
   const failed = scope === 'workspace' ? lists.workspace === 'failed' : lists.all === 'failed';
   const current = Math.min(active, Math.max(options.length - 1, 0));
@@ -227,7 +227,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
             <${AgentMark} agent=${row.conversation.agent} /><span class="title">${row.title}</span>
             <span class="when">${row.lastUsedAt ? ago(row.lastUsedAt) : ''}</span>
             <span class="sub">${ok ? html`${section.place && html`<span>${entry.workspace || row.folder}</span>`}<${StatusBadge} session=${row} />${entry.label && html`<code>${entry.label}</code>`}`
-              : html`<span class="why">On another device: the mailbox cannot reach it</span>`}</span>
+              : html`<span class="why">${row.instead ? 'The mailbox cannot reach it yet' : 'On another device: the mailbox cannot reach it'}</span>`}</span>
           </li>`;
         })}`)}
     </ul>` : html`<p class="mention-empty" role="status">${pending ? 'Loading sessions…' : failed ? 'The sessions could not be listed.'

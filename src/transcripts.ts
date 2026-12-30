@@ -27,6 +27,29 @@ export async function present(places: { id: string; path: string }[]): Promise<T
 const REPLY_SHOWN = 300;
 const replyLine = ({ parts }: Entry) => oneLine(parts.flatMap((part) => part.type === "text" || part.type === "note" ? [part.text] : []).join(" "), REPLY_SHOWN);
 
+/**
+ * Follows a conversation's entries in order, each at its position, and says what the latest reply among them is and
+ * whether it asks (`LatestReply`): the one rule for every agent. `from` leaves out a reply or a time before that position.
+ */
+export function replyTracker() {
+  let reply: Entry | undefined, replyAt = 0, answered = false, worked = false, time = 0, timeAt = 0;
+  return {
+    take(entry: Entry, position: number) {
+      if (entry.unread) { reply = entry; replyAt = position; answered = worked = false; }
+      else if (entry.parts.some((part) => part.type === "user")) answered = true;
+      if (!entry.plan && entry.parts.some((part) => part.type === "call" || part.type === "result")) worked = true;
+      if (entry.time) { time = entry.time; timeAt = position; }
+    },
+    reply(from = 0): LatestReply {
+      const latest = replyAt >= from ? reply : undefined;
+      return { replyRevision: latest ? replyAt : 0, lastReply: latest ? replyLine(latest) : "", answered,
+        hasText: !!latest?.parts.some((part) => part.type === "text"),
+        endsAsking: !!latest && !worked && endsWithQuestion(latest.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n")),
+        lastEntryAt: timeAt >= from ? time : 0 };
+    },
+  };
+}
+
 type Paged<E extends Entry> = E & { source: number; position: number };
 
 /**
@@ -41,32 +64,26 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
   { before = file.size, bodies = true }: { before?: number; bodies?: boolean } = {}) {
   const handle = await open(file.path, "r");
   try {
-    let start = before, decoded = 0, kept: Paged<E>[] = [], reply: E | undefined, replyAt = 0, answered = false, worked = false;
+    let start = before, decoded = 0, kept: Paged<E>[] = [], tracker = replyTracker(), replyAt = 0; // counted in entries
     for (let window = bodies ? WINDOW : LISTED_WINDOW; start > 0 && decoded <= ENTRIES_SHOWN && (bodies || replyAt < 2); window *= 2) {
       start = Math.max(0, before - window);
       decoded = 0;
       kept = [];
-      reply = undefined;
+      tracker = replyTracker();
       replyAt = 0;
-      answered = worked = false;
       const decode = decoder();
       for await (const batch of lineBatches(handle, start, before)) for (const line of batch) {
         const entry = decode(line);
         if (!entry) continue;
         decoded++;
-        if (entry.unread) { reply = entry; replyAt = decoded; answered = worked = false; }
-        else if (entry.parts.some((part) => part.type === "user")) answered = true;
-        if (!entry.plan && entry.parts.some((part) => part.type === "call" || part.type === "result")) worked = true;
+        tracker.take(entry, line.at + 1);
+        if (entry.unread) replyAt = decoded;
         if (kept.push({ ...entry, ...(bodies ? {} : { parts: [] }), source: line.at, position: line.at + 1 }) >= 2 * ENTRIES_SHOWN)
           kept.splice(0, kept.length - ENTRIES_SHOWN);
       }
     }
     const entries = kept.slice(-ENTRIES_SHOWN), first = entries[0]?.source;
-    const replyRevision = entries.findLast((entry) => entry.unread)?.position ?? 0;
-    return { entries, replyRevision, lastReply: replyRevision && reply ? replyLine(reply) : "", answered,
-      hasText: !!replyRevision && !!reply?.parts.some((part) => part.type === "text"),
-      endsAsking: !!replyRevision && !!reply && !worked && endsWithQuestion(reply.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n")),
-      lastEntryAt: entries.findLast((entry) => entry.time)?.time ?? 0, before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
+    return { entries, ...tracker.reply(entries[0]?.position), before: (start > 0 || decoded > entries.length) && first > 0 ? first : null };
   } finally { await handle.close(); }
 }
 

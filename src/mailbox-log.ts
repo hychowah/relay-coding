@@ -7,6 +7,7 @@ import { open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { oneLine } from "./agent-shared.ts";
+import { agentNames, isConversationId, UUID, type Agent } from "./config.ts";
 import { watchTranscript } from "./transcripts.ts";
 import type { ViewerType } from "./viewer-file.ts";
 
@@ -16,16 +17,20 @@ import type { ViewerType } from "./viewer-file.ts";
  * that role in every message it ever sent or got.
  */
 export type Side = string;
-const SESSION = /^(claude|codex|antigravity):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// A session side: a known agent and a conversation id of its form.
+const isSession = (side: string) => {
+  const at = side.indexOf(":"), agent = side.slice(0, at);
+  return Object.hasOwn(agentNames, agent) && isConversationId(agent as Agent, side.slice(at + 1));
+};
 const ROLE = "orchestrator:";
 export const roleSide = (project: string): Side => ROLE + project;
 /** Whether text from the screen has the form of a side. */
 export const isSide = (value: unknown): value is Side => typeof value === "string" && value.length <= 4096
-  && (SESSION.test(value) || value.startsWith(`${ROLE}/`));
+  && (isSession(value) || value.startsWith(`${ROLE}/`));
 
 /** Whether a prompt in a transcript is a message of another session, by the first line the mailbox gives each one
     (`envelope` in packages/coding-mailbox/src/session-message.ts), and so not the user's own. */
-export const fromSession = (prompt: string) => /^\s*Sent by (?:Claude|Codex|Antigravity) session [0-9a-f-]{36}\s*(?:\n|$)/.test(prompt);
+export const fromSession = (prompt: string) => UUID.test(/^\s*Sent by (?:Claude|Codex|Antigravity) session (\S+)\s*(?:\n|$)/.exec(prompt)?.[1] ?? "");
 
 export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
 
@@ -113,7 +118,7 @@ export function mailboxLog(directory: string) {
   function messagesIn(db: DatabaseSync, holders: Map<Side, string>): LoggedMessage[] {
     const side = (session: unknown, role: unknown): Side | undefined => {
       if (typeof role === "string" && isAbsolute(role)) return roleSide(role);
-      if (typeof session !== "string" || !SESSION.test(session)) return undefined;
+      if (typeof session !== "string" || !isSession(session)) return undefined;
       const project = holders.get(session);
       return project === undefined ? session : roleSide(project);
     };
@@ -138,7 +143,7 @@ export function mailboxLog(directory: string) {
   function orchestratorsIn(db: DatabaseSync): MailboxState["orchestrators"] {
     return new Map(db.prepare("SELECT project, session FROM orchestrators").all().flatMap((row) => {
       if (typeof row.project !== "string" || !isAbsolute(row.project)) return [];
-      return [[row.project, typeof row.session === "string" && SESSION.test(row.session) ? row.session : undefined] as const];
+      return [[row.project, typeof row.session === "string" && isSession(row.session) ? row.session : undefined] as const];
     }));
   }
   const holdersOf = (orchestrators: MailboxState["orchestrators"]) =>
@@ -162,7 +167,7 @@ export function mailboxLog(directory: string) {
     return files;
   };
 
-  const askedQuestion = (row: Record<string, unknown>): AskedQuestion[] => typeof row.session !== "string" || !SESSION.test(row.session) ? []
+  const askedQuestion = (row: Record<string, unknown>): AskedQuestion[] => typeof row.session !== "string" || !isSession(row.session) ? []
     : [{ id: String(row.id), session: row.session, at: Number(row.asked_at), text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, 200) }];
   const OPEN_QUESTIONS = "SELECT id, session, asked_at, substr(question, 1, 2000) AS question, choices FROM user_questions WHERE closed_at IS NULL";
 
@@ -172,16 +177,16 @@ export function mailboxLog(directory: string) {
       const orchestrators = orchestratorsIn(db);
       const reports = new Map(db.prepare("SELECT session, updated_at, status FROM session_statuses").all().flatMap((row) => {
         const status = parsed(row.status);
-        if (typeof row.session !== "string" || !SESSION.test(row.session) || !status || typeof status !== "object") return [];
+        if (typeof row.session !== "string" || !isSession(row.session) || !status || typeof status !== "object") return [];
         const purpose = text(status.purpose, 300), now = text(status.now, 120);
         const project = text(status.needsProject?.project, 300), why = text(status.needsProject?.why, 300);
         const feature = text(status.feature?.name, 120), first = text(status.feature?.mergesFirst, 100);
-        const others = texts(status.feature?.sessions, 3, 100).filter((session) => SESSION.test(session) && session !== row.session);
+        const others = texts(status.feature?.sessions, 3, 100).filter((session) => isSession(session) && session !== row.session);
         return [[row.session, { at: Number(row.updated_at), ...(purpose ? { purpose } : {}), ...(now ? { now } : {}),
           done: texts(status.done, 8, 120), next: texts(status.next, 8, 120), decided: texts(status.decided, 8, 200),
-          reviewing: texts(status.reviewing, 10, 100).filter((session) => SESSION.test(session)),
+          reviewing: texts(status.reviewing, 10, 100).filter((session) => isSession(session)),
           ...(project && why ? { needsProject: { project, why } } : {}),
-          ...(feature && others.length ? { feature: { name: feature, sessions: others, ...(first && SESSION.test(first) ? { mergesFirst: first } : {}) } } : {}) }] as const];
+          ...(feature && others.length ? { feature: { name: feature, sessions: others, ...(first && isSession(first) ? { mergesFirst: first } : {}) } } : {}) }] as const];
       }));
       // The newest ones: the mailbox keeps those the user settled in this app open for good.
       const questions = db.prepare(`${OPEN_QUESTIONS} ORDER BY asked_at DESC, rowid DESC LIMIT ${QUESTIONS_SHOWN}`).all().reverse().flatMap(askedQuestion);
@@ -200,7 +205,7 @@ export function mailboxLog(directory: string) {
         const row = db.prepare("SELECT session, changed_at FROM orchestrators WHERE project = ?").get(project);
         if (!row) return { kind: "never" };
         if (row.session === null) return { kind: "released" };
-        return typeof row.session === "string" && SESSION.test(row.session) ? { kind: "held", by: row.session, since: Number(row.changed_at) } : { kind: "unreadable" };
+        return typeof row.session === "string" && isSession(row.session) ? { kind: "held", by: row.session, since: Number(row.changed_at) } : { kind: "unreadable" };
       });
       return "unavailable" in found ? { kind: found.missing ? "never" : "unreadable" } : found;
     },

@@ -36,7 +36,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { stagedFolder, type Staged } from "../attachments.ts";
 import { outputText, type Entry, type Part } from "../blocks.ts";
-import { CONVERSATION_ID } from "../config.ts";
+import { UUID } from "../config.ts";
 import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
 
 const DATABASE = "conversation_summaries.db";
@@ -69,7 +69,7 @@ export function summaries(root: string): { summaries: Summary[]; unreadable?: tr
       + " last_modified_time FROM conversation_summaries").all();
     return { summaries: rows.flatMap((row) => {
       const id = row.conversation_id, folder = folderOf(row.workspace_uris);
-      if (typeof id !== "string" || !CONVERSATION_ID.test(id) || !folder || (typeof row.parent_conversation_id === "string" && row.parent_conversation_id))
+      if (typeof id !== "string" || !UUID.test(id) || !folder || (typeof row.parent_conversation_id === "string" && row.parent_conversation_id))
         return [];
       return [{ id, folder, title: text(row.title) || text(row.preview), working: typeof row.status === "string" && row.status !== IDLE,
         settled: row.status === IDLE && row.not_fully_idle === 0, modifiedAt: timeOf(row.last_modified_time) }];
@@ -186,7 +186,7 @@ function reportBody(message: string) {
   if (!message.startsWith(PREAMBLE)) return;
   const match = /^\s*<SYSTEM_MESSAGE>\s*\[Message\]\s+timestamp=\S+\s+sender=(\S+)\s+priority=MESSAGE_PRIORITY_\w+\s+content=([\s\S]*)<\/SYSTEM_MESSAGE>$/
     .exec(message.slice(PREAMBLE.length));
-  if (match && CONVERSATION_ID.test(match[1])) return match[2].trimEnd().replace(/^\s*\n/, "");
+  if (match && UUID.test(match[1])) return match[2].trimEnd().replace(/^\s*\n/, "");
 }
 
 /**

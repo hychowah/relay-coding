@@ -117,7 +117,7 @@ click, which also wakes a stopped session, and an orchestrator can start Claude 
   ([remote devices](docs/remote-devices.md)).
 
 Claude Code sessions run as its own background sessions, Codex conversations through Codex's shared app-server, and
-Antigravity conversations through `agy acp`.
+Antigravity conversations through `agy acp`. OpenCode sessions are shown too, but only to read for now.
 
 ## Quick start
 

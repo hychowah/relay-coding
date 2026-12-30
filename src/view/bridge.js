@@ -12,7 +12,7 @@ export function recordActivity(name, outcome) {
 
 const IDENTIFIER = /^[a-z][a-z0-9._-]{0,63}$/, PHASES = new Set(['started', 'succeeded', 'failed']);
 
-const AGENTS = new Set(['claude', 'codex', 'antigravity']);
+const AGENTS = new Set(['claude', 'codex', 'antigravity', 'opencode']);
 /** Return a known agent identifier for activity targets, never an unchecked value. */
 export const agentTarget = (agent) => AGENTS.has(agent) ? agent : undefined;
 

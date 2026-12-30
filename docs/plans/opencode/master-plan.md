@@ -1,6 +1,6 @@
 # OpenCode as the fourth agent
 
-Status: agreed 2026-12-30; no phase started
+Status: agreed 2026-12-30; phase 1 in work
 
 ## Outcome
 
@@ -28,6 +28,8 @@ at the same time; a command that ran without asking in a mode that promised to a
 - "Separate process that survives a restart": this app starts one private OpenCode server when it needs one, in a
   process of its own, and finds it again after a restart of this app.
 - "Add it here as phase 4": the coding mailbox and handover.
+- "Yes, they count": **OpenCode's own rules** and **Plan** count as modes that skip approvals (answered in the
+  orchestrator's session).
 - "Agreed": this plan, with **Ask first** as an optional mode that turns subagents off.
 
 ## Behaviour that holds in every phase
@@ -40,8 +42,8 @@ at the same time; a command that ran without asking in a mode that promised to a
   because OpenCode does not pass "ask" rules on to them. The user's own "deny" rules must still hold.
 - The rules in `AGENTS.md` for a mode that skips approvals hold for **OpenCode's own rules** and **Plan**, because both
   run commands without asking: another app or an automatic handover never starts one without the user's press, and the
-  report form starts OpenCode in **Ask first** unless the user picks another mode there. This reading is the plan's; the
-  user confirms it before phase 2.
+  report form starts OpenCode in **Ask first** unless the user picks another mode there. A start
+  by the user keeps **OpenCode's own rules** as its default.
 - There is no "always approve" mode. The app never answers an approval for the user, and never sends OpenCode's
   "always".
 
@@ -77,10 +79,11 @@ The estimates are rough: product lines, without tests. Each phase also updates t
 - Outcome: each workspace lists its OpenCode sessions with title and working or idle state, and opening one shows its
   history as blocks. Subagent sessions stay out. The composer does not offer Send yet, and says why. This phase starts
   nothing.
-- Boundary: OpenCode's database is opened read-only, by fixed queries on the session, message and part tables. The same
-  file has sign-in tables (`account`, `control_account`, `credential`), which are never read, nor is `auth.json`.
-- OpenCode's ids are not UUIDs (`ses_` and 26 characters), so each id check in the app (first
-  `CONVERSATION_ID` in `src/config.ts`) needs a rule for them, and so does the UUID rule in `AGENTS.md`.
+- Boundary: OpenCode's database is opened read-only, by fixed queries on the session, message and part tables, and one
+  look in SQLite's own index for the name `session_v2`, which marks 2.x. The same file has sign-in tables (`account`,
+  `control_account`, `credential`), which are never read, nor is `auth.json`.
+- OpenCode's ids are not UUIDs (`ses_` and 26 characters), so each id check in the app (one
+  rule, `isConversationId` in `src/config.ts`) needs a form for them, and so does the UUID rule in `AGENTS.md`.
 - Touches: a new `src/opencode/`, the agents table and id checks in `src/server.ts`, `src/config.ts`, the sidebar and
   page, `tools/structure.json`. About 600 lines.
 - Exit conditions and evidence:
@@ -189,11 +192,12 @@ database shows reliably enough that a session is busy in another program.
 
 ## Open decisions
 
-- Before phase 2: whether **OpenCode's own rules** and **Plan** count as modes that skip approvals, as written above.
 - In phase 4: how the mailbox learns which session calls it.
 
 ## Next
 
-Phase 1, on the user's word, from the then current `main`. It starts with /strategic-design-plan. New rules in
+Finish phase 1: leave OpenCode sessions out of the graph's, For you's and the assistant's offers to send, by the field
+that says why a session gets no message (`instead`, reason `read-only`), and after a deploy the user opens one of their
+sessions. Then phase 2, which starts with a look at the model providers' terms and /strategic-design-plan. New rules in
 `AGENTS.md`, changes to its rules (it names only three agents and UUID ids today) and a `src/opencode/AGENTS.md` need the
 user's yes to the exact words.

@@ -1009,7 +1009,7 @@ A message whose answer did not come back is not sent again: check the conversati
   One the Codex app has loaded keeps its own settings.
 - **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, antigravity, or none; lines from earlier builds may say hapi or hapi-resume), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
 - **Conversations** (Claude Code or Codex, started here, in a terminal or in an
-  app; Antigravity's below) are listed and read
+  app; Antigravity's and OpenCode's below) are listed and read
   from their own transcript files, with this app's own readers; reading starts and
   attaches nothing. A Codex reply shows once Codex has completed it; a rollout
   from before Codex recorded completed items shows only its tool steps. A Codex
@@ -1143,6 +1143,17 @@ A message whose answer did not come back is not sent again: check the conversati
     recorded, so the conversation shows idle and the next **Send** resumes it. Sends
     still waiting for agy's confirmation are forgotten at a restart, so after a
     "did not confirm" message, check the conversation before sending it again.
+- **OpenCode sessions** (1.x, from 1.18.32) are only shown for now. The sidebar lists each one whose folder
+  matches, under OpenCode's own title, and opening one shows its messages, thinking, replies and tool steps from
+  OpenCode's own database, read without starting or attaching anything. Continue the session in OpenCode: it takes no
+  message here, and an @ mention cannot choose it. Pin, Rename, Finish and Not waiting work as for the other agents.
+  - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.
+  - OpenCode's database does not say what runs. A session shows Working while its answer is unfinished and it, or a
+    subagent of it, wrote in the last 15 minutes, and for a minute after a prompt or a tool step that an answer should
+    follow. So one that waits longer for your approval in the terminal shows Idle,
+    and one whose OpenCode ended in the middle shows Working until then.
+  - When the database cannot be read just now, or is of a version this app does not know, the sidebar says so and still
+    lists the other agents' sessions.
 
 ## Start from a Relay report
 

@@ -1,6 +1,6 @@
 import type { AgentConversations, FirstPrompt, Listed, SessionActivity } from "./agent-conversations.ts";
 import { ASSISTANT } from "./assistant-folder.ts";
-import { agentNames, type Agent } from "./config.ts";
+import { agentNames, isDriven, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import type { ConversationNames, ConversationPins, SessionCleanup } from "./store.ts";
 
@@ -10,11 +10,12 @@ const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice
 type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
   & { agent: Agent; running: boolean; title: string; pinned: boolean; assistant?: true };
 // `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach, and `assistant` the
-// page assistant's, which no other session is to write to (mentions.js).
+// page assistant's, which no other session is to write to (mentions.js). `instead` marks one that can get no message from
+// this app, with why: its agent's conversations are only read.
 export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, pinned, replyRevision, assistant }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
     ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(asked ? { asked } : {}), ...(pinned ? { pinned } : {}),
-    ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}), ...(assistant ? { assistant } : {}) });
+    ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}), ...(isDriven(agent) ? {} : { instead: { why: "read-only" as const } }), ...(assistant ? { assistant } : {}) });
 
 // A row's own identity, the same in every listing: its conversation's agent and id.
 const activityKey = (row: Row) => `${row.agent}:${row.id}`;

@@ -26,11 +26,12 @@ import { createCodexConversations, ranPrivately } from "./codex/codex-conversati
 import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
+import { createOpencodeConversations } from "./opencode/opencode-conversations.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
-import { agentNames, CONVERSATION_ID, DRIVEN_AGENTS, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
+import { agentNames, DRIVEN_AGENTS, isConversationId, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
@@ -124,6 +125,7 @@ export interface CodingAppOptions {
   claudePath: string; // the Claude Code command
   claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
+  opencodeRoot: string; // OpenCode's data folder, where only its database is read
   antigravity: AntigravityAcp; // the `agy acp` processes that drive Antigravity conversations
   antigravityModels: AntigravityModels; // agy's model list, from `agy models`, and its account usage
   usageLog: UsageLog; // every good account usage reading, kept for good (usage-log.jsonl)
@@ -133,7 +135,7 @@ export interface CodingAppOptions {
   remote: RemoteWorkspaces; // workspaces on other devices (docs/remote-devices.md); none without a devices file
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot,
+export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot, opencodeRoot,
   antigravity, antigravityModels, usageLog, dataDir, mailboxDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
   const app = new Hono();
   // The machine a workspace's folders are on (workspace-host.ts): this computer, or the device its target names, which
@@ -441,9 +443,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
   const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels, replyQuestions, workspaces.permissionModeFor);
+  const opencodeConversations = createOpencodeConversations(opencodeRoot, replyQuestions);
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
-    antigravity: antigravityConversations } satisfies Record<Agent, AgentConversations>;
+    antigravity: antigravityConversations, opencode: opencodeConversations } satisfies Record<Agent, AgentConversations>;
 
   // The workspace menu shows each folder under its name, a folder in the home folder as `~/…`; the screen alone sees it.
   const entry = (target: Target) => {
@@ -762,7 +765,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // A file a session showed the user, by the id its card has. Never a path.
   app.get("/api/files/:id", async (c) => {
     const id = c.req.param("id");
-    if (!CONVERSATION_ID.test(id)) return c.json({ error: "Not a file." }, 400);
+    if (!UUID.test(id)) return c.json({ error: "Not a file." }, 400);
     const found = await mailbox.fileBytes(id);
     if ("unavailable" in found) return c.json({ error: found.unavailable }, 502);
     if ("gone" in found) return c.json({ error: "This file is no longer kept." }, 404);
@@ -805,7 +808,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // app knows of it.
   const CONVERSATION = "/api/conversations/:agent/:id";
   const isConversation = (agent: unknown, id: unknown) => typeof agent === "string" && Object.hasOwn(agentNames, agent)
-    && typeof id === "string" && CONVERSATION_ID.test(id);
+    && isConversationId(agent as Agent, id);
   for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
     if (!isConversation(c.req.param("agent"), c.req.param("id"))) return c.json({ error: "Not a conversation." }, 404);
     await next();
@@ -1139,7 +1142,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (typeof id !== "string" || !/^[0-9a-f-]{36,64}$/.test(id) || !Number.isSafeInteger(rev) || !isSide(session) || session.startsWith("orchestrator:")) return;
     if (own === undefined) return { id, rev, step, session };
     const why = typed(own?.why)?.trim();
-    if (!CONVERSATION_ID.test(id) || typeof own.project !== "string" || !why || why.length > WHY_LENGTH) return;
+    if (!UUID.test(id) || typeof own.project !== "string" || !why || why.length > WHY_LENGTH) return;
     return { id, rev, step, session, own: { project: own.project, why } };
   }
   // What the message box can ask of other projects, read when the user opens it; and what they say of an ask without a
@@ -1186,7 +1189,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (typeof finished !== "boolean" || typeof lastUsedAt !== "number" || !Number.isFinite(lastUsedAt))
       return c.json({ error: "Expected a finish choice and the session’s last write time." }, 400);
     // The session's open mailbox questions the user finishes it without answering, which would keep it in the graph.
-    if (!Array.isArray(about) || about.length > 100 || !about.every((question) => typeof question === "string" && CONVERSATION_ID.test(question)))
+    if (!Array.isArray(about) || about.length > 100 || !about.every((question) => typeof question === "string" && UUID.test(question)))
       return c.json({ error: "Not the session’s questions." }, 400);
     // Taking a finish back starts with its questions, also when the session wrote since, which ended the finish by itself.
     if (!finished) try { questions.putBack(about); } catch { return c.json({ error: "The questions could not be put back." }, 500); }
@@ -1246,7 +1249,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         } catch (error) { return c.json(error instanceof RpcUnconfirmed ? { error: `${unconfirmed(agent, error)}.` } : failed("The question could not be updated", error), 502); }
       case "antigravity": {
         // A question agy asks this app's process: the user's reply, or Dismiss, which declines it.
-        const answered = CONVERSATION_ID.test(requestId) ? antigravity.reply(id, requestId, dismiss ? { decline: true } : { text: text! }) : "gone";
+        const answered = UUID.test(requestId) ? antigravity.reply(id, requestId, dismiss ? { decline: true } : { text: text! }) : "gone";
         logAgyAnswer(id, dismiss ? "decline" : "reply", answered);
         if (answered === "gone") return gone();
         return answered === "done" ? c.json({ ok: true }) : c.json({ error: `${answered.refused}.` }, 409);
@@ -1260,7 +1263,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // Approve or Deny of a request this app holds for the agent, which `answer` finds by its id.
     const held = (answer: (decision: "approve" | "deny") => "done" | "gone" | { unreadable: string }) => {
       if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
-      const outcome = CONVERSATION_ID.test(requestId) ? answer(decision) : "gone";
+      const outcome = UUID.test(requestId) ? answer(decision) : "gone";
       if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
       if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
       return c.json({ ok: true });
@@ -1268,7 +1271,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     switch (agent) {
       // A tool permission request that a Claude Code background session holds for this screen.
       case "claude": {
-        if (decision !== "approve" && decision !== "deny" && decision !== "always" || !CONVERSATION_ID.test(requestId))
+        if (decision !== "approve" && decision !== "deny" && decision !== "always" || !UUID.test(requestId))
           return c.json({ error: "Expected approve, always or deny." }, 400);
         const outcome = claudePermissions.answer(id, requestId, decision);
         if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
@@ -1672,6 +1675,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
   // Antigravity keeps its conversations here and names no variable to move it.
   const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
+  // OpenCode keeps its data in the user's XDG data folder.
+  const opencodeRoot = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode");
   // A process starts only on a user's start or send on the screen, or a start by an app `startApps` lists.
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot,
     attachmentRoot: agentAttachmentRoot(settings.dataDir, "antigravity"), runs: new AntigravityRuns(settings.dataDir) });
@@ -1685,7 +1690,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // conversation routed to where it runs.
   const codex = createCodexes({ local: createCodex(settings.codexPath, sharedRuntime(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"))),
     codexPath: settings.codexPath, dataDir: settings.dataDir, remote });
-  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, antigravity, antigravityModels, remote,
+  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, opencodeRoot, antigravity, antigravityModels, remote,
     usageLog: new UsageLog(settings.dataDir),
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });

@@ -6,15 +6,19 @@ import { delimiter, isAbsolute, join } from "node:path";
 import type { TerminalLaunch } from "./terminal.ts";
 import { LOCAL_DEVICE, parseDevices, type Device } from "./devices.ts";
 
-export type Agent = "claude" | "codex" | "antigravity";
-export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+export type Agent = "claude" | "codex" | "antigravity" | "opencode";
+export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode" };
 /** The agents this app starts, sends to and stops, the one list the targets file, the Relay draft operation, added
-    folders and the action routes take them from. */
+    folders and the action routes take them from. OpenCode's conversations are only read. */
 export const DRIVEN_AGENTS = ["claude", "codex", "antigravity"] as const satisfies readonly Agent[];
 export type DrivenAgent = typeof DRIVEN_AGENTS[number];
 export const isDriven = (agent: unknown): agent is DrivenAgent => (DRIVEN_AGENTS as readonly unknown[]).includes(agent);
-/** The agents' conversation ids, the only names of a transcript the screen may give. */
-export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A UUID in lower case: the app's own request, question and file ids, and three agents' conversation ids. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CONVERSATION_IDS: Record<Agent, RegExp> = { claude: UUID, codex: UUID, antigravity: UUID, opencode: /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/ };
+/** Whether `id` is a conversation id of `agent`, the only name of a conversation the screen may give and the one rule
+    for it. An id is compared and kept exactly as written: OpenCode's are case-sensitive. */
+export const isConversationId = (agent: Agent, id: unknown): id is string => typeof id === "string" && CONVERSATION_IDS[agent].test(id);
 /** The longest question id a turn names, and so the longest question Not waiting takes. */
 export const QUESTION_LENGTH = 200;
 

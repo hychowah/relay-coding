@@ -32,7 +32,7 @@ export interface AgentConversations {
   candidates(): Promise<{ candidates: Candidate[]; warning?: string }>;
   /** The conversation's snapshot parts: its row, the agent's page and the position before that page.
       Undefined when it could not be found here. May throw `Unreadable` (agent-shared.ts) when agent state it needs
-      exists but cannot be read now, so that is not taken for absent (today only Antigravity's unreadable list does).
+      exists but cannot be read now, so that is not taken for absent (Antigravity's unreadable list and OpenCode's unreadable or unsupported database do).
       Starts and attaches nothing. */
   read(id: string): Promise<Opened | undefined>;
   /** What runs in it now, read afresh. Where `read` shows a conversation as idle because nothing was written for a

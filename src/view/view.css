@@ -57,6 +57,7 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .mark.claude { color: #e8956a; }
 .mark.codex { color: var(--text); font-size: 12px; }
 .mark.antigravity { color: #6fa0f0; font-size: 11px; }
+.mark.opencode { color: #8f78d6; font-size: 14px; }
 
 /* Layout: the bar folds away; below 760 px it is an overlay. */
 .app { --bar-width: 300px; display: flex; height: 100%; overflow: hidden; }

@@ -35,6 +35,12 @@ each conversation's `brain/<id>/.system_generated/logs/transcript_full.jsonl` ar
 there is never read. Reading needs no set-up, and without that folder no Antigravity conversation is listed.
 Driving one needs agy 1.5.10 or later (`AGY_PATH`), signed in as the service's user.
 
+OpenCode's sessions are read from `opencode.db` in OpenCode's data folder: `opencode` under the service's
+`XDG_DATA_HOME`, by default `~/.local/share/opencode`. Only that database is opened (read only; SQLite can leave its `-wal` and `-shm`
+files beside it, as OpenCode does), and in it only the session, message and part tables, and whether a table of
+OpenCode 2.x exists; the sign-in tables and `auth.json` there are never read. Reading needs no set-up, and without the
+database no OpenCode session is listed. A database that OpenCode's `OPENCODE_DB` moves elsewhere is not found.
+
 
 **Rebuild.** `npm run build` (run before start, test and check) bundles the
 screen into the ignored `build/`. The server does not start without it.

@@ -7,7 +7,7 @@ import { outputText, type Entry, type Part } from "../blocks.ts";
 import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { claudeModelId, EFFORT_LEVELS } from "./claude.ts";
 import { claudeConfig } from "./claude-config.ts";
-import { CONVERSATION_ID } from "../config.ts";
+import { UUID } from "../config.ts";
 import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
 import { present } from "../transcripts.ts";
 
@@ -17,7 +17,7 @@ const projects = () => claudeConfig("projects");
 export async function files() {
   const root = projects();
   return (await Promise.all((await readdir(root).catch(() => [])).map(async (project) => (await readdir(join(root, project)).catch(() => []))
-    .filter((name) => name.endsWith(".jsonl") && CONVERSATION_ID.test(name.slice(0, -6)))
+    .filter((name) => name.endsWith(".jsonl") && UUID.test(name.slice(0, -6)))
     .map((name) => ({ id: name.slice(0, -6), path: join(root, project, name) }))))).flat();
 }
 

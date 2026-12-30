@@ -94,7 +94,7 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ATTACHMENT_LIMITS, isMedia, discardAttachments, stageAttachments, type Staged } from "../attachments.ts";
 import { cardOf, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";
-import { agentEnvironment, CONVERSATION_ID, needFolder, userEnvironment, type MessageFile, type StartOutcome } from "../config.ts";
+import { agentEnvironment, UUID, needFolder, userEnvironment, type MessageFile, type StartOutcome } from "../config.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, RpcUnconfirmed, type Link, type Peer, type RequestId } from "../json-rpc.ts";
 import type { AntigravityRuns } from "../store.ts";
 import { watchTranscript } from "../transcripts.ts";
@@ -666,7 +666,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
         retire(proc);
         return error instanceof RpcUnconfirmed ? { kind: "unknown", reason: error.message } : { kind: "refused", reason: (error as Error).message };
       }
-      if (typeof id !== "string" || !CONVERSATION_ID.test(id)) {
+      if (typeof id !== "string" || !UUID.test(id)) {
         retire(proc);
         return { kind: "unknown", reason: "Antigravity did not name the new conversation" };
       }

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { Agent } from "../src/config.ts";
+import type { DrivenAgent as Agent } from "../src/config.ts";
 import { createReplyQuestions, endsWithQuestion } from "../src/reply-questions.ts";
 import { createCodexConversations } from "../src/codex/codex-conversations.ts";
 import type { Codex } from "../src/codex/codex.ts";

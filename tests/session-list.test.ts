@@ -15,7 +15,7 @@ test("listings that overlap gather once, and one asked for after the user acted 
   let gathered = 0;
   const waits: (() => void)[] = [], none = { candidates: async () => ({ candidates: [] }) };
   const claude = { candidates: () => { gathered++; return new Promise<{ candidates: [] }>((done) => waits.push(() => done({ candidates: [] }))); } };
-  const list = createSessionList({ claude, codex: none, antigravity: none } as any, new ConversationPins(dir), new ConversationNames(dir), new SessionCleanup(dir), async () => []);
+  const list = createSessionList({ claude, codex: none, antigravity: none, opencode: none } as any, new ConversationPins(dir), new ConversationNames(dir), new SessionCleanup(dir), async () => []);
   const first = [list.sidebar(), list.all(() => true)];
   assert.equal(gathered, 1);
   list.changed();

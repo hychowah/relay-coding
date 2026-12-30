@@ -96,7 +96,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
       pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: options.claudePath ?? claudeAgents.command, codexPath: join(dir, "codex-cli"),
       codex: codexes,
-      mailboxDir: join(dir, "mailbox"), antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
+      mailboxDir: join(dir, "mailbox"), opencodeRoot: join(dir, "opencode"), antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
       terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   };
   let app = build();
@@ -255,6 +255,47 @@ export function agyTyped(root: string, id: string, text: string) {
   const index = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0;
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, JSON.stringify(agyStep(index, index + 1, "USER_INPUT", { content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })) + "\n");
+}
+
+/** What the sign-in tables of a synthetic OpenCode store hold; no answer of this app may contain it. */
+export const OPENCODE_SECRET = "invented-secret-token";
+/** An id as OpenCode makes them: a prefix, 12 hex digits that grow, and 14 letters and digits. */
+export const opencodeId = (prefix: "ses" | "msg" | "prt", n: number, tail = "AbCdEfGhIjKlMn") => `${prefix}_${n.toString(16).padStart(12, "0")}${tail}`;
+
+/**
+ * A synthetic OpenCode store under `root`, OpenCode's data folder: the tables of OpenCode 1.18.32 this app reads, with
+ * the columns its source gives them, and its sign-in tables with an invented secret. `session` and `message` write a row
+ * or replace it. A message's `parts` are its parts' data in order; their ids follow the message's own number `n`.
+ */
+export function opencodeStore(root: string) {
+  mkdirSync(root, { recursive: true });
+  const write = (run: (database: DatabaseSync) => void) => { const database = new DatabaseSync(join(root, "opencode.db")); try { run(database); } finally { database.close(); } };
+  write((database) => database.exec(`PRAGMA journal_mode = WAL;
+    CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, parent_id TEXT, slug TEXT NOT NULL, directory TEXT NOT NULL,
+      path TEXT, title TEXT NOT NULL, version TEXT NOT NULL, revert TEXT, permission TEXT, agent TEXT, model TEXT, time_created INTEGER NOT NULL,
+      time_updated INTEGER NOT NULL, time_compacting INTEGER, time_archived INTEGER);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX message_session_time_created_id_idx ON message (session_id, time_created, id);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX part_message_id_id_idx ON part (message_id, id);
+    CREATE TABLE account (id TEXT, access_token TEXT); INSERT INTO account VALUES ('a', '${OPENCODE_SECRET}');
+    CREATE TABLE control_account (email TEXT, access_token TEXT); INSERT INTO control_account VALUES ('b', '${OPENCODE_SECRET}');
+    CREATE TABLE credential (id TEXT, value TEXT); INSERT INTO credential VALUES ('c', '${OPENCODE_SECRET}');`));
+  const text = (value: unknown) => value === undefined ? null : typeof value === "string" ? value : JSON.stringify(value);
+  const session = (id: string, { title = "", folder = "/srv/example/notes", parent, at = Date.now(), created = at, archived, revert, model }:
+    { title?: string; folder?: string; parent?: string; at?: number; created?: number; archived?: number; revert?: object; model?: object } = {}) =>
+    write((database) => database.prepare(`INSERT OR REPLACE INTO session (id, project_id, slug, version, parent_id, directory, title, revert, model, time_created, time_updated, time_archived)
+      VALUES (?, 'project', 'slug', '1.18.32', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, parent ?? null, folder, title, text(revert), text(model), created, at, archived ?? null));
+  const message = (sessionId: string, n: number, at: number, data: object | string, parts: (object | string)[] = [], written = at) => write((database) => {
+    const id = opencodeId("msg", n);
+    database.prepare("INSERT OR REPLACE INTO message VALUES (?, ?, ?, ?, ?)").run(id, sessionId, at, written, text(data));
+    parts.forEach((part, k) => database.prepare("INSERT OR REPLACE INTO part VALUES (?, ?, ?, ?, ?, ?)").run(opencodeId("prt", n * 100 + k), id, sessionId, at, written, text(part)));
+  });
+  return { session, message, write,
+    /** A prompt, and an answer: finished with `stop` unless `fields` say otherwise. */
+    prompt: (sessionId: string, n: number, at: number, said: string) => message(sessionId, n, at, { role: "user", time: { created: at } }, [{ type: "text", text: said }]),
+    answer: (sessionId: string, n: number, at: number, parts: (object | string)[], fields: object = {}, written = at) =>
+      message(sessionId, n, at, { role: "assistant", modelID: "example-model", time: { created: at, completed: written }, finish: "stop", ...fields }, parts, written) };
 }
 
 /**

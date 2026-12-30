@@ -126,6 +126,31 @@
       "allow": []
     },
     {
+      "name": "OpenCode's folder imports no other agent's",
+      "files": [
+        "src/opencode/**/*.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?(?:claude|codex|antigravity)/",
+      "why": "Each agent's folder holds that agent's own code, and what the agents share lives at the top of src/, so no agent folder reaches into another.",
+      "fix": "Import the shared module at the top of src/ (such as ../config.ts, ../blocks.ts or ../agent-conversations.ts), or move what the agents need there.",
+      "allow": []
+    },
+    {
+      "name": "Nothing below the server imports OpenCode's folder",
+      "files": [
+        "src/claude/**/*.ts",
+        "src/codex/**/*.ts",
+        "src/antigravity/**/*.ts",
+        "src/json-rpc.ts",
+        "src/remote/**/*.ts",
+        "src/workspaces/**/*.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?opencode/",
+      "why": "Each agent's folder holds that agent's own code, and what the agents share lives at the top of src/, so no agent folder reaches into another, and shared code stays below them all.",
+      "fix": "Import the shared module at the top of src/ (such as ../config.ts, ../blocks.ts or ../agent-conversations.ts), or move what the agents need there.",
+      "allow": []
+    },
+    {
       "name": "The JSON-RPC peer imports no agent folder",
       "files": [
         "src/json-rpc.ts"

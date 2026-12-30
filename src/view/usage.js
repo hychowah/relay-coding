@@ -3,6 +3,9 @@ import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 import { AGENT_NAMES, AgentMark, BarIcon, api, html, useEffect, useLayoutEffect, usePressOutside, useRef, useState } from './ui.js';
 
+// The accounts whose usage the server reads (src/usage.ts).
+const ACCOUNTS = ['claude', 'codex', 'antigravity'];
+
 /**
  * The accounts' weekly usage, read while something shows it (`shown`), or null before the first answer. Ask for it in one
  * place, so that two views never read twice. It keeps its last reading, across a deployment reload too, until a new one
@@ -24,7 +27,7 @@ export function useUsage(shown) {
       else if (!failed) failed = recordActivity('usage.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
       // A failed read keeps the last reading, except an account still being checked, which nothing will check until the
       // next ask: it and, with no reading yet, every account show Unavailable.
-      setUsage((kept) => ok ? body : Object.fromEntries(Object.entries(kept ?? Object.fromEntries(Object.keys(AGENT_NAMES)
+      setUsage((kept) => ok ? body : Object.fromEntries(Object.entries(kept ?? Object.fromEntries(ACCOUNTS
         .map((agent) => [agent, null]))).map(([agent, reading]) => [agent, reading?.pending ? null : reading])));
       timer = setTimeout(refresh, ok && body.updating ? 2_000 : 120_000);
     }
@@ -148,7 +151,7 @@ export function UsageMenu({ usage }) {
   usePressOutside(open, box, () => toggle(false));
   // The panel takes the keyboard, because a press on a button gives it none in WebKit, and Escape must reach it.
   useLayoutEffect(() => { if (open) box.current.querySelector('.usage-panel').focus({ preventScroll: true }); }, [open]);
-  const accounts = Object.keys(usage ?? AGENT_NAMES).filter((agent) => agent !== 'updating').map((agent) => {
+  const accounts = (usage ? Object.keys(usage) : ACCOUNTS).filter((agent) => agent !== 'updating').map((agent) => {
     const reading = usage?.[agent], week = weekOf(reading), name = AGENT_NAMES[agent] ?? agent;
     return { agent, name, reading, week, says: week ? `${left(week)}% left` : !usage || reading?.pending ? 'Checking…' : 'Unavailable' };
   });

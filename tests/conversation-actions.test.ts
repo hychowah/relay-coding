@@ -145,17 +145,20 @@ test("a conversation snapshot has its header and blocks, and an unknown one is n
     assert.equal((await request(path)).status, 404);
 });
 
-test("a Claude Code header without a known model shows the model of the last reply, and never a sidechain's or a failed one's", async (t) => {
+test("a Claude Code snapshot has the model and effort of the last reply, and never a sidechain's or a failed one's", async (t) => {
   const { request, dir } = await setup(t);
   const settings = async (path: string) => (await (await request(path)).json()).session.claudeSettings;
   const id = randomUUID();
   const reply = (uuid: string, model: string, fields: object = {}) => said(uuid, 5, "assistant", [], {
-    ...fields, message: { role: "assistant", model, content: [{ type: "text", text: "Done." }] } });
+    effort: "medium", ...fields, message: { role: "assistant", model, content: [{ type: "text", text: "Done." }] } });
   const file = transcript(dir, "claude", id, [...claudeLines, reply("first", "claude-sonnet-4-6"),
-    reply("sidechain", "claude-haiku-4-5", { isSidechain: true }), reply("failed", "<synthetic>")]);
-  assert.deepEqual(await settings(`/api/conversations/claude/${id}`), { model: "claude-sonnet-4-6", effort: null, lastUsed: true });
-  appendFileSync(file, JSON.stringify(reply("next", "claude-opus-4-8")) + "\n");
-  assert.deepEqual(await settings(`/api/conversations/claude/${id}`), { model: "claude-opus-4-8", effort: null, lastUsed: true });
+    reply("sidechain", "claude-haiku-4-5", { effort: "low", isSidechain: true }), reply("failed", "<synthetic>", { effort: "max" })]);
+  assert.deepEqual(await settings(`/api/conversations/claude/${id}`), { model: null, effort: null, lastUsed: { model: "claude-sonnet-4-6", effort: "medium" } });
+  // An effort this app does not know, or none, is unknown, and never an earlier reply's.
+  for (const [index, effort] of ["ultra", 3, undefined].entries()) {
+    appendFileSync(file, JSON.stringify(reply(`next-${index}`, "claude-opus-4-8", { effort })) + "\n");
+    assert.deepEqual(await settings(`/api/conversations/claude/${id}`), { model: null, effort: null, lastUsed: { model: "claude-opus-4-8" } });
+  }
   // Without any reply that names a model, nothing reports one.
   const bare = randomUUID();
   transcript(dir, "claude", bare, claudeLines);

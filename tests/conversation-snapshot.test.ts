@@ -76,7 +76,7 @@ test("a Claude Code snapshot's whole session in each state its list, its job and
   assert.deepEqual(await snapshot(id.terminal), session(id.terminal, { cannotSend: "To type here, run /bg in its terminal.", keepRunningWhenIdle: false }));
   assert.deepEqual(await snapshot(id.saved), session(id.saved, { status: "stopped", claudeSettings: { model: "opus", effort: "high" }, keepRunningWhenIdle: true }));
   assert.deepEqual(await snapshot(id.lastUsed), session(id.lastUsed, { status: "stopped",
-    claudeSettings: { model: "claude-sonnet-4-6", effort: null, lastUsed: true }, contextUsed: 0.25 }, lastUsedLines));
+    claudeSettings: { model: null, effort: null, lastUsed: { model: "claude-sonnet-4-6" } }, contextUsed: 0.25 }, lastUsedLines));
   // Its listed name is its title too, and the other running session under that name is its namesake.
   assert.deepEqual(await snapshot(id.named), session(id.named, { title: "orchestrator-a", claudeName: "orchestrator-a",
     namesakes: [{ id: id.namesake, status: "running", terminal: false }] }));

@@ -5,7 +5,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { outputText, type Entry, type Part } from "../blocks.ts";
 import { displayedClaudeAttachments } from "./claude-attachments.ts";
-import { claudeModelId } from "./claude.ts";
+import { claudeModelId, EFFORT_LEVELS } from "./claude.ts";
 import { claudeConfig } from "./claude-config.ts";
 import { CONVERSATION_ID } from "../config.ts";
 import { lines, parse, WINDOW, type Line } from "../jsonl.ts";
@@ -55,8 +55,9 @@ export async function describe(path: string, size: number) {
   return folder ? { folder, startedAt, title: title || prompt || "Claude conversation" } : undefined;
 }
 
-/** An entry with its line's uuid and kind: text a person typed, the agent's line, or another (results, injected text). */
-export interface ClaudeEntry extends Entry { uuid: string; line: "user" | "assistant" | "other" }
+/** An entry with its line's uuid and kind: text a person typed, the agent's line, or another (results, injected text). `effort`:
+    the thinking effort the agent's line says it ran with (a top-level field, observed in lines of Claude Code 2.1.358). */
+export interface ClaudeEntry extends Entry { uuid: string; line: "user" | "assistant" | "other"; effort?: string }
 
 // User lines that start with these hold text Claude Code added, which no person typed. They are left out.
 const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
@@ -138,6 +139,7 @@ export function decoder(attachmentRoot?: string) {
       unread: !unanswered && !!said.join("\n").trim(),
       // A made-up model (`<synthetic>`) names no model, so its reply shows none.
       ...(model ? { model } : {}),
+      ...(EFFORT_LEVELS.includes(raw.effort) ? { effort: raw.effort } : {}),
       ...(input !== undefined && output !== undefined ? { context: {
         used: (count(usage.cache_creation_input_tokens) ?? 0) + (count(usage.cache_read_input_tokens) ?? 0) + input,
         window: count(usage.context_window) ?? contextWindow(typeof message?.model === "string" ? message.model.trim() : "") } } : {}),

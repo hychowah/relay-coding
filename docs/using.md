@@ -177,11 +177,13 @@ own list of steps, what you decided and its latest messages. **Chat** is the con
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
 sessions. **Escape**, **✕** or a click on the empty graph closes it.
 
-The line under the title names the session's model and thinking effort on both, such as `opus · high effort`. They are the
-values of the session's details in Workspace ([Model and thinking effort](#sessions-in-detail)): **last used** marks the model of a
-Claude Code session's latest reply when no saved choice is known, and what is not known reads as **unavailable**. For an Antigravity session
-they are the choice made on this screen for its next message; without one they are unavailable, because this app does not
-read the model Antigravity keeps. A reply's own tag names the model that wrote that reply, which can be an earlier one. On a phone with little height,
+The line under the title names the session's model and thinking effort on both, such as `opus · high effort`. The
+session's details in Workspace have the same values and say where they come from ([Model and thinking effort](#sessions-in-detail)).
+For a Claude Code session an explicit choice shows, because its next message uses it. Where the choice is **Default** or not known, the line
+shows what the latest reply used. A **Default** effort reads `default effort` when no reply says it: before the first one, when a reply names none,
+and after you chose another model. What is not known reads as **unavailable**. For an
+Antigravity session they are the choice made on this screen for its next message; without one they are unavailable, because
+this app does not read the model Antigravity keeps. A reply's own tag names the model that wrote that reply, which can be an earlier one. On a phone with little height,
 as over the keyboard, a panel with a message box leaves out the lines under its title.
 
 On a phone the panel has a message box at its bottom, which stays in sight while the rest scrolls:
@@ -777,8 +779,10 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Stop** asks for confirmation, including the composer's Stop buttons and Escape shortcut. Cancel keeps the run and your draft.
 - **Model and thinking effort.** For a Claude Code session the header's details show
   **Model** and **Thinking effort**: a background job's saved model or effort,
-  or **Default** when the job saved the agent's own default. With no model from these, it shows the
-  model of the latest reply as **Last used model**.
+  or **Default** when the job saved the agent's own default, with what the latest reply used, such as
+  **Default, last used medium**. With no saved choice known, it shows the
+  latest reply's as **Last used model** and **Last used thinking effort**.
+  The effort comes from Claude Code's transcript, where some versions may not write it.
   A value nothing reports shows as **Unavailable**. The saved choice is read
   only on Linux and on Claude Code versions whose job format was checked; the
   header updates when Claude Code saves a new choice for the open conversation,

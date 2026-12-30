@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { claudeAgents, claudeLines, setup, transcript, updateStream } from "./fixture.ts";
+import { claudeAgents, claudeLines, said, setup, transcript, updateStream } from "./fixture.ts";
 
 test("the native idle setting preserves other pins, including concurrent updates, without waking either job", {
   skip: process.platform !== "linux" && "native Claude pins require Linux",
@@ -120,6 +120,10 @@ test("a saved job's model and effort show in the header and refresh the open con
   // A Default effort leaves no flag.
   save({ respawnFlags: ["--model=opus"] });
   assert.deepEqual((await snapshot()).claudeSettings, { model: "opus", effort: "default" });
+  // The latest reply says what Default was, beside the choice, which stays as saved.
+  transcript(dir, "claude", id, [...claudeLines, said("used", 6, "assistant", [], { effort: "medium", message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "text", text: "Done." }] } })]);
+  const lastUsed = { model: "claude-opus-5-6", effort: "medium" };
+  assert.deepEqual((await snapshot()).claudeSettings, { model: "opus", effort: "default", lastUsed });
 
   const updates = await updateStream(app, t);
   assert.equal((await updates.follow({ agent: "claude", id })).status, 200);
@@ -132,7 +136,7 @@ test("a saved job's model and effort show in the header and refresh the open con
   assert.equal(await quiet(), "quiet");
   save({ respawnFlags: ["--model", "sonnet[1m]", "--effort", "high"] });
   assert.deepEqual(await next, event);
-  assert.deepEqual((await snapshot()).claudeSettings, { model: "sonnet[1m]", effort: "high" });
+  assert.deepEqual((await snapshot()).claudeSettings, { model: "sonnet[1m]", effort: "high", lastUsed });
   assert.deepEqual(claudeAgents.ran(), []);
 });
 

@@ -33,7 +33,7 @@ export const PICKER_MODELS = [{ id: "default", label: "Default" }, ...claudeCode
 interface ClaudeSessionFields {
   claudeName?: string; // the name other Claude Code sessions reach it by
   namesakes?: claudeCode.Namesake[]; // the other running sessions listed under that name
-  claudeSettings: { model: string | null; effort: string | null; lastUsed?: boolean };
+  claudeSettings: { model: string | null; effort: string | null; lastUsed?: { model: string; effort?: string } };
   settingsUnavailable: string;
   keepRunningWhenIdle?: boolean;
   keepRunningUnavailable?: string;
@@ -76,13 +76,13 @@ async function describe(file: TranscriptFile) {
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
 
 /**
- * The model and thinking effort the header shows for a Claude Code conversation: its job's saved choice, which
- * follows every change Claude Code makes, also in its terminal. With no saved model, `lastUsed` marks the model of
- * the latest reply instead. Null: nothing reports it.
+ * What says which model and thinking effort a Claude Code conversation runs with: its job's saved choice, which follows
+ * every change Claude Code makes, also in its terminal (null: not known), and in `lastUsed` what the latest reply that
+ * names a model ran with. How the two read together is the screen's (`modelAndEffort`, src/view/ui.js).
  */
-function claudeSettings({ saved, lastUsedModel }: { saved?: SavedSelections; lastUsedModel?: string }) {
-  const selected = saved?.model || null;
-  return { model: selected ?? lastUsedModel ?? null, effort: saved?.effort || null, ...(!selected && lastUsedModel ? { lastUsed: true } : {}) };
+function claudeSettings(saved: SavedSelections | undefined, model: string | undefined, entries: claudeTranscript.ClaudeEntry[]): ClaudeSessionFields["claudeSettings"] {
+  const effort = entries.findLast((entry) => entry.model)?.effort; // of that same reply, never an earlier one's
+  return { model: saved?.model || null, effort: saved?.effort || null, ...(model ? { lastUsed: { model, ...(effort ? { effort } : {}) } } : {}) };
 }
 
 /**
@@ -272,7 +272,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
       ...(transcript.listedName ? { claudeName: transcript.listedName.name,
         ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
-      claudeSettings: claudeSettings({ saved, lastUsedModel }),
+      claudeSettings: claudeSettings(saved, lastUsedModel, transcript.entries),
       settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
       ...await keepRunningState(claudePath, id),
       prompt: transcript.prompt, permissionRequest: permissions.held(id), plan: await sessionPlan(id),

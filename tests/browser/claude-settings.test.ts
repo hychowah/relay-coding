@@ -16,14 +16,15 @@ test('the header shows a Claude Code session\'s model and thinking effort, the l
   conversation('88888888-8888-4888-8888-888888888881', 'Replied', [reply]);
   conversation('88888888-8888-4888-8888-888888888882', 'Nothing known');
   // Background jobs saved with and without model and effort flags (format read on Linux).
-  const saved = (id: string, title: string, respawnFlags: string[]) => {
-    conversation(id, title);
+  const saved = (id: string, title: string, respawnFlags: string[], extra: object[] = []) => {
+    conversation(id, title, extra);
     const job = join(dir, 'claude', 'jobs', id.slice(0, 8));
     mkdirSync(job, { recursive: true });
     writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, template: 'bg', respawnFlags }));
   };
   saved('88888888-8888-4888-8888-888888888883', 'Saved job', []);
   saved('99999999-9999-4999-8999-999999999994', 'Saved settings', ['--model', 'opus', '--effort', 'high']);
+  saved('77777777-7777-4777-8777-777777777775', 'Saved model', ['--model', 'sonnet'], [{ ...reply, effort: 'medium' }]);
 
   const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(5_000);
@@ -35,7 +36,7 @@ test('the header shows a Claude Code session\'s model and thinking effort, the l
   });
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');
-  await page.getByRole('button', { name: 'Sessions 4', exact: true }).click();
+  await page.getByRole('button', { name: 'Sessions 5', exact: true }).click();
   // The model and effort rows of the session's details card, as one line.
   const settings = () => page.locator('.session-heading .details-card dl').evaluate((list) => [...list.querySelectorAll('dt')]
     .filter((term) => /model|effort/i.test(term.textContent!)).map((term) => `${term.textContent}: ${term.nextElementSibling!.textContent}`).join(' · '));
@@ -50,5 +51,6 @@ test('the header shows a Claude Code session\'s model and thinking effort, the l
   if (process.platform === 'linux') {
     await shown('Saved settings', 'Model: opus · Thinking effort: high');
     await shown('Saved job', 'Model: Default · Thinking effort: Default');
+    await shown('Saved model', 'Model: sonnet · Thinking effort: Default, last used medium');
   }
 });

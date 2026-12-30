@@ -226,20 +226,32 @@ export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity:
 // A session's permission mode as its agent's choices name it, else as recorded.
 export const permissionLabel = (session) => session.choices?.permissionModes?.find((option) => option.id === session.permissionMode)?.label
   ?? session.permissionMode;
+/** Whether a reply by `used`, a full model id, can be one of the chosen `model`: an alias such as opus[1m], or that id, which the reply may give with its date. */
+const isOfModel = (model, used) => {
+  const name = model.replace(/\[.*\]$/, '');
+  return name.includes('-') ? used.startsWith(name) && /^(-\d{8})?$/.test(used.slice(name.length)) : used.split('-').includes(name);
+};
 /**
  * The words for a session's model and thinking effort: `rows` for its details and `line` for its panel on the graph.
  * The message box's button (composer.js) shows the values as they are, without words for what is not known.
- * A Claude Code session has them in `claudeSettings`: its job's saved choice, or with `lastUsed` the model of its latest
- * reply. `known`: at least one has a value. Another agent's details leave out what its page does not name.
+ * A Claude Code session has in `claudeSettings` its job's saved choice and in `lastUsed` what its latest reply ran with.
+ * An explicit choice counts, because the next message uses it. For Default, or a choice that is not known, the line has
+ * what the reply used, and the details say that it is that. `known`: the line names something. Another agent's details
+ * leave out what its page does not name.
  */
 export function modelAndEffort(session) {
   const claude = session.agent === 'claude', { model, effort, lastUsed } = (claude ? session.claudeSettings : session) ?? {};
-  const shown = (value) => value === 'default' ? 'Default' : value || 'Unavailable';
-  const known = !!(model || effort);
-  const words = [!model ? 'model unavailable' : model === 'default' ? 'default model' : lastUsed ? `last used ${model}` : model,
-    effort ? `${effort} effort` : session.agent === 'antigravity' && model ? '' : 'effort unavailable']; // an Antigravity model can have no efforts
+  const read = (choice, last) => choice && choice !== 'default' ? { value: choice, detail: choice }
+    : { value: last, isDefault: !!choice, isLast: !choice && !!last, detail: !choice ? last : last ? `Default, last used ${last}` : 'Default' };
+  const runs = read(model, lastUsed?.model), thinks = read(effort, lastUsed?.effort);
+  // A model's default effort is its own: what another model ran with says nothing of it.
+  if (thinks.value !== effort && lastUsed && runs.value !== lastUsed.model && !isOfModel(runs.value, lastUsed.model)) thinks.value = undefined;
+  const words = [runs.value ?? (runs.isDefault ? 'default model' : 'model unavailable'),
+    thinks.value ? `${thinks.value} effort` : thinks.isDefault ? 'default effort' : session.agent === 'antigravity' && model ? '' : 'effort unavailable']; // an Antigravity model can have no efforts
+  const known = [runs, thinks].some(({ value, isDefault }) => value || isDefault);
   return { known, line: known ? words.filter(Boolean).join(' · ') : 'model and effort unavailable',
-    rows: [[lastUsed ? 'Last used model' : 'Model', model], ['Thinking effort', effort]].filter(([, value]) => claude || value).map(([label, value]) => [label, shown(value)]) };
+    rows: [[runs.isLast ? 'Last used model' : 'Model', runs.detail], [thinks.isLast ? 'Last used thinking effort' : 'Thinking effort', thinks.detail]]
+      .filter(([, detail]) => claude || detail).map(([label, detail]) => [label, detail ?? 'Unavailable']) };
 }
 export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(MARKS, agent) ? agent : 'claude'}" aria-hidden="true">${MARKS[agent] ?? MARKS.claude}</span>`;
 

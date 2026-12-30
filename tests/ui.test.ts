@@ -59,10 +59,28 @@ test('a project at rest was last active by the days of the calendar, then by wee
 test('a session’s model and effort have the same values in its details and in one line, and say what is not known', () => {
   const words = (session: object) => { const { known, line, rows } = modelAndEffort(session); return [known, line, rows.map((row: string[]) => row.join(': ')).join(', ')]; };
   const claude = (claudeSettings?: object) => words({ agent: 'claude', model: null, effort: null, claudeSettings });
+  const used = (model: string, effort?: string) => ({ lastUsed: { model, effort } });
+  // An explicit choice counts, also one made after the latest reply.
   assert.deepEqual(claude({ model: 'opus', effort: 'high' }), [true, 'opus · high effort', 'Model: opus, Thinking effort: high']);
+  assert.deepEqual(claude({ model: 'fable', effort: 'high', ...used('claude-opus-5-6', 'medium') }), [true, 'fable · high effort', 'Model: fable, Thinking effort: high']);
+  // Default is what the latest reply used, and the details say that it is Default.
+  assert.deepEqual(claude({ model: 'opus', effort: 'default', ...used('claude-opus-5-6', 'medium') }), [true, 'opus · medium effort', 'Model: opus, Thinking effort: Default, last used medium']);
+  assert.deepEqual(claude({ model: 'opus[1m]', effort: 'default', ...used('claude-opus-5-6', 'medium') })[1], 'opus[1m] · medium effort');
+  assert.deepEqual(claude({ model: 'default', effort: 'default', ...used('claude-opus-5-6', 'medium') }),
+    [true, 'claude-opus-5-6 · medium effort', 'Model: Default, last used claude-opus-5-6, Thinking effort: Default, last used medium']);
+  // The default effort of a model chosen after the latest reply is not what the model before it used.
+  assert.deepEqual(claude({ model: 'fable', effort: 'default', ...used('claude-opus-5-6', 'medium') }), [true, 'fable · default effort', 'Model: fable, Thinking effort: Default, last used medium']);
+  assert.deepEqual(claude({ model: 'fable', effort: null, ...used('claude-opus-5-6', 'medium') })[1], 'fable · effort unavailable');
+  for (const [model, reply, expected] of [['claude-opus-5', 'claude-opus-5-5', 'default'], ['claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'medium'], ['claude-opus-5-6[1m]', 'claude-opus-5-6', 'medium']])
+    assert.equal(claude({ model, effort: 'default', ...used(reply, 'medium') })[1], `${model} · ${expected} effort`);
+  // Before a reply, or when it names no effort.
   assert.deepEqual(claude({ model: 'default', effort: 'default' }), [true, 'default model · default effort', 'Model: Default, Thinking effort: Default']);
-  assert.deepEqual(claude({ model: 'claude-a', effort: null, lastUsed: true }), [true, 'last used claude-a · effort unavailable', 'Last used model: claude-a, Thinking effort: Unavailable']);
+  assert.deepEqual(claude({ model: 'opus', effort: 'default', ...used('claude-opus-5-6') }), [true, 'opus · default effort', 'Model: opus, Thinking effort: Default']);
+  // No saved choice is known.
+  assert.deepEqual(claude({ model: null, effort: null, ...used('claude-a', 'low') }), [true, 'claude-a · low effort', 'Last used model: claude-a, Last used thinking effort: low']);
+  assert.deepEqual(claude({ model: null, effort: null, ...used('claude-a') }), [true, 'claude-a · effort unavailable', 'Last used model: claude-a, Thinking effort: Unavailable']);
   assert.deepEqual(claude({ model: null, effort: 'high' }), [true, 'model unavailable · high effort', 'Model: Unavailable, Thinking effort: high']);
+  assert.deepEqual(claude({ model: null, effort: 'default' }), [true, 'model unavailable · default effort', 'Model: Unavailable, Thinking effort: Default']);
   for (const none of [undefined, { model: null, effort: null }]) assert.deepEqual(claude(none), [false, 'model and effort unavailable', 'Model: Unavailable, Thinking effort: Unavailable']);
   assert.deepEqual(words({ agent: 'codex', model: 'gpt-a', effort: null }), [true, 'gpt-a · effort unavailable', 'Model: gpt-a']);
   assert.deepEqual(words({ agent: 'antigravity', model: 'gemini-a', effort: null }), [true, 'gemini-a', 'Model: gemini-a'], 'its model has no efforts');

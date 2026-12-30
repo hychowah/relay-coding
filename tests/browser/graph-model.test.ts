@@ -12,10 +12,10 @@ const LONG = 'gemini-experimental-long-context-preview-with-custom-tools-1000000
 for (const [size, options, prefix] of [['a computer', undefined, 'c1'], ['a narrow phone', { ...PHONE, viewport: { width: 320, height: 700 } }, 'f1']] as const)
   test(`on ${size} a session's panel says its model and thinking effort on Summary and Chat, for each agent and when they are not known`, { timeout: 90_000 }, async (t) => {
     const s = await graphScene(t, options), { page } = s, repo = join(s.dir, 'repo'), now = new Date().toISOString();
-    const claude = (title: string, flags?: string[], model?: string) => {
+    const claude = (title: string, flags?: string[], model?: string, effort?: string) => {
       const named = `${title} on ${size}`, id = s.session(named, repo, 1).slice('claude:'.length);
       if (model) transcript(s.dir, 'claude', id, [{ type: 'ai-title', aiTitle: named, sessionId: 'x' }, said('u1', 1, 'user', 'Look at this.'),
-        said('a1', 2, 'assistant', [], { message: { role: 'assistant', model, content: [{ type: 'text', text: 'Done.' }] } })].map((line) => ({ ...line, ...('timestamp' in line ? { timestamp: now } : {}), cwd: repo })));
+        said('a1', 2, 'assistant', [], { effort, message: { role: 'assistant', model, content: [{ type: 'text', text: 'Done.' }] } })].map((line) => ({ ...line, ...('timestamp' in line ? { timestamp: now } : {}), cwd: repo })));
       if (flags) {
         const job = join(s.dir, 'claude', 'jobs', id.slice(0, 8));
         mkdirSync(job, { recursive: true });
@@ -38,8 +38,10 @@ for (const [size, options, prefix] of [['a computer', undefined, 'c1'], ['a narr
     const chosen = antigravity(4);
     const cases: [conversation: string, line: string, known: boolean][] = [
       ...(process.platform === 'linux' ? [[claude('Saved choice', ['--model', 'opus', '--effort', 'high']), 'opus · high effort', true], // the saved choice is read only there
-        [claude('Saved defaults', []), 'default model · default effort', true]] as [string, string, boolean][] : []),
-      [claude('Last used', undefined, 'claude-sonnet-4-6'), 'last used claude-sonnet-4-6 · effort unavailable', true],
+        [claude('Saved defaults', []), 'default model · default effort', true],
+        [claude('Saved model', ['--model', 'opus'], 'claude-opus-5-6', 'medium'), 'opus · medium effort', true]] as [string, string, boolean][] : []),
+      [claude('Last used', undefined, 'claude-sonnet-4-6', 'low'), 'claude-sonnet-4-6 · low effort', true],
+      [claude('No effort', undefined, 'claude-sonnet-4-6'), 'claude-sonnet-4-6 · effort unavailable', true],
       [claude('Nothing known'), 'model and effort unavailable', false],
       [codex(1, { model: 'gpt-5-codex', effort: 'low' }), 'gpt-5-codex · low effort', true],
       [codex(2, { model: 'gpt-5-codex' }), 'gpt-5-codex · effort unavailable', true],

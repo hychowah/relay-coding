@@ -1150,8 +1150,10 @@ A message whose answer did not come back is not sent again: check the conversati
   - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.
   - OpenCode's database does not say what runs. A session shows Working while its answer is unfinished and it, or a
     subagent of it, wrote in the last 15 minutes, and for a minute after a prompt or a tool step that an answer should
-    follow. So one that waits longer for your approval in the terminal shows Idle,
-    and one whose OpenCode ended in the middle shows Working until then.
+    follow. So an approval that waits over 15 minutes in the terminal shows as Idle, and a session whose OpenCode
+    crashed can show Working for up to 15 minutes.
+  - They also appear in the graph, and while the page assistant is on, it reads their text too, as it does the other
+    agents' sessions.
   - When the database cannot be read just now, or is of a version this app does not know, the sidebar says so and still
     lists the other agents' sessions.
 

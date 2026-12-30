@@ -351,10 +351,12 @@ test('a handover waits for the answer to a sleeping orchestrator, whose question
   await hub.click();
   await overlay(page).locator('.waiting-card').getByRole('heading', { name: 'Shall I merge the first?' }).waitFor();
   await button('Hand over to a new session').waitFor();
+  await question.nth(1).waitFor(); // the reply it is from, which the card reads by itself after its heading
   assert.equal(await question.count(), 2, 'its heading, and the reply it is from');
   await s.settled();
   await button('Hand over to a new session').click();
   await section.getByText('It waits for your answer first. Then the app asks for the handover.').waitFor();
+  await question.nth(1).waitFor();
   assert.deepEqual([await question.count(), await button('Ask now').count(), s.daemon.requests.length], [2, 1, 0]);
 
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.hub')].some((hub) => hub.textContent!.includes('Asks you'))), true);

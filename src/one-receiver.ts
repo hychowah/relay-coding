@@ -9,8 +9,10 @@ export interface Words { meant: Side; to: Side; text: string; decision?: string 
 interface Try extends Words { requestId: string; arrived?: true }
 const KEPT = 500;
 
-/** The words without the line above them that names the session they were for. */
-const same = (a: string, b: string) => a === b || (a ? b.endsWith(`\n\n${a}`) : !b.includes("\n\n"));
+/** The user's words. In the session's place its orchestrator gets them under one line that names it, which can change between tries. */
+const own = ({ meant, to, text }: Words) => meant === to ? text : text.includes("\n\n") ? text.slice(text.indexOf("\n\n") + 2) : "";
+/** Whether these are the same words, also where a card put a line of its own above them. */
+const same = (a: string, b: string) => a === b || (!!a && b.endsWith(`\n\n${a}`)) || (!!b && a.endsWith(`\n\n${b}`));
 
 export function createOneReceiver() {
   let tries: Try[] = [];
@@ -19,7 +21,7 @@ export function createOneReceiver() {
         request did. `send` calls `delivered` once the words are there, however late. */
     async send<T extends { kind: "sent" | "queued" | "refused" | "unconfirmed" }>(words: Words, requestId: string, send: (delivered: () => void) => Promise<T>): Promise<T | "elsewhere"> {
       if (tries.some((one) => one.meant === words.meant && one.to !== words.to && (one.requestId === requestId || (!one.arrived
-        && (one.decision && words.decision ? one.decision === words.decision : same(one.text, words.text) || same(words.text, one.text)))))) return "elsewhere";
+        && (one.decision && words.decision ? one.decision === words.decision : same(own(one), own(words))))))) return "elsewhere";
       const now: Try = { ...words, requestId };
       tries = [...tries, now].slice(-KEPT);
       // Every try of one request at one receiver is the same message there.

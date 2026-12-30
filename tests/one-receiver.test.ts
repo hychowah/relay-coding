@@ -61,3 +61,10 @@ test("a retry of a message that arrived goes nowhere else, and one that is confi
   await w.send({}, "sent", late);
   assert.equal(await w.send(toLead), "sent", "the same words anew");
 });
+
+test("the line above the words may change between two tries at two orchestrators", async () => {
+  const w = world(), next = `claude:${randomUUID()}`, other = "About “Go on?”, which the session “A change” wrote. That session cannot go on, so my answer is for you:";
+  await w.send({ to: lead, text: `${other}\n\nGo on.` }, "unconfirmed");
+  assert.equal(await w.send({ to: next, text: `${line}\n\nGo on.` }), "elsewhere");
+  assert.equal(await w.send({ to: next, text: `${line}\n\nStop.` }), "sent");
+});

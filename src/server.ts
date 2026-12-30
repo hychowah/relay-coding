@@ -49,6 +49,7 @@ import { createReplyQuestions } from "./reply-questions.ts";
 import { createVisits } from "./visits.ts";
 import { createOneReceiver } from "./one-receiver.ts";
 import { WHY_NOT, createSessionGraph, type Instead } from "./session-graph.ts";
+import { asksIn } from "./session-asks.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { groupOf, hiddenIn, placeIn } from "./workspaces/places.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
@@ -829,6 +830,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
     const { listed, page } = opened, instead = await graph.insteadOf({ agent, id }, listed);
+    // What its latest reply asks, which the line above an answer names to whoever gets it instead.
+    const about = instead?.to && asksIn(opened, agentNames[agent]).asks.find(({ kind }) => kind === "reply")?.text;
     const place = placeIn(await workspaces.listed(), listed.folder), where = pathOf(listed.folder), files = mailbox.files(`${agent}:${id}`);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
@@ -838,7 +841,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
       ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
-      ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), ...(instead ? { instead } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
+      ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), ...(instead ? { instead: { ...instead, ...(about ? { about } : {}) } } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
     }, blocks: page.blocks, before: transcriptCursor(opened.before), ...("unavailable" in files ? files.missing ? { files: [] } : { filesUnavailable: true } : { files }) });
   });
 
@@ -1079,8 +1082,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // The session the words are for, where that cannot get them and this one, its project's orchestrator, does.
     const { meantFor } = input, to = { agent, id };
     if (meantFor !== undefined && (!isSide(meantFor) || !meantFor.includes(":") || meantFor.startsWith("orchestrator:") || input.answerTo !== undefined)) return c.json({ error: "Not a session." }, 400);
+    // The reply of that session which the words answer, as the message box showed it. Only the other session's getting them settles it.
+    const { asked } = input;
+    if (asked !== undefined && (typeof asked !== "string" || !asked || asked.length > QUESTION_LENGTH || meantFor === undefined || input.decision !== undefined || input.projectAsk !== undefined)) return c.json({ error: "Invalid question." }, 400);
     const meant = meantFor === undefined ? to : conversationOf(meantFor as Side);
-    const words = { meant: sideOf(meant), to: sideOf(to), text, ...(isDecision(input.decision) ? { decision: input.decision } : {}) };
+    // An answer to a reply is the same decision here and on its card in For you (`reply`, for-you.ts).
+    const decided = asked === undefined ? input.decision : `${sideOf(meant)}:${asked}`;
+    const words = { meant: sideOf(meant), to: sideOf(to), text, ...(isDecision(decided) ? { decision: decided } : {}) };
     let instead: Instead | undefined;
     const send = async (request: string, delivered: () => void = () => {}): Promise<Delivery> => {
       const deliver = (there: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, there);
@@ -1111,7 +1119,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const pressed = await asks.press(press as AskPress, step as AskStep, `${agent}:${id}`, send, !!instead);
       return "refused" in pressed ? askRefused(c, pressed) : answer(pressed.sent, { ask: pressed.ask });
     }
-    if (decision === undefined) return answer(await send(requestId));
+    if (decision === undefined) return answer(await send(requestId, asked === undefined ? undefined : () => setAsideAfter(meant, asked)));
     // The user's answer to a decision in For you: a message as any other, which goes only while the decision still stands.
     if (!isDecision(decision) || input.answerTo !== undefined) return c.json({ error: "Not a decision." }, 400);
     // Or the message the page assistant wrote for this session, as the user left it.

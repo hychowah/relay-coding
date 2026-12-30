@@ -708,3 +708,42 @@ test("an Antigravity session whose folder is gone still gets its messages while 
   assert.deepEqual([await instead(kept), await instead(rests)], [undefined, { why: "folder-gone" }]);
   assert.deepEqual([await send(kept), await send(rests)], [200, 409]);
 });
+
+test("an answer in the message box settles the reply it answers once the orchestrator has it, and no other", async (t) => {
+  const { one, lead, leads, daemon, send, remove, snapshot } = await cutOff(t);
+  appendFileSync(one.file, `${JSON.stringify({ type: "assistant", uuid: "q1", timestamp: new Date().toISOString(), message: { role: "assistant", id: "q1", stop_reason: "end_turn", content: [{ type: "text", text: "Done. Shall I sort by month too?" }] } })}\n`);
+  leads(lead.side);
+  remove();
+  const { asked, instead } = await snapshot(one.path);
+  assert.deepEqual([typeof asked, instead.about], ["string", "Shall I sort by month too?"]);
+  for (const body of [{ asked }, { meantFor: one.side, asked: 5 }, { meantFor: one.side, asked: "" }, { meantFor: one.side, asked, decision: `reply:${asked}` }]) assert.equal((await send(lead.path, body)).status, 400);
+  daemon.answer(null);
+  assert.equal((await send(lead.path, { meantFor: one.side, asked })).body.unconfirmed, true);
+  assert.equal((await snapshot(one.path)).asked, asked, "it may not have arrived");
+  daemon.answer({ ok: true, op: "reply" });
+  assert.equal((await send(lead.path, { meantFor: one.side, text: "Something else." })).status, 200);
+  assert.equal((await snapshot(one.path)).asked, asked, "that was no answer");
+  assert.equal((await send(lead.path, { meantFor: one.side, asked })).status, 200);
+  const after = await snapshot(one.path);
+  assert.deepEqual([after.asked, after.instead.about], [undefined, undefined]);
+});
+
+test("an answer in the message box whose confirmation was lost is not written again, and its reply's card sends no other to the next orchestrator", async (t) => {
+  const { one, lead, next, leads, daemon, send, remove, snapshot, runs, graph } = await cutOff(t);
+  appendFileSync(one.file, `${JSON.stringify({ type: "assistant", uuid: "q1", timestamp: new Date().toISOString(), message: { role: "assistant", id: "q1", stop_reason: "end_turn", content: [{ type: "text", text: "Shall I sort by month too?" }] } })}\n`);
+  leads(lead.side);
+  remove();
+  const { asked } = await snapshot(one.path), { id: decision } = (await graph()).forYou.decisions.find(({ kind }: any) => kind === "reply"), lost = { meantFor: one.side, requestId: randomUUID() };
+  daemon.answer(null);
+  assert.equal((await send(lead.path, { meantFor: one.side, asked, text: "About it:\n\nYes." })).body.unconfirmed, true);
+  leads(next.side);
+  runs(next.id);
+  daemon.answer({ ok: true, op: "reply" });
+  assert.match((await send(next.path, { meantFor: one.side, decision, text: "About it:\n\nNo." })).body.error, /may have reached another session/);
+  leads(lead.side);
+  runs(lead.id);
+  assert.equal((await send(lead.path, { ...lost, asked, text: "About it:\n\nIn June." })).status, 200);
+  assert.equal((await snapshot(one.path)).asked, undefined);
+  assert.equal((await send(lead.path, { ...lost, text: "This is for it:\n\nIn June." })).status, 200);
+  assert.equal(daemon.requests.length, 2);
+});

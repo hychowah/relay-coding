@@ -7,7 +7,7 @@
 // A draft goes when it is sent or emptied, after a day untouched, or when a listing shows its Claude Code conversation
 // going from running to stopped, unless a composer or an answer form (answers.js) shows it, a send
 // from it is out or it holds a failed send's error. Both call the actions below and draw what they return; "composer"
-// there means either.
+// there means either. Beside the drafts it keeps who got a conversation's last message in its place (`wentTo`).
 import { keptRecords } from './kept.js';
 
 // A stored send older than this is no longer out anywhere: the tab that made it closed or reloaded before it settled.
@@ -15,6 +15,10 @@ const SEND_OUT = 10 * 60 * 1000;
 const unconfirmed = 'The send could not be confirmed. Check the conversation before trying again.';
 /** Why a send failed, for the user. One that got no answer, for example cut off by a reload, may have been delivered. */
 export const sendError = ({ body, unanswered }) => unanswered ? unconfirmed : body.error || unconfirmed;
+// Who got the last message from a conversation's composer in its place, as {conversation, title}: that chat does not show it.
+// Only a notice, so what this browser refuses to store is not taken over a reload.
+const elsewhere = keptRecords('coding.went:');
+export const wentTo = (path) => elsewhere.read(path);
 const files = new Map(), records = keptRecords('coding.draft:', (path) => files.delete(path)), { read, drop } = records;
 // The composer that shows a conversation now (its status, the callback a settled send reaches and `dropped`), and this tab's
 // sends that are still out. A composer opened while one is out waits for it, so this tab never sends a message twice.
@@ -97,7 +101,7 @@ export function editDraft(path, { text, draftQuestion, files: list }) {
   if (text !== record.text || filesChanged) {
     next.at = Date.now();
     delete next.error;
-    if (filesChanged || next.attempt?.text !== text) next.attempt = null;
+    if (filesChanged || (next.attempt?.draft ?? next.attempt?.text) !== text) next.attempt = null;
   }
   store(path, next);
 }
@@ -114,20 +118,20 @@ export function dropText(path, went) {
   shown.get(path)?.dropped?.(text);
 }
 
-/** Whether `text` is the last attempt's with the line of another receiver above it or gone. */
-const moved = (last, text, draft) => last?.draft === draft && (!last.text || !text || last.text.endsWith(`\n\n${text}`) || text.endsWith(`\n\n${last.text}`));
 /**
  * A send of `text` starts; `draft`, when it differs, is the typed text it was made from (text with mentions added,
- * mentions.js), and `about` names what it answers for `settled`. Answers its request ID: the last
- * attempt's, while the text, files and question are the same. The line that a changed receiver puts above the same typed
- * text, or takes away, keeps it too: the server sends one request to one receiver only (src/one-receiver.ts).
+ * mentions.js), `own` is `text` without the line a form puts above it, and `about` names what it answers for `settled`.
+ * Answers its request ID: the last attempt's, while the user's own words, the files and the question are the same. The
+ * line changes with the receiver and with what the session asks, and says nothing new: the agent takes one request once,
+ * and the server sends it to one receiver only (src/one-receiver.ts).
  */
-export function startSend(path, { text, draft = text, answerTo, about = answerTo }) {
+export function startSend(path, { text, draft = text, own = text, answerTo, about = answerTo }) {
   const record = read(path) ?? { text: draft };
-  const last = record.attempt, again = !!last && last.answerTo === answerTo && (last.text === text || moved(last, text, draft));
-  record.attempt = { text, draft, answerTo, requestId: again ? last.requestId : uuid() };
+  const last = record.attempt, again = !!last && last.answerTo === answerTo && (last.own ?? last.text) === own;
+  record.attempt = { text, draft, own, answerTo, requestId: again ? last.requestId : uuid() };
   record.sending = Date.now();
   delete record.error;
+  elsewhere.drop(path);
   out.set(path, about);
   store(path, record);
   return record.attempt.requestId;
@@ -136,12 +140,13 @@ export function startSend(path, { text, draft = text, answerTo, about = answerTo
 /**
  * A send settled. `outcome` is the API's answer, with `read` when the files could not be read; `sent` holds the draft's
  * text and files it sent and, when it differs, the `message` it carried (startSend's `text`). A confirmed send clears what
- * it sent; a failed one keeps the draft with its error. Answers whether a shown composer took the outcome.
+ * it sent; a failed one keeps the draft with its error. `outcome.went` is who got it in the conversation's place. Answers whether a shown composer took the outcome.
  */
 export function settleSend(path, outcome, sent) {
   const about = out.get(path);
   out.delete(path);
-  const { ok, body, read: unread } = outcome;
+  const { ok, body, read: unread, went } = outcome;
+  if (ok && went) elsewhere.write(path, { ...went, at: Date.now() });
   const error = ok || unread || body.staleClaim ? '' : sendError(outcome);
   // Another tab may have dropped the record meanwhile; a refused send keeps its draft all the same.
   const record = read(path) ?? (error ? { text: sent.text } : null);

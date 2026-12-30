@@ -27,11 +27,14 @@ const cut = (text, most) => { const line = text.replace(/\s+/g, ' ').trim(); ret
 /** The line above words that another session than `session` gets, which may not know the matter. `about`: what the session wrote that they answer. */
 export const lineFor = ({ title }, about) => about ? `About “${cut(about, 300)}”, which the session “${cut(title || 'Untitled session', 80)}” wrote. That session cannot go on, so my answer is for you:`
   : `This is for the session “${cut(title || 'Untitled session', 80)}”. That session cannot go on, so it goes to you:`;
+/** Names the receiver before the press. `what`: the words it gets, as this form calls them. */
+export const receiverFor = (name, to, line, what) => `“${cut(name || 'Untitled session', 80)}” cannot go on, so ${cut(to.title, 80)} gets ${what}, under this line: “${line}”`;
 /** `text` as its receiver gets it. */
 export const messageFor = (session, text, instead, about) => instead?.to ? [lineFor(session, about), text].filter(Boolean).join('\n\n') : text;
 
 /** Posts the user's message to this session, or to `instead.to` where the form showed that one, resuming a stopped receiver
- * as its button said. Answers the API's outcome, with `read` when the files could not be read and nothing was posted. */
+ * as its button said. Answers the API's outcome, with `read` when the files could not be read and nothing was posted, and
+ * with `went` when `instead.to` was the receiver. That one's stale record is cleared in its own chat, never from this form. */
 export async function postMessage(meant, payload, files = [], instead = undefined) {
   if (instead && !instead.to) return { ok: false, body: { error: nobodyFor(instead) } };
   const session = instead?.to ?? meant;
@@ -48,5 +51,5 @@ export async function postMessage(meant, payload, files = [], instead = undefine
   if (outcome.ok) recordActivity('message.send', { phase: 'succeeded', target });
   else recordActivity('message.send', { phase: 'failed', target, code: outcome.read ? 'file-read-failed'
     : outcome.body.staleClaim ? 'stale-claim' : outcome.unanswered ? 'network-error' : 'send-failed' });
-  return outcome;
+  return instead ? { ...outcome, body: { ...outcome.body, staleClaim: undefined }, went: instead.to } : outcome;
 }

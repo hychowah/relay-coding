@@ -215,3 +215,19 @@ test("a text that another form sent leaves the draft, shown or not, unless it ch
   drafts.settleSend(path, { ok: false, body: { error: "Closing." } }, { text: "Publish it.", files: list });
   assert.equal(drafts.openDraft(path, "idle", settled).text, "Publish it.");
 });
+
+test('the line of another receiver keeps the request, other words do not, and who got a message shows until the next send', () => {
+  const path = '/moved', line = 'This is for the session “A change”. That session cannot go on, so it goes to you:', whole = `${line}\n\nGo on.`;
+  const id = drafts.startSend(path, { text: 'Go on.' });
+  drafts.settleSend(path, { ok: false, body: { error: 'No answer.' } }, { text: 'Go on.', files: [] });
+  assert.equal(drafts.startSend(path, { text: whole, draft: 'Go on.', own: 'Go on.' }), id);
+  drafts.settleSend(path, { ok: false, body: { error: 'No answer.' }, went: { title: 'Lead' } }, { text: 'Go on.', message: whole, files: [] });
+  assert.equal(drafts.wentTo(path), null);
+  // A lost answer can change the line: the reply that the words answered was set aside.
+  assert.equal(drafts.startSend(path, { text: 'About “Go on?”:\n\nGo on.', draft: 'Go on.', own: 'Go on.' }), id);
+  assert.notEqual(drafts.startSend(path, { text: `${line}\n\nStop.`, draft: 'Stop.', own: 'Stop.' }), id);
+  drafts.settleSend(path, { ok: true, body: {}, went: { title: 'Lead' } }, { text: 'Stop.', message: `${line}\n\nStop.`, files: [] });
+  assert.equal(drafts.wentTo(path).title, 'Lead');
+  drafts.startSend(path, { text: 'Next.' });
+  assert.equal(drafts.wentTo(path), null);
+});

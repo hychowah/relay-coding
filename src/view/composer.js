@@ -2,10 +2,10 @@
 import { AgentMark, api, html, pathOf, permissionLabel, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
 import { useHoldReload, useReloadState } from './refresh.js';
-import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend } from './drafts.js';
+import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, wentTo } from './drafts.js';
 import { useAnswer } from './answers.js';
 import { forgetDraft, useHeld } from './held-press.js';
-import { followUpKind, postMessage } from './composer-send.js';
+import { followUpKind, lineFor, messageFor, nobodyFor, postMessage, receiverFor } from './composer-send.js';
 import { AskAProject } from './project-ask.js';
 import { useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
@@ -193,11 +193,13 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     });
   }, [app, path, sending, question?.id]);
   const attachments = useAttachments({ files, setFiles, limits: session.attachmentLimits, disabled: sending, setError });
+  // A session that cannot get the message: `to`, its project's orchestrator, gets it, or nobody does.
+  const { instead } = session, to = instead?.to, lost = !!instead && !to, went = !sending && wentTo(path);
   // Sessions named with @: the message a send carries adds their references under the typed text (mentions.js).
   const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
-  const canSend = !!files.length || !!text.trim();
-  // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with.
-  const canAsk = !session.device && !files.length, [asking, setAsking] = useState(false);
+  const filled = !!files.length || !!text.trim(), canSend = filled && !lost;
+  // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with, and one that gets no message cannot go on with the answer.
+  const canAsk = !session.device && !instead && !files.length, [asking, setAsking] = useState(false);
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
     if (resuming || sending) return;
@@ -223,20 +225,21 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setOffer(null);
     forgetDraft(path);
     // A retry uses the same request ID until the draft, its mentions or delivery choice changes.
-    const delivered = mentions.message;
-    const requestId = startSend(path, { text: delivered, draft: text, answerTo });
+    const delivered = messageFor(session, mentions.message, instead, instead?.about);
+    const requestId = startSend(path, { text: delivered, draft: text, own: mentions.message, answerTo });
     // A text-only send leaves the editor open, so clear only the submitted text.
     const sent = text, sentFiles = files;
     const payload = { text: delivered, requestId };
     if (answerTo) payload.answerTo = answerTo;
-    if (resumable && clearStale) payload.clearStaleClaim = true;
-    const outcome = await postMessage(session, payload, files);
+    if (instead?.about && session.asked) payload.asked = session.asked;
+    if (resumable && clearStale && !to) payload.clearStaleClaim = true;
+    const outcome = await postMessage(session, payload, files, instead);
     if (!settleSend(path, outcome, { text: sent, message: delivered, files: sentFiles })) app.reloadBar();
   };
   // `failure`: what to show for a send that failed; the draft keeps it until its text changes or another send starts.
   // `delivered`: the message the send carried, with any mentions' references; the queued notice waits for the
   // conversation to show it.
-  settle.current = ({ ok, body, read }, failure, sent, delivered = sent, about, sentFiles) => {
+  settle.current = ({ ok, body, read, went }, failure, sent, delivered = sent, about, sentFiles) => {
     setSending(false);
     // On a failure the error and the typed text stay.
     if (read) return setError(failure);
@@ -247,7 +250,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setFiles((current) => current === sentFiles ? [] : current);
     if (latest.current.text === sent && latest.current.files === sentFiles) setOpen(false);
     app.sent();
-    setQueued(claude && body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : delivered) : null);
+    setQueued(claude && !went && body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : delivered) : null);
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     app.refresh();
@@ -256,7 +259,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (mentions.onKeyDown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (!promptChanged) send(replyTo);
+      if (!promptChanged || to) send(replyTo);
     }
     if (event.key === 'Escape' && busy) { event.preventDefault(); stop(); }
   };
@@ -283,20 +286,22 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     </div>`}
     ${!panel && blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
+    ${to && !session.cannotSend && html`<p class="receives">${receiverFor(session.title, to, lineFor(session, instead.about), 'your message')}</p>`}
+    ${lost && !session.cannotSend && html`<p class="quiet">${nobodyFor(instead)}${filled ? ' Your draft stays here.' : ''}</p>`}
     ${asking && canAsk && !session.cannotSend && html`<${AskAProject} key=${path} session=${session} text=${mentions.message} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
       ${mentions.picker}
       ${attachments.tray}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
-      <textarea ref=${message} rows=${panel ? 1 : 2} value=${text} readOnly=${sending && !!files.length}
+      ${(!lost || filled) && html`<textarea ref=${message} rows=${panel ? 1 : 2} value=${text} readOnly=${lost || (sending && !!files.length)}
         onPaste=${attachments.onPaste} onFocus=${() => panel && setOpen(true)} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
         onKeyUp=${mentions.track} onClick=${mentions.track} onBlur=${mentions.onBlur} ...${mentions.textareaProps}
-        placeholder=${files.length ? 'Add a caption (optional)…' : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
-        aria-label="Message"></textarea>
+        placeholder=${files.length ? 'Add a caption (optional)…' : to ? `Write to ${to.title}…` : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
+        aria-label="Message"></textarea>`}
       ${mentions.block}
       <div class="composer-row">
         <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
-        ${attachments.attach('ghost')}
+        ${!lost && attachments.attach('ghost')}
         ${canAsk && html`<button type="button" class="ghost" aria-expanded=${asking} onClick=${() => setAsking(!asking)}>Ask a project</button>`}
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}
@@ -305,14 +310,15 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
         ${resumable ? html`<button type="button" class=${staleOffer === 'resume' ? 'armed' : ''} aria-busy=${resuming} disabled=${resuming || sending}
           title=${staleOffer === 'resume' ? "Delete Claude Code's stale record of this conversation, then resume it" : 'Run this conversation again without sending a message'}
           onClick=${resume}>${resuming ? 'Resuming…' : staleOffer === 'resume' ? 'Clear stale record and resume' : 'Resume'}</button>` : ''}
-        <button type="button" class=${staleOffer === 'send' && stopped ? 'primary armed' : 'primary'} aria-busy=${sending} disabled=${sending || resuming || !canSend || (replyTo && promptChanged)}
-          onClick=${() => send(replyTo, staleOffer === 'send' && stopped && !replyTo)}>${sending ? 'Sending…' : replyTo ? 'Send reply' : stopped ? (staleOffer === 'send' ? 'Clear stale record, resume and send' : 'Resume and send') : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>
+        ${!lost && html`<button type="button" class=${staleOffer === 'send' && stopped ? 'primary armed' : 'primary'} aria-busy=${sending} disabled=${sending || resuming || !canSend || (replyTo && promptChanged)}
+          onClick=${() => send(replyTo, staleOffer === 'send' && stopped && !replyTo)}>${sending ? 'Sending…' : to ? `Send to ${to.title}` : replyTo ? 'Send reply' : stopped ? (staleOffer === 'send' ? 'Clear stale record, resume and send' : 'Resume and send') : closedQuestion ? 'Send as follow-up' : blocked && session.prompt?.group ? 'Queue follow-up' : queues || blocked ? 'Queue' : 'Send'}</button>`}
       </div>
     </div>` : html`<p class="quiet">${session.cannotSend}</p>`}
-    ${!session.cannotSend && (!panel || promptChanged || (question && files.length > 0)) && html`<div class="composer-foot">${panel && question && files.length ? html`<span>A message with files waits for the next turn. It does not answer the question.</span>` : stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
+    ${!session.cannotSend && !lost && (!panel || promptChanged || (question && files.length > 0)) && html`<div class="composer-foot">${panel && question && files.length ? html`<span>A message with files waits for the next turn. It does not answer the question.</span>` : to ? html`<span class="spacer"></span><span>Enter to send · Shift+Enter for a new line</span>` : stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
       : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to ${queueAgy ? 'queue' : 'send'} · Shift+Enter for a new line</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
+      : went ? html`<p class="quiet" role="status">Sent to ${went.title}. It does not show in this chat. <button type="button" class="link" onClick=${() => app.openChat(went.conversation)}>Open its chat</button></p>`
       : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}
     <button type="button" class=${prompted ? 'composer-unfold primary' : 'composer-unfold'} onClick=${unfold}>
       <span aria-hidden="true">✎</span> ${prompted || (panel && session.asked) ? 'Reply' : text.trim() || files.length ? 'Draft' : 'Message'}</button>

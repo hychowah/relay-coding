@@ -4,7 +4,7 @@
 import { api, html, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { keepForReload, takeReloadValue, useReloadState } from './refresh.js';
 import { holdPress, useHeld } from './held-press.js';
-import { nobodyFor, lineFor, messageFor, postMessage } from './composer-send.js';
+import { nobodyFor, lineFor, messageFor, postMessage, receiverFor } from './composer-send.js';
 import { sendError, uuid } from './drafts.js';
 
 const ANY = ['What should I do first?', 'Who waits for whom?'], ONE = ['What is left to do?', 'Write a message that gets it going'];
@@ -100,7 +100,7 @@ function Offer({ id, message, sent, went, to, app }) {
   return html`<div class="waiting-card offer" role="group" aria-label=${`Message to ${name}`}><p>Message to <strong>${name}</strong></p>
     <textarea rows="4" aria-label=${`Message to ${name}`} value=${text} onInput=${(event) => { edits.set(id, event.target.value); setText(event.target.value); }}></textarea>
     <div class="actions">${!(instead && !lead) && html`<button type="button" class="primary" disabled=${busy || !to || !text.trim()} onClick=${send}>Send</button>`}<button type="button" disabled=${busy} onClick=${discard}>Discard</button></div>
-    ${lead && html`<p class="receives">“${to.name}” cannot go on, so ${name} gets this message, under this line: “${lineFor(to.session)}”</p>`}
+    ${lead && html`<p class="receives">${receiverFor(to.name, lead, lineFor(to.session), 'this message')}</p>`}
     <p class="quiet">${instead && !lead ? nobodyFor(instead) : to ? 'Nothing goes before you press Send. Then you have 5 seconds to undo it.' : 'This session left the graph, so the message cannot go from here.'}</p>
     ${error && html`<p class="error" role="status">${error}</p>`}</div>`;
 }

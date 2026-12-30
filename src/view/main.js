@@ -278,6 +278,8 @@ const app = {
     byUser({ view: 'conversation', agent, id }, { alignedPath });
     recordActivity('conversation.open', { phase: 'succeeded', target: agentTarget(agent) });
   },
+  /** Another session's chat, in the view that shows. */
+  openChat: (conversation) => state.view === 'graph' ? app.pick({ kind: 'session', tab: 'chat' }, conversation) : app.openConversation(conversation),
   chooseView(view) {
     if (view === state.view) return;
     rememberView(view);

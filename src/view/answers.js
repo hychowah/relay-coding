@@ -8,7 +8,7 @@ import { closeDraft, editDraft, openDraft, sendError, settleSend, showStatus, st
 const NO_FILES = [], staleClaim = ({ error }) => `${error} Open the session in Workspace to resume it.`;
 /** Sends `text`, typed under `key`, whether or not a form shows it then. The rest is useAnswer's. Answers why it failed, or ''. */
 async function sendTyped(key, text, { post, message, done, question, about }) {
-  const whole = message(text), requestId = startSend(key, { text: whole, draft: text, answerTo: question, about }), outcome = await post({ text: whole, requestId });
+  const whole = message(text), requestId = startSend(key, { text: whole, draft: text, own: text, answerTo: question, about }), outcome = await post({ text: whole, requestId });
   settleSend(key, outcome, { text, message: whole, files: NO_FILES });
   await done();
   return outcome.ok ? '' : outcome.body.staleClaim ? staleClaim(outcome.body) : sendError(outcome);

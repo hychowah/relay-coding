@@ -489,8 +489,9 @@ live-only delivery.
   and stand-in devices (`tests/remote-stand-in.ts`: `ssh`, Codex's executor and a device's private app-server).
   Never point tests at a real Claude Code, Codex, agy, session, SSH host or device, and say which behaviour is verified only against
   the stand-ins.
-- Keep the README short: what the app does and a quick start, for people on
-  GitHub. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,
+- Keep the README for people on GitHub: what the app does, led by the graph, one
+  worked example of orchestration, and a quick start. Its pictures come only from
+  `node tools/screenshots.ts`, with invented projects. Put screen behaviour in `docs/using.md`, routes in `docs/api.md`,
   settings in `docs/setup.md` and test and verification notes in
   `docs/development.md`.
 - Run `npm test` and `npm run check` before handing work over. Both also run

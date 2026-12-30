@@ -396,9 +396,13 @@ hosts). The coding mailbox follows its own section.
   `src/mailbox-log.ts`, as an attachment that is never a page of this origin,
   and drawn only in the viewer (`src/view/file-viewer.js`): HTML as in Design's
   plain preview, a PDF by pdf.js as canvases only, with no script, form or link
-  of the file. pdf.js's worker may load only this app's own scripts. No path in
-  a reply is parsed or served. No Relay operation, view context, recording or
-  assistant check carries a file, its name or its title.
+  of the file. pdf.js's worker may load only this app's own scripts. A path
+  in a reply's link is served only when the user presses the link, as the same
+  attachment to the same viewer. The server finds the root, the conversation's
+  own worktree or added folder on this computer, and reads by the code
+  browser's rules. No link or image in a reply leads to this app's own address.
+  No Relay operation, view context, recording or assistant check carries a
+  file, its path, name or title.
 - Every good account usage reading is logged for good in `usage-log.jsonl` in
   the data folder: only the figures the screen shows (fields in
   `docs/setup.md`), nothing of any conversation. Logging never starts a read.

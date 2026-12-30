@@ -1,6 +1,6 @@
 // Session identity and actions shared by the workbench header and conversation composer.
 // Stop results belong to one navigation lifetime; confirmation also expires when its run no longer applies.
-import { api, html, pathOf, permissionLabel, StatusBadge, useEffect, useRef, useState } from './ui.js';
+import { api, html, modelAndEffort, pathOf, permissionLabel, StatusBadge, useEffect, useRef, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 
@@ -124,22 +124,13 @@ export function SessionHeading({ session, app, busy, stop, stopError }) {
   </div>`;
 }
 
-// The session's details as label and value pairs, in the order the card and the copied text show them. A Claude Code
-// session's model and thinking effort are those the server chose for the header (`claudeSettings`); another agent's
-// show only when its page names them.
+// The session's details as label and value pairs, in the order the card and the copied text show them.
 function detailRows(session) {
   const rows = [[`${session.agentName} session ID`, session.conversation.id]];
   if (session.claudeName) rows.push(['Claude Code name', session.claudeName]);
   if (session.device) rows.push(['Device', session.device.name]);
   rows.push(['Branch', session.branch || 'no branch'], ['Directory', session.folder]);
-  if (session.agent === 'claude') {
-    const { model, effort, lastUsed } = session.claudeSettings ?? {};
-    const shown = (value) => value === 'default' ? 'Default' : value || 'Unavailable';
-    rows.push([lastUsed ? 'Last used model' : 'Model', shown(model)], ['Thinking effort', shown(effort)]);
-  } else {
-    if (session.model) rows.push(['Model', session.model]);
-    if (session.effort) rows.push(['Thinking effort', session.effort]);
-  }
+  rows.push(...modelAndEffort(session).rows);
   if (session.permissionMode) rows.push(['Permission', permissionLabel(session)]);
   return rows;
 }

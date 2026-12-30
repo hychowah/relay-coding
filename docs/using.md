@@ -177,6 +177,13 @@ own list of steps, what you decided and its latest messages. **Chat** is the con
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
 sessions. **Escape**, **✕** or a click on the empty graph closes it.
 
+The line under the title names the session's model and thinking effort on both, such as `opus · high effort`. They are the
+values of the session's details in Workspace ([Model and thinking effort](#sessions-in-detail)): **last used** marks the model of a
+Claude Code session's latest reply when no saved choice is known, and what is not known reads as **unavailable**. For an Antigravity session
+they are the choice made on this screen for its next message; without one they are unavailable, because this app does not
+read the model Antigravity keeps. A reply's own tag names the model that wrote that reply, which can be an earlier one. On a phone with little height,
+as over the keyboard, a panel with a message box leaves out the lines under its title.
+
 On a phone the panel has a message box at its bottom, which stays in sight while the rest scrolls:
 
 - **Summary** has the session's own, with the same unsent message, files and settings as **Chat** and Workspace. A question

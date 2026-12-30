@@ -13,7 +13,7 @@ const bundle = await build({
     }));
   } }],
 });
-const { oneAtATime, api, lastActive, time } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { oneAtATime, api, lastActive, modelAndEffort, time } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 test('a queued read runs even if the previous load throws', async (t) => {
   const errors = t.mock.method(console, 'error', () => {});
@@ -54,4 +54,17 @@ test('a project at rest was last active by the days of the calendar, then by wee
   assert.deepEqual([at(1, 23), at(1, 1), at(2, 23), at(13, 9), at(14, 9), at(27, 9)].map((time) => lastActive(time, now)),
     ['yesterday', 'yesterday', '2 days ago', '13 days ago', '2 weeks ago', '3 weeks ago']);
   assert.doesNotMatch(lastActive(Date.now() - 1000), /day/);
+});
+
+test('a session’s model and effort have the same values in its details and in one line, and say what is not known', () => {
+  const words = (session: object) => { const { known, line, rows } = modelAndEffort(session); return [known, line, rows.map((row: string[]) => row.join(': ')).join(', ')]; };
+  const claude = (claudeSettings?: object) => words({ agent: 'claude', model: null, effort: null, claudeSettings });
+  assert.deepEqual(claude({ model: 'opus', effort: 'high' }), [true, 'opus · high effort', 'Model: opus, Thinking effort: high']);
+  assert.deepEqual(claude({ model: 'default', effort: 'default' }), [true, 'default model · default effort', 'Model: Default, Thinking effort: Default']);
+  assert.deepEqual(claude({ model: 'claude-a', effort: null, lastUsed: true }), [true, 'last used claude-a · effort unavailable', 'Last used model: claude-a, Thinking effort: Unavailable']);
+  assert.deepEqual(claude({ model: null, effort: 'high' }), [true, 'model unavailable · high effort', 'Model: Unavailable, Thinking effort: high']);
+  for (const none of [undefined, { model: null, effort: null }]) assert.deepEqual(claude(none), [false, 'model and effort unavailable', 'Model: Unavailable, Thinking effort: Unavailable']);
+  assert.deepEqual(words({ agent: 'codex', model: 'gpt-a', effort: null }), [true, 'gpt-a · effort unavailable', 'Model: gpt-a']);
+  assert.deepEqual(words({ agent: 'antigravity', model: 'gemini-a', effort: null }), [true, 'gemini-a', 'Model: gemini-a'], 'its model has no efforts');
+  assert.deepEqual(words({ agent: 'antigravity', model: null, effort: null }), [false, 'model and effort unavailable', '']);
 });

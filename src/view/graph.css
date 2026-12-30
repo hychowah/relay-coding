@@ -206,6 +206,8 @@
 .overlay-head p { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; color: var(--muted); }
  .graph button.link { padding: 0; border: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .overlay-head > p { width: 100%; margin: 0; }
+.runs-with { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.runs-with.unknown { color: inherit; }
 /* What Finish asks first, under the heading. */
 .finish-sure { flex: none; padding: 0 24px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text); }
 /* It stands in .graph-dock (graph-note.css). */

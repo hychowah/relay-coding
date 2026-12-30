@@ -1,7 +1,7 @@
 // The panel over the graph: what needs the user with the quiet projects, one session as its summary
 // or its chat, a project without an orchestrator, a feature that sessions share, or the messages between two sessions. It draws the graph's answer and
 // the open session's snapshot, and changes neither.
-import { html, lastActive, pathOf, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
+import { html, lastActive, modelAndEffort, pathOf, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
 import { Deck } from './for-you.js';
 import { HeldNotes } from './held-press.js';
 import { OrchestratorSection } from './orchestrator.js';
@@ -97,8 +97,10 @@ export function Overlay({ panel, catching, opens, talk, answered, shows, open, g
         <${Deck} items=${carded} sessions=${sessions} app=${app} stamp=${stamp} /></div>`)}</div>`
       : html`<${Summary} graph=${graph} found=${found} names=${names} snapshot=${snapshot} own=${own} sessions=${sessions} stamp=${stamp} below=${boxed} app=${app} />`;
   }
+  const runs = panel.kind === 'session' && snapshot && modelAndEffort(snapshot.session);
   // Under the title on a phone. On a computer under the whole head, and after its buttons, as it reads.
   const about = html`<p class="overlay-about"><span>${sub}</span>
+    ${runs && html`<span class=${runs.known ? 'runs-with' : 'runs-with unknown'}>${runs.line}</span>`}
     ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}
     ${graph.asks && panel.kind === 'session' && found && sessions.has(found.session.key) && html`<button type="button" class="link" onClick=${() => app.pick({ kind: 'you', ask: true, about: found.session.key })}>Ask the assistant</button>`}
     ${place && html`<button type="button" class="link" onClick=${() => app.newInGraph(place)}>New session</button>`}

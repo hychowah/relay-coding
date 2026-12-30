@@ -226,6 +226,21 @@ export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity:
 // A session's permission mode as its agent's choices name it, else as recorded.
 export const permissionLabel = (session) => session.choices?.permissionModes?.find((option) => option.id === session.permissionMode)?.label
   ?? session.permissionMode;
+/**
+ * The words for a session's model and thinking effort: `rows` for its details and `line` for its panel on the graph.
+ * The message box's button (composer.js) shows the values as they are, without words for what is not known.
+ * A Claude Code session has them in `claudeSettings`: its job's saved choice, or with `lastUsed` the model of its latest
+ * reply. `known`: at least one has a value. Another agent's details leave out what its page does not name.
+ */
+export function modelAndEffort(session) {
+  const claude = session.agent === 'claude', { model, effort, lastUsed } = (claude ? session.claudeSettings : session) ?? {};
+  const shown = (value) => value === 'default' ? 'Default' : value || 'Unavailable';
+  const known = !!(model || effort);
+  const words = [!model ? 'model unavailable' : model === 'default' ? 'default model' : lastUsed ? `last used ${model}` : model,
+    effort ? `${effort} effort` : session.agent === 'antigravity' && model ? '' : 'effort unavailable']; // an Antigravity model can have no efforts
+  return { known, line: known ? words.filter(Boolean).join(' · ') : 'model and effort unavailable',
+    rows: [[lastUsed ? 'Last used model' : 'Model', model], ['Thinking effort', effort]].filter(([, value]) => claude || value).map(([label, value]) => [label, shown(value)]) };
+}
 export const AgentMark = ({ agent }) => html`<span class="mark ${Object.hasOwn(MARKS, agent) ? agent : 'claude'}" aria-hidden="true">${MARKS[agent] ?? MARKS.claude}</span>`;
 
 /** Calls `close` for a press outside the element of `box` while `active`. The press still does its own job. */

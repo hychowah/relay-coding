@@ -8,6 +8,7 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { oneLine } from "./agent-shared.ts";
 import { watchTranscript } from "./transcripts.ts";
+import type { ViewerType } from "./viewer-file.ts";
 
 /**
  * One end of a message: a session as `<agent>:<conversation id>`, or `orchestrator:<project path>` when it was that
@@ -49,7 +50,8 @@ export interface Unavailable { unavailable: string; missing?: true }
 /** A question to the user that its session has not closed. `files`: what the session gave the user to read with it, only where the whole state is read. */
 export interface AskedQuestion { id: string; session: Side; at: number; text: string; choices: string[]; files?: ShownFile[] }
 
-const FILE_TYPES = ["pdf", "png", "jpeg", "gif", "webp", "html", "markdown", "text"] as const;
+const FILE_TYPES = ["pdf", "png", "jpeg", "gif", "webp", "html", "markdown", "text"] as const satisfies ViewerType[];
+const fileType = (value: unknown) => FILE_TYPES.find((known) => known === value);
 /** A file a session gave the user to read: what its card says. `type` agrees with the bytes. `gone`: why it can no longer be opened. */
 export interface ShownFile { id: string; at: number; title: string; name: string; type: typeof FILE_TYPES[number]; size: number; gone?: "expired" | "removed" | "replaced" }
 
@@ -143,7 +145,7 @@ export function mailboxLog(directory: string) {
 
   const FILE_ROW = `rowid AS seq, id, shown_at, substr(title, 1, 500) AS title, substr(name, 1, 500) AS name, type, size, NOT ${CAN_OPEN} AS is_gone, gone`;
   const shownFile = (row: Record<string, unknown>): ShownFile[] => {
-    const type = FILE_TYPES.find((known) => known === row.type), gone = (["removed", "replaced"] as const).find((known) => known === row.gone) ?? "expired";
+    const type = fileType(row.type), gone = (["removed", "replaced"] as const).find((known) => known === row.gone) ?? "expired";
     return type ? [{ id: String(row.id), at: Number(row.shown_at), title: text(row.title, 120), name: text(row.name, 255), type, size: Number(row.size), ...(row.is_gone ? { gone } : {}) }] : [];
   };
   /** The files given with each open question, by the question's id, in the order given. One that was replaced is left out:
@@ -220,20 +222,23 @@ export function mailboxLog(directory: string) {
           WHERE session = :session ORDER BY is_gone, shown_at DESC, seq DESC LIMIT ${FILES_SHOWN}) ORDER BY shown_at, seq`).all({ session, since: Date.now() - FILE_OPEN }).flatMap(shownFile)),
 
     /** The copy of the shown file `id`, a UUID the caller checked: only what the mailbox made and still keeps, else `gone`. */
-    async fileBytes(id: string): Promise<{ bytes: Buffer<ArrayBuffer> } | { gone: true } | Unavailable> {
-      const found = reading((db) => ({ size: keepsFiles(db) ? db.prepare(`SELECT size FROM session_files WHERE id = :id AND ${CAN_OPEN}`).get({ id, since: Date.now() - FILE_OPEN })?.size : undefined }));
+    async fileBytes(id: string): Promise<{ type: ShownFile["type"]; bytes: Buffer<ArrayBuffer> } | { gone: true } | Unavailable> {
+      const found = reading((db) => {
+        const row = keepsFiles(db) ? db.prepare(`SELECT type, size FROM session_files WHERE id = :id AND ${CAN_OPEN}`).get({ id, since: Date.now() - FILE_OPEN }) : undefined;
+        return { type: fileType(row?.type), size: row?.size };
+      });
       if ("unavailable" in found) return found.missing ? { gone: true } : found;
       const folder = join(directory, "files"), own = process.getuid?.();
       try {
         const place = lstatSync(folder);
-        if (found.size === undefined || !place.isDirectory() || place.uid !== own || place.mode & 0o077) return { gone: true };
+        if (!found.type || !place.isDirectory() || place.uid !== own || place.mode & 0o077) return { gone: true };
         const file = await open(join(folder, id), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
           const copy = await file.stat();
           if (!copy.isFile() || copy.nlink !== 1 || copy.uid !== own || copy.mode & 0o077 || copy.size !== found.size) return { gone: true };
           const bytes = Buffer.alloc(copy.size);
           const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-          return bytesRead === copy.size ? { bytes } : { gone: true };
+          return bytesRead === copy.size ? { type: found.type, bytes } : { gone: true };
         } finally { await file.close(); }
       } catch { return { gone: true }; }
     },

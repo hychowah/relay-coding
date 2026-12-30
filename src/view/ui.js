@@ -1,6 +1,6 @@
 // Shared drawing: htm bound to Preact, Markdown without HTML, the one diff renderer, and small formats.
 // All session text is untrusted: it is rendered as text, or as Markdown with raw HTML escaped.
-export { html, render, useState, useEffect, useLayoutEffect, useRef } from './preact.js';
+export { html, render, useState, useEffect, useLayoutEffect, useMemo, useRef } from './preact.js';
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from './preact.js';
 import { holdReload } from './refresh.js';
 import markdownit from './markdown-it.js';
@@ -27,30 +27,80 @@ export function lazy(load, name, waiting = '') {
 }
 
 const markdown = markdownit({ html: false, linkify: true });
+// `file:` is refused by default. Here it never becomes an address: it is a file of the session (`files`), or only its label.
+const usual = markdown.validateLink;
+markdown.validateLink = (href) => usual(href) || /^file:\/\/\//i.test(href);
+
+// The names this app answers to, one of which the page itself has. A link to one would lead back into the app.
+const ownHosts = () => [globalThis.location?.host, ...(globalThis.document?.querySelector('meta[name="app-hosts"]')?.content.split(' ') ?? [])];
+// Without the slashes `http:api/x` is relative to this app, so they are required.
+function leadsOut(href) {
+  if (/^mailto:/i.test(href)) return true;
+  if (!/^https?:\/\//i.test(href)) return false;
+  try { return !ownHosts().includes(new URL(href).host); } catch { return false; }
+}
 const openLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
-  // Repository documents cannot navigate relative to the app or load embedded resources.
-  if (env.document) {
-    env.externalLink = /^(https?:\/\/|mailto:)/i.test(tokens[index].attrGet('href') || '');
-    if (!env.externalLink) return '';
+  const href = tokens[index].attrGet('href') || '', escape = markdown.utils.escapeHtml;
+  // What closes each link that is open. An address in a link's label is a link too, and is then only text.
+  const closes = env.closes ??= [], inside = closes.some(Boolean);
+  closes.push('');
+  if (inside) return '';
+  if (leadsOut(href)) {
+    closes[closes.length - 1] = '</a>';
+    tokens[index].attrSet('target', '_blank');
+    tokens[index].attrSet('rel', 'noopener noreferrer');
+    return openLink(tokens, index, options, env, self);
   }
-  tokens[index].attrSet('target', '_blank');
-  tokens[index].attrSet('rel', 'noopener noreferrer');
-  return openLink(tokens, index, options, env, self);
+  const file = env.files?.at(href);
+  if (!file) return '';
+  // Not a <button>, whose label does not wrap with the sentence around it.
+  closes[closes.length - 1] = '</span>';
+  return `<span role="button" tabindex="0" class="file-link" title="${escape(file.path)}" data-path="${escape(file.path)}" data-line="${file.line ?? ''}">`;
 };
-markdown.renderer.rules.link_close = (tokens, index, options, env, self) =>
-  env.document && !env.externalLink ? '' : self.renderToken(tokens, index, options);
-const renderImage = markdown.renderer.rules.image;
-// Design frames inherit the screen’s permission to load data: images. Chat still shows their alt text.
-markdown.renderer.rules.image = (tokens, index, options, env, self) => {
-  const image = tokens[index];
-  if (env.document || /^data:/i.test(image.attrGet('src'))) return markdown.utils.escapeHtml(image.content);
-  return renderImage(tokens, index, options, env, self);
-};
+markdown.renderer.rules.link_close = (tokens, index, options, env) => env.closes.pop();
+// Agents also write a file's address with its spaces as they are, which Markdown takes for plain text. It counts only
+// when it ends as a file's name does, so that words in brackets after a label stay words.
+markdown.inline.ruler.after('link', 'spaced_file', (state, silent) => {
+  if (!state.env.files || state.src[state.pos] !== '[') return false;
+  const labelEnd = state.md.helpers.parseLinkLabel(state, state.pos, true);
+  const [whole, address] = (labelEnd >= 0 && /^\]\(((?:[^()<>\n"]|\([^()<>\n"]*\)){1,2000})\)/.exec(state.src.slice(labelEnd, labelEnd + 2004))) || [];
+  if (!address?.includes(' ') || !/\.\w{1,10}(?:[:#][\w:-]+)?$/.test(address)) return false;
+  // Only a last `#` with no dot after it starts a fragment; any other is part of a name, as in `drawing #1.pdf`.
+  const end = address.search(/#[\w:-]*$/), name = end < 0 ? address : address.slice(0, end);
+  const href = state.md.normalizeLink(name.replaceAll('#', '%23') + address.slice(name.length));
+  if (!state.env.files.at(href)) return false;
+  if (!silent) {
+    const { pos, posMax } = state;
+    state.push('link_open', 'a', 1).attrs = [['href', href]];
+    state.pos = pos + 1;
+    state.posMax = labelEnd;
+    state.linkLevel++;
+    state.md.inline.tokenize(state);
+    state.linkLevel--;
+    state.push('link_close', 'a', -1);
+    state.posMax = posMax;
+  }
+  state.pos = labelEnd + whole.length;
+  return true;
+});
+// An image would load as the text is drawn, and only from this app: the page's policy refuses every other source.
+markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
-export function Markdown({ text, document = false }) {
-  const contents = useMemo(() => ({ __html: markdown.render(text, { document }) }), [text, document]);
-  return html`<div class="markdown" dangerouslySetInnerHTML=${contents} />`;
+/**
+ * Untrusted Markdown. Its web and mail links open outside, and nothing in it leads to this app or loads anything. An
+ * address that is neither shows as its label, unless `files` makes it a file's control: `files.at(href)` answers
+ * `{path, line?}` or nothing, and `files.open` gets that when the user presses it. Keep `files` the same object while it means the same.
+ */
+export function Markdown({ text, files }) {
+  const contents = useMemo(() => ({ __html: markdown.render(text, { files }) }), [text, files]);
+  const press = (event) => {
+    const link = event.target.closest?.('.file-link');
+    if (!link || (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    files.open({ path: link.dataset.path, line: Number(link.dataset.line) || undefined });
+  };
+  return html`<div class="markdown" onClick=${files && press} onKeyDown=${files && press} dangerouslySetInnerHTML=${contents} />`;
 }
 
 const icons = {

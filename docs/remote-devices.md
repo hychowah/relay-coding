@@ -35,6 +35,8 @@ uses it twice:
    The code browser and the Git review read a remote worktree through it, by the same code as a local one:
    a workspace's reads go to its host (`WorkspaceHost`, `src/workspace-host.ts`), this computer or the
    device, and the browser's rules (`src/code-browser.ts`) run over that machine's own file system.
+   A file link in a reply is plain text for a conversation on a device: the viewer takes files of up to 32 MiB,
+   and the worker answers at most about 6 MiB.
 2. **As the executor of remote Codex conversations** (`src/codex/codex-remote.ts`): a private
    `codex app-server` for the device gets `CODEX_EXEC_SERVER_URL=ws://127.0.0.1:<port>/<secret>`, a
    WebSocket this app serves on loopback and bridges, message for message, to a `codex-exec-server` it

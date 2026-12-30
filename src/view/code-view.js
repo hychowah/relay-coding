@@ -33,6 +33,7 @@ const theme = EditorView.theme({
   '.cm-searchMatch': { backgroundColor: 'var(--tint)', outline: '1px solid var(--accent)' },
 });
 
+/** Without `onAsk` it only shows and copies. */
 export function CodeView({ identity, file, text, jump, onJump, position, remember, canAsk, onAsk }) {
   const host = useRef(null), reader = useRef(null), callbacks = useRef({ remember, onAsk });
   callbacks.current = { remember, onAsk };
@@ -59,7 +60,7 @@ export function CodeView({ identity, file, text, jump, onJump, position, remembe
   }, [file]);
   useLayoutEffect(() => {
     const view = reader.current;
-    if (view.state.doc.toString() !== text) {
+    if (!view.state.doc.eq(view.state.toText(text))) {
       const top = view.scrollDOM.scrollTop, left = view.scrollDOM.scrollLeft;
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: 0 } });
       view.scrollDOM.scrollTop = top; view.scrollDOM.scrollLeft = left;
@@ -80,10 +81,10 @@ export function CodeView({ identity, file, text, jump, onJump, position, remembe
     <div class="code-tools"><span class="quiet">Read only${selection ? ` · Lines ${selection.from}–${selection.to}` : ''}</span><span class="spacer"></span>
       <button type="button" onClick=${() => openSearchPanel(reader.current)}>Find in file</button>
       <button type="button" onClick=${copy}>${selection ? 'Copy selection' : 'Copy file'}</button>
-      <button type="button" disabled=${!canAsk || !selection || selection.text.length > 20_000}
+      ${onAsk && html`<button type="button" disabled=${!canAsk || !selection || selection.text.length > 20_000}
         title=${!canAsk ? 'Select a session in this worktree first.' : 'Add the selected code to the message draft.'}
-        onClick=${() => { callbacks.current.onAsk(`Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`); setNotice('Added to the message draft. Review it before sending.'); }}>Ask agent</button></div>
+        onClick=${() => { callbacks.current.onAsk(`Code from ${selection.file}:${selection.from}-${selection.to}\n\n${selection.text}`); setNotice('Added to the message draft. Review it before sending.'); }}>Ask agent</button>`}</div>
     <div class="code-reader" ref=${host}></div>
-    <div class="code-status" role="status">${selection?.text.length > 20_000 ? 'Select at most 20,000 characters to ask the agent.' : notice || 'Select code to copy it or ask the agent.'}</div>
+    <div class="code-status" role="status">${onAsk && selection?.text.length > 20_000 ? 'Select at most 20,000 characters to ask the agent.' : notice || (onAsk ? 'Select code to copy it or ask the agent.' : 'Select code to copy it.')}</div>
   </div>`;
 }

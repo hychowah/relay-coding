@@ -35,7 +35,7 @@ export function FileCard({ file, from }) {
     setState('opening');
     try {
       const { openFile } = await import('./file-viewer.js');
-      openFile(file, from);
+      openFile({ url: `/api/files/${file.id}`, name: file.name, title: file.title, about: aboutFile(file) }, from);
       setState('');
     } catch { setState('failed'); }
   };

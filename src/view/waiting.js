@@ -2,7 +2,7 @@
 // stopped before it finished; and a card for an orchestrator's handover that needs them, which only leads to its buttons.
 // Shared by You, Summary and Chat in the graph. An unsent answer is a draft
 // (answers.js): the conversation's own where it is the session's next message, else the card's.
-import { Markdown, api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { FollowUp, GroupReply, QuestionChoices } from './composer.js';
 import { postMessage } from './composer-send.js';
@@ -12,6 +12,7 @@ import { useAnswer } from './answers.js';
 import { showStatus } from './drafts.js';
 import { namesSessions } from './mentions.js';
 import { saysOf } from './takeover-words.js';
+import { ReplyText } from './reply.js';
 import { FileCard } from './shown-files.js';
 
 /** The one message Continue sends. */
@@ -190,7 +191,7 @@ function RequestCard({ item, session, app, stamp, below, ...frame }) {
       !asks.cannotSend && prompt?.group && html`<${GroupReply} key=${prompt.group.id} group=${prompt.group} session=${asks} app=${own} />`,
       !asks.cannotSend && prompt?.question && html`<${Reply} key=${prompt.question.id} session=${asks} app=${own} question=${prompt.question} below=${below} />`,
     ].filter(Boolean);
-    if (!answers.length && asks.asked) answers.push(html`${last && html`<div class="asks"><${Markdown} text=${last} /></div>`}
+    if (!answers.length && asks.asked) answers.push(html`${last && html`<div class="asks"><${ReplyText} text=${last} session=${asks} /></div>`}
       ${asks.cannotSend ? html`<p class="quiet">${asks.cannotSend}</p>` : html`<${Reply} key=${asks.asked} session=${asks} app=${own} asked below=${below} />`}`);
     if (answers.length) offered.current = true;
     body = answers.length ? html`${answers}${error && html`<p class="error" role="status">${error}</p>`}`

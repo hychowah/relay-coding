@@ -9,6 +9,7 @@ import * as codeBrowser from "./code-browser.ts";
 import { saveLocalVersion } from "./design-versions.ts";
 import type { Target } from "./config.ts";
 import type { Diff } from "./diff.ts";
+import { viewerFile } from "./viewer-file.ts";
 import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspaces/worktrees.ts";
 
 export interface WorkspaceHost {
@@ -36,6 +37,9 @@ export interface WorkspaceHost {
   fileRevision(root: string, path: string): Promise<string | undefined>;
   /** A checked working HTML preview gets a larger read only on this computer. */
   fileText(root: string, path: string, purpose?: "preview"): ReturnType<typeof codeBrowser.fileText>;
+  /** One file for the screen's viewer (viewer-file.ts). Only this computer has it: a device's worker cannot answer files as
+      large as the viewer's. */
+  readonly viewerFile?: (root: string, path: string) => ReturnType<typeof viewerFile>;
   search(root: string, query: string, mode: "names" | "text", git: boolean): ReturnType<typeof codeBrowser.search>;
 }
 
@@ -57,6 +61,7 @@ export function localHost(protectedPaths: () => string[]): WorkspaceHost {
     directory: (root, path, revisionFor) => codeBrowser.directory(codeBrowser.localFiles(protectedPaths), root, path, revisionFor),
     fileRevision: (root, path) => codeBrowser.fileRevision(codeBrowser.localFiles(protectedPaths), root, path),
     fileText: (root, path, purpose) => codeBrowser.fileText(codeBrowser.localFiles(protectedPaths), root, path, purpose),
+    viewerFile: (root, path) => viewerFile(codeBrowser.localFiles(protectedPaths), root, path),
     search: (root, query, mode, git) => codeBrowser.search(codeBrowser.localFiles(protectedPaths), root, query, mode, git),
   };
 }

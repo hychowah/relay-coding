@@ -116,6 +116,9 @@ test("Codex works on the chosen device: it reads, edits and runs there, and the 
   // The page names the device and its folder; the change shows in that worktree's review.
   const page = (await snapshot(id)).session;
   assert.deepEqual([page.device.name, page.folder, page.targetId, page.worktree], ["Device a", REMOTE_WORKSPACE, "arm-a", `a:${REMOTE_WORKSPACE}`]);
+  // A link in its reply opens no file: the viewer's limits are more than the device's worker can send.
+  const linked = await request(`/api/conversations/codex/${id}/file?path=notes.txt`);
+  assert.deepEqual([linked.status, await linked.json()], [404, { error: "Files on another device cannot be opened from a reply." }]);
   const changes = await (await request(`/api/workspaces/arm-a/worktrees/changes?worktree=${encodeURIComponent(`a:${REMOTE_WORKSPACE}`)}`)).json();
   assert.deepEqual(changes.changes.map((change: any) => [change.file, change.status]), [["notes.txt", "untracked"]]);
 

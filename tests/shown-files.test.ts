@@ -48,8 +48,8 @@ test("a file is served by its id only, as bytes that no browser shows as a page 
   const { show, session, get, folder, db, dir, request } = await showing(t);
   const page = "<script>alert(1)</script>", file = show(session, page), answer = await get(file);
   assert.equal(await answer.text(), page);
-  assert.deepEqual([answer.status, ...["Content-Type", "Content-Disposition", "Content-Security-Policy", "X-Content-Type-Options", "Cache-Control"].map((name) => answer.headers.get(name))],
-    [200, "application/octet-stream", "attachment", "default-src 'none'; sandbox", "nosniff", "no-store"]);
+  assert.deepEqual([answer.status, ...["Content-Type", "Content-Disposition", "Content-Security-Policy", "X-Content-Type-Options", "Cache-Control", "X-File-Type"].map((name) => answer.headers.get(name))],
+    [200, "application/octet-stream", "attachment", "default-src 'none'; sandbox", "nosniff", "no-store", "html"]);
   assert.equal((await get(file, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal((await get(file, { "Sec-Fetch-Site": "same-site" })).status, 403);
 

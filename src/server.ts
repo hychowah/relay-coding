@@ -51,6 +51,7 @@ import { groupOf, hiddenIn, placeIn } from "./workspaces/places.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
 import { projectIn, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
+import type { ViewerType } from "./viewer-file.ts";
 import { DeviceUnavailable, deviceOf, LOCAL_DEVICE, placeKey, placeOf as pathOf } from "./devices.ts";
 import { createRemoteWorkspaces, type RemoteWorkspaces } from "./remote/remote-workspace.ts";
 import { codexBuild } from "./remote/worker.ts";
@@ -170,6 +171,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><title>Coding sessions</title>
 <meta name="app-version" content="${version}">
+<meta name="app-hosts" content="${hosts.join(" ")}">
 ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // A file's name carries a hash of its contents, so the browser keeps it for good.
@@ -594,7 +596,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json(unreachable(error) ?? { error: "Design history is unavailable. Check .design and its permissions." }, 502);
     }
   });
-  // File browsing is screen-only. Paths are normalized relative names, never paths provided by a session or Relay.
+  // File browsing is screen-only. Its paths come from the screen's own lists, and a conversation's file (below) from a
+  // link in a reply; both are normalized relative names, checked here and nowhere else before the read's own rules.
+  const relativePath = (path: string) => path.length <= 4096 && !isAbsolute(path) && !/[\x00-\x1f\\]/.test(path)
+    && path.split("/").every((part) => part && ![".", "..", ".git"].includes(part.toLowerCase()));
   app.get("/api/workspaces/:targetId/browser/:what{directory|text|search|designs}", async (c) => {
     const target = workspaces.find(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
@@ -614,9 +619,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return c.json(await host.search(root, query, mode as "names" | "text", checked.git));
       }
       const path = c.req.query("path") ?? "";
-      if (path.length > 4096 || isAbsolute(path) || /[\x00-\x1f\\]/.test(path)
-        || (path && path.split("/").some((part) => !part || [".", "..", ".git"].includes(part))) || (what === "text" && !path))
-        return c.json({ error: "Not a relative file or folder in this worktree." }, 400);
+      if (path ? !relativePath(path) : what === "text") return c.json({ error: "Not a relative file or folder in this worktree." }, 400);
       if (what === "directory") return c.json(await host.directory(root, path));
       const preview = c.req.query("preview") === "1";
       if (preview && !designName(path)) return c.json({ error: "Choose a working HTML file to preview." }, 400);
@@ -726,16 +729,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     catch { return c.json({ error: "The choice could not be saved." }, 500); }
   });
 
-  // A file a session showed the user, by the id its card has. Never a path, and never an answer a browser would show as a
-  // page of this origin, whatever asks for it: the screen's viewer alone decides how the bytes are drawn.
+  // A file for the screen's viewer, which alone decides how the bytes are drawn: never an answer a browser would show as a
+  // page of this origin, whatever asks for it.
+  const fileAnswer = (c: Context, { type, bytes }: { type: ViewerType; bytes: Buffer }) => c.body(bytes as Buffer<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream",
+    "Content-Length": String(bytes.length), "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox", "X-File-Type": type });
+  // A file a session showed the user, by the id its card has. Never a path.
   app.get("/api/files/:id", async (c) => {
     const id = c.req.param("id");
     if (!CONVERSATION_ID.test(id)) return c.json({ error: "Not a file." }, 400);
     const found = await mailbox.fileBytes(id);
     if ("unavailable" in found) return c.json({ error: found.unavailable }, 502);
     if ("gone" in found) return c.json({ error: "This file is no longer kept." }, 404);
-    return c.body(found.bytes, 200, { "Content-Type": "application/octet-stream", "Content-Length": String(found.bytes.length), "Content-Disposition": "attachment",
-      "Content-Security-Policy": "default-src 'none'; sandbox" });
+    return fileAnswer(c, found);
   });
 
   // agy's usage has its own kept reading in `accountUsage`: at most one run a minute, a failed read included, and no
@@ -822,6 +827,27 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json({ blocks: page.blocks, before: transcriptCursor(page.before) });
     } catch (error) {
       return c.json({ error: error instanceof Unreadable ? error.message : "Earlier messages could not be read from the transcript." }, 502);
+    }
+  });
+  // A file that a reply links to, read when the user presses the link. The conversation decides the root, as a code
+  // pane's (`worktreeRoot`); the page sends only a path under it. No refusal names a path.
+  app.get(`${CONVERSATION}/file`, async (c) => {
+    const path = c.req.query("path") ?? "";
+    if (!relativePath(path)) return c.json({ error: "This is not a file in the session's folder." }, 400);
+    try {
+      const opened = await agents[c.req.param("agent") as Agent].read(c.req.param("id"));
+      if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
+      const place = placeIn(await workspaces.listed(), opened.listed.folder);
+      if (!place) return c.json({ error: "This session's folder is not in a workspace that shows." }, 404);
+      const read = hostOf(place.target).viewerFile;
+      if (!read) return c.json({ error: "Files on another device cannot be opened from a reply." }, 404);
+      const checked = await worktreeRoot(place.target, place.worktree);
+      if ("refused" in checked) return c.json({ error: checked.refused }, checked.status);
+      const file = await read(checked.root, path)
+        .catch(() => ({ refused: "There is no file here to open. It may have moved, or its path may go through a symbolic link." }));
+      return "refused" in file ? c.json({ error: file.refused }, 404) : fileAnswer(c, file);
+    } catch (error) {
+      return c.json(error instanceof Unreadable ? { error: error.message } : failed("The file could not be opened", error), 502);
     }
   });
   app.post(`${CONVERSATION}/keep-running`, async (c) => {

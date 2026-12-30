@@ -210,7 +210,7 @@ function MarkdownPreview({ identity, text, position, remember }) {
   useLayoutEffect(() => preserveScroll(`document-position:${identity}`, host.current,
     { top: position?.previewTop ?? 0, left: 0 }, (position) => callback.current({ previewTop: position.top })), [identity]);
   return html`<article class="markdown-preview" aria-label="Markdown preview" tabIndex="0" ref=${host}>
-    <${Markdown} text=${text} document=${true} /></article>`;
+    <${Markdown} text=${text} /></article>`;
 }
 
 export function CodePane({ browser, canAsk, onAsk, openVersions, editingDesign }) {

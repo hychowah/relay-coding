@@ -355,6 +355,21 @@ the whole screen, on a computer or a phone. **Close** or Escape returns you to t
 
 The session needs the coding mailbox (`packages/coding-mailbox/README.md`).
 
+### Links to files in a reply
+
+When a reply links to a file in the session's own folder, press the link to open the file over the whole screen, on a
+computer or a phone. **Close** or Escape returns you to the same place. A file link has a dotted underline.
+
+- PDFs, pictures, HTML pages, Markdown and text open as above. Any other text file opens as code, with line numbers and
+  **Find in file**. A link that names a line, such as `src/plan.ts:42`, opens the source at that line.
+- The app reads the file when you press, so you see it as it is now. When it cannot open, the screen says why: it has
+  moved, for example, or it is too large (the limits are 32 MiB for a PDF or a picture, 8 MiB for a page and 512 KiB for
+  other text).
+- A link is plain text when it leads outside the session's folder, to a file the app cannot show (such as a zip or an
+  Office file) or to this app's own address. So is every file link of a session on another device, or in a folder that is
+  not in the workspace menu. Open files on a device from **Files**.
+- Pictures inside a reply show as their description.
+
 ## Browsing code
 
 Selecting a session in the sidebar opens **Chat** and reveals its worktree, including

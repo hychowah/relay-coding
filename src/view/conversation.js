@@ -5,6 +5,7 @@ import { recordActivity } from './bridge.js';
 import { useSessionHistory } from './session-history.js';
 import { useSwipeScrollRescue } from './swipe-scroll.js';
 import { FollowUp } from './composer.js';
+import { ReplyText } from './reply.js';
 import { FileCard, placeFiles } from './shown-files.js';
 import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
 
@@ -274,13 +275,13 @@ function Block({ block, previous, session, app, arriving }) {
   if (block.kind === 'agent') return html`<div class=${'agent' + arrival}>
     ${previous?.kind !== 'agent' ? html`<div class="who"><${AgentMark} agent=${session.agent} /> <strong>${session.agentName}</strong>
       ${block.model ? html`<span class="chip">${block.model}</span>` : ''}<span class="quiet">${time(block.at)}</span></div>` : ''}
-    <${Markdown} text=${block.text} /></div>`;
+    <${ReplyText} text=${block.text} session=${session} /></div>`;
   if (block.kind === 'note') {
     if (block.type === 'report') {
       const first = block.text.split(/\r?\n/, 1)[0].replace(/^#{1,6}\s+/, '');
       const title = first.length > 80 ? first.slice(0, 79) + '…' : first;
       return html`<details class="note report"><summary>Subagent report · ${title}</summary>
-        <${Markdown} text=${block.text} document /></details>`;
+        <${Markdown} text=${block.text} /></details>`;
     }
     if (block.type === 'thinking') return html`<details class="note thinking"><summary>Thinking</summary><p>${block.text}</p></details>`;
     return html`<p class="note ${block.type}">${block.text}</p>`;
@@ -309,7 +310,7 @@ export function Step({ step, session, app }) {
     </button>
     ${body ? html`<${Fold} open=${open}>${open && html`<div class="step-body">
       ${(step.diffs ?? []).map((diff) => html`${step.diffs.length > 1 ? html`<p class="file">${diff.file}</p>` : ''}<${DiffView} diff=${diff} />`)}
-      ${step.proposal ? html`<div class="proposal"><${Markdown} text=${step.proposal} document /></div>` : ''}
+      ${step.proposal ? html`<div class="proposal"><${Markdown} text=${step.proposal} /></div>` : ''}
       ${step.output ? html`<pre class="output">${step.output}</pre>` : ''}
       ${step.steps ? html`<div class="children">${step.steps.map((child, index, all) => html`<${Block} key=${child.id} block=${child} previous=${all[index - 1]} session=${session} app=${app} />`)}</div>` : ''}
     </div>`}</${Fold}>` : ''}

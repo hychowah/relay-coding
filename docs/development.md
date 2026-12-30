@@ -257,6 +257,12 @@ Chromium's processes levelled off near 800 MB, from 290 MB at the first page (me
 Android's Back does while a file is open, Safari and Firefox. No real agent has called `show_file`. Not verified: which folder Codex's shared daemon and
 `agy acp` start the mailbox in, and whether Codex's sandbox lets a command write to the session's own folder under `/tmp`.
 
+Links to files in a reply: what the server gives and refuses in `tests/reply-files.test.ts` (for a device in
+`tests/remote-codex.test.ts`), what an address becomes in `tests/reply-links.test.ts`, and the press, on a computer, at a
+phone's size, by keyboard and in the graph, in `tests/browser/reply-links.test.ts`. The replies are synthetic, and only
+headless Chromium ran them. Not verified: a real phone, Relay's own app, Safari and Firefox. A link that names this app by
+a host name that is not in its settings stays a web link, and the app refuses such a name.
+
 pdf.js (`pdfjs-dist`, Apache-2.0) loads only when a PDF is opened: 0.5 MB and a worker of 1.3 MB before compression. Its
 npm package brings an optional native canvas for Node (35 MB on Linux), which this app never loads. It is not left out,
 because `--omit=optional` would also leave out esbuild's own program.

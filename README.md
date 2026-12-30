@@ -1,42 +1,118 @@
 # Relay coding sessions
 
-A Relay app for running coding agents — **Claude Code**, **Codex** and **Antigravity** — from
-one screen, with a code browser one click from the conversation. The browser reads files
-and writes only new design snapshots when you choose **Save version**.
+One screen for the coding agents you run in several projects at once: **Claude Code**, **Codex** and
+**Antigravity**. Its graph shows what each session does, which one waits for another, and what waits for you.
+In each project, one session can be the orchestrator: it hands out the changes, reviews them and merges them.
 
-Claude Code sessions run as Claude Code's own background sessions. Codex
-conversations go through Codex's own shared app-server. Antigravity (`agy`)
-conversations go through `agy acp`, one process per conversation.
+The screen opens as an app in Relay, a self-hosted AI workspace for the browser, on a computer or a phone.
 
-![The screen on a desktop: the sidebar lists sessions from Claude Code, Codex and Antigravity, and one conversation is open with its tool steps, a Markdown reply and the composer.](docs/images/desktop.png)
+![The graph with four projects at work. Each has a ring for its orchestrator and its sessions beside it, with lines between those that wait for each other. A session that asks something stands in a queue under You, and two projects at rest are in a row at the bottom.](docs/images/graph.png)
 
-<img src="docs/images/phone.png" alt="The same conversation on a phone: one header row, the request, tool steps and the reply, and a Message button for the composer." width="300">
+- [Watch several projects at the same time](#watch-several-projects-at-the-same-time)
+- [Orchestrate the work](#orchestrate-the-work)
+- [What happens without your click](#what-happens-without-your-click)
+- [Workspace: chat, code and terminal](#workspace-chat-code-and-terminal)
+- [Quick start](#quick-start)
 
-## What it does
+## Watch several projects at the same time
 
-- **Drafts, then you start.** The Relay agent can list your repositories and
-  save a draft request. Nothing runs until you read the draft on the screen and
-  press **Start**.
-- **One place for your sessions.** See every Claude Code, Codex and Antigravity session,
-  including ones started in a terminal, with live status: working, waiting for
-  your reply, needs approval, idle or stopped.
-- **Talk to the agent.** Send messages and files, answer questions and
-  approvals, change model or effort, resume or stop a run.
-- **Browse code while you work.** Open files, search, and review uncommitted
-  changes in any worktree, without opening a session. Select code and choose
-  **Ask agent** to quote it in your next message.
-- **A terminal when you need one.** Open a shell in any worktree.
-- **Other machines too.** Browse a laptop's or robot's workspace over SSH, and let Codex work there
-  while its sign-in and conversations stay on this server.
+You are in the middle. Each project has a ring, and the sessions that work in it stand beside the ring with
+one line about what they do now. The lines show who waits for whom:
 
-The agent never acts on its own: only your clicks on this app's screen start,
-send, resume or stop anything. You can also let another app of yours start
-sessions in one workspace, and stop the ones it started, and turn on automatic
-handover or an assistant that only reads.
+| Line | Meaning |
+|---|---|
+| Green | A message between two sessions still needs a reply. A light runs towards the one that owes it |
+| Blue | The same, between two projects. The line stays for a while after the reply |
+| Amber | A session asks you something |
+| Red | The newest message was not delivered |
+| Grey | Nothing is due |
+
+**What waits for you** is one list for all projects: questions, approvals, sessions that need another project, and
+sessions that stopped before they finished. Choose **You** to open it. You answer there, and the answer goes straight to
+the session. While you work in one project, the number on **Graph** says how much waits.
+
+**Choose a session** to read what it is for, which steps are done, what you decided and its latest messages with other
+sessions. Its chat is one click further.
+
+**A project with an orchestrator and nothing left on the graph** rests in the row at the bottom, and comes back by itself
+when it gets work. You can
+hide projects, and choose how long a session at rest stays on the graph.
+
+**On a phone** the same projects stand under each other, with **You** at the bottom.
+
+<img src="docs/images/phone.png" alt="The graph on a phone: four projects under each other with their sessions and what each does now, two projects at rest, and You at the bottom with one question and one stopped session." width="340"> <img src="docs/images/waiting.png" alt="The list Waiting for you on a phone. One session asks how to round half an egg and offers two answers. Another needs the project trail-api to change, with the buttons Ask trail-api, Keep it in trail-map and Dismiss." width="340">
+
+[More about the graph](docs/using.md#workspace-and-graph)
+
+## Orchestrate the work
+
+An **orchestrator** is an ordinary agent session that holds one role: it coordinates the changes of one repository.
+It is not a part of this app that plans or decides for you. It follows the instructions that you give it, and reaches
+the other sessions through the [coding mailbox](packages/coding-mailbox/README.md), a small local server that comes
+with this app. The app shows what happens there. It can also start an orchestrator when you press
+**Start orchestrator** on a project.
+
+This is how one change can go, in two invented projects. `trail-map` shows hikes on a map, and `trail-api` sends it the
+data:
+
+1. **You ask.** You tell the orchestrator of `trail-map`: "Show on the map whether a hut is open today." It makes
+   a worktree and starts a session there with a brief.
+2. **The session needs another project.** It draws the label, then finds that `trail-api` sends no opening times. It
+   says so in its status, and a card waits for you: **Needs another project**.
+3. **You decide.** The card shows every message before it goes. Press **Ask trail-api**, and that project's
+   orchestrator hears that you approve one session for this. Or keep the change in `trail-map`.
+4. **Both halves work together.** The orchestrator of `trail-api` starts a session, and the two sessions settle the
+   details with each other. Once their status names the feature, the app shows them together: how far each half is, what
+   was decided, who waits for a reply and which half merges first.
+5. **Hand-back, review, merge.** Each session hands its work back to its own orchestrator, which reviews it. It sends
+   findings to fix, or merges the change. Each session's summary shows how far it is, from **Building** to **Merged**.
+
+![The panel of the shared feature Opening times of huts beside the graph. It shows the session in trail-map and the one in trail-api with their stages, who waits for a reply, what was decided and that trail-api merges first.](docs/images/shared-feature.png)
+
+What an orchestrator reviews, and when it may merge or push, is up to your instructions, so say so if it must ask you first. Two
+short [skills](packages/coding-mailbox/README.md#optional-skills) can serve as a start.
+
+**Handover.** A long session fills its context. **Hand over to a new session** asks the orchestrator to write down what
+the next one must know, starts a new session with that, and stops the old one once the new one has the role.
+[How a handover goes](docs/using.md#workspace-and-graph)
+
+## What happens without your click
+
+The app starts, messages, answers, resumes or stops a session only when you press the button for it on its screen.
+One press on **Hand over** covers all steps of that handover, unless one fails. There are three exceptions, and each is off until you set
+it up:
+
+- **Automatic handover**, for one project, when its orchestrator's context is 80% full.
+- **The assistant**, a session without tools that reads your sessions and tells you what you may have missed.
+- **Another app of yours** that you name for one workspace. It may start sessions there and stop the ones it started.
+
+Relay's own agent can only list your repositories, save a draft and read its status. Nothing runs until you press **Start** on it.
+
+The coding mailbox is separate from the app. Once you register it, your agents can write to each other without a click,
+which also wakes a stopped session, and an orchestrator can start Claude Code sessions in its own repository.
+
+## Workspace: chat, code and terminal
+
+**Workspace** is the other half of the screen, for one project at a time.
+
+![Workspace: the sidebar lists the sessions of trail-map, and one conversation is open with its tool steps, the reply and the message box.](docs/images/workspace.png)
+
+- **All your sessions**, also those you started in a terminal, with their status. A Claude Code session that is open in a
+  terminal takes messages only there, until you run `/bg` in it.
+- **Chat**: send messages and files, answer questions and approvals, change model or effort, resume or stop a run.
+  To approve Claude Code's tools here, first [add its hook](docs/setup.md#claude-code-permission-hook).
+- **Code**: open files, search, and review uncommitted changes in any worktree. Select code and choose **Ask agent** to
+  quote it in your next message. The app writes into a worktree only when you save a version of a design.
+- **Terminal**: a shell in any worktree on this computer.
+- **Other machines**: browse a workspace on a laptop or robot over SSH, and let Codex work there
+  ([remote devices](docs/remote-devices.md)).
+
+Claude Code sessions run as its own background sessions, Codex conversations through Codex's shared app-server, and
+Antigravity conversations through `agy acp`.
 
 ## Quick start
 
-Needs Node 24 (24.9 or later), with Claude Code, Codex or Antigravity (agy 1.5.10 or later) installed.
+You need Node 24 (24.9 or later) and at least one of Claude Code, Codex or Antigravity (agy 1.5.10 or later).
 
 ```sh
 npm install
@@ -50,12 +126,24 @@ Then add the app to Relay's apps file and restart Relay:
 [{ "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3263" }]
 ```
 
+Open **Coding sessions** in Relay and press **Graph** to see your sessions by project. To use it from a phone, see
+[Setup](docs/setup.md#add-the-app-to-relay).
+
+The graph needs the coding mailbox for orchestrators, for the lines between sessions, and for their summaries and
+questions:
+
+1. [Register the mailbox](packages/coding-mailbox/README.md#install-for-your-user-account) with your agents. Sessions
+   that you open after that can use it.
+2. Choose a project's ring on the graph. Another Git repository from your workspaces is under
+   **Quiet projects** when you choose **You**.
+3. Press **Start orchestrator**, and tell the new session what you want to have done.
+
 ## Docs
 
-- [Coding mailbox](packages/coding-mailbox/README.md): standalone MCP server for agents to send and reply by session ID, including when the Relay app is closed
-- [Setup](docs/setup.md): settings, targets, devices and remote clients
-- [Remote devices](docs/remote-devices.md): how workspaces on other machines work, and what is not built yet
-- [Using the screen](docs/using.md): layouts, sessions, code browser, terminal
+- [Using the screen](docs/using.md): the graph, sessions, code browser, terminal
+- [Setup](docs/setup.md): settings, repositories, devices and other apps
+- [Coding mailbox](packages/coding-mailbox/README.md): how agents write to each other, and what an orchestrator can do
+- [Remote devices](docs/remote-devices.md): workspaces on other machines, and what is not built yet
 - [Protocol and screen API](docs/api.md): Relay operations and HTTP routes
 - [Development](docs/development.md): tests, checks and what is verified
 - [Architecture map](docs/architecture.md): where code belongs

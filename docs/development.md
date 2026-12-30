@@ -120,9 +120,17 @@ same machine: at a load of about 34, with several suites and a 12-process browse
 Claude Code's own session list failed and a **Resume** on the real screen failed with it. Repeated whole-suite runs,
 such as break-it-on-purpose checks, go one after another for the same reason.
 
-The README's two pictures (`docs/images/desktop.png` and `phone.png`) are remade with `node tools/screenshots.ts`, after
-`npm run build`. It starts the app on the same stand-ins and synthetic data as the tests, in a temporary folder, and
-hides that folder's path in the picture; it is not part of `npm test`. Run it only when the 1-minute load is below about 8.
+The README's pictures in `docs/images/` are remade with `node tools/screenshots.ts`, after `npm run build`:
+
+- `graph.png`: the graph, with four invented projects at work and two at rest
+- `waiting.png`: what waits for the user, with a session that needs another project
+- `shared-feature.png`: the panel of one feature that sessions of two projects build
+- `workspace.png`: a conversation in Workspace
+- `phone.png`: the graph on a phone
+
+`tools/screenshot-scene.ts` makes the projects, over the same stand-ins as the tests and a mailbox of its own, in a
+temporary folder. The pictures hide that folder's path and use the UTC time zone. The script is not part of `npm test`.
+Run it only when the 1-minute load is below about 8.
 
 ## Remote devices
 

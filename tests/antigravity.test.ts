@@ -168,17 +168,24 @@ async function driven(t: { after: (fn: () => void) => void }, seed: (data: strin
   app.agy.answers["session/new"] = (params) => { const id = randomUUID(); store.conversation(id, { workspace: params.cwd }); return { sessionId: id }; };
   const path = (id: string) => `/api/conversations/antigravity/${id}`;
   const snapshot = async (id: string) => (await app.request(`http://127.0.0.1:3263${path(id)}`)).json();
-  // A new conversation from +, in `mode`.
+  // Waits until no turn of this app's is open for the conversation. A send or start is confirmed once agy has written
+  // the message, which can be before agy answers its prompt; until then another send is queued and a flip refused.
+  const turnEnd = (id: string) => until(() => {
+    const live = app.antigravity.live(id);
+    return !live?.preparing && !live?.turnStartedAt;
+  }, "the turn's end");
+  // A new conversation from +, in `mode`, its first turn ended.
   const start = async (text = "List the files.", mode = "default") => {
     const response = await app.post("/api/sessions", { targetId: "repo", agent: "antigravity", worktree: repo, text, permissionMode: mode });
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
+    await turnEnd(body.id);
     return body.id as string;
   };
   const send = (id: string, text: string, requestId: string = randomUUID(), extra: object = {}) =>
     app.post(`${path(id)}/messages`, { text, requestId, ...extra });
   const methods = (spawn = app.agy.spawns.at(-1)!) => app.agy.calls.filter((call) => call.spawn === spawn).map((call) => call.method);
-  return { ...app, store, repo, path, snapshot, start, send, methods };
+  return { ...app, store, repo, path, snapshot, start, send, turnEnd, methods };
 }
 
 /** Waits until `ready()` holds, for at most two seconds. */
@@ -246,7 +253,7 @@ test("a Relay draft may choose Antigravity and starts only on the screen's Start
 });
 
 test("Antigravity stages the first request and file-only follow-ups, with native blocks when advertised", async (t) => {
-  const { dir, agy, post, repo, send, snapshot } = await driven(t);
+  const { dir, agy, post, repo, send, snapshot, turnEnd } = await driven(t);
   const root = join(dir, "data", "antigravity-attachments");
   const notes = { filename: 'a"@b.txt', mimeType: "text/plain", content: Buffer.alloc(300_000, 65).toString("base64") };
   const image = { filename: "shot.png", mimeType: "image/png", content: "YWJj" };
@@ -269,6 +276,7 @@ test("Antigravity stages the first request and file-only follow-ups, with native
   assert.equal(session.title, "Compare them.");
   assert.equal(blocks[0].text, "Compare them.");
   assert.deepEqual(blocks[0].filenames, [notes.filename, image.filename, audio.filename, pdf.filename, video.filename]);
+  await turnEnd(id);
   const requestId = randomUUID();
   for (let i = 0; i < 2; i++) assert.equal((await send(id, "", requestId, { files: [notes] })).status, 200);
   assert.equal(agy.sent("session/prompt").length, 2);
@@ -279,6 +287,7 @@ test("Antigravity stages the first request and file-only follow-ups, with native
     { text: "Review.", requestId: "x".repeat(300_000), files: [notes] })).status, 413);
 
   // Large documents go by path even when the process accepts embedded PDFs.
+  await turnEnd(id);
   const large = { ...pdf, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") };
   assert.equal((await send(id, "", randomUUID(), { files: [large, image] })).status, 200);
   const parts = agy.sent("session/prompt").at(-1).prompt;
@@ -327,7 +336,7 @@ test("Antigravity keeps path references on uncertain delivery, cleans up refusal
 });
 
 test("a send is confirmed, refused or unconfirmed with the draft kept; invalid files, commands and Claude Code's fields are refused; one send at a time", async (t) => {
-  const { agy, store, start, send, methods } = await driven(t);
+  const { agy, store, start, send, turnEnd, methods } = await driven(t);
   const id = await start();
   assert.equal(agy.spawns.length, 1);
   const sent = await send(id, "Go on.");
@@ -345,6 +354,7 @@ test("a send is confirmed, refused or unconfirmed with the draft kept; invalid f
   }
   assert.equal(prompts(), before);
 
+  await turnEnd(id);
   agy.answers["session/prompt"] = () => { throw new StandInError("agy refused it"); };
   const refused = await send(id, "Refuse this.");
   assert.deepEqual([refused.status, await refused.json()], [502, { error: "The message was not sent: agy refused it." }]);
@@ -364,9 +374,8 @@ test("a send is confirmed, refused or unconfirmed with the draft kept; invalid f
 });
 
 test("Send resumes a conversation whose process ended, and Stop ends the turn this app's process runs", async (t) => {
-  const { agy, store, start, send, methods, snapshot, post, path, antigravity } = await driven(t);
+  const { agy, store, start, send, turnEnd, methods, snapshot, post, path, antigravity } = await driven(t);
   const id = await start("One", "accept-edits");
-  await until(() => antigravity.live(id)?.ownEndedAt !== undefined, "the turn's end");
   const turnEnded = antigravity.live(id)!.ownEndedAt!;
   await new Promise((done) => setTimeout(done, 5));
   await agy.exit();
@@ -378,6 +387,7 @@ test("Send resumes a conversation whose process ended, and Stop ends the turn th
   assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "accept-edits" });
 
   // A turn that runs on: the page shows it, and Stop cancels it.
+  await turnEnd(id);
   agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
   assert.equal((await send(id, "Three")).status, 200);
   const running = (await snapshot(id)).session;
@@ -597,7 +607,7 @@ test("the page shows the recorded model, agy's list as kept (none before its fir
 });
 
 test("settings change an agy conversation's model or mode, one at a time, from its next message; Always proceed restarts it, refused while a turn runs", async (t) => {
-  const { agy, store, dir, start, send, snapshot, post, path, methods } = await driven(t);
+  const { agy, store, dir, start, send, turnEnd, snapshot, post, path, methods } = await driven(t);
   const id = await start();
   const set = (body: object, conversation = id) => post(`${path(conversation)}/settings`, body);
   for (const [body, error] of [
@@ -622,6 +632,7 @@ test("settings change an agy conversation's model or mode, one at a time, from i
   assert.deepEqual(agy.sent("session/set_model").at(-1), { sessionId: id, modelId: LISTED[2].id });
 
   // agy refuses the model: nothing is written, and the composer keeps the draft.
+  await turnEnd(id);
   const prompts = () => agy.sent("session/prompt").length, before = prompts();
   agy.answers["session/set_model"] = () => { throw new StandInError("unknown model"); };
   const refused = await send(id, "Three");
@@ -650,6 +661,7 @@ test("settings change an agy conversation's model or mode, one at a time, from i
   assert.deepEqual(methods(), ["initialize", "session/resume", "session/set_mode", "session/set_model", "session/prompt"]);
 
   // A record that cannot be saved: a failure, not a conflict.
+  await turnEnd(id);
   mkdirSync(join(dir, "data", "antigravity-runs.json.tmp"));
   const unsaved = await set({ permissionMode: "plan" });
   assert.deepEqual([unsaved.status, await unsaved.json()], [502, { error: "The setting was not changed: This app could not save its record of this conversation's run." }]);
@@ -658,7 +670,7 @@ test("settings change an agy conversation's model or mode, one at a time, from i
 });
 
 test("on agy's observed list, an effort change sets the recorded model's entry with that effort, refused when the model has none; a model change keeps the effort the new model has, else takes the first agy lists", async (t) => {
-  const { agy, agyModels, start, send, snapshot, post, path } = await driven(t);
+  const { agy, agyModels, start, send, turnEnd, snapshot, post, path } = await driven(t);
   agyModels.commands[MODELS_COMMAND] = () => ({ stdout: OBSERVED_MODELS_LISTING + "\n" });
   const id = await start();
   const set = async (body: object) => { const response = await post(`${path(id)}/settings`, body); return [response.status, await response.json()]; };
@@ -685,6 +697,7 @@ test("on agy's observed list, an effort change sets the recorded model's entry w
   assert.deepEqual(await set({ effort: "high" }), refused(NOT_EFFORT));
   assert.equal((await send(id, "Go on.")).status, 200);
   assert.deepEqual(agy.sent("session/set_model").at(-1), { sessionId: id, modelId: "gemini-pro-orchestrator" });
+  await turnEnd(id);
   assert.deepEqual(await set({ model: "claude-opus-5-5" }), ok);
   assert.deepEqual(await set({ effort: "low" }), ok);
   assert.equal((await send(id, "And again.")).status, 200);
@@ -765,10 +778,9 @@ test("while agy's list says another program works on a conversation, the page ca
 });
 
 test("a working status agy wrote when this app's own turn started is not another program's once that turn ends", async (t) => {
-  const { agy, store, repo, start, snapshot, send, antigravity } = await driven(t);
+  const { agy, store, repo, start, snapshot, send, turnEnd } = await driven(t);
   const startedAt = Date.now();
   const id = await start("One");
-  await until(() => antigravity.live(id)?.ownEndedAt !== undefined, "the turn's end");
   // agy wrote its row when the turn started and has not marked it idle yet; this app's process still runs.
   store.conversation(id, { workspace: repo, working: true, modified: startedAt });
   const { session } = await snapshot(id);
@@ -776,7 +788,7 @@ test("a working status agy wrote when this app's own turn started is not another
   assert.equal((await send(id, "Two")).status, 200);
   assert.equal(agy.spawns.length, 1);
   // A working status written after that turn ended is another program's.
-  await until(() => !antigravity.live(id)?.turnStartedAt, "the second turn's end");
+  await turnEnd(id);
   store.conversation(id, { workspace: repo, working: true, modified: Date.now() + 1_000 });
   assert.equal((await snapshot(id)).session.cannotSend, "Antigravity is working on this conversation in another program. Send to it or stop it there.");
 });

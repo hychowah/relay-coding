@@ -151,6 +151,19 @@
       "allow": []
     },
     {
+      "name": "Only OpenCode's server module starts a process or opens a connection",
+      "files": [
+        "src/opencode/opencode-conversations.ts",
+        "src/opencode/opencode-drive.ts",
+        "src/opencode/opencode-modes.ts",
+        "src/opencode/opencode-transcript.ts"
+      ],
+      "forbid": "[\"'](?:node:)?(?:child_process|cluster|worker_threads|net|http|https|http2|tls|dgram)[\"']|\\b(?:fetch|WebSocket|EventSource)\\s*\\(",
+      "why": "One module proves that the server is this app's own, holds its password and keeps requests to the folders the user acted in.",
+      "fix": "Add the request to OpencodeApi in src/opencode/opencode-server.ts and call it through use or current.",
+      "allow": []
+    },
+    {
       "name": "The JSON-RPC peer imports no agent folder",
       "files": [
         "src/json-rpc.ts"

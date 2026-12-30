@@ -1,12 +1,13 @@
 // The code browser's rules, once for every machine a worktree can be on: paths relative to a checked root, every step
 // refused when it is a symbolic link and the path checked again after a read, `.git` never listed, text only when
 // UTF-8 and at most 512 KiB (8 MiB for a local working HTML preview), a file's bytes up to the caller's limit, and every search bounded. The machine's own file system comes through `BrowserFiles`:
-// this computer's (`localFiles`, which also keeps Claude Code's daemon key out by path and by hard-link identity) or a
+// this computer's (`localFiles`, which also keeps the agents' keys out by path, by hard-link identity and, for this app's own, by how they begin) or a
 // device's worker (remote/remote-workspace.ts). Errors omit file system paths. A device that cannot be reached passes
 // through as itself (`DeviceUnavailable`), never as an unavailable path.
 import { constants } from "node:fs";
 import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { PRIVATE_PREFIX } from "./config.ts";
 import { DeviceUnavailable, readFailure } from "./devices.ts";
 import { localGit, type Git } from "./workspaces/worktrees.ts";
 
@@ -78,7 +79,7 @@ export function isProtected(scope: Protection, path: string, identity?: FileIden
 
 /**
  * This computer's file system. A read rechecks physical identity at open, so a renamed directory or a replaced link
- * cannot redirect it, and refuses the protected files by path, then by identity.
+ * cannot redirect it, and refuses the protected files by path, then by identity, and any file that begins as this app's own secrets do.
  */
 export function localFiles(protectedPaths: () => string[]): BrowserFiles {
   let scope: Promise<Protection> | undefined;
@@ -119,7 +120,7 @@ export function localFiles(protectedPaths: () => string[]): BrowserFiles {
           if (!chunk.bytesRead) break;
           bytesRead += chunk.bytesRead;
         }
-        return buffer.subarray(0, bytesRead);
+        return buffer.subarray(0, PRIVATE_PREFIX.length).equals(Buffer.from(PRIVATE_PREFIX)) ? 'protected' : buffer.subarray(0, bytesRead);
       } finally { await handle.close(); }
     },
     git: localGit,

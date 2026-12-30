@@ -621,9 +621,10 @@ walk. Git metadata is hidden, symlinks are listed but never followed, and binary
 non-UTF-8 or files larger than 512 KiB show placeholders in Source. Directories show at most
 2,000 entries. Searches examine at most 10,000 candidates, 16 MiB of text and five
 seconds, and return at most 200 results; partial results are labeled. Claude
-Code's daemon control key is excluded by configured path
+Code's daemon control key and the password and output of this app's OpenCode server are excluded by path
 and file identity from text reads, text search and diff content. Hard links are
-excluded too; a missing Claude key does not prevent ordinary browsing.
+excluded too, and so is any file that begins as that password does, such as a copy; a missing key does not prevent
+ordinary browsing.
 
 ## Ask agent, refresh and terminal
 

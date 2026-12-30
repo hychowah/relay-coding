@@ -59,6 +59,8 @@ test("a file outside, through a link, in Git's data, of another kind or too larg
   await refused(key, /Only PDF/);
   linkSync(key, join(folder, "key.txt"));
   await refused(join(folder, "key.txt"), /never shown/);
+  // The app's own password for its OpenCode server, by how it begins: the mailbox does not know the app's data folder.
+  await refused(put("copied.txt", "coding-sessions-private-invented"), /never shown/);
   put("inside.txt", "ref", join(folder, ".git"));
   await refused(join(folder, ".git", "inside.txt"), /never shown/);
 

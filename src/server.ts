@@ -27,6 +27,7 @@ import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { createOpencodeConversations } from "./opencode/opencode-conversations.ts";
+import { privateFiles as opencodePrivateFiles } from "./opencode/opencode-server.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createFollow } from "./conversation-follow.ts";
@@ -140,7 +141,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
   const app = new Hono();
   // The machine a workspace's folders are on (workspace-host.ts): this computer, or the device its target names, which
   // the targets file was checked to list (config.ts). Every workspace read asks it; nothing falls back to here.
-  const here = localHost(() => [claudeCode.daemonControlKeyPath()]);
+  const here = localHost(() => [claudeCode.daemonControlKeyPath(), ...opencodePrivateFiles(dataDir)]);
   const hostOf = (target: Target) => target.device ? remote.host(target.device)! : here;
   // A device that cannot be reached answers with its own reason and how it stands now.
   const unreachable = (error: unknown) => error instanceof DeviceUnavailable ? { error: `${error.message}.`, device: remote.view(error.device) } : undefined;

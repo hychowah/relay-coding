@@ -19,6 +19,9 @@ const CONVERSATION_IDS: Record<Agent, RegExp> = { claude: UUID, codex: UUID, ant
 /** Whether `id` is a conversation id of `agent`, the only name of a conversation the screen may give and the one rule
     for it. An id is compared and kept exactly as written: OpenCode's are case-sensitive. */
 export const isConversationId = (agent: Agent, id: unknown): id is string => typeof id === "string" && CONVERSATION_IDS[agent].test(id);
+/** How a secret begins that this app keeps in a file of its own. A local read by the code browser's rules (`localFiles`)
+    refuses any file that begins so, a copy or a link included, also in the coding mailbox, which does not know this app's data folder. */
+export const PRIVATE_PREFIX = "coding-sessions-private-";
 /** The longest question id a turn names, and so the longest question Not waiting takes. */
 export const QUESTION_LENGTH = 200;
 
@@ -86,8 +89,8 @@ export function parseTargets(value: unknown, devices: readonly Pick<Device, "id"
   });
 }
 
-/** The environment Codex's and agy's commands run with: the service's own, with the standalone installers' folder
-    (`~/.local/bin`) added to PATH, which a service can leave off it. agy's goes through `userEnvironment` too. */
+/** The environment Codex's, agy's and OpenCode's commands run with: the service's own, with the standalone installers' folder
+    (`~/.local/bin`) added to PATH, which a service can leave off it. agy's and OpenCode's go through `userEnvironment` too. */
 export const agentEnvironment = () =>
   ({ ...process.env, PATH: [process.env.PATH ?? "/usr/bin:/bin", join(homedir(), ".local", "bin")].join(delimiter) });
 
@@ -100,7 +103,7 @@ export async function needFolder(folder: string) {
 
 /**
  * The file and arguments that run a command which may start an agent's daemon (Claude Code's `claude --bg`, Codex's
- * `app-server daemon start`). A daemon stays in the control group it started in, and a restart of this app's service
+ * `app-server daemon start`) or is one (`opencode serve`). A daemon stays in the control group it started in, and a restart of this app's service
  * stops every process in the service's. So where the user's systemd manager runs (its socket is in `env`'s runtime
  * folder), the command runs through `systemd-run --user --scope` in a scope of its own, which ends with the last process
  * in it. Elsewhere (no runtime folder, or no manager in it, as on macOS or under WSL without systemd) there is no
@@ -113,24 +116,25 @@ export function inOwnScope(name: string, command: string, args: string[], env: R
   return { file: "systemd-run", args: ["--user", "--scope", "--quiet", "--collect", `--unit=${unit}`, "--", command, ...args] };
 }
 
-// The variables loadSettings reads: this app's own, so neither the user's terminal nor agy inherits them
+// The variables loadSettings reads: this app's own, so neither the user's terminal nor agy or OpenCode inherits them
 // (`userEnvironment`). A new setting outside the CODING_ prefix goes in this list too.
 const isAppSetting = (name: string) => name.startsWith("CODING_")
   || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH", "AGY_PATH"].includes(name);
 // Markers of whatever launched this server: an agent, a systemd service, a terminal multiplexer or `npm start`.
-// A person's shell, or agy and the commands it runs, must not inherit them: tools would take it for an agent's
+// A person's shell, or agy or OpenCode and the commands they run, must not inherit them: tools would take it for an agent's
 // shell, talk to this service's systemd, or use this app's Node options, npm settings and node_modules/.bin
 // commands. CODEX_HOME is the user's Codex folder, not a marker.
 const LAUNCHER_MARKERS = ["CLAUDECODE", "INVOCATION_ID", "JOURNAL_STREAM", "MANAGERPID", "MANAGERPIDFDID", "MEMORY_PRESSURE_WATCH",
   "MEMORY_PRESSURE_WRITE", "SYSTEMD_EXEC_PID", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES", "WATCHDOG_USEC",
-  "WATCHDOG_PID", "TMUX", "TMUX_PANE", "STY", "NODE_OPTIONS", "INIT_CWD", "NODE", "COLOR"];
+  "WATCHDOG_PID", "TMUX", "TMUX_PANE", "STY", "NODE_OPTIONS", "INIT_CWD", "NODE", "COLOR",
+  "AGENT", "OPENCODE", "OPENCODE_PID"];
 const isLauncherMarker = (name: string) => LAUNCHER_MARKERS.includes(name) || name.startsWith("npm_")
   || name.startsWith("CLAUDE_CODE_") || (name.startsWith("CODEX_") && name !== "CODEX_HOME");
 // npm puts each node_modules/.bin above the app, and its own node-gyp folder, before the user's PATH.
 const npmPath = (folder: string) => folder.endsWith("/node_modules/.bin") || folder.includes("/@npmcli/run-script/");
 
 /**
- * `env` for a program that does the user's work, the user's shell or agy: without this app's own settings, the
+ * `env` for a program that does the user's work, the user's shell, agy or OpenCode: without this app's own settings, the
  * markers of whatever launched this server, and npm's folders on PATH. Nothing else is set or removed.
  */
 export function userEnvironment(env: Record<string, string | undefined>): Record<string, string> {

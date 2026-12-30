@@ -3,6 +3,7 @@
 // diffs through workspaces/worktrees.ts, and the code browser through code-browser.ts. A route picks a workspace's host once and
 // asks it. Folders are place keys (devices.ts), and a host is given only its own. A device that cannot be reached
 // throws its own reason (`DeviceUnavailable`); no host stands in for another.
+import { PRIVATE_PREFIX } from "./config.ts";
 import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as codeBrowser from "./code-browser.ts";
@@ -43,7 +44,7 @@ export interface WorkspaceHost {
   search(root: string, query: string, mode: "names" | "text", git: boolean): ReturnType<typeof codeBrowser.search>;
 }
 
-/** This computer. `protectedPaths` are the files the code browser and diffs never show (Claude Code's daemon key). */
+/** This computer. `protectedPaths` are the files the code browser and diffs never show (Claude Code's daemon key, the password and output of this app's OpenCode server). */
 export function localHost(protectedPaths: () => string[]): WorkspaceHost {
   return {
     terminal: true,
@@ -54,7 +55,10 @@ export function localHost(protectedPaths: () => string[]): WorkspaceHost {
     async fileDiff(folder, change) {
       const path = join(folder, change.file);
       const scope = await codeBrowser.protection(protectedPaths());
-      return codeBrowser.isProtected(scope, path, await stat(path).catch(() => null)) ? undefined : fileDiff(folder, change);
+      if (codeBrowser.isProtected(scope, path, await stat(path).catch(() => null))) return;
+      const diff = await fileDiff(folder, change);
+      // A copy of this app's own secret, in the file now or in Git's history, as `localFiles` refuses it.
+      return diff.hunks.some(({ lines }) => lines.some(({ text }) => text.startsWith(PRIVATE_PREFIX))) ? undefined : diff;
     },
     lastChange: (folder) => lastChange(folder),
     isRoot: async (folder) => await realpath(folder) === folder,

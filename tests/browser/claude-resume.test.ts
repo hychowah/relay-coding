@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeAgents, claudeLines, gitTarget, parent, setup, standInDaemon, transcript } from '../fixture.ts';
-import { servedPage } from './served-page.ts';
+import { answerFrom, servedPage } from './served-page.ts';
 
 test('Resume and send runs a stopped Claude conversation again, then sends the draft', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
@@ -24,7 +24,7 @@ test('Resume and send runs a stopped Claude conversation again, then sends the d
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+    await route.fulfill({ response: await answerFrom(local, route) });
   });
   await page.route(`${parent}/resume-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
     <iframe style="width:100%;height:870px" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
@@ -70,7 +70,7 @@ test('Resume runs a stopped Claude conversation again without sending, and keeps
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+    await route.fulfill({ response: await answerFrom(local, route) });
   });
   await page.route(`${parent}/resume-only-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
     <iframe style="width:100%;height:870px" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
@@ -128,7 +128,7 @@ test('A stale record turns the pressed button into a confirmation, and only a cl
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+    await route.fulfill({ response: await answerFrom(local, route) });
   });
   await page.route(`${parent}/stale-record-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
     <iframe style="width:100%;height:870px" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
-import { servedPage } from './served-page.ts';
+import { answerFrom, servedPage } from './served-page.ts';
 
 const first = '66666666-6666-4666-8666-666666666666', second = '77777777-7777-4777-8777-777777777777';
 
@@ -28,7 +28,7 @@ test('an unsent draft stays with its conversation across other sessions, sends s
   await page.route(`${origin}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    await route.fulfill({ response: await route.fetch({ url: local + url.pathname + url.search }) });
+    await route.fulfill({ response: await answerFrom(local, route) });
   });
   await page.goto(`${origin}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
   await chooseWorkspace(page, 'Repo');

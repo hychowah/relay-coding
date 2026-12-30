@@ -92,6 +92,7 @@ export const privateFiles = (dataDir: string) => [passwordFile(dataDir), join(re
 
 const LEAST = [1, 18, 32]; // the oldest version whose routes and database this app knows
 const WAITS = { start: 30_000, answer: 30_000, quiet: 10 * 60_000, look: 60_000, stop: 10_000, silence: 35_000, again: 1_000 }; // ms
+const ABORTED = "MessageAbortedError"; // a turn that was stopped, which says nothing of a message sent since
 const EVENTS = /^(session\.(status|idle|error)|permission\.|question\.)/;
 
 /** What this app keeps of its server, besides the password. `started` tells its process from a later one with the same number. */
@@ -299,7 +300,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
     if (kept !== server || !server.folders.includes(folder) || !isText(type) || !EVENTS.test(type)) return;
     heard = Date.now();
     const { sessionID: session, error } = properties ?? {};
-    tell({ folder, ...(type === "session.error" && isText(session) ? { failed: { session, reason: clean([error?.data?.message, error?.name].find(isText) ?? "it gave no reason") } } : {}) });
+    tell({ folder, ...(type === "session.error" && isText(session) && error?.name !== ABORTED ? { failed: { session, reason: clean([error?.data?.message, error?.name].find(isText) ?? "it gave no reason") } } : {}) });
   }
 
   /** Whether nothing runs or waits in any folder it was used in. */

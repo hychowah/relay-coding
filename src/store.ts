@@ -596,8 +596,9 @@ export class LastModels {
 }
 
 /** The last message this app sent to an OpenCode conversation: the screen's request, the message's id in OpenCode, and the
-    run of the server that got it. `open`: not known yet; `nothing`: OpenCode has nothing of it. */
-export interface OpencodeSend { requestId: string; messageId: string; server: string; state: "open" | "sent" | "nothing" }
+    run of the server that got it, and when (ms). `open`: not known yet; `nothing`: OpenCode has nothing of it. `passed`:
+    earlier ones that were never known to arrive, which later messages went past. */
+export interface OpencodeSend { requestId: string; messageId: string; server: string; at: number; state: "open" | "sent" | "nothing"; passed?: { requestId: string; messageId: string }[] }
 
 /** The last send of each OpenCode conversation, saved before it goes out, so that no restart of this app sends it twice. */
 export class OpencodeSends {

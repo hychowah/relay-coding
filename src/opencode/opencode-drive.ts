@@ -32,7 +32,8 @@ export interface OpencodeDrive {
   start(folder: string, text: string, mode: OpencodeMode): Promise<StartOutcome>;
   /** Resolves once OpenCode stored the message. The session's folder, agent and mode are OpenCode's own. RpcUnavailable and
       RpcRefused: nothing arrived, keep the draft. RpcUnconfirmed: it may have. The same `requestId` again only looks,
-      unless it is certain that nothing arrived; another message waits until that is known. */
+      unless it is certain that nothing arrived. Another message waits until that is known, or until minutes have passed
+      and nothing runs in the session. */
   send(id: string, message: { text: string; requestId: string }): Promise<void>;
   /** Ends the turn, its subagents' included. `idle`: nothing of this app's ran in it. */
   stop(id: string): Promise<"stopped" | "idle">;
@@ -46,7 +47,9 @@ export interface OpencodeDrive {
   onChange(id: string, listener: () => void): () => void;
 }
 
-const WAITS = { confirm: 30_000, look: 100, again: 1_000 }; // ms
+// `late`: how long a message can still be stored after an error, which may be the turn's before it. `lost`: after this an
+// open message no longer holds back the next one.
+const WAITS = { confirm: 30_000, late: 2_000, lost: 5 * 60_000, look: 100, again: 1_000 }; // ms
 const SENDING = "A message is already on its way in this conversation";
 const BUSY = "OpenCode is still working in this conversation. Wait for it, or stop it, before sending another message";
 const HELD = "OpenCode is waiting for an answer in this conversation. Answer it before sending another message";
@@ -56,6 +59,12 @@ const NOT_YET = "OpenCode has not said yet what it asks for. If this stays, deny
 const REPLACES = "It would replace a file that already exists, and what that file holds cannot be shown here.";
 const INNER_CALL = "It asks to use a tool from inside a script, and what it gives that tool cannot be shown here.";
 const A_QUESTION = "This is a question. Answer it, or decline it.";
+
+/** By field: OpenCode may keep a rule's fields in another order. */
+const sameRules = (kept: unknown[], rules: Rule[]) => kept.length === rules.length && rules.every((rule, index) => {
+  const one = kept[index] as Partial<Rule> | null;
+  return one?.permission === rule.permission && one.pattern === rule.pattern && one.action === rule.action;
+});
 
 type State = Awaited<ReturnType<OpencodeApi["state"]>>;
 type Held = { folder: string; at: number } & ({ approval: Approval } | { question: Question });
@@ -142,7 +151,7 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
   }
   /** Before the message goes out, a request without an answer means only that the message was not sent. */
   const before = <T>(asked: Promise<T>) => asked.catch((error) => { throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error; });
-  const isThere = (id: string, { messageId }: OpencodeSend) => { try { return opencode.arrived(root, id, messageId); } catch { return undefined; } };
+  const isThere = (id: string, { messageId }: { messageId: string }) => { try { return opencode.arrived(root, id, messageId); } catch { return undefined; } };
   function settle(id: string, record: OpencodeSend, state: "sent" | "nothing") {
     try { if (sends.get(id)?.state !== state) sends.set(id, { ...record, state }); } catch { /* Worked out again at the next press. */ }
     return state;
@@ -165,15 +174,16 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
 
   /** Sends `text` once and waits until OpenCode stored it. */
   async function write(api: OpencodeApi, { id, folder, agent, text, requestId }: { id: string; folder: string; agent: string; text: string; requestId: string }) {
-    const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, state: "open" };
+    const last = sends.get(id), passed = [...last?.passed ?? [], ...last?.state === "open" ? [{ requestId: last.requestId, messageId: last.messageId }] : []];
+    const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, at: Date.now(), state: "open", ...(passed.length ? { passed } : {}) };
     try { sends.set(id, record); } catch { throw new RpcUnavailable("This app could not save that it sends this message, so it did not send it"); }
     await confirm(id, record, () => api.prompt(folder, id, { messageId: record.messageId, agent, text }));
   }
   async function confirm(id: string, record: OpencodeSend, deliver?: () => Promise<void>) {
-    let refused: string | undefined, lost = false;
+    let refused: { reason: string; at: number } | undefined, lost = false;
     const quiet = server.onChange((change) => {
       if (change === "lost") lost = true;
-      else if (change.failed?.session === id) refused ??= change.failed.reason;
+      else if (change.failed?.session === id) refused ??= { reason: change.failed.reason, at: Date.now() };
     });
     try {
       try { await deliver?.(); }
@@ -183,7 +193,8 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
       }
       for (const until = Date.now() + waits.confirm; ; await pause(waits.look)) {
         // These first and then the database, so that a message stored just before them counts.
-        const over = Date.now() >= until, reason = refused, ended = lost, there = isThere(id, record);
+        // An error names only the session, so it may be the turn's before this message, which then still comes.
+        const over = Date.now() >= until, reason = refused && Date.now() - refused.at >= waits.late ? refused.reason : undefined, ended = lost, there = isThere(id, record);
         if (there) { settle(id, record, "sent"); return; }
         if (there === false && (reason !== undefined || ended)) {
           settle(id, record, "nothing");
@@ -212,14 +223,17 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
     return { ...common, followUp: { id: requestId, text: text.slice(0, REQUEST_SHOWN), options: optionsOf(asked.options) } };
   }
 
+  const isPath = (path: unknown): path is string => typeof path === "string" && !!path;
   const isAt = (path: string) => !!lstatSync(path, { throwIfNoEntry: false });
   /** What an approval asks, whole: OpenCode's own words for it, and the input of its tool call, which only the database has. */
   function asksOf({ permission, patterns, metadata, tool }: Approval, folder: string): Asks {
     if (permission === "edit" && (Array.isArray(metadata.files) || typeof metadata.diff === "string")) try {
       // OpenCode's diffs leave out the indentation that all their lines share.
       const files = Array.isArray(metadata.files) ? metadata.files : [{ filePath: metadata.filepath, patch: metadata.diff }];
+      if (!files.every(({ filePath, movePath }: any) => isPath(filePath) && (movePath === undefined || isPath(movePath)))) return { unknown: CHANGES_UNSHOWN };
       // A patch that adds a file, or moves one, replaces what is at that path, and its diff does not say so.
-      if (files.some(({ type, filePath, movePath }: any) => (type === "add" && isAt(filePath)) || (movePath && movePath !== filePath && isAt(movePath)))) return { unknown: REPLACES };
+      const at = (path: string) => resolve(folder, path);
+      if (files.some(({ type, filePath, movePath }: any) => (type === "add" && isAt(at(filePath))) || (movePath && at(movePath) !== at(filePath) && isAt(at(movePath))))) return { unknown: REPLACES };
       return { diffs: files.flatMap(({ type, filePath, movePath, patch }: any) => fromPatch(patch).map((diff) => ({ ...diff, file: movePath ? `${filePath} → ${movePath}` : type === "delete" ? `${filePath} (deleted)` : String(filePath) }))) };
     } catch { return { unknown: CHANGES_UNSHOWN }; }
     let step;
@@ -229,7 +243,8 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
     const input: any = step?.input;
     if (permission === "bash" && typeof metadata.command === "string" && input?.command === metadata.command)
       return { command: metadata.command, folder: resolve(folder, typeof input.workdir === "string" ? input.workdir : "") };
-    return { input: { permission, patterns, ...metadata, ...(step ? { input } : {}) } };
+    // The tool wrote the metadata, so it stands under a name of its own and hides none of OpenCode's.
+    return { input: { permission, patterns, ...(Object.keys(metadata).length ? { metadata } : {}), ...(step ? { input } : {}) } };
   }
 
   /** The step on the conversation's page that a request is about: its own call, or the one that runs the subagent. */
@@ -276,6 +291,9 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
     send: (id, { text, requestId }) => alone(id, requestId, async () => {
       const earlier = sends.get(id);
       if (earlier?.requestId === requestId && (earlier.state === "sent" || isThere(id, earlier))) { settle(id, earlier, "sent"); return; }
+      // One that a later message went past is never sent again either.
+      const passed = earlier?.passed?.find((one) => one.requestId === requestId);
+      if (passed) { if (isThere(id, passed)) return; throw new RpcUnconfirmed("OpenCode has not stored the message"); }
       let session: opencode.Origin | undefined;
       try { session = opencode.stored(root, id); } catch (error) { throw new RpcUnavailable(phraseOf(error)); }
       if (!session) throw new RpcUnavailable("This conversation is no longer in OpenCode");
@@ -284,16 +302,17 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
       await server.use(folder, async (api) => {
         const last = sends.get(id), fate = last && fateOf(id, last, api.server);
         if (last?.requestId === requestId && fate !== "nothing") return fate === "sent" ? undefined : confirm(id, last);
-        if (fate === "open") throw new RpcUnavailable(UNRESOLVED);
+        if (fate === "open" && Date.now() - last!.at < waits.lost) throw new RpcUnavailable(UNRESOLVED);
         const now = await before(api.state(folder));
         if ([...now.approvals, ...now.questions].some(({ session }) => top(session) === id)) throw new RpcUnavailable(HELD);
         if (now.running.some((session) => top(session) === id)) throw new RpcUnavailable(BUSY);
+        if (fate === "open") { const there = isThere(id, last!); if (there) settle(id, last!, "sent"); else if (there === undefined) throw new RpcUnavailable(UNRESOLVED); }
         const mode = modeOf(session);
         if (mode === "ask-first") {
           // OpenCode only adds rules, after the ones it has. The new list still replaces the old one, because it is
           // whole and begins with "ask" for everything: a deny the user took back is gone, a new one holds.
           const rules = await askFirst(api, folder);
-          if (JSON.stringify(session.rules.slice(-rules.length)) !== JSON.stringify(rules)) await before(api.addRules(folder, id, rules));
+          if (!sameRules(session.rules.slice(-rules.length), rules)) await before(api.addRules(folder, id, rules));
         }
         await write(api, { id, folder, agent: mode === "own-rules" ? session.agent ?? MODES[mode].agent : MODES[mode].agent, text, requestId });
       });

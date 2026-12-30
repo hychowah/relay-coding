@@ -5,9 +5,9 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** `prompt`: what becomes of the next messages: stored (the default, `works`: and its turn runs until it is stopped), refused by an event, never
+/** `prompt`: what becomes of the next messages: stored (the default, `works`: and its turn runs until it is stopped), refused by an event (with `after`, the error was another turn's and the message is stored later), never
     stored, or the server ends first. */
-export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; refuse?: Record<string, [number, object]> }
+export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; refuse?: Record<string, [number, object]> }
 export interface SeenRequest { method: string; path: string; folder?: string; loads?: string; body?: any }
 export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid: number; env: Record<string, string> }
 
@@ -60,7 +60,7 @@ require("node:http").createServer(async (request, response) => {
     const fate = state.prompt, write = (table, id, more, data) => inStore((database) => database.prepare(table).run(id, ...more, Date.now(), Date.now(), JSON.stringify(data)));
     if (fate === "ends") { response.destroy(); process.exit(0); }
     response.writeHead(204); response.end();
-    if (fate?.fails) return say(kept, "session.error", { sessionID: session, error: { name: "UnknownError", data: { message: fate.fails } } });
+    if (fate?.fails) { say(kept, "session.error", { sessionID: session, error: { name: fate.name ?? "UnknownError", data: { message: fate.fails } } }); if (!fate.after) return; }
     if (fate === "never" || !kept) return;
     if (fate === "works") state = { ...state, status: { ...state.status, [session]: { type: "busy" } } };
     if (fate?.after) await new Promise((done) => setTimeout(done, fate.after));
@@ -77,7 +77,7 @@ require("node:http").createServer(async (request, response) => {
   }
   if (row && request.method === "DELETE") { inStore((database) => database.prepare("DELETE FROM session WHERE id = ?").run(session)); return answer(true); }
   if (row && request.method === "PATCH") {
-    inStore((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify([...JSON.parse(row.permission ?? "[]"), ...body.permission]), session));
+    inStore((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify([...JSON.parse(row.permission ?? "[]"), ...body.permission.map(({ permission, pattern, action }) => ({ action, pattern, permission }))]), session));
     return answer(true);
   }
   const [, list, asked] = /^\\/(permission|question)\\/(\\w+)\\/re/.exec(path) ?? [];

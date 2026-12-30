@@ -29,9 +29,9 @@ function world(t: TestContext) {
   const store = opencodeStore(root), opencode = standInOpencode(t, dir, root);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   /** The app; another one over the same folders is the app after a restart. */
-  const app = (confirm = 5_000) => {
+  const app = (confirm = 5_000, lost = 300_000) => {
     const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10 } });
-    return createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), waits: { confirm, look: 10, again: 10 } });
+    return createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
   };
   const rows = (query: string, ...values: string[]) => { const database = new DatabaseSync(join(root, "opencode.db"), { readOnly: true }); try { return database.prepare(query).all(...values); } finally { database.close(); } };
   const texts = (id: string) => rows("SELECT p.data FROM part p WHERE p.session_id = ? ORDER BY p.time_created, p.id", id).map(({ data }) => JSON.parse(data as string).text);
@@ -89,6 +89,9 @@ test("before each Ask first message a rule the user added holds, and one they re
   const now = await settings(deny("wget *"));
   await drive.send(id, { text: "Other settings", requestId: "2" });
   assert.deepEqual([changes(), decide(now, "wget x"), decide(now, "curl x"), decide(now, "ls")], [1, "deny", "ask", "ask"]);
+  // OpenCode now keeps the rules' fields in another order, which is no change.
+  await drive.send(id, { text: "Same again", requestId: "3" });
+  assert.equal(changes(), 1);
 });
 
 test("a message OpenCode refuses keeps the draft, and its next press sends it once", async (t) => {
@@ -99,6 +102,18 @@ test("a message OpenCode refuses keeps the draft, and its next press sends it on
   await drive.send(id, { text: "Hello", requestId: "1" });
   await drive.send(id, { text: "Hello", requestId: "1" });
   assert.deepEqual(texts(id), ["First", "Hello"]);
+});
+
+test("an error of the turn before is no refusal of the message sent after it", async (t) => {
+  const { drive, opencode, started, texts } = world(t), id = await started();
+  await opencode.put({ prompt: { fails: "The provider failed", after: 100 } });
+  await drive.send(id, { text: "One", requestId: "1" });
+  // A stop's own error never counts, however late the message is.
+  await opencode.put({ status: { [id]: { type: "busy" } } });
+  await drive.stop(id);
+  await opencode.put({ prompt: { fails: "Aborted", name: "MessageAbortedError", after: 600 } });
+  await drive.send(id, { text: "Two", requestId: "2" });
+  assert.deepEqual(texts(id), ["First", "One", "Two"]);
 });
 
 test("a server that ends before it takes the message has nothing of it", async (t) => {
@@ -128,6 +143,20 @@ test("a message not known to have arrived is only looked for, also after a resta
   await opencode.put({ prompt: { after: 0 } });
   await restarted.send(id, { text: "Other", requestId: "2" });
   assert.deepEqual([prompts().length, texts(id).sort()], [3, ["First", "Hello", "Other"]]);
+});
+
+test("after minutes an open message no longer holds back another one, but is itself never sent again", async (t) => {
+  const { app, opencode, started, texts, prompts, put } = world(t), id = await started();
+  await opencode.put({ prompt: "never" });
+  await assert.rejects(app(100).send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  const later = app(100, 0);
+  await assert.rejects(later.send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  await put({ prompt: { after: 0 }, status: { [id]: { type: "busy" } } });
+  await assert.rejects(later.send(id, { text: "Other", requestId: "2" }), /still working/);
+  await put({ status: {} });
+  await later.send(id, { text: "Other", requestId: "2" });
+  await assert.rejects(later.send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  assert.deepEqual([prompts().length, texts(id)], [3, ["First", "Other"]]);
 });
 
 test("once the server that got an unconfirmed message has ended, nothing arrived and the next message goes out", async (t) => {
@@ -212,7 +241,7 @@ test("the next message goes on with the agent of the last prompt, as after an ap
 });
 
 test("a message whose fate is open is remembered however many others follow", (t) => {
-  const { dir } = world(t), kept = join(dir, "sends"), sends = new OpencodeSends(kept), send = (state: "open" | "sent") => ({ requestId: "1", messageId: "msg", server: "1", state });
+  const { dir } = world(t), kept = join(dir, "sends"), sends = new OpencodeSends(kept), send = (state: "open" | "sent") => ({ requestId: "1", messageId: "msg", server: "1", at: 1, state });
   sends.set("open", send("open"));
   for (let n = 0; n < 70; n++) sends.set(`sent-${n}`, send("sent"));
   const again = new OpencodeSends(kept);
@@ -262,13 +291,20 @@ test("changes show as diffs, other requests with their input, and one not known 
     approval("per_7", id, call(id, 507, "apply_patch", {}).tool, "edit", files({ type: "move", movePath: there })),
     approval("per_8", id, call(id, 508, "execute", { code: "github.issue(x)" }).tool, "github_issue", {}),
     approval("per_9", id, call(id, 509, "apply_patch", {}).tool, "edit", files({ type: "delete", filePath: there })),
+    // What a tool writes hides nothing of what is asked, and its paths are the session's, not this app's.
+    approval("per_a", id, call(id, 510, "deploy", { to: "live" }).tool, "deploy", { permission: "read", patterns: ["a.txt"], input: "nothing" }),
+    { ...approval("per_b", id, {}, "deploy", { input: "nothing" }), tool: undefined },
+    approval("per_c", id, call(id, 511, "apply_patch", {}).tool, "edit", files({ type: "add", filePath: "there.txt" })),
+    approval("per_d", id, call(id, 512, "apply_patch", {}).tool, "edit", files({ filePath: ["a.txt"] })),
   ];
   await put({ status: { [id]: { type: "busy" } }, permission: cards });
-  await until(() => drive.live(id)?.requests.size === 9);
-  const card = (n: number) => [...drive.live(id)!.requests.values()].find(({ requestId }) => requestId === `per_${n}`)!.card as any;
+  await until(() => drive.live(id)?.requests.size === cards.length);
+  const card = (n: number | string) => [...drive.live(id)!.requests.values()].find(({ requestId }) => requestId === `per_${n}`)!.card as any;
   assert.deepEqual([card(1).diffs[0].file, card(1).diffs[0].added, card(2).diffs[0].file, card(9).diffs[0].file], [file, 1, `${file} → ${file}.old`, `${there} (deleted)`]);
   assert.deepEqual(JSON.parse(card(3).asks), { permission: "github_issue", patterns: ["*"], input: { title: "Hi" } });
-  for (const n of [4, 5, 6, 7, 8]) assert.deepEqual([typeof card(n).unreadable, typeof (await drive.answer(id, `per_${n}`, "approve") as any).unreadable], ["string", "string"]);
+  assert.deepEqual(JSON.parse(card("a").asks), { permission: "deploy", patterns: ["*"], metadata: { permission: "read", patterns: ["a.txt"], input: "nothing" }, input: { to: "live" } });
+  assert.deepEqual(JSON.parse(card("b").asks), { permission: "deploy", patterns: ["*"], metadata: { input: "nothing" } });
+  for (const n of [4, 5, 6, 7, 8, "c", "d"]) assert.deepEqual([typeof card(n).unreadable, typeof (await drive.answer(id, `per_${n}`, "approve") as any).unreadable], ["string", "string"]);
   assert.equal(await drive.answer(id, "per_4", "deny"), "done");
   assert.deepEqual(opencode.requests().filter(({ path }) => path.startsWith("/permission/")).map(({ body }) => body), [{ reply: "reject" }]);
   assert.equal(drive.live(id)!.requests.size, 0); // a refusal takes the session's others with it

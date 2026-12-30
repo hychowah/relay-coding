@@ -41,9 +41,10 @@ hosts). The coding mailbox follows its own section.
   message, stop and replace this one read-only session on a timer. Every other
   start, send and answer still needs the user's own action on the screen. These
   count as the user's start, send, resume and stop wherever a rule here names
-  one. It is off until the user turns it on, and Pause stops it at once. One
-  session and one check at a time: a check is saved before it is sent, and one
-  whose outcome is not known is never sent again. The session has no tools: no
+  one. It is off until the user turns it on, and Pause stops it at once. One session
+  and one message at a time: a check, or a question the user asks it, is saved
+  before it is sent, and one whose outcome is not known is never sent again.
+  The session has no tools: no
   MCP server, shell, file or messaging tool, and no hooks. Its answer is
   untrusted text. It may offer the words of an answer or a message to one
   session. Those go out only on the user's own press on this app's screen,
@@ -346,9 +347,9 @@ hosts). The coding mailbox follows its own section.
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
   Only the report form above may include unseen Relay text and files.
-  The page assistant's check is the other exception: it carries text of the
-  user's sessions, statuses and messages that they may not have seen, only to
-  the assistant's own session.
+  The page assistant's check, and the question the user asks it, are the other
+  exception: they carry text of the user's sessions, statuses and messages that they
+  may not have seen, only to the assistant's own session.
   Preview a worktree's HTML file only in an isolated iframe, never in the
   screen's own document. Keep the sandbox empty except in the desktop and
   phone canvas for picking an element of a working file here or on a

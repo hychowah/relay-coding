@@ -45,8 +45,11 @@ hosts). The coding mailbox follows its own section.
   session and one check at a time: a check is saved before it is sent, and one
   whose outcome is not known is never sent again. The session has no tools: no
   MCP server, shell, file or messaging tool, and no hooks. Its answer is
-  untrusted text that is only shown and never leads to an action. No Relay
-  operation or view context reaches it.
+  untrusted text. It may offer the words of an answer or a message to one
+  session. Those go out only on the user's own press on this app's screen,
+  exactly as shown, after a time in which they can undo it. It never approves,
+  starts, stops or changes anything, and never alters what an approval shows. No
+  Relay operation or view context reaches it.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
   a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts

@@ -57,6 +57,8 @@ export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryA
  * setting, so it never pulls in older questions. A manual choice brings a session to the front of its list,
  * without changing the transcript's age or the workspace order. Pins beyond the recent cut still show.
  * Activity counts include conversations outside either list. An agent with an uncertain roster stays visible.
+ * One that `leaveEnded` names shows only while it works, needs the user or is pinned, or while its agent cannot say what
+ * runs; otherwise it takes no place in either list.
  *
  * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
  * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order.
@@ -114,24 +116,28 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
     }
     return { rows, warning: warningOf(answers) };
   }
-  async function sidebar(accept: (folder: string) => boolean = () => true) {
+  async function sidebar(accept: (folder: string) => boolean = () => true, leaveEnded: (agent: Agent, id: string) => boolean = () => false) {
     const answers = await gather();
     const { days, of } = finishing();
     const candidates = answers.flatMap(({ agent, candidates, warning }) =>
-      candidates.map((candidate) => ({ agent, candidate, ...of({ agent, candidate, warning }) }))).sort((a, b) => b.at - a.at);
+      candidates.map((candidate) => ({ agent, candidate, warning, ...of({ agent, candidate, warning }) }))).sort((a, b) => b.at - a.at);
     const rows: Row[] = [], finished: Row[] = [], unlisted: Row[] = [];
     // Track the two cuts before cleanup. Neither a lookup nor its activity depends on the age setting.
     let recentCount = 0, manualCount = 0, assistantListed = false;
     const latest = new Map<string, number>();
-    for (const { agent, candidate, byHand, how } of candidates) {
+    for (const { agent, candidate, warning, byHand, how } of candidates) {
       const pinned = pins.has(agent, candidate.id);
       const inRecent = pinned || recentCount < LISTED_SESSIONS;
       const listable = inRecent || (byHand && manualCount < LISTED_SESSIONS);
-      const looked = await candidate.look((folder) => {
+      const look = (mayList: boolean) => candidate.look((folder) => {
         if (folder === assistantFolder) { if (assistantListed) return false; }
         else latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
-        return listable && accept(folder);
+        return mayList && listable && accept(folder);
       });
+      // First looked at like one beyond the cut, so an ended one costs no more than those.
+      const onlyLive = !pinned && !warning && leaveEnded(agent, candidate.id);
+      let looked = await look(!onlyLive);
+      if (onlyLive && looked && live(rowOf(agent, looked.row))) looked = await look(true);
       if (!looked) continue;
       const row = rowOf(agent, looked.row);
       if (looked.listed && row.assistant) assistantListed = true;

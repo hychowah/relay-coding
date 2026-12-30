@@ -279,7 +279,8 @@ daemon that `start_session` starts gets no scope of its own; and that agy accept
 Starts and stops by another app (`caller`, listed in `startApps`) are verified only against the stand-ins, through the
 HTTP routes: starts in Claude Code and Codex, a stop in Claude Code, and the refusals for all three agents
 (`tests/drafts.test.ts`, `tests/conversation-actions.test.ts`). An app's Antigravity start and its Codex and Antigravity
-stops use the same code as the user's and have no test of their own.
+stops use the same code as the user's and have no test of their own. That All projects leaves such a session out once it
+ended is verified the same way, for all three agents (`tests/app-sessions-listing.test.ts`), and not yet with a real app.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs, and the past 24 hours' figure (`dayPercent`), the usage log (`usage-log.jsonl`) and the figure kept over a restart only with stand-in readings under fake timers; that the past 24 hours' segment stays after a restart of the deployed server is not yet seen. Antigravity's reading is parsed
 from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand

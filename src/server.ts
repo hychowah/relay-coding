@@ -627,10 +627,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
   });
   // Recent sessions in all projects, grouped by project folder. A worktree session belongs to its
-  // repository's project. Groups keep the order of their most recent session.
+  // repository's project. Groups keep the order of their most recent session. An app can start many short sessions, so its
+  // ended ones stay in their workspace's list and leave the places here to the user's own.
   app.get("/api/sessions", async (c) => {
     try {
-      const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar();
+      const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar(undefined, (agent, id) => appStarts.get(agent, id) !== undefined);
       // Each row's visible workspace and branch, from the worktrees last listed, for a mention's reference (mentions.js).
       const spaces = await workspaces.listed();
       const groups = new Map<string, { project: string; sessions: (ReturnType<typeof listed> & { targetId?: string; branch?: string })[] }>();

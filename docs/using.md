@@ -655,6 +655,12 @@ A message whose answer did not come back is not sent again: check the conversati
   Clear the field and save to turn cleanup off. Sessions you finished by
   hand stay finished. Neither choice deletes history. Both also take a
   session out of the [graph](#workspace-and-graph).
+- **Sessions another app started** ([`startApps`](setup.md#targets)) show in **All projects** only while they
+  work, wait at a prompt, ask you something or are pinned, or while their agent cannot say what runs. Once they
+  end, also when you finish them by hand, they are only in their own workspace's lists, so many short ones never
+  push out your own sessions. That holds also after you send one a message. **All workspaces** in the
+  [@ list](#mention-another-session) leaves the same ones out, except those of the conversation's own workspace.
+  A session whose start the app could not confirm has no record of that app and shows as your own.
 - Click the pin beside a session to keep it in **Pinned** above the recent
   sessions, even after it drops out of the 30 most recent. Click it again to
   unpin. Workspace and worktree filters still apply. Pins are kept in this

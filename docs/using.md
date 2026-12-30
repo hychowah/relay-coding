@@ -265,8 +265,8 @@ the session is the orchestrator itself, the form says that nobody can get the me
 the message box stays. While a
 worker still runs in the removed folder, or when the app cannot tell, messages go to the session as always. A message that
 may have arrived in one place does not go to the other: the app tells you to look in the chat first. It remembers that
-until its server restarts. Approvals, forms, settings, **Resume** and
-comments on a design never go to the orchestrator.
+until its server restarts. Approvals, forms, settings and comments on a design never go to the orchestrator. The message
+box has no **Resume** then, because a session without its folder cannot run again.
 
 **Ask a project** in any session's message box does the same with what you wrote there: choose the project, read both
 messages, then press **Ask \<project>**. Once the orchestrator has the request, the text leaves the message box, unless

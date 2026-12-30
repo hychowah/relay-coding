@@ -162,7 +162,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!ok) setError(body.error);
     app.refresh();
   };
-  const resumable = kind === 'resume', [resuming, setResuming] = useState(false);
+  // Not without its folder, where a resume can only fail.
+  const resumable = kind === 'resume' && !session.instead, [resuming, setResuming] = useState(false);
   // When Claude Code would answer a resume with a copy because of a stale record, the button the user pressed becomes
   // a confirmation ('resume' or 'send') for about 10 seconds. Only a click on it confirms; Enter never does.
   const [offer, setOffer] = useState(null), staleOffer = offer?.button ?? null, offerText = useRef('');
@@ -232,7 +233,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     const payload = { text: delivered, requestId };
     if (answerTo) payload.answerTo = answerTo;
     if (instead?.about && session.asked) payload.asked = session.asked;
-    if (resumable && clearStale && !to) payload.clearStaleClaim = true;
+    if (resumable && clearStale) payload.clearStaleClaim = true;
     const outcome = await postMessage(session, payload, files, instead);
     if (!settleSend(path, outcome, { text: sent, message: delivered, files: sentFiles })) app.reloadBar();
   };

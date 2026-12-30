@@ -124,7 +124,7 @@ for (const [place, [options, go]] of Object.entries(PLACES))
     await s.openGraph();
     await go(s);
     await says(s, GENERAL).waitFor();
-    assert.equal(await box(s).getByRole('button', { name: /Resume and send|Ask a project|^Send$/ }).count(), 0);
+    assert.equal(await box(s).getByRole('button', { name: /Resume|Ask a project|^Send$/ }).count(), 0);
     await message(page).fill('Use the album names.');
     await box(s).getByRole('button', { name: `Send to ${LEAD}` }).click();
     await went.waitFor();
@@ -168,7 +168,7 @@ test('without an orchestrator the message box keeps the draft and sends nothing,
   await box(s).getByRole('button', { name: `Send to ${LEAD}` }).click();
   await box(s).getByText('Who can get this message has changed. Nothing was sent.').waitFor();
   await box(s).getByText(`${NOBODY} Your draft stays here.`).waitFor();
-  assert.equal(await box(s).getByRole('button', { name: /^Send/ }).count(), 0);
+  assert.equal(await box(s).getByRole('button', { name: /^Send|Resume/ }).count(), 0);
   assert.equal(await message(page).inputValue(), 'Use the album names.');
   await message(page).press('Enter');
   assert.deepEqual(s.sent(), []);
@@ -222,4 +222,14 @@ test('an answer pressed on the card says where it went in the chat that is open 
   await box(s).getByText(`Sent to ${LEAD}. It does not show in this chat.`).waitFor({ timeout: 15_000 });
   assert.equal(await box(s).getByText('Follow-up queued').count(), 0);
   assert.deepEqual([s.sent().length, s.failures], [1, []]);
+});
+
+test('a stopped session whose folder is there keeps Resume in its message box', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page } = s;
+  await s.openGraph();
+  await s.node('Clean up the date helpers').click();
+  await overlay(page).getByRole('button', { name: 'Chat', exact: true }).click();
+  await box(s).getByRole('button', { name: 'Resume', exact: true }).waitFor();
+  assert.equal(await box(s).getByRole('button', { name: 'Resume and send' }).count(), 1);
+  assert.deepEqual([s.sent(), s.failures], [[], []]);
 });

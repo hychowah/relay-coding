@@ -78,6 +78,11 @@ try {
   await desktop.locator('.session-row .session').filter({ hasText: 'Keep map tiles offline' }).click();
   await desktop.locator('.conversation').getByText('42 tests').first().waitFor();
   await shot(desktop, 'workspace.png');
+  await desktop.getByRole('button', { name: 'Code only', exact: true }).click();
+  await desktop.locator('.folder-entry', { hasText: 'src' }).click();
+  await desktop.locator('.file-entry', { hasText: 'tiles.ts' }).click();
+  await desktop.locator('.cm-content').getByText('removeTiles').waitFor();
+  await shot(desktop, 'code.png');
 
   await graph(phone);
   await shot(phone, 'phone.png');

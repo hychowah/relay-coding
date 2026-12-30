@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { delivered, openLog, postStatus, record, type Address, type MessageKind } from '../packages/coding-mailbox/src/message-log.ts';
 import { askUser } from '../packages/coding-mailbox/src/user-questions.ts';
 import { agyStep, antigravityStore, claudeAgents, codexItem, said, setup, transcript } from '../tests/fixture.ts';
@@ -13,16 +13,73 @@ type Status = Parameters<typeof postStatus>[2];
 /** `ago`: minutes since its last words. `began`: minutes since it started, which orders a project's sessions on the graph. */
 interface Session { folder: string; ago: number; began?: number; run?: 'busy' | 'idle'; asked: string; reply: string; steps?: [name: string, input: object, result: string][] }
 
+// The files of trail-map for the code browser. `offline-tiles` changes src/tiles.ts as its session says. Only that file, which
+// a picture opens, is written out; the others stand in the file list.
+const FILES = {
+  'README.md': '# Trail map\n\nPlan a hike and take the map with you.\n',
+  'package.json': '{ "name": "trail-map", "private": true, "type": "module" }\n',
+  'src/heights.ts': 'export const climb = (heights: number[]) => heights.slice(1).reduce((sum, height, i) => sum + Math.max(0, height - heights[i]!), 0);\n',
+  'src/map.ts': "import { loadTile, type Tile } from './tiles.ts';\n\nexport const draw = (tiles: Tile[]) => Promise.all(tiles.map(loadTile));\n",
+  'src/tiles.ts': "export interface Tile { zoom: number; x: number; y: number }\n\nexport async function loadTile(tile: Tile) {\n  return fetchTile(tile);\n}\n",
+  'tests/heights.test.ts': "import { climb } from '../src/heights.ts';\n",
+};
+const OFFLINE = {
+  'src/tiles.ts': `import { tilesAlong, type Hike } from './route.ts';
+
+export interface Tile { zoom: number; x: number; y: number }
+
+const keyOf = ({ zoom, x, y }: Tile) => \`/tiles/\${zoom}/\${x}/\${y}.png\`;
+const openStore = (hike: Hike) => caches.open(\`hike-\${hike.id}\`);
+
+/** A tile from the phone, else from the server. */
+export async function loadTile(tile: Tile) {
+  return await stored(tile) ?? fetchTile(tile);
+}
+
+/** Downloads the tiles along the route, so that the hike works without a signal. */
+export async function saveTiles(hike: Hike) {
+  const store = await openStore(hike);
+  await store.addAll(tilesAlong(hike.route).map(keyOf));
+}
+
+/** Frees the space of a deleted hike. */
+export async function removeTiles(hike: Hike) {
+  await caches.delete(\`hike-\${hike.id}\`);
+}
+
+function stored(tile: Tile) {
+  return caches.match(keyOf(tile));
+}
+
+async function fetchTile(tile: Tile) {
+  const answer = await fetch(keyOf(tile));
+  if (!answer.ok) throw new Error(\`The map server answered \${answer.status}.\`);
+  return answer;
+}
+`,
+  'src/route.ts': "import type { Tile } from './tiles.ts';\n\nexport interface Hike { id: string; route: Tile[] }\n\nexport const tilesAlong = (route: Tile[]) => route;\n",
+  'tests/tiles.test.ts': "import { loadTile, saveTiles } from '../src/tiles.ts';\n",
+};
+
 export async function screenshotScene(t: { after: (fn: () => unknown) => void }) {
   const started = Date.now(), before = (minutes: number) => started - minutes * minute, iso = (minutes: number) => new Date(before(minutes)).toISOString();
   const { app, dir } = await setup(t, (dir) => {
     // Only this project has a real repository, for Workspace; the graph reads the others from their sessions.
     const repo = join(dir, 'trail-map');
-    const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=Example', '-c', 'user.email=example@example.test', ...args], { stdio: 'pipe' });
+    const gitIn = (folder: string, ...args: string[]) => execFileSync('git', ['-C', folder, '-c', 'user.name=Example', '-c', 'user.email=example@example.test', ...args], { stdio: 'pipe' });
     execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-    git('commit', '-q', '--allow-empty', '-m', 'Start');
+    const commit = (folder: string, files: Record<string, string>, message: string) => {
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(folder, file)), { recursive: true });
+        writeFileSync(join(folder, file), text);
+      }
+      gitIn(folder, 'add', '.');
+      gitIn(folder, 'commit', '-q', '-m', message);
+    };
+    commit(repo, FILES, 'Start');
     writeFileSync(join(repo, '.git/info/exclude'), '.claude/\n');
-    for (const name of ['offline-tiles', 'hut-hours']) git('worktree', 'add', '-q', '-b', name, join(repo, '.claude/worktrees', name));
+    for (const name of ['offline-tiles', 'hut-hours']) gitIn(repo, 'worktree', 'add', '-q', '-b', name, join(repo, '.claude/worktrees', name));
+    commit(join(repo, '.claude/worktrees/offline-tiles'), OFFLINE, 'Keep the tiles of a planned hike offline');
     return [{ id: 'trail-map', name: 'trail-map', description: 'Synthetic repository.', directory: repo, agents: ['claude', 'codex', 'antigravity'], permissionMode: 'acceptEdits' }];
   });
   const db = openLog(join(dir, 'mailbox')), agy = antigravityStore(join(dir, 'antigravity')), agents: object[] = [];

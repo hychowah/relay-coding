@@ -126,6 +126,7 @@ The README's pictures in `docs/images/` are remade with `node tools/screenshots.
 - `waiting.png`: what waits for the user, with a session that needs another project
 - `shared-feature.png`: the panel of one feature that sessions of two projects build
 - `workspace.png`: a conversation in Workspace
+- `code.png`: the code browser, with the file that this conversation changed
 - `phone.png`: the graph on a phone
 
 `tools/screenshot-scene.ts` makes the projects, over the same stand-ins as the tests and a mailbox of its own, in a

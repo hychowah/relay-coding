@@ -4,6 +4,9 @@ One screen for the coding agents you run in several projects at once: **Claude C
 Its graph shows what each session does, which one waits for another, and what waits for you. In each project, one
 session can be the orchestrator: it hands out the changes, reviews them and merges them.
 
+The other half of the screen is [**Workspace**](#workspace-chat-code-and-terminal): the chat with each agent, a code
+browser and a terminal.
+
 The screen opens as an app in [Relay](https://github.com/hychowah/Relay), a self-hosted AI workspace for the browser,
 on a computer or a phone.
 
@@ -94,7 +97,7 @@ click, which also wakes a stopped session, and an orchestrator can start Claude 
 
 ## Workspace: chat, code and terminal
 
-**Workspace** is the other half of the screen, for one project at a time.
+**Workspace** shows one project at a time. One press changes between the chat, the code and the terminal.
 
 ![Workspace: the sidebar lists the sessions of trail-map, and one conversation is open with its tool steps, the reply and the message box.](docs/images/workspace.png)
 
@@ -104,6 +107,9 @@ click, which also wakes a stopped session, and an orchestrator can start Claude 
   To approve Claude Code's tools here, first [add its hook](docs/setup.md#claude-code-permission-hook).
 - **Code**: open files, search, and review uncommitted changes in any worktree. Select code and choose **Ask agent** to
   quote it in your next message. The app writes into a worktree only when you save a version of a design.
+
+  ![The code browser of the same session: the files of its worktree in the sidebar, and src/tiles.ts open with the change that the chat describes. Buttons above the code find text, copy the file and ask the agent.](docs/images/code.png)
+
 - **Terminal**: a shell in any worktree on this computer.
 - **Other machines**: browse a workspace on a laptop or robot over SSH, and let Codex work there
   ([remote devices](docs/remote-devices.md)).

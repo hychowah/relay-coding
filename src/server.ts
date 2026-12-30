@@ -669,7 +669,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const questions = createDecisions({ mailbox, settled: new SettledQuestions(dataDir), queued: inQueue });
   // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.
   const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await workspaces.places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
-    // Antigravity decides by the request whether its first try may still arrive (AGENTS.md).
+    // Antigravity decides by the request whether its first try may still arrive (src/antigravity/AGENTS.md).
     sameRequest: (side) => conversationOf(side).agent === "antigravity" });
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
     places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });

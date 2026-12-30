@@ -12,7 +12,7 @@
 .points li { display: flex; gap: 12px; }
 .points li > div { min-width: 0; }
 .points .link, .points small { max-width: 100%; margin-top: 4px; padding: 0; font-size: 13px; color: var(--muted); text-align: left; overflow-wrap: anywhere; }
-.mark { flex: none; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 700; line-height: 24px; text-align: center; }
+.point-number { flex: none; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 700; line-height: 24px; text-align: center; }
 .offer textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); resize: vertical; field-sizing: content; max-height: 40vh; }
 .ask-box { flex: none; padding: 8px 14px 14px; }
 .ask-ideas { display: flex; gap: 8px; padding-bottom: 10px; overflow-x: auto; }
@@ -21,8 +21,8 @@
 .ask-about { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 4px; font-size: 13px; color: var(--muted); }
 .ask-about span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* On the graph a number stands over its session's dot. */
-.node-dot:has(> .mark) { position: relative; }
-.node-dot > .mark, .hub-dot > .mark { position: absolute; z-index: 1; top: 50%; left: 50%; translate: -50% -50%; white-space: nowrap; }
+.node-dot:has(> .point-number) { position: relative; }
+.node-dot > .point-number, .hub-dot > .point-number { position: absolute; z-index: 1; top: 50%; left: 50%; translate: -50% -50%; white-space: nowrap; }
 .talk-steps { position: absolute; z-index: 5; inset: auto 0 0; padding: 18px; border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; background: var(--surface); box-shadow: 0 -10px 40px rgb(0 0 0 / .3); }
 .talk-steps p { display: flex; gap: 12px; min-height: 60px; margin: 0; overflow-wrap: anywhere; }
 .talk-steps > div:last-child { display: flex; align-items: center; gap: 8px; padding-top: 12px; }

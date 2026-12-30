@@ -26,7 +26,7 @@ async function scene(t: TestContext, options: object) {
   const box = panel.getByRole('textbox', { name: 'Question' });
   return { ...s, panel, box, ask: async (question: string) => { await box.fill(question); await panel.getByRole('button', { name: 'Ask', exact: true }).click(); } };
 }
-const marks = (page: any) => page.locator('.graph :is(.node, .hub):has(.mark)').evaluateAll((nodes: Element[]) => nodes.map((node) => [node.querySelector('strong')!.textContent, node.querySelector('.mark')!.textContent]).sort());
+const marks = (page: any) => page.locator('.graph :is(.node, .hub):has(.point-number)').evaluateAll((nodes: Element[]) => nodes.map((node) => [node.querySelector('strong')!.textContent, node.querySelector('.point-number')!.textContent]).sort());
 
 test('on a computer an answer has numbers on the graph, stays after a reload, and leads to its sessions', { timeout: 90_000 }, async (t) => {
   const s = await scene(t, { viewport }), { page, panel } = s;
@@ -37,7 +37,7 @@ test('on a computer an answer has numbers on the graph, stays after a reload, an
   assert.equal(await turn.locator('.points li').count(), 2);
   assert.equal(await turn.locator('b').count(), 0, 'only as text');
   assert.equal(await panel.getByText('"check"').count(), 0, 'nothing of its JSON');
-  const [point] = await turn.locator('.points li').all(), number = (await point!.locator('.mark').boundingBox())!, words = (await point!.locator('p').boundingBox())!;
+  const [point] = await turn.locator('.points li').all(), number = (await point!.locator('.point-number').boundingBox())!, words = (await point!.locator('p').boundingBox())!;
   assert.ok(number.x + number.width <= words.x && number.y < words.y + words.height, 'the number stands before its words');
   const numbered = await marks(page);
   assert.ok(numbered.some(([name, mark]: string[]) => name === ASKS && mark === '1') && numbered.some(([name, mark]: string[]) => name === SLOW && mark!.includes('2')), JSON.stringify(numbered));
@@ -131,5 +131,15 @@ test('a question during a check waits for it and says so', { timeout: 90_000 }, 
   await s.ask('Who waits?');
   await panel.getByText('It finishes a check first. Your question goes right after it.').waitFor();
   assert.equal(await s.panel.getByRole('button', { name: 'What should I do first?' }).isDisabled(), true);
+  assert.deepEqual(s.failures, []);
+});
+
+test("the agents' marks take nothing of the numbers' looks", { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, { viewport }), { page } = s;
+  await s.open();
+  const marks = page.locator('.mark:is(.claude, .codex, .antigravity)');
+  await marks.first().waitFor();
+  const looks = await marks.evaluateAll((all) => [...new Set(all.map((mark) => { const { backgroundColor, borderRadius, minWidth, padding } = getComputedStyle(mark); return JSON.stringify({ backgroundColor, borderRadius, minWidth, padding, low: mark.getBoundingClientRect().height < 24 }); }))]);
+  assert.deepEqual(looks.map((look) => JSON.parse(look)), [{ backgroundColor: 'rgba(0, 0, 0, 0)', borderRadius: '0px', minWidth: 'auto', padding: '0px', low: true }]);
   assert.deepEqual(s.failures, []);
 });

@@ -308,7 +308,7 @@ function Places({ graph, at, names, queue, asked, ends, beside, panel, app, poin
 }
 
 /** The numbers of an answer's points that are about this place. */
-const Mark = ({ of }) => of ? html`<span class="mark">${of.join(' ')}</span>` : '';
+const Mark = ({ of }) => of ? html`<span class="point-number">${of.join(' ')}</span>` : '';
 function Session({ session, mark, text, other, undelivered, dim, style, pick, upright }) {
   const { key, state, stage, onDevice } = session, title = session.title || 'Untitled session';
   return html`<button type="button" class="node ${state} ${other ? 'other' : ''} ${undelivered ? 'undelivered' : ''} ${dim ? 'dim' : ''}" style=${style} data-place=${key} onClick=${pick}>

@@ -156,3 +156,12 @@ test('news is only what is new: not a workspace shown again, not a reading witho
   await bar(page).waitFor();
   assert.deepEqual(s.failures, []);
 });
+
+test("on a phone the header's settings button takes nothing of the card's looks", { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, PHONE), { page } = s;
+  await s.openGraph();
+  await page.locator('.you-bar').waitFor();
+  assert.deepEqual(await page.locator('.shown-workspaces-label').evaluate((button) => { const { animationName, boxShadow, overflow, borderRadius } = getComputedStyle(button); return { animationName, boxShadow, overflow, borderRadius }; }),
+    { animationName: 'none', boxShadow: 'none', overflow: 'visible', borderRadius: '8px' });
+  assert.deepEqual(s.failures, []);
+});

@@ -74,7 +74,7 @@ function Turn({ turn: { id, at, question, about, state, answer, failed, sent }, 
     ${state === 'lost' && html`<p class="error">No answer came. Ask again if you still need it.</p>`}
     ${failed && html`<p class="error">${failed}.</p>`}
     ${answer && html`<div role="status"><p class="lead">${answer.lead}</p></div>
-      ${answer.points.length > 0 && html`<ol class="points">${answer.points.map(({ text, session, at }, index) => html`<li><span class="mark" aria-hidden="true">${index + 1}</span><div><p>${text}</p>
+      ${answer.points.length > 0 && html`<ol class="points">${answer.points.map(({ text, session, at }, index) => html`<li><span class="point-number" aria-hidden="true">${index + 1}</span><div><p>${text}</p>
         ${sessions.has(session) ? html`<button type="button" class="link" onClick=${() => see(session)}>${nameOf(session)}, ${time(at)}</button>` : html`<small>${GONE}, ${time(at)}</small>`}</div></li>`)}</ol>
         ${(app.phone || !shown) && html`<div class="actions"><button type="button" onClick=${() => { show(); if (app.phone) app.pick({ kind: 'you', ask: true, shows: 0 }); }}>Show on the graph</button></div>`}`}
       ${answer.message && html`<${Offer} id=${id} message=${answer.message} sent=${sent} to=${sessions.get(answer.message.session)} app=${app} />`}`}
@@ -119,7 +119,7 @@ export function TalkSteps({ points, at, app }) {
     places.find(({ dataset }) => about.includes(dataset.place))?.scrollIntoView({ block: 'center' });
   }, [at]);
   return html`<section class="talk-steps" ref=${box} role="region" aria-label="The answer on the graph">
-    <div role="status"><p><span class="mark">${at + 1}</span>${text}</p></div>
+    <div role="status"><p><span class="point-number">${at + 1}</span>${text}</p></div>
     <div><button type="button" class="link" onClick=${() => app.pick({ kind: 'you', ask: true })}>Back to the answer</button><span class="quiet">${at + 1} of ${points.length}</span>
       <button type="button" aria-label="Previous point" disabled=${!at} onClick=${() => go(at - 1)}>‹</button><button type="button" aria-label="Next point" disabled=${at === points.length - 1} onClick=${() => go(at + 1)}>›</button></div></section>`;
 }

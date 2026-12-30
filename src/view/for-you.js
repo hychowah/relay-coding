@@ -275,7 +275,7 @@ export function Brief({ item, session, receiver, name, from, orchestrates, app, 
   }, [cut]);
   const { explained, what, kind } = item, approval = kind === 'approval', returned = back.get(matter), why = !approval && (explained?.why ?? what);
   const where = whereOf({ name, project: from }), short = explained && { ...item, explained: { ...explained, leads: [], suggested: undefined } };
-  return html`<section class="brief ${cut ? 'cut' : ''}" aria-label="New for you" ref=${card}><div ref=${box}>
+  return html`<section class="decision-brief ${cut ? 'cut' : ''}" aria-label="New for you" ref=${card}><div ref=${box}>
     <header><span title=${where}>${where}</span>${all && html`<button type="button" class="ghost" onClick=${see}>${all}</button>`}<button type="button" class="ghost overlay-close" aria-label="Close" onClick=${close}>✕</button></header>
     <div role="status"><h2>${headOf(item)}</h2></div>
     ${why && html`<p class="why quiet">${why}</p>`}

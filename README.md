@@ -1,10 +1,11 @@
 # Relay coding sessions
 
-One screen for the coding agents you run in several projects at once: **Claude Code**, **Codex** and
-**Antigravity**. Its graph shows what each session does, which one waits for another, and what waits for you.
-In each project, one session can be the orchestrator: it hands out the changes, reviews them and merges them.
+One screen for the coding agents you run in several projects at once: **Claude Code**, **Codex** and **Antigravity**.
+Its graph shows what each session does, which one waits for another, and what waits for you. In each project, one
+session can be the orchestrator: it hands out the changes, reviews them and merges them.
 
-The screen opens as an app in Relay, a self-hosted AI workspace for the browser, on a computer or a phone.
+The screen opens as an app in [Relay](https://github.com/hychowah/Relay), a self-hosted AI workspace for the browser,
+on a computer or a phone.
 
 ![The graph with four projects at work. Each has a ring for its orchestrator and its sessions beside it, with lines between those that wait for each other. A session that asks something stands in a queue under You, and two projects at rest are in a row at the bottom.](docs/images/graph.png)
 
@@ -16,8 +17,8 @@ The screen opens as an app in Relay, a self-hosted AI workspace for the browser,
 
 ## Watch several projects at the same time
 
-You are in the middle. Each project has a ring, and the sessions that work in it stand beside the ring with
-one line about what they do now. The lines show who waits for whom:
+You are in the middle. Each project has a ring, and the sessions that work in it stand beside the ring with one line
+about what they do now. The lines show who waits for whom:
 
 | Line | Meaning |
 |---|---|
@@ -28,15 +29,14 @@ one line about what they do now. The lines show who waits for whom:
 | Grey | Nothing is due |
 
 **What waits for you** is one list for all projects: questions, approvals, sessions that need another project, and
-sessions that stopped before they finished. Choose **You** to open it. You answer there, and the answer goes straight to
-the session. While you work in one project, the number on **Graph** says how much waits.
+sessions that stopped before they finished. Choose **You** to open it. You answer there, and the answer goes straight
+to the session. While you work in one project, the number on **Graph** says how much waits.
 
 **Choose a session** to read what it is for, which steps are done, what you decided and its latest messages with other
 sessions. Its chat is one click further.
 
-**A project with an orchestrator and nothing left on the graph** rests in the row at the bottom, and comes back by itself
-when it gets work. You can
-hide projects, and choose how long a session at rest stays on the graph.
+**A project with an orchestrator and nothing left on the graph** rests in the row at the bottom, and comes back by
+itself when it gets work. You can hide projects, and choose how long a session at rest stays on the graph.
 
 **On a phone** the same projects stand under each other, with **You** at the bottom.
 
@@ -46,14 +46,14 @@ hide projects, and choose how long a session at rest stays on the graph.
 
 ## Orchestrate the work
 
-An **orchestrator** is an ordinary agent session that holds one role: it coordinates the changes of one repository.
-It is not a part of this app that plans or decides for you. It follows the instructions that you give it, and reaches
-the other sessions through the [coding mailbox](packages/coding-mailbox/README.md), a small local server that comes
-with this app. The app shows what happens there. It can also start an orchestrator when you press
-**Start orchestrator** on a project.
+An **orchestrator** is an ordinary agent session that holds one role: it coordinates the changes of one repository. It
+is not a part of this app that plans or decides for you. It follows the instructions that you give it, and reaches the
+other sessions through the [coding mailbox](packages/coding-mailbox/README.md), a small local server that comes with
+this app. The app shows what happens there. It can also start an orchestrator when you press **Start orchestrator** on
+a project.
 
-This is how one change can go, in two invented projects. `trail-map` shows hikes on a map, and `trail-api` sends it the
-data:
+This is how one change can go, in two invented projects. `trail-map` shows hikes on a map, and `trail-api` sends it
+the data:
 
 1. **You ask.** You tell the orchestrator of `trail-map`: "Show on the map whether a hut is open today." It makes
    a worktree and starts a session there with a brief.
@@ -69,27 +69,28 @@ data:
 
 ![The panel of the shared feature Opening times of huts beside the graph. It shows the session in trail-map and the one in trail-api with their stages, who waits for a reply, what was decided and that trail-api merges first.](docs/images/shared-feature.png)
 
-What an orchestrator reviews, and when it may merge or push, is up to your instructions, so say so if it must ask you first. Two
-short [skills](packages/coding-mailbox/README.md#optional-skills) can serve as a start.
+What an orchestrator reviews, and when it may merge or push, is up to your instructions, so say so if it must ask you
+first. Two short [skills](packages/coding-mailbox/README.md#optional-skills) can serve as a start.
 
-**Handover.** A long session fills its context. **Hand over to a new session** asks the orchestrator to write down what
-the next one must know, starts a new session with that, and stops the old one once the new one has the role.
+**Handover.** A long session fills its context. **Hand over to a new session** asks the orchestrator to write down
+what the next one must know, starts a new session with that, and stops the old one once the new one has the role.
 [How a handover goes](docs/using.md#workspace-and-graph)
 
 ## What happens without your click
 
-The app starts, messages, answers, resumes or stops a session only when you press the button for it on its screen.
-One press on **Hand over** covers all steps of that handover, unless one fails. There are three exceptions, and each is off until you set
-it up:
+The app starts, messages, answers, resumes or stops a session only when you press the button for it on its screen. One
+press on **Hand over** covers all steps of that handover, unless one fails. There are three exceptions, and each is
+off until you set it up:
 
 - **Automatic handover**, for one project, when its orchestrator's context is 80% full.
 - **The assistant**, a session without tools that reads your sessions and tells you what you may have missed.
 - **Another app of yours** that you name for one workspace. It may start sessions there and stop the ones it started.
 
-Relay's own agent can only list your repositories, save a draft and read its status. Nothing runs until you press **Start** on it.
+Relay's own agent can only list your repositories, save a draft and read its status. Nothing runs until you press
+**Start** on it.
 
-The coding mailbox is separate from the app. Once you register it, your agents can write to each other without a click,
-which also wakes a stopped session, and an orchestrator can start Claude Code sessions in its own repository.
+The coding mailbox is separate from the app. Once you register it, your agents can write to each other without a
+click, which also wakes a stopped session, and an orchestrator can start Claude Code sessions in its own repository.
 
 ## Workspace: chat, code and terminal
 

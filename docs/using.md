@@ -137,7 +137,7 @@ the session opens with its chat, and stands in its project once it has written s
 start goes on, but the session does not open by itself. **Escape** closes an open menu first and the form second.
 
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
-terminal. What Relay opens shows in Workspace; only **While you were away** (below), when it has just opened by itself, stays over the workspace you already had.
+terminal. What Relay opens shows in Workspace; only **Catch up** or **While you were away** (below), when it has just opened by itself, stays over the workspace you already had.
 
 In the graph each project has a ring for its orchestrator, with its sessions beside it and you in the middle (below the
 graph on a phone). The lines come from the coding mailbox:
@@ -171,7 +171,7 @@ move it; on a session or ring they go to the next one in that direction. **+** a
 its lanes, which scroll, and there a session that asks stays in its project.
 
 Choose a session to open its panel, on a computer at the right. The graph moves aside for it and stays in use, so you can
-choose the next session straight away; it moves back when the panel closes, unless you moved it. **Chat** is wider and lies over the graph. **Summary** shows what the session is for, how far its change is, its
+choose the next session straight away; it moves back when the panel closes, unless you moved it. **Chat** is wider and lies over the graph. **Summary** starts with what the session is for, where it is now, what comes next and whether it needs you, in the assistant's words while it runs and else in the session's own. Then come how far its change is, its
 own list of steps, what you decided and its latest messages. **Chat** is the conversation itself, with the same unsent
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
 sessions. **Escape**, **✕** or a click on the empty graph closes it.
@@ -243,7 +243,23 @@ an orchestrator opens it, with its **Summary**, **Chat** and handover, however l
 that session is not found here, the panel says since when it has had the role. While the mailbox
 cannot be read, nobody can say who has an orchestrator, so the list is left out.
 
-**While you were away** opens by itself when you come back after a quarter of an hour or more without the app on any of
+**Catch up** tells you where all your work stands while the **Assistant** (below) runs. It opens by itself when you come back, as
+**While you were away** (next) does, and the button **Catch up** at the top of **You** opens it at any time. It starts with one or two sentences on all of it. Then each project
+has one line for each session on the graph: what you get from it, how that is, and one state. Lines in which something changed since you were
+last here are bright, the others muted; **Done** always is. Choose a line to open the session. A session the assistant has not described yet has
+its title and what it last said of itself.
+
+- **Needs you**: it asks you something, or a decision of its own waits for you. What only the assistant found does not
+  count here; it stands in **For you** and in the session's **Summary**.
+- **Stuck**: it waits for a session that waits for it, or for one that stopped.
+- **Stopped**: work is left, and nothing wakes it.
+- **Nearly done**: its change was handed back.
+- **Moving**: it works. **Waiting**: it is at rest, or waits for one that goes on. **Done**: its change is in, or you closed it.
+
+This app works out the state; the assistant only writes the words. On a computer your decisions stand beside the lines, and **Show the graph** makes the panel
+narrow again. On a phone **Go through 3 decisions** leads to them.
+
+**While you were away** takes its place while the assistant is off, cannot run or has written nothing yet. One check that brought no answer changes nothing. It opens by itself when you come back after a quarter of an hour or more without the app on any of
 your screens, if something happened. It names the session you were at and what it was doing when you left, shows the
 list **For you** as it stands now, and then says what each session did meanwhile: asked you something, was merged, stopped
 with work left, could not deliver a message, got review findings, was handed back, started or had other new activity. Each session is
@@ -271,7 +287,8 @@ suggests sonnet. The text of all shown sessions goes to the chosen agent; nothin
   write to that session, it waits for the next check to say whether it still holds.
 - It looks every 5 minutes unless you change that, and only at sessions with something new: a message, a changed status or
   another decision. The others keep their words and cost nothing. The first look comes as soon as you turn it on, and
-  **Check now** looks at once. One look sends at most 60 KB of text; what does not fit goes with the next.
+  **Check now** looks at once. One look sends at most 60 KB of text, about 23,000 tokens; what
+  does not fit goes with the next. A look at one changed session takes about 2,600 tokens. Its chat keeps the looks before it, and those count again.
 - **Ask** (**Open chat** on a phone) opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
 - **Pause** stops it at once, and what it last said stays with its time. When a session could not be stopped, the panel says so and
   **Stop again** tries once more. After four looks, at half of its context, or for another agent, model or effort, a

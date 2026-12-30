@@ -16,7 +16,7 @@ const pick: ReportDecision = { id: "q1", kind: "question", text: "Which format?"
 
 test("a check tells each session with its project, newest text, decisions and older texts, and says what the assistant wrote before", () => {
   const account = { what: "Reads files.", now: "It reads.", gets: "Old files", says: "can be read." };
-  const { text, carried } = report([session("one", [said("one", 1, "Old words."), said("one", 3, "New words.")], { decisions: [pick, { ...run, explained: true }], said: account, waitsFor: "Exports can be read." }), session("two")], { projects: { [atlas.key]: "A map app" }, summary: "All is well." });
+  const { text, carried } = report([session("one", [said("one", 1, "Old words."), said("one", 3, "New words.")], { decisions: [pick, { ...run, explained: true }], said: { source: "reply:7", ...account }, waitsFor: "Exports can be read." }), session("two")], { projects: { [atlas.key]: "A map app" }, summary: "All is well." });
   assert.ok(text.startsWith(`Check ${CHECK}\n`));
   assert.deepEqual(dataOf(text), [{ yourLastSummary: "All is well." }, { project: "P1", name: "Atlas", yourWords: "A map app" },
     { session: "S1", project: "P1", title: "Session one", state: "working", waitsFor: "Exports can be read.", yourAccount: account },
@@ -57,7 +57,7 @@ const read = (parts: object) => { const answer = readAnswer(reply(parts), CHECK,
 test("an account counts whole, with a text of its own session", () => {
   const good = { session: "S1", source: "T1", what: "Reads files.", now: "It asks.", next: "It writes.", gets: "Old files", says: "stay readable." };
   assert.deepEqual(read({ accounts: [good, { ...good, what: "Again." }], projects: [{ project: "P1", what: "A map app" }, { project: "P2", what: "None" }], summary: "One asks." }),
-    { summary: "One asks.", projects: { [atlas.key]: "A map app" }, accounts: { "claude:one": { what: "Reads files.", now: "It asks.", next: "It writes.", gets: "Old files", says: "stay readable." } }, explained: {}, found: [] });
+    { summary: "One asks.", projects: { [atlas.key]: "A map app" }, accounts: { "claude:one": { source: "one-2", what: "Reads files.", now: "It asks.", next: "It writes.", gets: "Old files", says: "stay readable." } }, explained: {}, found: [] });
   assert.equal(read({ accounts: [{ ...good, next: null }] }).accounts["claude:one"]!.next, undefined, "what is not known is left out");
   for (const wrong of [{ session: "S9" }, { source: "T3" }, { source: undefined }, { what: "" }, { now: 5 }, { next: "x".repeat(500) }, { gets: "x".repeat(41) }, { says: "right \u202eto left" }])
     assert.deepEqual(read({ accounts: [{ ...good, ...wrong }] }).accounts, {}, JSON.stringify(wrong));

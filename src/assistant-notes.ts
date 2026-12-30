@@ -78,10 +78,14 @@ export function answered(notes: Notes, { summary, projects, accounts, explained,
   };
 }
 
-/** What For you takes of the notes (for-you.ts): what each session is for, each explanation by its decision's id, and what the assistant found. */
-export interface ShownNotes { what: Record<Side, string>; explained: Record<string, Explained>; found: Notes["found"] }
+/** What the screen gets of the notes (for-you.ts, catch-up.ts): the account of each session, each explanation by its
+    decision's id, and what the assistant found. `current`: it is on and
+    can run, so its accounts are kept up to date. */
+export interface ShownNotes { current?: true; summary?: string; projects: Record<Side, string>; accounts: Record<Side, Account>; explained: Record<string, Explained>; found: Notes["found"] }
 export const shownOf = (notes: Notes, dismissed: Quoted[]): ShownNotes => ({
-  what: Object.fromEntries(Object.entries(notes.sessions).flatMap(([key, { account }]) => account ? [[key, account.what]] : [])),
+  ...(notes.summary ? { summary: notes.summary.text } : {}),
+  projects: Object.fromEntries(Object.entries(notes.projects).map(([key, { what }]) => [key, what])),
+  accounts: Object.fromEntries(Object.entries(notes.sessions).flatMap(([key, { account }]) => account ? [[key, account]] : [])),
   explained: Object.fromEntries(Object.entries(notes.explained).map(([id, { told: _, ...explained }]) => [id, explained])),
   found: notes.found.filter((one) => !dismissed.some((quoted) => sameWords(quoted, one))),
 });

@@ -6,6 +6,7 @@
 import type { Opened } from "./agent-conversations.ts";
 import type { ShownNotes } from "./assistant-notes.ts";
 import type { Explained, Quoted } from "./assistant-report.ts";
+import { catchUpOf, type CatchUp } from "./catch-up.ts";
 import { agentNames, type Agent } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
 import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.ts";
@@ -40,8 +41,9 @@ export type Decision = What & {
 };
 /** `count` is how many need the user now. Absent while the mailbox cannot be read, when nobody can say. */
 export interface ForYou { decisions: Decision[]; count?: number }
-/** The graph as the screen gets it. `waiting` of a hidden workspace: how much waits for the user there. */
-export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"> & { workspaces: (GraphWorkspace & { waiting?: number })[]; forYou: ForYou };
+/** The graph as the screen gets it. `waiting` of a hidden workspace: how much waits for the user there.
+    `catchUp` is there while the assistant has a word on a session. */
+export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"> & { workspaces: (GraphWorkspace & { waiting?: number })[]; forYou: ForYou; catchUp?: CatchUp };
 
 /** What one asking session's snapshot says; none when it could not be read. */
 export type Asking = ReturnType<typeof asksIn>;
@@ -123,7 +125,7 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
     add({ kind: "found", id, session, at, says: explained.ask, source, quote, text, explained });
   }
   for (const decision of found) if (decision.kind !== "found") {
-    const explained = notes.explained[decision.id], what = notes.what[decision.session];
+    const explained = notes.explained[decision.id], what = notes.accounts[decision.session]?.what;
     if (explained) decision.explained = explained; else if (what) decision.what = what;
   }
   // What blocks other work, then by how long it waited; what the user put off comes last, in the order they did.
@@ -164,7 +166,7 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
   dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>;
   notes: () => Promise<ShownNotes>; settle: (matters: Quoted[]) => void;
 }) {
-  const NONE: ShownNotes = { what: {}, explained: {}, found: [] };
+  const NONE: ShownNotes = { projects: {}, accounts: {}, explained: {}, found: [] };
   async function look(noted = notes) {
     const { waiting, waitingHidden, workspaces, ...shown } = await graph(), log = mailbox.read(), said = await noted();
     const everything = [...waiting, ...[...waitingHidden.values()].flat()], asking = new Map<Side, Asking | undefined>(), conversations = new Map<Side, Conversation>();
@@ -178,7 +180,8 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     }));
     const facts = { graph: shown, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
     const { decisions: listed, covers } = forYouOf({ ...facts, waiting, notes: said });
-    const answer: ScreenGraph = { ...shown, forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
+    const catchUp = catchUpOf(shown, listed, said);
+    const answer: ScreenGraph = { ...shown, ...(catchUp ? { catchUp } : {}), forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
       workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [], notes: NONE }).decisions); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
     return { answer, asking, conversations, covers };
   }

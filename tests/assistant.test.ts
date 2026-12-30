@@ -103,7 +103,7 @@ test("no check without a change, none before the time is up, and a new decision 
 });
 
 test("a check carries only the sessions with something new, and the others keep their words", async (t) => {
-  const a = await running(t), account = (what: string, session = "S1", source = "T1") => ({ session, source, what, now: "It goes on.", gets: "Files", says: "are read." });
+  const a = await running(t), what = async () => Object.fromEntries(Object.entries((await a.it.notes()).accounts).map(([key, { what }]) => [key, what])), account = (what: string, session = "S1", source = "T1") => ({ session, source, what, now: "It goes on.", gets: "Files", says: "are read." });
   a.world.sessions = [one, two];
   a.says("The lights are drawn.", two.key);
   await a.pass(5 * minute);
@@ -115,9 +115,24 @@ test("a check carries only the sessions with something new, and the others keep 
   assert.doesNotMatch(a.world.checks[2]!.text, /Draw the lights/);
   a.answer([], "Two go on.", { accounts: [account("Reads the format.")] });
   await a.pass(15_000);
-  assert.deepEqual((await a.it.notes()).what, { [two.key]: "Draws the lights.", [key]: "Reads the format." });
+  assert.deepEqual(await what(), { [two.key]: "Draws the lights.", [key]: "Reads the format." });
   a.restart();
-  assert.equal((await a.it.notes()).what[key], "Reads the format.", "also after a restart");
+  assert.equal((await what())[key], "Reads the format.", "also after a restart");
+  // They count as kept up to date while it is on and can run; one bad answer does not change that.
+  const current = async () => (await a.it.notes()).current;
+  assert.equal(await current(), true);
+  a.says("More.");
+  await a.pass(5 * minute);
+  a.world.replies.set(a.world.checks.at(-1)!.id, "No.");
+  await a.pass(15_000);
+  assert.match((await a.it.view()).problem!.text, /left out/);
+  assert.equal(await current(), true);
+  a.world.tell = async () => ({ kind: "refused", reason: "Not yet checked with Claude Code 9.9.9" });
+  a.says("And more.");
+  await a.pass(5 * minute);
+  assert.equal(await current(), undefined);
+  await a.it.pause();
+  assert.deepEqual([await current(), (await what())[key]], [undefined, "Reads the format."]);
 });
 
 test("an open decision keeps its first explanation and is not asked about again, and one the assistant left out does not repeat the check", async (t) => {
@@ -528,7 +543,7 @@ test("nothing written by one that knew of a hidden project shows or is sent, and
   assert.equal((await a.found()).length, 1);
   a.world.hides.add(borealis.key);
   a.world.sessions = [one];
-  assert.deepEqual(await a.it.notes(), { what: {}, explained: {}, found: [] });
+  assert.deepEqual(await a.it.notes(), { current: true, projects: {}, accounts: {}, explained: {}, found: [] });
   await a.pass(6 * minute);
   const last = a.world.checks.at(-1)!;
   assert.deepEqual([last.session, a.world.checks.length], ["s2", 3], "without another word of the session");

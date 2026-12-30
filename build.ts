@@ -54,7 +54,7 @@ const CODE_LIBRARY = `
   export { rust } from '@codemirror/lang-rust';
 `;
 // In the order the page applies them.
-const stylesheets = { xterm: "node_modules/@xterm/xterm/css/xterm.css", view: "src/view/view.css", code: "src/view/code.css", graph: "src/view/graph.css", away: "src/view/away.css", assistant: "src/view/assistant.css", newSession: "src/view/new-session.css", files: "src/view/files.css" };
+const stylesheets = { xterm: "node_modules/@xterm/xterm/css/xterm.css", view: "src/view/view.css", code: "src/view/code.css", graph: "src/view/graph.css", away: "src/view/away.css", catchUp: "src/view/catch-up.css", assistant: "src/view/assistant.css", newSession: "src/view/new-session.css", files: "src/view/files.css" };
 rmSync(view, { recursive: true, force: true });
 const { metafile } = await build({
   entryPoints: { main: resolve(here, "src/view/main.js"),

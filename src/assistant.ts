@@ -26,8 +26,8 @@ export interface AssistantSession { agent: AssistantAgent; id: string; startedAt
 }
 /** A check that was sent, or may have been. */
 interface Check { id: string; at: number; carried: Carried }
-/** `unstopped`: a session of its own may still run, because a stop failed. */
-interface Problem { text: string; at: number; trustDirectory?: string; unstopped?: true }
+/** `unstopped`: a session of its own may still run, because a stop failed. `passing`: one check brought nothing, and the next goes on. */
+interface Problem { text: string; at: number; trustDirectory?: string; unstopped?: true; passing?: true }
 export interface AssistantRecord {
   on?: boolean;
   settings?: AssistantSettings;
@@ -145,10 +145,10 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     if (found.text === undefined) {
       if (Date.now() - check.at < ARRIVES) return;
       return keep({ check: undefined, problem: problem(found.arrived ? "The assistant ended its turn without an answer"
-        : "It is not known whether the last check reached the assistant, so it is not sent again") });
+        : "It is not known whether the last check reached the assistant, so it is not sent again", { passing: true }) });
     }
     const answer = readAnswer(found.text, check.id, check.carried);
-    if ("bad" in answer) return keep({ check: undefined, session: { ...latest, replied: true }, problem: problem(`The assistant’s last answer was left out: ${answer.bad}`) });
+    if ("bad" in answer) return keep({ check: undefined, session: { ...latest, replied: true }, problem: problem(`The assistant’s last answer was left out: ${answer.bad}`, { passing: true }) });
     // Its words may speak of all the session was ever told of.
     keep({ check: undefined, session: { ...latest, replied: true }, problem: undefined, answered: Date.now(), notes: answered(store.read().notes, answer, check.carried, check.at, latest.told ?? []) });
   }
@@ -229,8 +229,8 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     },
     /** What For you shows of what it said: nothing written by one that knew of a project the user hides now. */
     async notes(): Promise<ShownNotes> {
-      const hides = await hiddenNow(), { notes, dismissed = [] } = store.read();
-      return shownOf(hides ? without(notes, hides) : NO_NOTES, dismissed);
+      const hides = await hiddenNow(), { notes, dismissed = [], problem } = store.read();
+      return { ...(isOn() && (!problem || problem.passing) ? { current: true as const } : {}), ...shownOf(hides ? without(notes, hides) : NO_NOTES, dismissed) };
     },
     /** The user's choices. They hold from the next check. */
     set(settings: AssistantSettings) {

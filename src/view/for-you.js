@@ -212,7 +212,7 @@ function marked(text, quote) {
 }
 
 /** The open decision. `where` names the session, and `see` opens it, when the card is not on that session's own panel. */
-function Decision({ item, place, where, see, session, app, ...own }) {
+function Decision({ item, place, where, see, session, app, told, ...own }) {
   // One opened before it was explained keeps the session's own words in sight.
   const [more, setMore] = useState(!item.explained), [writing, setWriting] = useState(false), [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
   const { back } = useHeld(), matter = matterOf(item), returned = back.get(matter);
@@ -232,7 +232,7 @@ function Decision({ item, place, where, see, session, app, ...own }) {
   return html`<article class="waiting-card decision" aria-label=${approval || !explained ? item.says : explained.ask}>
     <header><span class="from" title=${where}>${where ?? ''}</span>${see && item.kind !== 'handover' && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>
     <h4 class=${says.length > LONG ? 'long' : ''}>${says}</h4>
-    ${!approval && (explained ? html`<p class="why">${explained.why}</p>` : what && html`<p class="why quiet">${what}</p>`)}
+    ${!approval && (explained ? html`<p class="why">${explained.why}</p>` : what && !told && html`<p class="why quiet">${what}</p>`)}
     ${!approval && explained && more && html`<${More} item=${item} />`}
     ${returned && html`<p class="error" role="alert">Your answer “${returned.words}”: ${returned.reason}</p>`}
     <${BODIES[item.kind] ?? Request} item=${item} session=${session} app=${app} hold=${hold} failed=${!!returned} writing=${writing} more=${more} see=${see} ...${own} />
@@ -249,9 +249,9 @@ function Decision({ item, place, where, see, session, app, ...own }) {
  * `sessions` gives each its session by key. `see` opens a decision's session, or its project's panel, for a list of several
  * sessions. Keep it mounted with no items too, so that a card that arrives settles. `stamp` changes with each reading of
  * the graph. `takeovers` gives a handover's project by key, only where the list can have one. `below`: the session's
- * message box stands under the list and takes its next message. `children` stand under the cards and settle with them.
+ * message box stands under the list and takes its next message. `told`: what the session is for stands above the list. `children` stand under the cards and settle with them.
  */
-export function Deck({ items, sessions, takeovers, app, stamp, see, below, children }) {
+export function Deck({ items, sessions, takeovers, app, stamp, see, below, told, children }) {
   const cards = items.flatMap((item) => {
     const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : sessions.get(item.session);
     return found && (item.kind !== 'handover' || takeover) ? [{ item, found, takeover: takeover?.takeover }] : [];
@@ -269,7 +269,7 @@ export function Deck({ items, sessions, takeovers, app, stamp, see, below, child
     addEventListener('resize', keep);
     return () => removeEventListener('resize', keep);
   }, []);
-  const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below}
+  const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below} told=${told}
     place=${cards.length > 1 ? `${cards.indexOf(open) + 1} of ${cards.length}` : ''} where=${see && whereOf(open.found)} see=${see && (() => see(open.item.session))} moveOn=${cards.length > 1 ? () => pick((cards.find((card) => card !== open && !card.item.answering) ?? cards.find((card) => card !== open)).item) : undefined} />`;
   return html`<div class="waiting-list" ref=${box}>${opened}
     ${cards.length > 1 && html`<ul class="decision-lines">${cards.filter((card) => card !== open).map(({ item, found }) => html`<li key=${item.id}><button type="button" onClick=${() => pick(item)}>

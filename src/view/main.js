@@ -39,7 +39,7 @@ const state = {
   newSessionNumber: 0, // Each explicit + remounts the form, clearing its error and trust prompt; its unstarted request returns.
   route: { view: 'home' }, // or {view: 'conversation', agent, id}, {view: 'draft', draftId, draft}
   // Workspace, or the graph of all projects. Both share the one open session, `route`. `panel` is what the user picked
-  // in the graph: {kind: 'you'}, with `away` for the recap of their absence, {kind: 'pair', a, b}, {kind: 'feature', key, name, from} for one that sessions share, opened from the session `from`, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
+  // in the graph: {kind: 'you'}, with `away` for the catch-up or, without the assistant, the recap of their absence, {kind: 'pair', a, b}, {kind: 'feature', key, name, from} for one that sessions share, opened from the session `from`, {kind: 'project', key, name} for one without an orchestrator, or the open session as {kind: 'session', tab}.
   view: 'workspace', panel: null,
   // The bars about what the user finished in the graph (finish.js): the last one, {session, name, questions, saved}, for its
   // Undo, and {name, reason} for each that failed. And the paths of the sessions that leave the graph with a finish it has not read yet.

@@ -195,7 +195,7 @@
 
 .overlay-veil { position: absolute; inset: 0; }
 .overlay-veil.dim, .graph.phone .overlay-veil { background: rgb(0 0 0 / .45); }
-/* On a computer the map moves aside for a panel and stays in use; only Chat lies over it. */
+/* On a computer the map moves aside for a panel and stays in use; only Chat and the catch-up (catch-up.css) lie over it. */
 .graph:not(.phone) .overlay-veil:not(.dim) { display: none; }
 .overlay-place { position: absolute; top: 4px; bottom: 16px; right: 16px; max-width: calc(100% - 32px); display: flex; pointer-events: none; }
 .overlay-place.whole { left: max(16px, calc(100% - 936px)); }

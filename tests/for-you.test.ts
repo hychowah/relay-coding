@@ -23,7 +23,7 @@ function world(t: TestContext) {
   const waiting: GraphWaiting[] = [], away: GraphWaiting[] = [], questions: AskedQuestion[] = [], pages = new Map<string, any>(), waitsFor = new Map<string, string>();
   const state = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [], present: string[] = [], matters: Quoted[] = [];
   const lead: { id?: string } = {}, unsaved = { settle: false };
-  const notes: ShownNotes = { what: {}, explained: {}, found: [] };
+  const notes: ShownNotes = { projects: {}, accounts: {}, explained: {}, found: [] };
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
     mailbox: { question: (id) => questions.find((question) => question.id === id) } });
   const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys(), ...present])].filter((key) => !key.startsWith("orchestrator:"));
@@ -344,7 +344,7 @@ test("an explanation stands only at its own decision, and never at a hidden work
   w.stop(away, 30, "Hidden", w.away);
   const id = `${session}:p1`;
   w.notes.explained[id] = explained;
-  w.notes.what[session] = "Clears the old build.";
+  w.notes.accounts[session] = { what: "Clears the old build.", now: "It asks.", gets: "Old build", says: "goes." };
   let [decision] = (await w.read()).decisions;
   assert.deepEqual([decision!.explained, decision!.what, decision!.says], [explained, undefined, "Claude Code asks to use Bash"]);
   // The next request of the same session is another decision.

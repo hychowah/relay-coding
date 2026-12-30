@@ -119,8 +119,13 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
   }, [panel, picked]);
 
   const rests = atRest(graph), empty = graph && !graph.projects.length && !rests.length, ready = graph && size && !empty;
-  // Beside every panel but Chat the graph on a computer stays in use.
-  const covered = !!children || !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat'));
+  // Whether the panel opened as the catch-up or as the recap is decided once: nothing may change places under a pointer
+  // because the assistant stopped, or wrote its first word, meanwhile.
+  const chosen = useRef(null);
+  if (!panel?.away) chosen.current = null; else if (graph) chosen.current ??= { catchUp: !!graph.catchUp?.current };
+  const catching = !!chosen.current?.catchUp && !!graph?.catchUp;
+  // Beside every panel but Chat and the catch-up the graph on a computer stays in use.
+  const covered = !!children || !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat') || catching);
   const drawing = { graph, size, names, sessions, picked, panel, app, rests };
   return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}" style=${{ '--foot': `${rests.length ? ROW[phone ? 'phone' : 'computer'] : 0}px` }}>
     ${(error || graph?.notice || graph?.warning) && html`<div class="graph-notes">
@@ -133,7 +138,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${ready && (phone ? html`<${Lanes} ...${drawing} />` : html`<${Desk} ...${drawing} />`)}
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel || !!children} />`}
-    ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
+    ${panel && graph && html`<${Overlay} panel=${panel} catching=${catching} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
     ${!panel && html`<${HeldNotes} floating />`}

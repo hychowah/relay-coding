@@ -23,8 +23,8 @@ export interface ReportText { id: string; kind: "status" | "message" | "reply" |
 /** A decision the app shows the user. `answers`: what its card offers; `own`: the assistant may write two, as for a reply that only asks. */
 export interface ReportDecision { id: string; kind: string; text: string; answers: string[]; own?: true; explained?: true }
 
-/** What the assistant said a session is. `gets` and `says` are its line in a catch-up. */
-export interface Account { what: string; now: string; next?: string; gets: string; says: string }
+/** What the assistant said a session is. `gets` and `says` are its line in a catch-up, and `source` is the id of the text it rests on. */
+export interface Account { source?: string; what: string; now: string; next?: string; gets: string; says: string }
 /** What it said about a decision. `leads`: what each answer leads to, in their order, null where that is not known.
     `answers`: two of its own, where the app has none. */
 export interface Explained { ask: string; why: string; leads: (string | null)[]; suggested?: number; more?: string; answers?: string[] }
@@ -89,7 +89,7 @@ export function reportFor({ sessions, projects, summary }: ReportFacts, check: s
     }
     const label = `S${carried.sessions.length + 1}`;
     add.sessions.push({ label, key, conversation });
-    put(lineOf({ session: label, project: place.label, title: oneLine(title, 300), state, ...(stage ? { stage } : {}), ...(waitsFor ? { waitsFor: oneLine(waitsFor, 150) } : {}), ...(said ? { yourAccount: said } : {}) }));
+    put(lineOf({ session: label, project: place.label, title: oneLine(title, 300), state, ...(stage ? { stage } : {}), ...(waitsFor ? { waitsFor: oneLine(waitsFor, 150) } : {}), ...(said ? { yourAccount: { ...said, source: undefined } } : {}) }));
     const labelText = () => `T${carried.sources.length + add.sources.length + 1}`;
     /** False when there is no room for it. */
     const tell = (text: ReportText, most: number) => {
@@ -186,7 +186,7 @@ export function readAnswer(reply: string, check: string, carried: Carried): Answ
   for (const entry of accounts!) {
     const session = by(carried.sessions, entry?.session), source = by(carried.sources, entry?.source);
     const what = said(entry?.what, MOST.what), now = said(entry?.now, MOST.what), next = none(entry?.next) ? undefined : said(entry.next, MOST.next), gets = said(entry?.gets, MOST.gets), says = said(entry?.says, MOST.says);
-    if (session && source?.session === session.key && what && now && gets && says && (none(entry.next) || next)) answer.accounts[session.key] ??= { what, now, ...(next ? { next } : {}), gets, says };
+    if (session && source?.session === session.key && what && now && gets && says && (none(entry.next) || next)) answer.accounts[session.key] ??= { source: source.id, what, now, ...(next ? { next } : {}), gets, says };
   }
   for (const entry of explains!) {
     const decision = by(carried.decisions, entry?.decision), explained = decision && explainedIn(entry, decision.answers, !!decision.own);

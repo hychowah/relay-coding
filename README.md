@@ -7,8 +7,8 @@ session can be the orchestrator: it hands out the changes, reviews them and merg
 The other half of the screen is [**Workspace**](#workspace-chat-code-and-terminal): the chat with each agent, a code
 browser and a terminal.
 
-The screen opens as an app in [Relay](https://github.com/hychowah/Relay), a self-hosted AI workspace for the browser,
-on a computer or a phone.
+You can [run Coding sessions on its own](#quick-start) in your browser or open it inside
+[Relay](https://github.com/hychowah/Relay), a self-hosted AI workspace.
 
 ![The graph with four projects at work. Each has a ring for its orchestrator and its sessions beside it, with lines between those that wait for each other. A session that asks something stands in a queue under You, and two projects at rest are in a row at the bottom.](docs/images/graph.png)
 
@@ -125,18 +125,18 @@ You need Node 24 (24.9 or later) and at least one of Claude Code, Codex or Antig
 
 ```sh
 npm install
-cp targets.example.json targets.json   # list your repositories
+cp targets.example.json targets.json
+```
+
+Edit [`targets.json`](docs/setup.md#targets) to list your repositories. Set each `directory` to the repository's
+absolute path and list the `agents` you use there. Then start the app.
+
+```sh
 npm start
 ```
 
-Then add the app to Relay's apps file and restart Relay:
-
-```json
-[{ "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3263" }]
-```
-
-Open **Coding sessions** in Relay and press **Graph** to see your sessions by project. To use it from a phone, see
-[Setup](docs/setup.md#add-the-app-to-relay).
+Open [http://127.0.0.1:3263/](http://127.0.0.1:3263/) on the same computer and press **Graph** to see your sessions
+by project. Relay is optional.
 
 The graph needs the coding mailbox for orchestrators, for the lines between sessions, and for their summaries and
 questions:
@@ -146,6 +146,8 @@ questions:
 2. Choose a project's ring on the graph. Another Git repository from your workspaces is under
    **Quiet projects** when you choose **You**.
 3. Press **Start orchestrator**, and tell the new session what you want to have done.
+
+To open the same screen inside Relay on a computer or phone, [add the app to Relay](docs/setup.md#add-the-app-to-relay).
 
 ## Docs
 

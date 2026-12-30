@@ -4,6 +4,28 @@ import { test } from 'node:test';
 import { gitTarget, parent, setup } from '../fixture.ts';
 import { servedPage } from './served-page.ts';
 
+test('standalone opens Workspace and Graph even with Relay report parameters', async (t) => {
+  const { app } = await setup(t);
+  const { page, local } = await servedPage(t, app);
+  page.setDefaultTimeout(6_000);
+  await page.goto(local + '/');
+  await page.getByRole('button', { name: 'Graph' }).click();
+  const quiet = page.getByRole('button', { name: 'See the quiet projects' });
+  await quiet.waitFor();
+  await page.reload();
+  await quiet.waitFor();
+  // A bridge started by mistake would post relay.ready to this window at its own origin.
+  await page.addInitScript(() => {
+    window.addEventListener('message', ({ data }) => {
+      if (data?.type === 'relay.ready') sessionStorage.setItem('relay.ready', 'received');
+    });
+  });
+  await page.goto(`${local}/?reportForm=1&token=test&parentOrigin=${encodeURIComponent(local)}`);
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+  await page.getByRole('button', { name: 'Workspace', exact: true, pressed: true }).waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('relay.ready')), null);
+});
+
 test('a click consumes one saved report in the mapped project with the selected settings', async (t) => {
   const { app, dir } = await setup(t, (dir) => {
     const repo = gitTarget(dir);

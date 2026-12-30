@@ -3,9 +3,10 @@
 How the coding sessions screen behaves. For setup see [setup.md](setup.md); for the
 HTTP surface see [api.md](api.md).
 
-A small Relay app that runs Claude Code sessions as Claude Code's own background
-sessions, Codex sessions through Codex's own shared app-server, and Antigravity (`agy`)
-conversations through `agy acp`, on its own screen in Relay. The Relay agent lists the configured repositories and saves a draft
+Open Coding sessions directly in your browser or inside Relay. In either case, Claude Code runs its own background
+sessions, Codex uses its shared app-server, and Antigravity (`agy`) runs conversations through `agy acp`.
+
+Relay's agent can list the configured repositories and save a draft
 request. The user reads the draft on the screen, edits it if needed and presses
 **Start**. Only then does the app start a session in the target's folder with
 the request as its first message.

@@ -30,6 +30,10 @@ but refused the first message, whose process then ends). If the answer is
 unclear, a conversation may exist. `agent` in `sessions.draft` may be `claude`,
 `codex` or `antigravity`; only the user's Start on the screen starts a draft.
 
+`GET /` serves the standalone screen without parameters. Its content security policy blocks framing.
+`GET /_relay/view` serves the same screen for embedding in Relay. It requires a nonempty `token` and a
+`parentOrigin` in `RELAY_ALLOWED_ORIGINS` (403 otherwise). Only that origin may frame it.
+
 The screen's files are `GET /view/:file`: the names `build/view/manifest.json` lists, the chunks they load and
 their source maps, and the `pdf-…/` folder that the PDF viewer reads from. A name carries a hash of the file's contents, so the browser may keep it for good; any other name
 is 404. Scripts, stylesheets and the routes' JSON answers are gzipped when the browser accepts gzip; source maps,

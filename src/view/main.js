@@ -25,7 +25,8 @@ import { ViewSwitch, rememberView, rememberedView } from './view-switch.js';
 import { HideAfter } from './hide-after.js';
 import { ShownWorkspaces } from './shown-workspaces.js';
 
-if (new URLSearchParams(location.search).has('reportForm')) {
+const embedded = window.parent !== window;
+if (embedded && new URLSearchParams(location.search).has('reportForm')) {
   const { mountReportForm } = await import('./report-form.js');
   mountReportForm();
 } else {
@@ -585,8 +586,8 @@ draw();
 Promise.allSettled([loadSnapshot(), loadBar()]).then(updates.firstReadsAnswered);
 
 const settle = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-const params = new URLSearchParams(location.search);
-if (window.parent !== window) {
+if (embedded) {
+  const params = new URLSearchParams(location.search);
   const previousContext = restored?.relayContext;
   bridge = connectBridge({
     token: params.get('token'), parentOrigin: params.get('parentOrigin'), getContext: context, initialGeneration: previousContext?.generation,

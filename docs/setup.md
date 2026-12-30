@@ -10,6 +10,9 @@ with `@xterm/headless`, plain JavaScript, so no compiler is needed. Copy
 npm start
 ```
 
+Open [http://127.0.0.1:3263/](http://127.0.0.1:3263/) on the same computer. If you set `PORT`, use that port
+in the URL. You can also [add the app to Relay](#add-the-app-to-relay).
+
 | Setting | Purpose and default |
 | --- | --- |
 | `PORT` | Loopback listener. Defaults to 3263. |

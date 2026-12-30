@@ -12,6 +12,20 @@ const same = { headers: { "Sec-Fetch-Site": "same-origin" } };
 const claudeIn = (folder: string, prompt: string, title?: string) =>
   [...(title ? [{ type: "ai-title", aiTitle: title, sessionId: "x" }] : []), said("u1", 1, "user", prompt, { cwd: folder })];
 
+test("the standalone screen needs no Relay parameters and cannot be framed", async (t) => {
+  const { request } = await setup(t);
+  const params = `?token=t&parentOrigin=${encodeURIComponent(parent)}`;
+  const embedded = await request("/_relay/view" + params);
+  const document = await embedded.text();
+  for (const path of ["/", "/" + params]) {
+    const page = await request(path);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("Cache-Control"), "no-store");
+    assert.match(page.headers.get("Content-Security-Policy")!, /frame-ancestors 'none';/);
+    assert.equal(await page.text(), document);
+  }
+});
+
 test("publishes the v2 manifest, operations and view described by the integration contract", async (t) => {
   const { request, call } = await setup(t);
   const manifest = await (await request("/_relay/manifest")).json();
@@ -35,6 +49,8 @@ test("publishes the v2 manifest, operations and view described by the integratio
   const hash = createHash("sha256").update(frameScript).digest("base64");
   assert.ok(view.headers.get("content-security-policy")!.includes("script-src 'self' 'sha256-" + hash + "';"));
   assert.doesNotMatch(await view.text(), /picker-nonce/);
+  assert.equal((await request("/_relay/view?token=t")).status, 403);
+  assert.equal((await request(`/_relay/view?parentOrigin=${encodeURIComponent(parent)}`)).status, 403);
   assert.equal((await request("/_relay/view?token=t&parentOrigin=https://other.test")).status, 403);
 });
 
@@ -156,6 +172,7 @@ test("only this app's own host names are served", async (t) => {
   assert.equal((await request("http://coding.example.test" + view)).status, 200);
   const { draftId } = await draft();
   for (const response of [
+    await request("http://rebound.test:3263/"),
     await request("http://rebound.test:3263" + view),
     await request("http://rebound.test:3263/_relay/call", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ operation: "sessions.targets", arguments: {} }) }),

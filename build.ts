@@ -11,7 +11,7 @@ const out = resolve(here, "build");
 /**
  * build/view is the screen as the browser loads it. File names carry a hash of their contents, so browsers may keep
  * them forever. Code reached through `import()` loads only when that part of the screen is shown. manifest.json
- * `{entry, preload, stylesheets, frameScriptHash}` names what /_relay/view loads, and its hash is the screen's version. A screen
+ * `{entry, preload, stylesheets, frameScriptHash}` names what the screen loads, and its hash is the screen's version. A screen
  * module imports a library by a local name, such as `./preact.js`, which resolves through LIBRARIES; `./code-library.js`
  * is the read-only code view's CodeMirror, with no remote scripts or editor services.
  */

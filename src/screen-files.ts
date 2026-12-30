@@ -12,7 +12,7 @@ export interface ScreenFiles {
   version: string;
   /** CSP source for the design canvas’s inline frame script bundled into this build. */
   frameScriptHash: string;
-  /** The stylesheet, preload and module script tags that /_relay/view puts in its document. */
+  /** The stylesheet, preload and module script tags for the standalone and embedded screen. */
   head: string;
   /** One of this build's files, gzipped when the browser accepts that; nothing for any other name. */
   file(name: string, acceptsGzip: boolean): ScreenFile | undefined;

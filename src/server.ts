@@ -163,18 +163,23 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
   // A workspace on another device with no agent allowed is only browsed, so the Relay agent is not offered it.
   app.route("/_relay", relayRoutes(targets.filter((target) => target.agents.length), store));
 
-  app.get("/_relay/view", (c) => {
-    const parent = c.req.query("parentOrigin");
-    if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
+  // Only the Relay route may let a checked parent frame the screen.
+  function screenPage(c: Context, parent?: string) {
     // xterm draws its colours and cell sizes with <style> elements it writes, so inline styles are allowed.
     // A srcdoc inherits this policy. The frame script comes with a tighter one before parsing any workspace bytes.
     c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' '${screen.frameScriptHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
-      `img-src 'self' blob: data:; frame-ancestors ${parent}; base-uri 'none'; form-action 'none'`);
+      `img-src 'self' blob: data:; frame-ancestors ${parent ?? "'none'"}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><title>Coding sessions</title>
 <meta name="app-version" content="${version}">
 <meta name="app-hosts" content="${hosts.join(" ")}">
 ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
+  }
+  app.get("/", (c) => screenPage(c));
+  app.get("/_relay/view", (c) => {
+    const parent = c.req.query("parentOrigin");
+    if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
+    return screenPage(c, parent);
   });
   // A file's name carries a hash of its contents, so the browser keeps it for good.
   app.get("/view/:file{.+}", (c) => {

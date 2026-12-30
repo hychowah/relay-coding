@@ -4,7 +4,7 @@
 import { api, html, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { keepForReload, takeReloadValue, useReloadState } from './refresh.js';
 import { holdPress, useHeld } from './held-press.js';
-import { postMessage } from './composer-send.js';
+import { nobodyFor, lineFor, messageFor, postMessage } from './composer-send.js';
 import { sendError, uuid } from './drafts.js';
 
 const ANY = ['What should I do first?', 'Who waits for whom?'], ONE = ['What is left to do?', 'Write a message that gets it going'];
@@ -64,7 +64,7 @@ export function Talk({ talk: { state }, shown, show, sessions, count, app }) {
     <div ref=${end}></div></div>`;
 }
 
-function Turn({ turn: { id, at, question, about, state, answer, failed, sent }, checking, stuck, shown, show, sessions, app }) {
+function Turn({ turn: { id, at, question, about, state, answer, failed, sent, went }, checking, stuck, shown, show, sessions, app }) {
   const nameOf = (key) => sessions.get(key)?.name ?? GONE;
   const see = (key) => app.pick({ kind: 'session', tab: 'summary' }, sessions.get(key).session.conversation);
   return html`<article class="turn" aria-label=${question}>
@@ -77,17 +77,17 @@ function Turn({ turn: { id, at, question, about, state, answer, failed, sent }, 
       ${answer.points.length > 0 && html`<ol class="points">${answer.points.map(({ text, session, at }, index) => html`<li><span class="point-number" aria-hidden="true">${index + 1}</span><div><p>${text}</p>
         ${sessions.has(session) ? html`<button type="button" class="link" onClick=${() => see(session)}>${nameOf(session)}, ${time(at)}</button>` : html`<small>${GONE}, ${time(at)}</small>`}</div></li>`)}</ol>
         ${(app.phone || !shown) && html`<div class="actions"><button type="button" onClick=${() => { show(); if (app.phone) app.pick({ kind: 'you', ask: true, shows: 0 }); }}>Show on the graph</button></div>`}`}
-      ${answer.message && html`<${Offer} id=${id} message=${answer.message} sent=${sent} to=${sessions.get(answer.message.session)} app=${app} />`}`}
+      ${answer.message && html`<${Offer} id=${id} message=${answer.message} sent=${sent} went=${went} to=${sessions.get(answer.message.session)} app=${app} />`}`}
   </article>`;
 }
 
 /** The message it wrote for a session, which the user may change, send or leave. */
-function Offer({ id, message, sent, to, app }) {
-  const [text, setText] = useState(edits.get(id) ?? message.text), [busy, setBusy] = useState(false), [error, setError] = useState(''), { held } = useHeld(), name = to?.name ?? GONE;
+function Offer({ id, message, sent, went, to, app }) {
+  const [text, setText] = useState(edits.get(id) ?? message.text), [busy, setBusy] = useState(false), [error, setError] = useState(''), { held } = useHeld(), instead = to?.session.instead, lead = instead?.to, own = to?.name ?? GONE, name = sent && sent !== 'dropped' ? went ?? own : lead?.title ?? own;
   if (sent) return html`<p class="quiet" role="status">${{ sending: `Sending the message to ${name}…`, sent: `Sent to ${name}.`, dropped: 'You discarded the message it wrote.', unknown: `It is not known whether the message reached ${name}. Look in its chat before you write again.` }[sent]}</p>`;
   if (held.some((press) => press.id === asks(id))) return html`<p class="quiet">The message goes to ${name} in a moment.</p>`;
   const send = () => holdPress({ id: asks(id), words: text.length > 80 ? `${text.slice(0, 79)}…` : text, to: name, session: message.session, run: async () => {
-    const outcome = await postMessage(to.session, { text, requestId: uuid(), decision: asks(id) });
+    const outcome = await postMessage(to.session, { text: messageFor(to.session, text, instead), requestId: uuid(), decision: asks(id) }, [], instead);
     await app.reloadBar();
     return outcome.ok ? '' : sendError(outcome);
   } });
@@ -99,8 +99,9 @@ function Offer({ id, message, sent, to, app }) {
   };
   return html`<div class="waiting-card offer" role="group" aria-label=${`Message to ${name}`}><p>Message to <strong>${name}</strong></p>
     <textarea rows="4" aria-label=${`Message to ${name}`} value=${text} onInput=${(event) => { edits.set(id, event.target.value); setText(event.target.value); }}></textarea>
-    <div class="actions"><button type="button" class="primary" disabled=${busy || !to || !text.trim()} onClick=${send}>Send</button><button type="button" disabled=${busy} onClick=${discard}>Discard</button></div>
-    <p class="quiet">${to ? 'Nothing goes before you press Send. Then you have 5 seconds to undo it.' : 'This session left the graph, so the message cannot go from here.'}</p>
+    <div class="actions">${!(instead && !lead) && html`<button type="button" class="primary" disabled=${busy || !to || !text.trim()} onClick=${send}>Send</button>`}<button type="button" disabled=${busy} onClick=${discard}>Discard</button></div>
+    ${lead && html`<p class="receives">“${to.name}” cannot go on, so ${name} gets this message, under this line: “${lineFor(to.session)}”</p>`}
+    <p class="quiet">${instead && !lead ? nobodyFor(instead) : to ? 'Nothing goes before you press Send. Then you have 5 seconds to undo it.' : 'This session left the graph, so the message cannot go from here.'}</p>
     ${error && html`<p class="error" role="status">${error}</p>`}</div>`;
 }
 

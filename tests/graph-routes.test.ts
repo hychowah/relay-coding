@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { openLog, postStatus, record, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
+import { forgetList } from "../src/claude/claude.ts";
 import { agyLines, agyStep, antigravityStore, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, said, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
 import { HOLD } from "./agy-stand-in.ts";
 
@@ -435,12 +436,13 @@ test("a stream that shows the graph hears of a mailbox write, once for a burst, 
 });
 
 test("the user asks another project's orchestrator and then tells the session, each by its own message, once", async (t) => {
-  const { claude, db, graph, linked, repo, post, request, dir } = await graphed(t), one = claude(linked, hour), lead = claude("/srv/example/ledger", hour);
-  const daemon = await standInDaemon(t, join(dir, "claude"));
+  const { claude, db, graph, linked, repo, post, request, dir } = await graphed(t), one = claude(linked, hour), ledger = join(dir, "ledger");
+  mkdirSync(ledger);
+  const lead = claude(ledger, hour), daemon = await standInDaemon(t, join(dir, "claude"));
   mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
   writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key");
   daemon.answer({ ok: true, op: "reply" });
-  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES ('/srv/example/ledger', ?, 1)").run(lead.side);
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(ledger, lead.side);
   postStatus(db, one.side, { needsProject: { project: "ledger", why: "Its schema must change." } });
   const item = async () => (await graph()).forYou.decisions.find(({ kind }: any) => kind === "project"), first = (await item()).ask;
   assert.deepEqual([first.project.name, first.orchestrator.conversation.id, first.from], ["ledger", lead.id, "Repo"]);
@@ -465,7 +467,7 @@ test("the user asks another project's orchestrator and then tells the session, e
 
   const choices = await (await request(`${one.path}/asks`)).json();
   assert.deepEqual([choices.from, choices.asks, choices.projects.filter(({ project }: any) => ["ledger", "Repo"].includes(project.name)).map(({ project, problem }: any) => [project.name, problem])], ["Repo", [], [["ledger", undefined]]]);
-  assert.equal((await post("/api/graph/hidden", { project: "/srv/example/ledger", hidden: true })).status, 200);
+  assert.equal((await post("/api/graph/hidden", { project: ledger, hidden: true })).status, 200);
   assert.ok(!(await (await request(`${one.path}/asks`)).json()).projects.some(({ project }: any) => project.name === "ledger"));
   assert.equal((await post(`${one.path}/asks`, { id: first.id, rev: 0, action: "dismiss" }, { "sec-fetch-site": "cross-site" })).status, 403);
 });
@@ -610,4 +612,99 @@ test("what a merged session found and told its orchestrator waits for nothing, a
   t.mock.timers.tick(4 * hour);
   const later = await graph();
   assert.deepEqual([later.projects, later.quiet.map(({ name, led }: any) => [name, led])], [[], [["Repo", true]]]);
+});
+
+/** A session whose folder is gone and its project's orchestrator, which runs, with a daemon that takes messages. */
+async function cutOff(t: TestContext) {
+  const app = await graphed(t), { claude, dir, db, repo, linked, running } = app, one = claude(linked, hour), lead = claude(repo, hour), next = claude(repo, hour);
+  const daemon = await standInDaemon(t, join(dir, "claude")), leads = (session: Address) => db.prepare("INSERT OR REPLACE INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, session);
+  mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
+  writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  daemon.answer({ ok: true, op: "reply" });
+  app.say(lead.side, one.side, "brief"); // so its project is known without its worktree
+  running(lead.id);
+  forgetList();
+  const send = async (path: string, body: object = {}) => { const response = await app.post(`${path}/messages`, { text: "Go on.", requestId: randomUUID(), ...body }); return { status: response.status, body: await response.json() }; };
+  return { ...app, one, lead, next, daemon, leads, send, remove: () => rmSync(linked, { recursive: true }),
+    snapshot: async (path: string) => (await (await app.request(path)).json()).session,
+    runs: (id: string) => { running(id); forgetList(); } };
+}
+const MOVED = "Who can get this message has changed. Nothing was sent. Look at it again, then send.";
+
+test("a message for a session whose folder is gone goes only to the orchestrator that leads its project at the send", async (t) => {
+  const { one, lead, next, daemon, leads, send, remove, snapshot, runs, graph } = await cutOff(t), redirected = { meantFor: one.side };
+  assert.equal((await snapshot(one.path)).instead, undefined);
+  assert.deepEqual(await send(lead.path, redirected), { status: 409, body: { error: MOVED } }, "its folder is there, so it gets its own");
+  remove();
+  assert.deepEqual((await snapshot(one.path)).instead, { why: "folder-gone" }, "nobody leads the project");
+  assert.deepEqual([(await send(one.path)).status, (await send(lead.path, redirected)).status], [409, 409]);
+  leads(lead.side);
+  assert.deepEqual((await snapshot(one.path)).instead.to, { conversation: { agent: "claude", id: lead.id }, title: "Repo orchestrator", status: "idle" });
+  assert.equal((await graph()).projects.flatMap(({ sessions }: any) => sessions).find(({ key }: any) => key === one.side).instead.to.conversation.id, lead.id);
+  assert.equal((await send(one.path)).status, 409);
+  for (const meantFor of [5, "x", "orchestrator:/srv/one", null]) assert.equal((await send(lead.path, { meantFor })).status, 400);
+  assert.equal(daemon.requests.length, 0);
+  assert.equal((await send(lead.path, redirected)).status, 200);
+  assert.deepEqual(daemon.requests.map(({ short, text }) => [short, text.includes("Go on.")]), [[lead.id.slice(0, 8), true]]);
+
+  // The role moves between the page's reading and the press.
+  leads(next.side);
+  assert.equal((await send(lead.path, redirected)).status, 409);
+  // A worker that still runs in the removed folder gets its own messages.
+  runs(one.id);
+  assert.equal((await snapshot(one.path)).instead, undefined);
+  assert.equal((await send(next.path, redirected)).status, 409);
+  assert.equal((await send(one.path, { text: "Your own." })).status, 200);
+  // The orchestrator itself has nobody to stand in for it.
+  leads(one.side);
+  runs(next.id);
+  assert.deepEqual((await snapshot(one.path)).instead, { why: "folder-gone" });
+  assert.equal(daemon.requests.length, 2);
+});
+
+test("while Claude Code's list cannot be read nobody is called cut off, and a redirected message is refused", async (t) => {
+  const { one, lead, leads, daemon, send, remove, snapshot } = await cutOff(t), fails = `${claudeAgents.list}.fails`;
+  t.after(() => rmSync(fails, { force: true }));
+  leads(lead.side);
+  remove();
+  const fail = () => { writeFileSync(fails, "Synthetic list failure.\n"); forgetList(); };
+  fail();
+  assert.equal((await snapshot(one.path)).instead, undefined);
+  fail();
+  assert.equal((await send(lead.path, { meantFor: one.side })).status, 409);
+  fail();
+  assert.equal((await send(one.path)).status, 502, "as today, by its own way of sending");
+  assert.equal(daemon.requests.length, 0);
+});
+
+test("an answer for a session that is cut off reaches the orchestrator once, settles its question and its reply, and one in doubt goes nowhere else", async (t) => {
+  const { one, lead, next, leads, daemon, db, send, remove, graph, runs } = await cutOff(t);
+  leads(lead.side);
+  remove();
+  const question = askUser(db, one.side, { question: "Which?", choices: [] }), of = async (kind: string) => (await graph()).forYou.decisions.find((one: any) => one.kind === kind), answer = (path: string, decision: string) => send(path, { decision, meantFor: one.side });
+  assert.equal((await of("question")).instead.to.conversation.id, lead.id);
+  assert.equal((await send(one.path, { decision: question })).status, 409);
+  daemon.answer(null);
+  assert.equal((await answer(lead.path, question)).body.unconfirmed, true);
+  // The role moves; what may have reached the first lead does not go to the second.
+  leads(next.side);
+  runs(next.id);
+  daemon.answer({ ok: true, op: "reply" });
+  assert.match((await answer(next.path, question)).body.error, /may have reached another session/);
+  assert.equal(daemon.requests.length, 1);
+  const other = askUser(db, one.side, { question: "And this?", choices: [] });
+  assert.equal((await answer(next.path, other)).status, 200);
+  assert.equal((await answer(next.path, other)).status, 409);
+  assert.deepEqual(daemon.requests.map(({ short }) => short), [lead, next].map(({ id }) => id.slice(0, 8)));
+});
+
+test("an Antigravity session whose folder is gone still gets its messages while this app keeps its process", async (t) => {
+  const { dir, linked, post, request } = await graphed(t), kept = randomUUID(), rests = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
+  for (const id of [kept, rests]) { store.conversation(id, { title: "Third", workspace: linked }); store.steps(id, agyLines(), Date.now() - hour); }
+  const send = async (id: string) => (await post(`/api/conversations/antigravity/${id}/messages`, { text: "Go on.", requestId: randomUUID() })).status;
+  const instead = async (id: string) => (await (await request(`/api/conversations/antigravity/${id}`)).json()).session.instead;
+  assert.equal(await send(kept), 200);
+  rmSync(linked, { recursive: true });
+  assert.deepEqual([await instead(kept), await instead(rests)], [undefined, { why: "folder-gone" }]);
+  assert.deepEqual([await send(kept), await send(rests)], [200, 409]);
 });

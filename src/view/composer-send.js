@@ -14,9 +14,28 @@ export function followUpKind({ conversation, status, turnStartedAt }) {
   return 'send';
 }
 
-/** Posts the user's message to this session, resuming a stopped one as its button said. Answers the API's outcome, with
- * `read` when the files could not be read and nothing was posted. */
-export async function postMessage(session, payload, files = []) {
+// A session that cannot get a message has `instead` from the server (src/session-graph.ts): `to` is who gets the user's
+// words in its place, and without `to` nobody does. `why` is the reason. A form shows that before the press and passes on what it showed.
+const LOST = 'This session can no longer get messages, and this app finds no orchestrator of its project to ask instead.';
+const NOBODY = { 'folder-gone': LOST, over: LOST };
+const CANNOT = { 'folder-gone': 'The folder this session ran in was removed, so it cannot go on.' };
+/** Why the session itself gets no message. */
+export const cannotFor = ({ why }) => CANNOT[why];
+/** Why the user's words can go nowhere. */
+export const nobodyFor = ({ why }) => NOBODY[why];
+const cut = (text, most) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > most ? `${line.slice(0, most - 1)}…` : line; };
+/** The line above words that another session than `session` gets, which may not know the matter. `about`: what the session wrote that they answer. */
+export const lineFor = ({ title }, about) => about ? `About “${cut(about, 300)}”, which the session “${cut(title || 'Untitled session', 80)}” wrote. That session cannot go on, so my answer is for you:`
+  : `This is for the session “${cut(title || 'Untitled session', 80)}”. That session cannot go on, so it goes to you:`;
+/** `text` as its receiver gets it. */
+export const messageFor = (session, text, instead, about) => instead?.to ? [lineFor(session, about), text].filter(Boolean).join('\n\n') : text;
+
+/** Posts the user's message to this session, or to `instead.to` where the form showed that one, resuming a stopped receiver
+ * as its button said. Answers the API's outcome, with `read` when the files could not be read and nothing was posted. */
+export async function postMessage(meant, payload, files = [], instead = undefined) {
+  if (instead && !instead.to) return { ok: false, body: { error: nobodyFor(instead) } };
+  const session = instead?.to ?? meant;
+  if (instead) payload = { ...payload, meantFor: `${meant.conversation.agent}:${meant.conversation.id}` };
   const target = agentTarget(session.conversation?.agent);
   recordActivity('message.send', { phase: 'started', target });
   if (followUpKind(session) === 'resume') payload = { ...payload, resume: true };

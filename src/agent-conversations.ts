@@ -9,6 +9,9 @@ export interface SessionActivity {
   /** What it asks, as the id Not waiting sets aside. Only with `asking`, and absent when Not waiting cannot clear it:
       a follow-up question or a held request is answered or dismissed on its own card. */
   asked?: string;
+  /** A message to it now would first start or load it in its folder, because nothing runs it. Absent while something
+      does, and when that cannot be told. */
+  needsFolder?: true;
 }
 
 /** What runs in a conversation now, for an action that rests on it. */

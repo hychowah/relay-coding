@@ -2,7 +2,7 @@
 // same ask here, with the messages it sends. The server decides how far an ask is and what can be pressed (`offers`,
 // src/project-asks.ts); this words it, and sends only on a press.
 import { api, html, pathOf, time, useEffect, useRef, useState } from './ui.js';
-import { postMessage } from './composer-send.js';
+import { nobodyFor, messageFor, postMessage } from './composer-send.js';
 import { dropText, uuid } from './drafts.js';
 import { compose, messageOf } from './mentions.js';
 import { recordActivity } from './bridge.js';
@@ -18,8 +18,8 @@ const TEXTS = {
 
 ${quoted(ask.why)}
 
-This approves starting that one session and nothing else: no merge, push, deploy or permission mode. Work out the details with the asking session.`,
-  [{ token: tokenOf(session.title || 'The asking session'), ...session.conversation, workspace: ask.from }]),
+This approves starting that one session and nothing else: no merge, push, deploy or permission mode. Work out the details with ${session.instead?.to ? `the orchestrator of ${ask.from}, because the asking session cannot go on` : 'the asking session'}.`,
+  [{ token: tokenOf((session.instead?.to ?? session).title || 'The asking session'), ...(session.instead?.to ?? session).conversation, workspace: ask.from }]),
   tell: (ask) => compose(`I asked the orchestrator of ${other(ask)} to start one change session for this request:
 
 ${quoted(ask.why)}
@@ -29,9 +29,12 @@ Work out the details with that orchestrator. If your status has needsProject for
   keep: (ask) => `Keep this change in ${ask.from}. Do not ask ${other(ask)} for a change. Take needsProject out of your status and go on in ${ask.from}.`,
 };
 
+/** The same as who gets it reads it. The asking session's own go to its project's orchestrator where that session cannot get them. */
+const textOf = (step, ask, session) => step === 'ask' ? TEXTS.ask(ask, session) : messageFor(session, TEXTS[step](ask, session), session.instead);
+
 /** Sends the message of `step`. Answers the API's outcome; `ask` in its body says where the ask is then. */
-const post = (ask, session, step) => postMessage(step === 'ask' ? ask.orchestrator : session, { text: TEXTS[step](ask, session), requestId: uuid(),
-  projectAsk: { id: ask.id, rev: ask.rev, step, session: `${session.conversation.agent}:${session.conversation.id}`, ...(ask.begins && step === 'ask' ? { own: ask.begins } : {}) } });
+const post = (ask, session, step) => postMessage(step === 'ask' ? ask.orchestrator : session, { text: textOf(step, ask, session), requestId: uuid(),
+  projectAsk: { id: ask.id, rev: ask.rev, step, session: `${session.conversation.agent}:${session.conversation.id}`, ...(ask.begins && step === 'ask' ? { own: ask.begins } : {}) } }, [], step === 'ask' ? undefined : session.instead);
 /** The orchestrator has the user's own words, so they leave the message box they came from, whether or not it shows. */
 function took(ask, session) {
   const path = pathOf(session);
@@ -55,7 +58,7 @@ const PROBLEMS = {
   several: ({ named }) => `More than one project is called “${named}”, so the app cannot tell which to ask.`,
   own: ({ named }) => `“${named}” is this session’s own project, so there is nobody else to ask.`,
   'no-orchestrator': (ask) => `${other(ask)} has no orchestrator to ask. Start one first, then ask here.`,
-  'no-session': (ask) => `The session of ${other(ask)}’s orchestrator was not found on this computer.`,
+  'no-session': (ask) => `The session of ${other(ask)}’s orchestrator was not found on this computer, or can no longer get messages.`,
 };
 /** Where the ask stands, in words. */
 function standing(ask, name) {
@@ -79,7 +82,7 @@ export function ProjectAsk({ ask, session, app, reload, asked, hold, settled }) 
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   useEffect(() => setError(''), [ask.rev, ask.why]);
-  const name = session.title || 'this session', project = other(ask), { offers, orchestrator } = ask;
+  const to = session.instead?.to, name = to?.title || session.title || 'this session', project = other(ask), { offers, orchestrator } = ask;
   const had = () => { took(ask, session); asked?.(); };
   /** Answers why nothing was done. What the server keeps says how a message ended; without that, nothing was sent, or the answer was lost. */
   const run = async (work) => {
@@ -106,30 +109,34 @@ export function ProjectAsk({ ask, session, app, reload, asked, hold, settled }) 
     if (outcome.ok && (ask.step === 'tell' || (ask.step === 'ask' && action === 'arrived'))) had();
     return outcome;
   });
-  const words = standing(ask, name), can = (offer) => offers.includes(offer);
+  // Who got a message that already went, whoever would get the next one.
+  const went = !ask.toldTo ? session.title || 'this session' : to && ask.toldTo === `${to.conversation.agent}:${to.conversation.id}` ? to.title : `the session that led ${ask.from} then`;
+  const words = standing(ask, ask.step !== 'ask' && ['sending', 'queued', 'unconfirmed'].includes(ask.how) ? went : name), can = (offer) => offers.includes(offer);
   const button = (offer, label, work, primary) => can(offer) && html`<button type="button" key=${offer} class=${primary ? 'primary' : ''} disabled=${!!busy} onClick=${() => work(label)}>${busy === offer ? 'Sending…' : label}</button>`;
-  const receives = (label, step) => html`<div class="receives"><span>${label}</span><pre>${TEXTS[step](ask, session)}</pre></div>`;
-  const doubtful = ask.how === 'unconfirmed' && (ask.step === 'ask' ? ask.holder && addressOf(ask.holder) : session.conversation);
-  const texts = offers.some((offer) => TEXTS[offer]) && html`<div class="ask-texts">${can('ask') && html`${receives(`Ask ${project} sends its orchestrator:`, 'ask')}${receives('Then this session:', 'tell')}`}
-    ${can('tell') && receives('This session receives:', 'tell')}
-    ${can('keep') && receives(`Keep it in ${ask.from} sends this session:`, 'keep')}</div>`;
+  const receives = (label, step) => html`<div class="receives"><span>${label}</span><pre>${textOf(step, ask, session)}</pre></div>`;
+  const doubtful = ask.how === 'unconfirmed' && (ask.step === 'ask' ? ask.holder && addressOf(ask.holder) : ask.toldTo ? addressOf(ask.toldTo) : session.conversation);
+  const texts = offers.some((offer) => TEXTS[offer]) && html`<div class="ask-texts">${can('ask') && html`${receives(`Ask ${project} sends its orchestrator:`, 'ask')}${receives(to ? `Then ${name}:` : 'Then this session:', 'tell')}`}
+    ${can('tell') && receives(to ? `${name} receives:` : 'This session receives:', 'tell')}
+    ${can('keep') && receives(`Keep it in ${ask.from} sends ${to ? name : 'this session'}:`, 'keep')}</div>`;
   // A phone has the messages folded, so that the buttons stay beside the request.
   return html`<p class="asked">${ask.why}</p>
     ${!app.phone && texts}
     <div class="ask-foot">
+    ${to && offers.some((offer) => TEXTS[offer]) && html`<p>“${session.title || 'Untitled session'}” cannot go on, so ${name} gets the messages for it.</p>`}
+    ${session.instead && !to && html`<p class="quiet">${nobodyFor(session.instead)}</p>`}
     ${words && html`<p role="status">${words}</p>`}
     ${ask.reason && html`<p class=${ask.how === 'refused' ? 'error' : 'quiet'}>${ask.reason}.</p>`}
     ${error && html`<p class="error" role="status">${error}</p>`}
     ${offers.length > 0 && html`<div class="actions" key="actions">
       ${button('ask', `Ask ${project}`, (label) => send('ask', label, () => askBoth(ask, session, had)), true)}
       ${ask.problem === 'no-orchestrator' && ask.project && html`<button type="button" class="primary" disabled=${!!busy} title="Opens its settings. Nothing starts yet." onClick=${() => app.pick({ kind: 'project', key: ask.project.key, name: ask.project.name })}>Start orchestrator</button>`}
-      ${button('tell', ask.how === 'refused' ? 'Send it again' : 'Tell this session', (label) => send('tell', label, () => { const going = post(ask, session, 'tell'); had(); return going; }), true)}
+      ${button('tell', ask.how === 'refused' ? 'Send it again' : to ? `Tell ${name}` : 'Tell this session', (label) => send('tell', label, () => { const going = post(ask, session, 'tell'); had(); return going; }), true)}
       ${button('keep', `Keep it in ${ask.from}`, (label) => send('keep', label, () => post(ask, session, 'keep')))}
       ${doubtful && html`<button type="button" disabled=${!!busy} onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, doubtful)}>Open its chat</button>`}
       ${button('arrived', 'It arrived', () => settle('arrived'))}
       ${button('missed', 'It did not arrive', () => settle('missed'))}
       ${!hold && button('dismiss', 'Dismiss', () => settle('dismiss'))}</div>`}</div>
-    ${app.phone && texts && html`${can('ask') && html`<p class="quiet">Ask ${project} lets this session talk to that orchestrator, and lets the orchestrator start one session for it.</p>`}
+    ${app.phone && texts && html`${can('ask') && html`<p class="quiet">Ask ${project} lets ${to ? name : 'this session'} talk to that orchestrator, and lets the orchestrator start one session for it.</p>`}
       <details class="ask-sends"><summary>What the app sends</summary>${texts}</details>`}`;
 }
 

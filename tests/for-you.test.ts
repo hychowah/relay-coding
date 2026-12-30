@@ -11,7 +11,7 @@ import type { ShownNotes } from "../src/assistant-notes.ts";
 import type { Explained, Quoted } from "../src/assistant-report.ts";
 import type { AskedQuestion } from "../src/mailbox-log.ts";
 import { asksIn, closingQuestion } from "../src/session-asks.ts";
-import type { GraphWaiting } from "../src/session-graph.ts";
+import type { GraphWaiting, Instead } from "../src/session-graph.ts";
 import { ForYouChoices, SettledQuestions } from "../src/store.ts";
 
 const minute = 60_000, start = Date.now() - 10 * 60 * minute;
@@ -22,7 +22,7 @@ function world(t: TestContext) {
   t.after(() => rmSync(dir, { recursive: true }));
   const waiting: GraphWaiting[] = [], away: GraphWaiting[] = [], questions: AskedQuestion[] = [], pages = new Map<string, any>(), waitsFor = new Map<string, string>();
   const state = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [], present: string[] = [], matters: Quoted[] = [];
-  const stands = new Map<string, object>(), folders = new Map<string, string>(); // a session's state and title, and where it ran
+  const stands = new Map<string, object>(), cut = new Map<string, Instead>(); // a session's state and title, and which cannot get a message
   const lead: { id?: string } = {}, unsaved = { settle: false };
   const notes: ShownNotes = { projects: {}, accounts: {}, explained: {}, found: [] };
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
@@ -30,14 +30,14 @@ function world(t: TestContext) {
   const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys(), ...present])].filter((key) => !key.startsWith("orchestrator:"));
   const list = (store = new ForYouChoices(dir)) => createForYou({ decisions, store,
     graph: async () => ({ ...(state.incomplete ? { incomplete: true } : {}), waiting: waiting.filter(({ kind, ...item }) => kind !== "question" || decisions.stands((item as any).id) !== "settled"), waitingHidden: new Map([["orchestrator:/srv/hidden", away]]),
-      projects: [{ key: "orchestrator:/srv/one", ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id } } } : {}), sessions: known().map((key) => ({ key, ...stands.get(key), conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
+      projects: [{ key: "orchestrator:/srv/one", name: "One", ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id }, status: "idle", instead: cut.get("orchestrator:/srv/one") } } : {}), sessions: known().map((key) => ({ key, ...stands.get(key), instead: cut.get(key), conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
       workspaces: [{ key: "orchestrator:/srv/one" }, { key: "orchestrator:/srv/hidden", hidden: true }] }) as any,
-    read: async ({ agent, id }) => { const key = `${agent}:${id}`, page = pages.get(key) ?? (folders.has(key) ? { listed: { replyRevision: 1, activity: { status: "idle" } }, page: { own: {}, blocks: [] } } : undefined); return page && { ...page, listed: { ...page.listed, folder: folders.get(key) } }; }, mailbox: { read: () => ({ questions }) as any },
-    notWaiting: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; },
+    read: async ({ agent, id }) => pages.get(`${agent}:${id}`), mailbox: { read: () => ({ questions }) as any },
+    notWaiting: (_, id) => { aside.push(id); }, answered: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; },
     notes: async () => ({ ...notes, found: notes.found.filter(({ quote }) => !matters.some((one) => one.quote === quote)) }), settle: (some) => { if (unsaved.settle) throw new Error("The disk is full"); matters.push(...some); } });
   const forYou = list();
   const of = (key: string) => ({ agent: key.split(":")[0] as "claude", id: key.split(":")[1]! });
-  return { stands, folders, lead, unsaved, notes, matters, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
+  return { stands, cut, lead, unsaved, notes, matters, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
     session: (agent = "claude") => `${agent}:${randomUUID()}`,
     question(session: string, at: number, text: string) {
       const id = randomUUID();
@@ -50,7 +50,7 @@ function world(t: TestContext) {
       into.push({ kind: "request", session, at: start + at * minute, conversation: of(session) });
       pages.set(session, { listed: { replyRevision: at, lastEntryAt: start + at * minute, lastReply: reply, activity }, page: { own, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }, { kind: "agent", id: `r${at}`, text: reply }, ...blocks] } });
     },
-    stop(session: string, at: number, title = "A change", into = waiting) { into.push({ kind: "halted", session, at: start + at * minute, title, replyRevision: at, get folder() { return folders.get(session) ?? dir; } }); },
+    stop(session: string, at: number, title = "A change", into = waiting) { into.push({ kind: "halted", session, at: start + at * minute, title, replyRevision: at }); },
     /** The assistant found `quote` in a text of the session, in a check `at`. `userAt`: when the user last wrote there, if its conversation can be read. */
     finds(session: string, quote: string, { at = 50, source = `message:${notes.found.length}`, userAt }: { at?: number; source?: string; userAt?: number } = {}) {
       present.push(session);
@@ -363,73 +363,96 @@ test("an explanation stands only at its own decision, and never at a hidden work
   assert.deepEqual(known.decisions, [{ id: `${session}:p2`, session, at: known.decisions[0]!.at, kind: "approval", text: "Bash\nrm -r /", answers: ["Approve", "Deny"] }]);
 });
 
-test("an answer to what a session wrote whose work is over, or whose folder is gone, goes to its project's orchestrator, and to nobody without one", async (t) => {
-  const w = world(t), session = w.session(), lead = { agent: "claude" as const, id: randomUUID() }, sent: string[] = [];
-  const id = w.finds(session, "I can fix the unreliable test separately."), folder = join(w.dir, "worktree");
-  const found = async () => { const one = (await w.read()).decisions[0]!; assert.equal(one.kind, "found"); return one as Extract<typeof one, { kind: "found" }>; };
-  const answer = (to: { agent: "claude"; id: string }) => w.forYou.answer(id, to, randomUUID(), async (delivered) => { delivered(); sent.push(to.id); return "ok"; });
+/** Presses an answer to the decision `id`, and keeps who got it. */
+function presses(w: ReturnType<typeof world>) {
+  const sent: string[] = [];
+  return { sent, press: (id: string, asker: { agent: "claude"; id: string }, to?: { agent: "claude"; id: string }) =>
+    w.forYou.answer(id, asker, randomUUID(), async (delivered) => { delivered(); sent.push((to ?? asker).id); return "ok"; }, to) };
+}
+const toLead = (id: string, why: Instead["why"] = "folder-gone"): Instead => ({ why, to: { conversation: { agent: "claude", id }, title: "One orchestrator", status: "idle" } });
+
+test("an answer to what a session wrote whose work is over, or that cannot get it, goes to its project's orchestrator, and to nobody without one", async (t) => {
+  const w = world(t), session = w.session(), lead = { agent: "claude" as const, id: randomUUID() }, { sent, press } = presses(w);
+  const id = w.finds(session, "I can fix the unreliable test separately."), instead = async () => (await w.read()).decisions[0]!.instead;
   w.stands.set(session, { state: "idle", title: "Links to files" });
-  w.folders.set(session, w.dir);
-  assert.deepEqual([(await found()).to, (await found()).lost], [undefined, undefined], "it can go on");
-  assert.deepEqual(await answer(lead), { refused: "moved" });
+  assert.equal(await instead(), undefined, "it can go on");
+  assert.deepEqual(await press(id, w.of(session), lead), { refused: "moved" });
 
-  // Its folder goes between the reading and the press: the answer goes nowhere, and the next reading names another.
-  w.folders.set(session, folder);
+  // It is cut off between the reading and the press: the answer goes nowhere, and the next reading names another.
   w.lead.id = lead.id;
-  assert.deepEqual(await answer(w.of(session)), { refused: "moved" });
-  const { to } = await found();
-  assert.deepEqual([to!.key, to!.conversation], ["orchestrator:/srv/one", lead]);
-  assert.equal(to!.above, "About “I can fix the unreliable test separately.”, which the session “Links to files” wrote. That session cannot go on, so my answer is for you:");
+  w.cut.set(session, toLead(lead.id));
+  assert.deepEqual(await press(id, w.of(session)), { refused: "moved" });
+  assert.deepEqual(await instead(), toLead(lead.id));
 
-  // Merged or closed is over too, with its folder still there.
-  w.folders.set(session, w.dir);
-  for (const state of ["merged", "closed"]) { w.stands.set(session, { state, title: "x".repeat(300) }); assert.ok((await found()).to!.above.length < 250); }
-  w.stands.set(session, { state: "asking", stage: "merged", title: "Links to files" });
-  assert.ok((await found()).to, "also while it asks something else");
+  // Merged or closed is over too, although it can still get a message.
+  w.cut.delete(session);
+  for (const state of ["merged", "closed"]) { w.stands.set(session, { state }); assert.deepEqual(await instead(), toLead(lead.id, "over")); }
+  w.stands.set(session, { state: "asking", stage: "merged" });
+  assert.ok(await instead(), "also while it asks something else");
 
-  // With no orchestrator, or one whose own folder is gone, nobody gets it, and it can still be dismissed.
-  w.folders.set(`claude:${lead.id}`, folder);
-  assert.equal((await found()).lost, true);
+  // With no orchestrator, or one that is cut off itself, nobody gets it.
+  w.cut.set("orchestrator:/srv/one", { why: "folder-gone" });
+  assert.deepEqual(await instead(), { why: "over" });
+  w.cut.clear();
   w.lead.id = undefined;
-  assert.deepEqual([(await found()).lost, await answer(w.of(session)), await answer(lead)], [true, { refused: "moved" }, { refused: "moved" }]);
+  assert.deepEqual([await instead(), await press(id, w.of(session)), await press(id, w.of(session), lead)], [{ why: "over" }, { refused: "moved" }, { refused: "moved" }]);
   w.lead.id = lead.id;
-  w.folders.set(`claude:${lead.id}`, w.dir);
-  assert.deepEqual([sent, await answer(lead), sent], [[lead.id], { sent: "ok" }, [lead.id]]);
-  assert.deepEqual((await w.read()).decisions, []);
+  assert.deepEqual(await press(id, w.of(session), lead), { sent: "ok" });
+  assert.deepEqual([sent, (await w.read()).decisions], [[lead.id], []]);
 });
 
-test("a stopped session whose folder is gone cannot go on, and one whose folder is there or on a device can", async (t) => {
-  const w = world(t), session = w.session(), id = `${session}:stopped:20`, folder = join(w.dir, "worktree");
+test("the answer to a question or a reply of a session that is cut off goes to the lead the user saw, and settles both", async (t) => {
+  const w = world(t), one = w.session(), two = w.session(), lead = { agent: "claude" as const, id: randomUUID() }, next = { agent: "claude" as const, id: randomUUID() }, { sent, press } = presses(w);
+  w.lead.id = lead.id;
+  const question = w.question(one, 5, "Which layout?");
+  w.asks(one, 6); w.asks(two, 7);
+  const decisions = async () => (await w.read()).decisions, reply = (await decisions()).find(({ kind, session }) => kind === "reply" && session === two)!.id;
+  for (const [id, session] of [[question, one], [reply, two]] as const) {
+    const asker = w.of(session);
+    assert.deepEqual(await press(id, asker, lead), { refused: "moved" }, "its session can answer it");
+    w.cut.set(session, { why: "folder-gone" });
+    assert.deepEqual((await decisions()).find((decision) => decision.id === id)!.instead, { why: "folder-gone" });
+    assert.deepEqual([await press(id, asker), await press(id, asker, lead)], [{ refused: "moved" }, { refused: "moved" }], "nobody can");
+    w.cut.set(session, toLead(next.id));
+    assert.deepEqual(await press(id, asker, lead), { refused: "moved" }, "the role moved since the user looked");
+    assert.deepEqual(await press(id, asker, next), { sent: "ok" });
+  }
+  assert.deepEqual([sent, w.aside], [[next.id, next.id], ["a".repeat(64), "a".repeat(64)]]);
+  assert.deepEqual(await press(question, w.of(one), next), { refused: "settled" });
+});
+
+test("a stopped session that is cut off cannot go on, and its words go to nobody else", async (t) => {
+  const w = world(t), session = w.session(), id = `${session}:stopped:20`, { sent, press } = presses(w), lead = { agent: "claude" as const, id: randomUUID() };
+  w.lead.id = lead.id;
   w.stop(session, 20);
-  const card = async () => { const [one] = (await w.read()).decisions; assert.equal(one!.kind, "stopped"); return one as Extract<typeof one, { kind: "stopped" }>; };
+  const card = async () => { const [one] = (await w.read()).decisions; assert.equal(one!.kind, "stopped"); return one!; };
   const told = async () => (await w.forYou.known()).decisions[0]!;
   const goesOn: Explained = { ask: "Finish the change?", why: "It stopped halfway.", leads: ["It finishes.", null], suggested: 0 }, over: Explained = { ask: "Put it away?", why: "Its folder was removed.", leads: ["It leaves the graph."] };
   w.notes.explained[id] = goesOn;
-  for (const there of [w.dir, `laptop:${folder}`]) {
-    w.folders.set(session, there);
-    const { gone, says, explained } = await card();
-    assert.deepEqual([gone, says, explained], [undefined, "Go on with “A change”?", goesOn], there);
-  }
+  const { instead, says, explained } = await card();
+  assert.deepEqual([instead, says, explained], [undefined, "Go on with “A change”?", goesOn]);
   assert.deepEqual((await told()).answers, ["Continue", "Mark as finished"]);
 
   // The same matter, so what the user put off or dismissed stays so, but no words that were about going on.
-  w.folders.set(session, folder);
+  w.cut.set(session, toLead(lead.id));
   const one = await card();
-  assert.deepEqual([one.id, one.gone, one.says, one.explained], [id, true, "“A change” stopped with work left", undefined]);
+  assert.deepEqual([one.id, one.says, one.explained], [id, "“A change” stopped with work left", undefined]);
+  assert.deepEqual([await press(id, w.of(session)), await press(id, w.of(session), lead), sent], [{ refused: "moved" }, { refused: "moved" }, []]);
   const { text, answers } = await told();
   assert.deepEqual([text, answers], ["It stopped with work left. It cannot go on, because its folder was removed.", ["Mark as finished"]]);
   w.notes.explained[id] = over;
   assert.deepEqual((await card()).explained, over);
-  w.folders.set(session, w.dir);
+  w.cut.clear();
   assert.equal((await card()).explained, undefined, "nor the other way round");
   assert.equal(await w.forYou.dismiss(id), undefined);
-  w.folders.set(session, folder);
+  w.cut.set(session, { why: "folder-gone" });
   assert.deepEqual(await w.kinds(), []);
 });
 
-test("an orchestrator whose folder is gone can only be closed", async (t) => {
+test("an orchestrator that is cut off can only be closed", async (t) => {
   const w = world(t), role = "orchestrator:/srv/one";
-  w.folders.set(role, join(w.dir, "gone"));
+  w.lead.id = randomUUID();
+  w.cut.set(role, { why: "folder-gone" });
   w.stop(role, 20);
   assert.deepEqual((await w.forYou.known()).decisions.map(({ answers }) => answers), [["Close"]]);
 });

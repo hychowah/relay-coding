@@ -241,6 +241,15 @@ start message of several lines that begins with `/`; whether a new session stops
 a Codex or Antigravity orchestrator that is woken and answers; and what the reading once a minute of a long
 orchestrator's conversation costs.
 
+Sending the user's words to a project's orchestrator when a session cannot get them is verified only against stand-ins: the
+decision in `tests/session-graph.test.ts`, the checked send in `tests/graph-routes.test.ts`, one receiver in
+`tests/one-receiver.test.ts`, the forms in `tests/browser/project-lead.test.ts` and `tests/browser/talk.test.ts`. That a Codex
+conversation whose folder is gone cannot use a message is this app's rule, not a refusal of Codex's: in its public
+source (read on 2026-12-30) a turn's start does not check that the folder exists, so Codex probably takes the message,
+and its commands then fail or run elsewhere. An idle Claude Code worker on an earlier build counts as running, so its
+message is not redirected; if its folder is gone the restart it needs is refused and nothing is sent. A Codex turn that
+broke off without an end counts as one nobody can judge, so its message is not redirected either.
+
 The session graph is verified only against stand-ins: a synthetic mailbox made with the mailbox package's
 own code, synthetic transcripts, and the stand-in `claude`, Codex app-server and `agy acp` for answers. The mailbox's
 messages, statuses and questions of a real day of work, and how many old sessions show as stopped there, were not

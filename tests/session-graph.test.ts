@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { LoggedMessage, MailboxState, Report } from "../src/mailbox-log.ts";
 import { createProjectAsks, type AskRecord } from "../src/project-asks.ts";
@@ -723,4 +726,30 @@ test("an absence tells the strongest thing each session did in it, and nothing f
   assert.deepEqual(kinds({}, lead).left, { conversation: { agent: "claude", id: lead.slice(7) }, title: "Relay orchestrator", project, projectName: "Relay" });
   assert.equal(kinds({}, `claude:${randomUUID()}`).left, undefined, "a session that is gone");
   assert.deepEqual(kinds({ hidden: new Set([project]) }, lead), { changed: [] });
+});
+
+test("a session at rest whose folder is gone gets no message, and its project's orchestrator gets the words, if there is one that can", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "session-graph-")), gone = join(dir, "gone");
+  t.after(() => rmSync(dir, { recursive: true }));
+  const w = world(), at = Date.now(), rest = { needsFolder: true as const, lastWriteAt: at }, cut = w.session({ ...rest, folder: gone }), there = w.session({ ...rest, folder: dir }), works = w.session({ folder: gone, lastWriteAt: at }), away = w.session({ ...rest, folder: `laptop:${gone}` });
+  const here = placesOf([{ target: { id: "relay", name: "Relay", directory: dir, agents: [] } as any, trees: [{ folder: dir }, { folder: gone }] as any }], () => true);
+  const graph = createSessionGraph({ listing: async () => ({ rows: w.rows }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => {} },
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, places: async () => here, takeovers: async () => new Map(), absence: () => undefined });
+  const row = (side: string) => w.rows.find(({ id }) => side.endsWith(id))!;
+  /** By the graph, and by itself, which must be the same. */
+  const instead = async (side: string) => {
+    const { agent, id, folder, needsFolder } = row(side), one = await graph.insteadOf({ agent, id }, { folder, activity: { status: "idle", running: false, ...(needsFolder ? { needsFolder } : {}) } });
+    const drawn = (await graph.read()).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ conversation }) => conversation.id === id);
+    if (drawn) assert.deepEqual(drawn.instead, one);
+    return one;
+  };
+  assert.deepEqual(await Promise.all([cut, there, works, away].map(instead)), [{ why: "folder-gone" }, undefined, undefined, undefined], "no orchestrator");
+  const lead = w.session({ ...rest, folder: dir, status: "stopped" });
+  w.log.orchestrators.set(dir, lead);
+  assert.deepEqual(await instead(cut), { why: "folder-gone", to: { conversation: { agent: "claude", id: row(lead).id }, title: "Relay orchestrator", status: "stopped" } });
+  assert.equal(await instead(lead), undefined);
+  row(lead).folder = gone;
+  assert.deepEqual([await instead(cut), await instead(lead)], [{ why: "folder-gone" }, { why: "folder-gone" }], "the orchestrator is cut off too, and has nobody to stand in for it");
+  delete row(lead).needsFolder;
+  assert.deepEqual([(await instead(cut))!.to!.title, await instead(lead)], ["Relay orchestrator", undefined], "it still runs");
 });

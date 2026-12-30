@@ -315,11 +315,12 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
       keep({ turns: [...store.read().turns ?? [], { id: randomUUID(), at: Date.now(), question, waits: true as const, told: about ? [about.project] : [], ...(about ? { about: about.key } : {}) }].slice(-TURNS_KEPT) });
     },
     /** Lets the message an answer offered go to its session, once from all pages: saved before `send`, which answers what
-        became of it; undefined when nothing went. Answers `gone` when there is none to send any more, or it is another session's. */
-    async sendMessage<T>(id: string, { agent, id: to }: { agent: string; id: string }, send: () => Promise<{ how?: "sent" | "unknown"; sent: T }>): Promise<{ sent: T } | { refused: "gone" }> {
+        became of it; undefined when nothing went. Answers `gone` when there is none to send any more, or it is another session's.
+        `went`: who gets it in place of that session. */
+    async sendMessage<T>(id: string, { agent, id: to }: { agent: string; id: string }, send: () => Promise<{ how?: "sent" | "unknown"; sent: T }>, went?: string): Promise<{ sent: T } | { refused: "gone" }> {
       const hides = await hiddenNow(), turn = store.read().turns?.find((one) => one.id === id), message = turn?.answer?.message;
       if (!message || !hides || turn.sent || turn.told.some((key) => hides.has(key)) || message.conversation.agent !== agent || message.conversation.id !== to) return { refused: "gone" };
-      keep({ turns: turnsWith(id, { sent: "sending" }) });
+      keep({ turns: turnsWith(id, { sent: "sending", went }) });
       sending.add(id);
       let how: "sent" | "unknown" | undefined = "unknown";
       try {

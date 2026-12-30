@@ -183,6 +183,8 @@ export const claudeLines = [
   said("s1", 3, "assistant", [{ type: "text", text: "A subagent's line." }], { isSidechain: true }),
   said("a1", 4, "assistant", [{ type: "text", text: "I will **fix** it." }]),
 ];
+/** Those lines of a session that ran in `folder`. A session at rest gets a message only where its folder is. */
+export const inFolder = (lines: Record<string, any>[], folder: string) => lines.map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: folder } } : "cwd" in line ? { ...line, cwd: folder } : line);
 /** A record of Codex's completed item: what a rollout shows of typed text and replies. */
 export const codexItem = (second: number, type: "UserMessage" | "AgentMessage" | "Plan", text: string) => ({ timestamp: at(second), type: "event_msg",
   payload: { type: "item_completed", turn_id: "turn-1", item: { type, id: `item-${second}`,

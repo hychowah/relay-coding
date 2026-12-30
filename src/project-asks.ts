@@ -37,15 +37,16 @@ export interface AskRecord {
   requestId: string; // of the message at `step`
   at: number; // when the user first pressed (ms)
   to?: Side; // the session that got the first message
+  toldTo?: Side; // who got the message at `tell` or `keep`, where that is not the asking session
   reason?: string; // why it is `refused` or `unconfirmed`
   endedAt?: number;
   dismissed?: true; // it ended without a message
 }
 
-/** Why the user cannot ask: no project the app knows has that name, or several have; it is the session's own; or it has no orchestrator now, or one whose session is not found here. */
+/** Why the user cannot ask: no project the app knows has that name, or several have; it is the session's own; or it has no orchestrator now, or one whose session is not found here or cannot get a message. */
 export type AskProblem = "unknown" | "several" | "own" | "no-orchestrator" | "no-session";
 /** An ask that is not over, for the screen. */
-export interface AskView extends Pick<AskRecord, "id" | "own" | "rev" | "step" | "how" | "named" | "why" | "reason"> {
+export interface AskView extends Pick<AskRecord, "id" | "own" | "rev" | "step" | "how" | "named" | "why" | "reason" | "toldTo"> {
   at: number; // when its status was written, or when the user first pressed
   project?: string;
   holder?: Side; // the session to ask, or to name to the asking one
@@ -60,7 +61,7 @@ export interface AskPress { id: string; session: Side; rev: number; own?: { proj
 export interface AskRefusal { refused: string; why?: "unreadable" | "unsaved"; askedBefore?: number }
 type Ended = { kind: "sent" | "queued" } | { kind: "refused" | "unconfirmed"; reason: string };
 
-/** What only the caller knows of an asking session: its own project, and whether another session is found here. */
+/** What only the caller knows of an asking session: its own project, and whether another session is found here and can get a message. */
 export interface Around { own?: string; found?: (session: Side) => boolean }
 
 export const WHY_LENGTH = 2_000; // characters the user may ask with
@@ -87,7 +88,7 @@ function askable(projects: Known[], { orchestrators }: Pick<MailboxState, "orche
     that session's agent needs the first request ID again to know a second try. */
 export function createProjectAsks({ store, mailbox, projects, queued, sameRequest }: { store: Pick<ProjectAsks, "all" | "get" | "set" | "keep">; mailbox: Pick<MailboxLog, "read">;
   projects: () => Promise<Known[]>; queued: (session: Side, requestId: string) => boolean; sameRequest: (session: Side) => boolean }) {
-  const recipientOf = ({ step, session, to }: AskRecord) => step === "ask" ? to! : session;
+  const recipientOf = ({ step, session, to, toldTo }: AskRecord) => step === "ask" ? to! : toldTo ?? session;
   const howOf = (record: AskRecord) => record.how === "queued" && !queued(recipientOf(record), record.requestId) ? "unconfirmed" : record.how;
 
   function viewOf(record: AskRecord, log: MailboxState, known: Known[], at: number, { own, found: here = () => true }: Around = {}): AskView {
@@ -100,7 +101,7 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
       // Only a session that said it needs the project can be told to do without it.
       : step === "tell" ? ["tell", "dismiss"] : [...problem ? [] : ["ask" as const], ...record.own ? [] : ["keep" as const], ...record.own && !rev ? [] : ["dismiss" as const]];
     return { id, ...(record.own ? { own: true } : {}), rev, step, how, named, why, at, offers, ...(reason && how !== "open" ? { reason } : {}), ...(project !== undefined ? { project } : {}),
-      ...(holder ?? record.to ? { holder: holder ?? record.to } : {}), ...(problem ? { problem } : {}) };
+      ...(holder ?? record.to ? { holder: holder ?? record.to } : {}), ...(problem ? { problem } : {}), ...(record.toldTo ? { toldTo: record.toldTo } : {}) };
   }
   const fresh = (id: string, session: Side, named: string, why: string, own?: { project: string }): AskRecord =>
     ({ id, session, named, why, ...(own ? { own: true, project: own.project } : {}), step: "ask", how: "open", rev: 0, requestId: randomUUID(), at: Date.now() });
@@ -174,18 +175,19 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
     },
 
     /**
-     * Sends the message of `step` to `to` with `send`, or answers why not. `send` gets the request ID to use and calls
+     * Sends the message of `step` to `to` with `send`, or answers why not. `instead`: the caller found that `to` gets the
+     * words for the asking session. `send` gets the request ID to use and calls
      * `delivered` once the session has the message, however late. Answers with the step and `rev` the ask is at after it.
      */
-    async press<T extends Ended>(press: AskPress, step: AskStep, to: Side, send: (requestId: string, delivered: () => void) => Promise<T>): Promise<{ sent: T; ask: Pick<AskRecord, "step" | "how" | "rev"> } | AskRefusal> {
+    async press<T extends Ended>(press: AskPress, step: AskStep, to: Side, send: (requestId: string, delivered: () => void) => Promise<T>, instead = false): Promise<{ sent: T; ask: Pick<AskRecord, "step" | "how" | "rev"> } | AskRefusal> {
       const now = await facts();
       if ("refused" in now) return now;
       const found = pressed(press, step, now.known, now.log);
       if ("refused" in found) return found;
-      if (to !== (step === "ask" ? found.holder : press.session)) return { refused: step === "ask" ? "Another session is this project’s orchestrator now. Nothing was sent. Look at it again." : "Not the session that asks. Nothing was sent." };
+      if (to !== (step === "ask" ? found.holder : instead ? to : press.session)) return { refused: step === "ask" ? "Another session is this project’s orchestrator now. Nothing was sent. Look at it again." : "Not the session that asks. Nothing was sent." };
       // Another message, or the same to another session, is no retry: a late word about the first must not count for it.
-      const again = step === found.record.step && (step !== "ask" || (found.record.to ?? to) === to);
-      const sending: AskRecord = { ...found.record, ...(again ? {} : { requestId: randomUUID() }), step, how: "sending", rev: press.rev + 1, reason: undefined, ...(step === "ask" ? { to } : {}) };
+      const again = step === found.record.step && (step === "ask" ? (found.record.to ?? to) === to : (found.record.toldTo ?? press.session) === to);
+      const sending: AskRecord = { ...found.record, ...(again ? {} : { requestId: randomUUID() }), step, how: "sending", rev: press.rev + 1, reason: undefined, ...(step === "ask" ? { to } : { toldTo: to === press.session ? undefined : to }) };
       try { store.set(sending); } catch { return { refused: "This could not be saved, so nothing was sent.", why: "unsaved" }; }
       // Only while the ask is still at this message, so a late word changes nothing after the user's own.
       const change = (next: (record: AskRecord) => AskRecord) => {

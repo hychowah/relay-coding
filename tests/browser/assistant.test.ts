@@ -44,7 +44,7 @@ test('an answer to what a merged session wrote goes to the orchestrator, under a
   const card = await decide(page, 'Fix the slow test too?'), above = `About “${words}”, which the session “${title}” wrote. That session cannot go on, so my answer is for you:`;
   await card.getByText(`“${title}” cannot go on, so Repo orchestrator gets the words you choose, under this line: “${above}”`).waitFor();
   // Another receiver is another form, and for a moment the list takes no click.
-  const read = page.waitForResponse('**/api/graph'), other = (graph: any) => { for (const one of graph.forYou.decisions) if (one.kind === 'found') delete one.to; return graph; };
+  const read = page.waitForResponse('**/api/graph'), other = (graph: any) => { for (const one of graph.forYou.decisions) if (one.kind === 'found') delete one.instead; return graph; };
   await page.route('**/api/graph', async (route) => route.fulfill({ json: other(await (await s.request('/api/graph')).json()) }), { times: 1 });
   await page.evaluate(() => document.querySelector('.answers')!.setAttribute('data-before', ''));
   askUser(s.db, s.sides.atlas, { question: 'Which coast first?', choices: ['North', 'South'] });
@@ -61,7 +61,7 @@ test('an answer to what a merged session wrote goes to the orchestrator, under a
 
 test('with nobody to get the answer the card says so and has no answer to press', { timeout: 60_000 }, async (t) => {
   const s = await scene(t, { viewport }), { page } = s, words = 'I can draw the islands too';
-  s.session('Draw the coast lines', `${s.dir}/removed-worktree`, 4, undefined, `The coast is drawn. ${words}.`);
+  s.session('Draw the old maps', `${s.dir}/removed-worktree`, 4, undefined, `The coast is drawn. ${words}.`);
   s.sealed.set({ reply: answer({ decisions: [{ source: `{source:${words}}`, quote: words, ask: 'Draw the islands too?', why: 'They are missing.', answers: [{ text: 'Yes, draw them' }, { text: 'No' }] }] }) });
   await turnOn(s);
   const card = await decide(page, 'Draw the islands too?');

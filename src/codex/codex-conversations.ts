@@ -35,6 +35,7 @@ interface Conversation {
   lastWriteAt: number; // ms
   reply: LatestReply;
   running: boolean; // see codexRuns
+  atRest: boolean; // its rollout says that no turn is open
   busy: boolean; // working now
   asking: boolean; // an unanswered synchronous question
   question?: string; // that question's call id, bounded
@@ -65,7 +66,7 @@ function conversation(file: TranscriptFile, about: { folder: string; title: stri
   followUps?: string[]): Conversation {
   const runs = codexRuns(file, turn);
   return { id: file.id, title: about.title, folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
-    running: runs, busy: runs && turn === "working", asking: typeof turn === "object",
+    running: runs, atRest: turn === "idle", busy: runs && turn === "working", asking: typeof turn === "object",
     ...(typeof turn === "object" ? { question: turn.question } : {}), ...(followUps?.length ? { followUps } : {}) };
 }
 
@@ -136,10 +137,12 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     const own: SessionActivity = live ? { status: live.status, ...(live.asking ? { asking: true } : {}) }
       : asking.asking ? { status: "waiting", ...asking }
       : { status: conversation.busy ? "running" : "idle" };
+    // With no turn, whatever its follow-up questions still ask.
+    const rest = own.status === "idle" && (live || conversation.atRest) ? { needsFolder: true as const } : {};
     const open = (conversation.followUps ?? []).some((question) => !dismissedFollowUps.has(conversation.id, question));
-    if (open && own.status !== "running") return { status: "waiting", asking: true, followed: !!live };
+    if (open && own.status !== "running") return { status: "waiting", asking: true, ...rest, followed: !!live };
     const reply = own.status === "idle" && !own.asking ? questions.of("codex", conversation, { running: !!live }) : {};
-    return { ...own, ...reply, followed: !!live };
+    return { ...own, ...reply, ...rest, followed: !!live };
   }
 
   // A conversation this app's connection follows shows as active however long its rollout has been quiet.

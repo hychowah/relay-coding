@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { ATTACHMENT_LIMITS as attachmentLimits } from "../src/attachments.ts";
 import type { Target } from "../src/config.ts";
 import { MAX_REQUEST } from "../src/relay.ts";
-import { at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, recentConversation, said, setup, transcript } from "./fixture.ts";
+import { at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, recentConversation, said, setup, transcript, inFolder } from "./fixture.ts";
 import { StandInError } from "./codex-stand-in.ts";
 
 test("a stopped Claude Code run keeps its transcript and a send leaves it stopped", async (t) => {
@@ -104,7 +104,7 @@ test("a send to a Codex conversation loads it in Default, its workspace's mode h
   const { codex, post, dir } = await setup(t);
   // Longer than the agent's draft limit: the screen bounds typed text only by the body limit.
   const codexId = "88888888-8888-4888-8888-888888888888", text = "  Also check the logout path.\n\n" + "x".repeat(MAX_REQUEST), requestId = randomUUID();
-  transcript(dir, "codex", codexId, codexLines(codexId));
+  transcript(dir, "codex", codexId, inFolder(codexLines(codexId), dir));
   assert.deepEqual(await (await post(`/api/conversations/codex/${codexId}/messages`, { text, requestId })).json(), {});
   const sent = codex.calls.filter((call) => call.method.startsWith("thread/") || call.method.startsWith("turn/"));
   assert.deepEqual(sent.map((call) => [call.method, call.params]), [
@@ -133,7 +133,7 @@ test("a conversation snapshot has its header and blocks, and an unknown one is n
   assert.ok(header.replyRevision > 0);
   assert.deepEqual(header, { replyRevision: header.replyRevision, conversation: { agent: "claude", id }, title: "Login fix", agent: "claude",
     agentName: "Claude Code", attachmentLimits, model: null, effort: null,
-    claudeSettings: { model: null, effort: null }, permissionMode: null, folder: "/srv/example/notes", branch: "", status: "stopped",
+    claudeSettings: { model: null, effort: null }, permissionMode: null, folder: "/srv/example/notes", branch: "", status: "stopped", instead: { why: "folder-gone" },
     startedAt: Date.parse(at(1)), settingsUnavailable: "" });
   assert.ok(choices.models.some((model: { id: string }) => model.id === "sonnet"));
   assert.deepEqual(choices.permissionModes, []);

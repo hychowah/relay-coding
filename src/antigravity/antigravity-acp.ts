@@ -123,6 +123,7 @@ export const MODE_CHOICES = Object.entries(MODES).map(([id, { label }]) => ({ id
     conversations module allow for (see the Assumed list above). */
 export interface AntigravityLive {
   preparing?: true;
+  process?: true; // this app keeps an agy process for it, which takes its next message
   messageQueue?: { queued: { requestId: string; text: string }[]; sending?: string; error?: string };
   turnStartedAt?: number; requests: Map<string, Request>; ownEndedAt?: number;
 }
@@ -166,7 +167,7 @@ export interface AntigravityAcp {
    */
   send(id: string, message: { text: string; requestId: string; files?: MessageFile[]; onSent?: () => void; onDelivered?: () => void }, guard: Guard): Promise<void | "queued">;
   /** Remove a waiting or halted entry. A send already in progress needs Stop. */
-  withdraw(id: string, requestId: string): boolean;
+  withdraw(id: string, requestId: string): "unwritten" | "written" | false;
   /** Halt the queue and cancel preparation, or end a running turn with session/cancel, then the held requests answered as cancelled (the
       user's Stop), then the process ended if agy has not answered the prompt within 10 s. RpcUnavailable when no
       process of this app's runs a turn for the conversation. */
@@ -735,7 +736,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       if (entry.prompt === undefined) records.delete(entry.key!);
       forgetEmpty(id, known);
       changed(id);
-      return true;
+      return entry.prompt === undefined ? "unwritten" : "written";
     },
 
     async stop(id) {
@@ -826,6 +827,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
       if (!known?.proc && !known?.turn && !ends.length && !queue) return;
       return { ...(known?.turn?.startedAt ? { turnStartedAt: known.turn.startedAt } : {}),
         ...(known?.turn && !known.turn.startedAt ? { preparing: true as const } : {}),
+        ...(known?.proc?.state === "running" ? { process: true as const } : {}),
         ...(queue ? { messageQueue: {
           queued: queue.queued.map(({ text, requestId }) => ({ text, requestId })),
           sending: queue.queued.find((entry) => entry === known?.turn?.record)?.requestId, error: queue.error,

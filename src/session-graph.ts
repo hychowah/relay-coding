@@ -1,7 +1,9 @@
 // The graph of all running projects: which sessions it shows, how far each is, who waits on whom, and what waits for
 // the user. Every rule about that is decided here, once, from the sessions' listing, the mailbox's record and the user's
 // own choices; the screen only draws the answer (`Graph`, GET /api/graph). Reading starts and sends nothing.
-import { agentNames, type Agent } from "./config.ts";
+import type { Listed } from "./agent-conversations.ts";
+import { agentNames, folderGone, type Agent } from "./config.ts";
+import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import { fromSession, roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
 import type { Decisions, Standing } from "./decisions.ts";
@@ -46,7 +48,24 @@ export interface GraphSession {
   replyRevision: number; // what a choice about it names
   report?: Omit<Report, "reviewing" | "needsProject" | "feature">; // what it last said of itself
   onDevice?: true; // on another device, which the mailbox does not reach
+  instead?: Instead; // it cannot get a message
 }
+/**
+ * Why a session gets no message. `folder-gone`: its folder on this computer is gone and nothing runs it, so nothing could
+ * start it. `over`: it is merged or closed, which counts only for what the assistant found (for-you.ts).
+ */
+export type NoMessage = "folder-gone" | "over";
+/** The same in words, after "because". */
+export const WHY_NOT: Record<NoMessage, string> = { "folder-gone": "its folder was removed", over: "its work is over" };
+/**
+ * A session that gets no message, and `why`. `to` is who gets the user's words in its place, its project's orchestrator
+ * by that name; without it they go nowhere. Whether anybody may stand in depends on `why` (`REDIRECTED`). The one answer
+ * to that for every place that sends. A session of which it cannot be told has none.
+ */
+export interface Instead { why: NoMessage; to?: Recipient }
+/** The reasons for which the project's orchestrator gets the words. For any other they go nowhere. */
+const REDIRECTED: ReadonlySet<NoMessage> = new Set(["folder-gone", "over"]);
+export const insteadFor = (why: NoMessage, lead: Recipient | undefined): Instead => ({ why, ...(lead && REDIRECTED.has(why) ? { to: lead } : {}) });
 
 export interface GraphProject {
   key: Side; // its orchestrator's side (`projectIn`), also while nobody holds the role: a line to it ends at the project
@@ -92,7 +111,7 @@ export type GraphWaiting =
   | { kind: "project"; session: Side; at: number; ask: GraphAsk; answering?: true } // the session needs another project; `answering`: a message of it is on its way
   | { kind: "request"; session: Side; at: number; conversation: { agent: Agent; id: string } } // a prompt, approval or asking reply, also one that a question in the mailbox may say too: its snapshot says what
   | { kind: "handover"; session: Side; at: number; id: string; rev: number; first?: true } // `first`: an orchestrator starts where none was; the takeover of the project with this key goes no further without them
-  | { kind: "halted"; session: Side; at: number; title: string; replyRevision: number; folder: string }; // `folder`: where it runs, for for-you.ts alone
+  | { kind: "halted"; session: Side; at: number; title: string; replyRevision: number };
 
 /** A session that a message can go to, also one in a hidden workspace. */
 export interface Recipient { conversation: { agent: Agent; id: string }; title: string; status: FullRow["status"] }
@@ -141,6 +160,7 @@ export interface GraphFacts {
   takeovers: Map<string, TakeoverView>; // by project
   /** The mailbox could not be read now, so nobody can say who waits for a reply. */
   incomplete?: boolean;
+  gone?: ReadonlySet<string>; // of the folders that a session at rest would start in, those that are not there
 }
 
 const sideOf = ({ agent, id }: { agent: Agent; id: string }): Side => `${agent}:${id}`;
@@ -213,7 +233,7 @@ function claimsOf(reports: Map<Side, Report>) {
 }
 
 /** Each session as those facts make it, also one that no longer shows, and by session the project whose role it holds. */
-function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, incomplete }: Omit<GraphFacts, "hidden" | "takeovers">) {
+function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, incomplete, gone }: Omit<GraphFacts, "hidden" | "takeovers">) {
   const messages = mailbox?.messages ?? [], roleOf = new Map<Side, string>();
   // A role stored under what is now another project's folder, from before its Git data moved out of it, is out of date.
   const moved = new Set(places.projects.flatMap(({ path, folder }) => path === folder ? [] : [folder]));
@@ -225,14 +245,14 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
   for (const message of messages) for (const side of new Set([message.from, message.to]))
     if (side) { const own = about.get(side); if (own) own.push(message); else about.set(side, [message]); }
 
-  const found = new Set(rows.map(sideOf));
+  const found = new Set(rows.map(sideOf)), reached = new Set(rows.filter((row) => !noMessage(row, gone)).map(sideOf));
   function sessionOf(row: FullRow) {
     const session = sideOf(row), held = roleOf.get(session), key = held === undefined ? session : roleSide(held);
     const place = places.placeOf(row.folder), record = recordOf(session);
     // Once its worktree is gone from git's list, only its messages say which project it worked for.
     const project = held ?? (place.listed ? place.project : record?.project ?? place.project);
     const report = mailbox?.reports.get(session), own = about.get(key) ?? [];
-    const needs = mailbox && rules ? rules.of(session, mailbox, places.projects, { own: project, found: (side) => found.has(side) }) : [];
+    const needs = mailbox && rules ? rules.of(session, mailbox, places.projects, { own: project, found: (side) => reached.has(side) }) : [];
     const asked = (questions.get(session) ?? []).filter((question) => !rules?.covers(session, question, needs));
     const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building";
     // What the user gave it after its merge is no change with a stage until it is handed back or briefed: often it is only
@@ -297,11 +317,14 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     return { drawn, project, orchestrates: held !== undefined, shown, startedAt: row.startedAt, row, asked, needs, request, own, restedAt, stoppedAt: halted ? Math.max(restedAt, ...otherSigns) + QUIET : undefined, mergedAt: held === undefined ? record?.at : undefined };
   }
 
-  return { all: rows.map(sessionOf), roleOf };
+  const all = rows.map(sessionOf), nameIn = calledIn(namesOf(places)), cannot = ({ row }: typeof all[number]) => noMessage(row, gone);
+  const leads = new Map(all.filter((entry) => entry.orchestrates && !cannot(entry)).map((entry) => [entry.project, { ...recipientOf(entry.row), title: nameIn(entry) }]));
+  for (const entry of all) { const why = cannot(entry); if (why) entry.drawn.instead = insteadFor(why, leads.get(entry.project)); }
+  return { all, roleOf };
 }
 
 /** What an entry of `sessionsIn` is called where only its name shows. */
-const calledIn = (nameOf: (project: string) => string) => ({ drawn, project, orchestrates }: ReturnType<typeof sessionsIn>["all"][number]) =>
+const calledIn = (nameOf: (project: string) => string) => ({ drawn, project, orchestrates }: { drawn: GraphSession; project: string; orchestrates: boolean }) =>
   orchestrates ? `${nameOf(project)} orchestrator` : drawn.title || "Untitled session";
 
 /** What sessions did from `from` to `to`, by those facts, taken at `to`. A session in a hidden project adds nothing.
@@ -408,7 +431,7 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
           ...(stands(id) === "answering" ? { answering: true as const } : {}) })),
         ...needs.map((ask) => ({ kind: "project" as const, session, at: ask.at, ask: named(ask, project, rows, nameOf), ...(ask.offers.length ? {} : { answering: true as const }) })),
         ...(needsUser(row) ? [{ kind: "request" as const, session, at: row.lastWriteAt, conversation: drawn.conversation }] : []),
-        ...(drawn.state === "halted" ? [{ kind: "halted" as const, session, at: drawn.since, title: drawn.title, replyRevision: drawn.replyRevision, folder: row.folder }] : [])];
+        ...(drawn.state === "halted" ? [{ kind: "halted" as const, session, at: drawn.since, title: drawn.title, replyRevision: drawn.replyRevision }] : [])];
     }), ...[...takeovers].flatMap(([project, { needsUser, at, id, rev, from }]): GraphWaiting[] => needsUser && within(project) ? [{ kind: "handover", session: roleSide(project), at, id, rev, ...(from ? {} : { first: true as const }) }] : [])];
   }
   const waiting = waitingIn(shown, (project) => !hidden.has(project));
@@ -424,6 +447,17 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
   };
   return { projects, lines: [...lines.values()], features, waiting, waitingHidden, hideAfterHours, quiet: quiet.map(quietOf), workspaces };
 }
+
+/** Whether the folder of a session is on this computer and is not there. */
+const isGone = async (folder: string) => placeOf(folder).device === LOCAL_DEVICE && await folderGone(folder);
+
+/** Of the folders that a session of `rows` at rest would start in, those that are not there: each looked at once. */
+async function goneOf(rows: Pick<FullRow, "needsFolder" | "folder">[]): Promise<ReadonlySet<string>> {
+  const folders = [...new Set(rows.flatMap(({ needsFolder, folder }) => needsFolder ? [folder] : []))], gone = await Promise.all(folders.map(isGone));
+  return new Set(folders.filter((_, index) => gone[index]));
+}
+/** Why this session cannot get a message now, if it cannot. `gone` has the folders that are not there. */
+const noMessage = ({ needsFolder, folder }: Pick<FullRow, "agent" | "needsFolder" | "folder">, gone: ReadonlySet<string> | undefined): NoMessage | undefined => needsFolder && gone?.has(folder) ? "folder-gone" : undefined;
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */
 export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, asks, hideAfter, hidden, places, takeovers, absence }: {
@@ -465,7 +499,8 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
     if (again.size) records = new Map([...again, ...log ? recordsOf(log, (session) => again.get(session) ?? kept.get(session)) : []]);
     // Unsaved, it is worked out again from the messages at the next read, for as long as the mailbox has them.
     try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
-    return { facts: { rows, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, asks, hideAfterHours, hidden: hidden.projects, takeovers: under, incomplete },
+    const gone = await goneOf(rows);
+    return { facts: { rows, gone, mailbox: log, recordOf: (session) => records.get(session) ?? kept.get(session), places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, asks, hideAfterHours, hidden: hidden.projects, takeovers: under, incomplete },
       ...("unavailable" in found ? { notice: found.unavailable } : {}), ...(warning ? { warning } : {}) };
   }
   return {
@@ -487,6 +522,16 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       const { facts, warning } = await factsNow((conversation) => conversation.lastWriteAt > absence.from || sideOf(conversation) === last);
       return facts.incomplete || (warning && facts.now - absence.to < LISTING_WAIT) ? undefined : happenedIn(facts, absence);
     },
+    /** The same `instead` for one session as it was just read, on the graph or not. */
+    async insteadOf(conversation: { agent: Agent; id: string }, { folder, activity }: Pick<Listed, "folder" | "activity">): Promise<Instead | undefined> {
+      const row = { agent: conversation.agent, folder, ...activity }, why = noMessage(row, await goneOf([row]));
+      if (!why) return;
+      const side = sideOf(conversation), known = await factsNow((one) => sideOf(one) === side).catch(() => undefined);
+      if (!known) return;
+      const found = sessionsIn(known.facts).all.find(({ row }) => sideOf(row) === side);
+      // One the listing leaves out has no project to look in.
+      return found ? found.drawn.instead : { why };
+    },
     /** What the message box of `session`, in `folder`, can ask of other projects; or why nobody can say now. */
     async askChoices(session: Side, folder: string): Promise<AskChoices | { unavailable: string }> {
       const log = mailbox.read(), known = await places();
@@ -494,7 +539,7 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       const held = [...log.orchestrators].find(([, by]) => by === session)?.[0], own = held ?? known.placeOf(folder).project, nameOf = namesOf(known);
       const holders = new Set([...log.orchestrators.values(), ...asks.of(session, log, known.projects).map(({ holder }) => holder)]);
       const { rows } = await listing((conversation) => holders.has(sideOf(conversation)));
-      const away = hiddenIn(hidden.projects, known), sides = new Set(rows.map(sideOf)), around = { own, found: (side: Side) => sides.has(side) };
+      const away = hiddenIn(hidden.projects, known), gone = await goneOf(rows), sides = new Set(rows.filter((row) => !noMessage(row, gone)).map(sideOf)), around = { own, found: (side: Side) => sides.has(side) };
       return { from: nameOf(own), whyLength: WHY_LENGTH, asks: asks.of(session, log, known.projects, around).map((ask) => named(ask, own, rows, nameOf)),
         projects: asks.possible(session, log, known.projects, around).filter(({ project }) => !away.has(project)).map((ask) => ({ ...named(ask, own, rows, nameOf), path: ask.project })) };
     },

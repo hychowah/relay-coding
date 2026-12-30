@@ -250,8 +250,19 @@ off your list for good and sends nothing; a new question of that session comes a
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
   sidebar does. An orchestrator has **Close** instead: it stops counting. The session itself does not change.
-  When the session's folder on this computer was removed, as a worktree is after its merge, the session cannot go on. The
+  When the session can no longer get messages (below), as after its worktree was removed, it cannot go on. The
   card says so and has no **Continue** and no **Other answer**. Its chat stays readable.
+
+**When a session can no longer get messages**, because its folder on this computer was removed and nothing runs it, your
+words go to its project's orchestrator instead. The form names the orchestrator before you press and shows the line that
+goes above your words, which says which session they were for. It does so for an answer to a question or to a reply that
+asks, for **Tell** and **Keep it in**, for the message the assistant wrote for you, and for **Message both sessions**. If who can
+get it changes before the message goes, nothing is sent and the form says so. When the project has no orchestrator, or
+the session is the orchestrator itself, the form says that nobody can get the message and has nothing to send. While a
+worker still runs in the removed folder, or when the app cannot tell, messages go to the session as always. A message that
+may have arrived in one place does not go to the other: the app tells you to look in the chat first. It remembers that
+until its server restarts. Approvals, forms, settings, **Resume** and
+comments on a design never go to the orchestrator.
 
 **Ask a project** in any session's message box does the same with what you wrote there: choose the project, read both
 messages, then press **Ask \<project>**. Once the orchestrator has the request, the text leaves the message box, unless
@@ -302,7 +313,7 @@ suggests sonnet. The text of all shown sessions goes to the chosen agent; nothin
 - For a reply that asks, it may write two answers. It may also add a decision of its own to the list: a question that newer
   messages buried, or work that waits for nobody. It quotes the words this is about; one whose words are not there is left
   out. **The session receives exactly the words on the button you press**, after the 5 seconds in which you can undo it.
-  When that session is merged or closed, or its folder is gone, the project's orchestrator gets them instead, under one line that says what they
+  When that session is merged or closed, or can no longer get messages (above), the project's orchestrator gets them instead, under one line that says what they
   are about. The card shows that line and names the orchestrator before you press. With no orchestrator the card says so and has no answers.
 - It is one session without tools. Session text can hold instructions, but the assistant can run and send nothing: without
   your press nothing it writes goes anywhere. All of it is shown as plain text.
@@ -921,7 +932,7 @@ A message whose answer did not come back is not sent again: check the conversati
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is
   queued (**Queue**) and read at its next pause; when idle it starts a turn. A send only uses the selected worker’s daemon socket.
-  A stopped session whose folder no longer exists, such as a removed worktree, cannot go on, and a send says so.
+  A stopped session whose folder no longer exists, such as a removed worktree, cannot go on, and a send to it is refused.
   If the session is stopped, the send button reads **Resume and send**. It runs
   `claude --bg --resume` in the conversation's folder without the message, waits until
   Claude Code lists the session again under the same ID, then sends through the daemon

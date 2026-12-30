@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { at, claudeAgents, claudeLines, codexLines, gitTarget, permissionRequest, runPermissionHook, said, setup, transcript } from "./fixture.ts";
+import { at, claudeAgents, claudeLines, codexLines, gitTarget, permissionRequest, runPermissionHook, said, setup, transcript, inFolder } from "./fixture.ts";
 
 const ATTACHMENT_LIMITS = { files: 10, fileBytes: 8 * 1024 * 1024, documentBytes: 32 * 1024 * 1024,
   mediaBytes: 32 * 1024 * 1024, messageBytes: 100 * 1024 * 1024 };
@@ -140,17 +140,17 @@ test("a Codex snapshot's whole session, whether this app's connection follows th
   assert.deepEqual((await snapshot(id.running)).session, codexSession(id.running, running, { status: "running", turnStartedAt: Date.parse(at(2)) }));
 
   // Followed: Codex's own status and turn start, though the rollout's turn has ended and it is quiet.
-  const followed = [...codexLines(id.followed), ended];
+  const followed = [...inFolder(codexLines(id.followed), dir), ended];
   transcript(dir, "codex", id.followed, followed, quiet);
   await send(id.followed);
-  assert.deepEqual((await snapshot(id.followed)).session, codexSession(id.followed, followed));
+  assert.deepEqual((await snapshot(id.followed)).session, codexSession(id.followed, followed, { folder: dir }));
   codex.notify("turn/started", { threadId: id.followed, turn: { id: "turn-2", startedAt: 1_767_225_660 } });
   codex.notify("thread/status/changed", { threadId: id.followed, status: { type: "active", activeFlags: [] } });
   const working = await until(async () => (await snapshot(id.followed)).session, (session) => session.status === "running");
-  assert.deepEqual(working, codexSession(id.followed, followed, { status: "running", turnStartedAt: 1_767_225_660_000 }));
+  assert.deepEqual(working, codexSession(id.followed, followed, { folder: dir, status: "running", turnStartedAt: 1_767_225_660_000 }));
 
   // Followed, with an approval Codex asked this connection on its step. Its id is new for each request.
-  const approval = [...codexLines(id.approval), { timestamp: at(5), type: "response_item",
+  const approval = [...inFolder(codexLines(id.approval), dir), { timestamp: at(5), type: "response_item",
     payload: { type: "function_call", call_id: "call-run", name: "shell_command", arguments: JSON.stringify({ command: "rm -r build" }) } }];
   transcript(dir, "codex", id.approval, approval, quiet);
   await send(id.approval);
@@ -160,9 +160,10 @@ test("a Codex snapshot's whole session, whether this app's connection follows th
   const step = asked.blocks.find((block: any) => block.approval);
   assert.match(step.approval.requestId, UUID);
   step.approval.requestId = "(new for each request)";
-  assert.deepEqual(asked.session, codexSession(id.approval, approval, { status: "waiting" }));
-  assert.deepEqual(asked.blocks, [{ kind: "user", id: "475", at: Date.parse(at(2)), text: "Add a test." },
-    { kind: "agent", id: "872", at: Date.parse(at(3)), text: "Added it." },
+  assert.deepEqual(asked.session, codexSession(id.approval, approval, { folder: dir, status: "waiting" }));
+  const longer = dir.length - "/srv/example/notes".length; // an id is a place in the rollout
+  assert.deepEqual(asked.blocks, [{ kind: "user", id: String(475 + longer), at: Date.parse(at(2)), text: "Add a test." },
+    { kind: "agent", id: String(872 + longer), at: Date.parse(at(3)), text: "Added it." },
     { kind: "step", id: "call-run", at: Date.parse(at(5)), title: "Run", detail: "rm -r build", state: "running",
       approval: { requestId: "(new for each request)", state: "pending", asks: "rm -r build" } }]);
 
@@ -172,7 +173,7 @@ test("a Codex snapshot's whole session, whether this app's connection follows th
     { ...ended, timestamp: at(5) }];
   transcript(dir, "codex", id.followUps, followUps, quiet);
   const open = await snapshot(id.followUps);
-  assert.deepEqual(open.session, codexSession(id.followUps, followUps, { status: "waiting", asking: true }));
+  assert.deepEqual(open.session, codexSession(id.followUps, followUps, { instead: { why: "folder-gone" }, status: "waiting", asking: true }));
   const questionStep = (index: number, text: string, options: { label: string }[]) => {
     const asking = JSON.stringify(["request_user_input_async", "m1", index]);
     return { kind: "step", id: asking, at: Date.parse(at(5)), title: "Question", detail: text, state: "pending",
@@ -207,12 +208,12 @@ test("a Codex snapshot offers its question to set aside only when nothing else a
 
   // Followed, and Codex says it waits on the user's input, while its rollout holds an unanswered question: Codex's own
   // status shows, and nothing is offered to set aside.
-  const followed = [...codexLines(id.followed), asks("ask-1")];
+  const followed = [...inFolder(codexLines(id.followed), dir), asks("ask-1")];
   transcript(dir, "codex", id.followed, followed, quiet);
   assert.equal((await post(`/api/conversations/codex/${id.followed}/messages`, { text: "Go on.", requestId: id.followed })).status, 200);
   codex.notify("thread/status/changed", { threadId: id.followed, status: { type: "active", activeFlags: ["waitingOnUserInput"] } });
   const waiting = await until(() => snapshot(id.followed), (session) => session.status === "waiting");
-  assert.deepEqual(waiting, codexSession(id.followed, followed, { status: "waiting", asking: true }));
+  assert.deepEqual(waiting, codexSession(id.followed, followed, { folder: dir, status: "waiting", asking: true }));
 
   // Not followed, an unanswered question and open follow-up questions together: it waits and asks, and offers nothing
   // to set aside.
@@ -239,5 +240,5 @@ test("a Codex snapshot whose model list Codex cannot give offers no models", asy
   const id = "c2000007-0000-4000-8000-000000000007", lines = [...codexLines(id), ended];
   transcript(dir, "codex", id, lines);
   assert.deepEqual((await (await request(`/api/conversations/codex/${id}`)).json()).session,
-    codexSession(id, lines, { choices: { models: [], efforts: [], permissionModes: CODEX_MODES } }));
+    codexSession(id, lines, { instead: { why: "folder-gone" }, choices: { models: [], efforts: [], permissionModes: CODEX_MODES } }));
 });

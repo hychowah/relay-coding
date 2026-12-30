@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { ATTACHMENT_RETENTION, attachmentRoot, pruneAttachments } from "../src/attachments.ts";
 import { displayedClaudeAttachments, stageClaudeAttachments } from "../src/claude/claude-attachments.ts";
 import { createClaudeConversations } from "../src/claude/claude-conversations.ts";
-import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript, noQuestions } from "./fixture.ts";
+import { claudeAgents, claudeLines, said, setup, standInDaemon, transcript, noQuestions, inFolder } from "./fixture.ts";
 
 test("Claude Code stores the attachment privately and sends its reference only to the selected worker", async (t) => {
   const { post, request, dir, seen } = await setup(t);
@@ -21,7 +21,7 @@ test("Claude Code stores the attachment privately and sends its reference only t
     { id: short, sessionId: id, kind: "background", pid: process.pid, status: "waiting" },
     { id: "aaaaaaaa", sessionId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", kind: "background", pid: process.pid, status: "idle" },
   ];
-  const saved = transcript(dir, "claude", id, claudeLines);
+  const saved = transcript(dir, "claude", id, inFolder(claudeLines, dir));
   const config = join(dir, "claude"), root = join(dir, "data", "claude-attachments");
   mkdirSync(join(config, "daemon"), { recursive: true });
   writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key");

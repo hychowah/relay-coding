@@ -56,7 +56,7 @@ function activityOf(summary: agy.Summary, file: TranscriptFile, live: Antigravit
   const requests = [...live?.requests.values() ?? []];
   if (requests.some((request) => request.followUp)) return { status: "waiting", asking: true };
   if (requests.length) return { status: "waiting" };
-  return live?.preparing || live?.turnStartedAt || otherProgram(summary, file, live) ? { status: "running" } : { status: "idle", ...atRest() };
+  return live?.preparing || live?.turnStartedAt || otherProgram(summary, file, live) ? { status: "running" } : { status: "idle", ...atRest(), ...(live?.process || (summary.working && notOwn(summary, live)) ? {} : { needsFolder: true as const }) };
 }
 
 // Its row: agy's title, else its first prompt, bounded as every agent's title is.

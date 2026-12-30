@@ -46,7 +46,7 @@ export function sentTo({ id, to }, side) {
 }
 
 /**
- * Sends to `sides` what the user saw, by `post(side, {text, requestId})`, which gives the API's outcome. The first press
+ * Sends to `sides` what the user saw, by `post(side, {text, requestId})`, which gives the API's outcome, with `agent` where another agent than the side's own got it. The first press
  * sends to all; once it is sent, only to those not known to have it. Answers when each has ended.
  */
 export async function sendGroupMessage(record, sides, post) {
@@ -68,7 +68,7 @@ export async function sendGroupMessage(record, sides, post) {
     out.delete(`${record.id}|${side}`);
     // The server answers an ID it calls unconfirmed the same for good, so the user's next try takes a new one. Without an
     // answer it may still know the send by this ID, which then stays.
-    const spent = body.unconfirmed && !KNOWS_BY_REQUEST.includes(side.split(':')[0]);
+    const spent = body.unconfirmed && !KNOWS_BY_REQUEST.includes(outcome.agent ?? side.split(':')[0]);
     settle(side, ok ? { how: body.status === 'queued' ? 'queued' : 'sent' }
       : { how: 'failed', error: body.staleClaim ? `${body.error} Open the session in Workspace to resume it.` : sendError(outcome), ...(spent ? {} : { requestId: tries[side] }) }, tries[side]);
   }));

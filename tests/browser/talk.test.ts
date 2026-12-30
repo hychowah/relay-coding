@@ -10,9 +10,11 @@ const answer = (parts: object) => JSON.stringify({ check: '{check}', lead: 'Two 
   { text: 'It asks what to do with files that name no version.', source: '{decision:Should a file without}', about: [] },
   { text: 'It measures the import before it changes anything.', source: '{source:Measuring the import}', about: [`{session:${SLOW}}`] }], ...parts });
 
-async function scene(t: TestContext, options: object) {
+async function scene(t: TestContext, options: object, before: (s: Awaited<ReturnType<typeof graphScene>>) => unknown = () => {}) {
   t.mock.method(console, 'info', () => {});
-  const s = await graphScene(t, options, true), { page } = s, panel = overlay(page), part = panel.locator('.assistant');
+  const s = await graphScene(t, options, true);
+  await before(s);
+  const { page } = s, panel = overlay(page), part = panel.locator('.assistant');
   s.sealed.set({ reply: JSON.stringify({ check: '{check}', summary: 'One session asks.' }), talk: answer({}) });
   await s.openGraph();
   await page.getByRole('button', { name: YOU }).click();
@@ -114,6 +116,15 @@ for (const [device, options] of [['a computer', { viewport }], ['a phone', PHONE
     await panel.getByText(`Sent to ${SLOW}.`).waitFor();
     assert.deepEqual(s.daemon.requests.map(({ text, short }) => [text, short]), [['Start with the slow step, please.', s.sides.works.split(':')[1]!.slice(0, 8)]]);
     assert.equal(await offer.count(), 0);
+    // Who got it stays, also once that session can get nothing more.
+    if (options !== PHONE) {
+      const cut = (graph: any) => { for (const { sessions } of graph.projects) for (const one of sessions) if (one.key === s.sides.works) one.instead = { why: 'folder-gone', to: { conversation: { agent: 'claude', id: s.sides.lead.split(':')[1] }, title: 'Repo orchestrator', status: 'running' } }; return graph; };
+      await page.route('**/api/graph', async (route) => route.fulfill({ json: cut(await (await s.request('/api/graph')).json()) }));
+      await page.reload();
+      await page.getByRole('button', { name: 'Ask', exact: true }).click();
+      await panel.getByText(`Sent to ${SLOW}.`).waitFor();
+      await page.unroute('**/api/graph');
+    }
     // The next one is not wanted.
     await s.ask('Write it again.');
     await offer.getByRole('button', { name: 'Discard' }).click({ timeout: 15_000 });
@@ -142,4 +153,25 @@ test("the agents' marks take nothing of the numbers' looks", { timeout: 60_000 }
   const looks = await marks.evaluateAll((all) => [...new Set(all.map((mark) => { const { backgroundColor, borderRadius, minWidth, padding } = getComputedStyle(mark); return JSON.stringify({ backgroundColor, borderRadius, minWidth, padding, low: mark.getBoundingClientRect().height < 24 }); }))]);
   assert.deepEqual(looks.map((look) => JSON.parse(look)), [{ backgroundColor: 'rgba(0, 0, 0, 0)', borderRadius: '0px', minWidth: 'auto', padding: '0px', low: true }]);
   assert.deepEqual(s.failures, []);
+});
+
+test('a message for a session whose folder was removed names the orchestrator before Send and after, and with none can only be discarded', { timeout: 90_000 }, async (t) => {
+  const title = 'Sort the old photos', line = `This is for the session “${title}”. That session cannot go on, so it goes to you:`;
+  const s = await scene(t, { viewport }, async (s) => { await s.say(s.sides.lead, s.session(title, `${s.dir}/removed`, 5), 'brief', 'Build this change as the plan says.'); }), { panel, page } = s;
+  s.sealed.set({ reply: '{}', talk: answer({ points: [], message: { session: `{session:${title}}`, text: 'Sort by month.' } }) });
+  await s.ask('Get the photos going.');
+  const offer = panel.getByRole('group', { name: 'Message to Repo orchestrator' });
+  await offer.getByText(`“${title}” cannot go on, so Repo orchestrator gets this message, under this line: “${line}”`).waitFor({ timeout: 15_000 });
+  await offer.getByRole('button', { name: 'Send' }).click();
+  await wentOut(page);
+  await panel.getByText('Sent to Repo orchestrator.').waitFor();
+  assert.deepEqual(s.daemon.requests.map(({ text, short }) => [text, short]), [[`${line}\n\nSort by month.`, s.sides.lead.split(':')[1]!.slice(0, 8)]]);
+
+  s.db.prepare('DELETE FROM orchestrators WHERE session = ?').run(s.sides.lead);
+  await s.ask('Write it again.');
+  const lost = panel.getByRole('group', { name: `Message to ${title}` });
+  await lost.getByText('This session can no longer get messages, and this app finds no orchestrator of its project to ask instead.').waitFor({ timeout: 15_000 });
+  assert.deepEqual(await lost.getByRole('button').allInnerTexts(), ['Discard']);
+  await panel.getByText('Sent to Repo orchestrator.').waitFor();
+  assert.deepEqual([s.daemon.requests.length, s.failures], [1, []]);
 });

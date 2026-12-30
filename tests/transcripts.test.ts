@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { decoder, places } from "../src/claude/claude-transcript.ts";
 import { messages, present, watchTranscript } from "../src/transcripts.ts";
-import { at, base, claudeAgents, claudeLines, codexItem, codexLines, recentConversation, said, setup, transcript, updateStream } from "./fixture.ts";
+import { at, base, claudeAgents, claudeLines, codexItem, codexLines, recentConversation, said, setup, transcript, updateStream, inFolder } from "./fixture.ts";
 
 test("a watch of a transcript that does not exist yet fires when it appears", async (t) => {
   const { dir } = await setup(t);
@@ -245,7 +245,7 @@ test("the update stream says a followed Codex conversation changed when Codex's 
   const { app, codex, post, dir } = await setup(t);
   t.mock.method(console, "info", () => {}); // the send's record
   const id = randomUUID();
-  transcript(dir, "codex", id, [...codexLines(id), { timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } }]);
+  transcript(dir, "codex", id, [...inFolder(codexLines(id), dir), { timestamp: at(4), type: "event_msg", payload: { type: "task_complete" } }]);
   assert.equal((await post(`/api/conversations/codex/${id}/messages`, { text: "Go on.", requestId: randomUUID() })).status, 200);
   const updates = await updateStream(app, t);
   assert.equal((await updates.follow({ agent: "codex", id })).status, 200);

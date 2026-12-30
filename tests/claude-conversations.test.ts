@@ -524,7 +524,7 @@ test("a stopped session whose folder is gone says so to a resume and a send, and
   claudeAgents.ran();
   const gone = "the folder this session ran in no longer exists, so it cannot go on.";
   assert.deepEqual(await (await post(`${path}/resume`, {})).json(), { error: `The conversation was not resumed: ${gone}` });
-  assert.deepEqual(await (await post(`${path}/messages`, { text: "Go on.", resume: true, requestId: randomUUID() })).json(), { error: `The message was not sent: ${gone}` });
+  assert.deepEqual(await (await post(`${path}/messages`, { text: "Go on.", resume: true, requestId: randomUUID() })).json(), { error: "This session cannot get messages now, because its folder was removed. Nothing was sent." });
   assert.deepEqual(claudeAgents.ran(), []);
 });
 

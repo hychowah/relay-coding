@@ -15,8 +15,8 @@ type Conversation = { agent: Agent; id: string };
 /** `session` wrote the text it rests on at `at`; `about` has every session it is about, that one first. */
 export interface Point { text: string; session: Side; at: number; about: Side[] }
 export interface TalkAnswer { lead: string; points: Point[]; message?: { session: Side; conversation: Conversation; text: string } }
-/** One question. `waits`: it has not gone yet. `told`: every project its answer may speak of. `sent`: what became of the message it offers. */
-export interface Turn { id: string; at: number; question: string; about?: Side; waits?: true; told: Side[]; answer?: TalkAnswer; failed?: string; sent?: "sending" | "sent" | "unknown" | "dropped" }
+/** One question. `waits`: it has not gone yet. `told`: every project its answer may speak of. `sent`: what became of the message it offers, and `went` who got it, by name, where that is not the session it was for. */
+export interface Turn { id: string; at: number; question: string; about?: Side; waits?: true; told: Side[]; answer?: TalkAnswer; failed?: string; sent?: "sending" | "sent" | "unknown" | "dropped"; went?: string }
 
 /** The message for `turn`, and what it carried. `facts`: of the one session it is about, or of all. */
 export function questionFor(facts: ReportFacts, { id, question, about }: Turn, before: Turn[]): { text: string; carried: Carried } {

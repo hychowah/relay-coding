@@ -47,7 +47,8 @@ import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskR
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
 import { createVisits } from "./visits.ts";
-import { createSessionGraph } from "./session-graph.ts";
+import { createOneReceiver } from "./one-receiver.ts";
+import { WHY_NOT, createSessionGraph, type Instead } from "./session-graph.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { groupOf, hiddenIn, placeIn } from "./workspaces/places.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
@@ -661,6 +662,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     await workspaces.relistFor(folders);
     return (await workspaces.listed()).map(({ target, sessionFolders }) => ({ id: target.id, folders: sessionFolders }));
   }, assistantDir);
+  const sideOf = ({ agent, id }: { agent: Agent; id: string }): Side => `${agent}:${id}`;
   const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
@@ -671,6 +673,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
   };
+  const oneReceiver = createOneReceiver();
   const questions = createDecisions({ mailbox, settled: new SettledQuestions(dataDir), queued: inQueue });
   // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.
   const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await workspaces.places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
@@ -678,9 +681,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     sameRequest: (side) => conversationOf(side).agent === "antigravity" });
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
     places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
+  const setNotWaiting = ({ agent, id }: { agent: Agent; id: string }, asked: string) => { dismissed.set(agent, id, asked); void orchestrators.check(); };
+  /** The same once another session got the answer, which stands whether or not this can be saved. */
+  const setAsideAfter: typeof setNotWaiting = (conversation, asked) => { try { setNotWaiting(conversation, asked); } catch { console.warn("That an answered reply no longer waits could not be saved."); } };
   // The user's one list of what needs them (for-you.ts), with the graph the screen draws.
   const choices = new ForYouChoices(dataDir), forYou = createForYou({ graph: graph.read, read: ({ agent, id }) => agents[agent].read(id), mailbox, decisions: questions, store: choices,
-    notWaiting: ({ agent, id }, asked) => { dismissed.set(agent, id, asked); void orchestrators.check(); },
+    notWaiting: setNotWaiting, answered: setAsideAfter,
     dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"),
     notes: () => assistant.notes(), settle: (matters) => assistant.settle(matters) });
   // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
@@ -822,7 +828,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       throw error;
     }
     if (!opened) return c.json({ error: "This conversation has no transcript here." }, 404);
-    const { listed, page } = opened;
+    const { listed, page } = opened, instead = await graph.insteadOf({ agent, id }, listed);
     const place = placeIn(await workspaces.listed(), listed.folder), where = pathOf(listed.folder), files = mailbox.files(`${agent}:${id}`);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
@@ -832,7 +838,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
       ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
-      ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
+      ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), ...(instead ? { instead } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
     }, blocks: page.blocks, before: transcriptCursor(opened.before), ...("unavailable" in files ? files.missing ? { files: [] } : { filesUnavailable: true } : { files }) });
   });
 
@@ -1070,19 +1076,39 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const agent = c.req.param("agent") as DrivenAgent;
     const options = sendOptions(agent, text, files, input);
     if ("refused" in options) return c.json({ error: options.refused }, 400);
-    const send = (request: string, delivered?: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, delivered);
+    // The session the words are for, where that cannot get them and this one, its project's orchestrator, does.
+    const { meantFor } = input, to = { agent, id };
+    if (meantFor !== undefined && (!isSide(meantFor) || !meantFor.includes(":") || meantFor.startsWith("orchestrator:") || input.answerTo !== undefined)) return c.json({ error: "Not a session." }, 400);
+    const meant = meantFor === undefined ? to : conversationOf(meantFor as Side);
+    const words = { meant: sideOf(meant), to: sideOf(to), text, ...(isDecision(input.decision) ? { decision: input.decision } : {}) };
+    let instead: Instead | undefined;
+    const send = async (request: string, delivered: () => void = () => {}): Promise<Delivery> => {
+      const deliver = (there: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, there);
+      if (input.projectAsk !== undefined) return deliver(delivered); // the ask keeps what may have arrived (project-asks.ts)
+      const sent = await oneReceiver.send(words, request, (over) => deliver(() => { over(); delivered(); }));
+      return sent === "elsewhere" ? { kind: "refused", why: "question-closed", reason: "An earlier try may have reached another session, so this did not go to a second one. Look in the chats first" } : sent;
+    };
+    // Who gets the words is decided again at the send. For a decision in For you its list says it (forYou.answer).
+    // An answer to a session's own form is only for that session, which refuses it itself when nothing runs it.
+    if (input.answerTo === undefined && (input.decision === undefined || String(input.decision).startsWith("asked:"))) {
+      const found = await agents[meant.agent].read(meant.id).catch(() => undefined);
+      instead = found && await graph.insteadOf(meant, found.listed);
+      const gets = instead ? instead.to?.conversation : meant;
+      if (gets?.agent !== agent || gets.id !== id) return c.json({ error: meantFor === undefined ? `This session cannot get messages now, because ${WHY_NOT[instead?.why ?? "folder-gone"]}. Nothing was sent.`
+        : "Who can get this message has changed. Nothing was sent. Look at it again, then send." }, 409);
+    }
     // `more`: what the answer also says, whatever became of the message.
     const answer = async (sent: Delivery, more: object = {}) => {
-      if (sent.kind === "sent" || sent.kind === "queued") await userAt({ agent, id });
+      if (sent.kind === "sent" || sent.kind === "queued") await userAt(meant);
       if (sent.kind === "sent") return c.json({ ...sent.answer, ...more });
       if (sent.kind === "queued") return c.json({ status: "queued", ...more });
       return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why && sent.why !== "cannot-continue" ? 409 : 502);
     };
     const decision = input.decision;
     if (input.projectAsk !== undefined) {
-      const { step, ...press } = askPress(input.projectAsk, `${agent}:${id}`) ?? {};
+      const { step, ...press } = askPress(input.projectAsk, `${meant.agent}:${meant.id}`) ?? {};
       if (!step || !SENDS.includes(step as AskStep) || files.length || decision !== undefined || input.answerTo !== undefined) return c.json({ error: "Invalid ask of another project." }, 400);
-      const pressed = await asks.press(press as AskPress, step as AskStep, `${agent}:${id}`, send);
+      const pressed = await asks.press(press as AskPress, step as AskStep, `${agent}:${id}`, send, !!instead);
       return "refused" in pressed ? askRefused(c, pressed) : answer(pressed.sent, { ask: pressed.ask });
     }
     if (decision === undefined) return answer(await send(requestId));
@@ -1090,10 +1116,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!isDecision(decision) || input.answerTo !== undefined) return c.json({ error: "Not a decision." }, 400);
     // Or the message the page assistant wrote for this session, as the user left it.
     if (decision.startsWith("asked:")) {
-      const offered = await assistant.sendMessage(decision.slice("asked:".length), { agent, id }, async () => { const sent = await send(requestId); return { sent, ...(sent.kind === "refused" ? {} : { how: sent.kind === "unconfirmed" ? "unknown" as const : "sent" as const }) }; });
+      const offered = await assistant.sendMessage(decision.slice("asked:".length), meant, async () => { const sent = await send(requestId); return { sent, ...(sent.kind === "refused" ? {} : { how: sent.kind === "unconfirmed" ? "unknown" as const : "sent" as const }) }; }, instead?.to?.title);
       return "refused" in offered ? c.json({ error: "This message was sent or discarded already, or its session changed." }, 409) : answer(offered.sent);
     }
-    const answered = await forYou.answer(decision, { agent, id }, requestId, (delivered) => send(requestId, delivered));
+    const answered = await forYou.answer(decision, meant, requestId, (delivered) => send(requestId, delivered), to);
     return "refused" in answered ? notAnswered(c, answered.refused) : answer(answered.sent);
   });
   const askRefused = (c: Context, { refused, why, askedBefore }: AskRefusal) => c.json({ error: refused, ...(askedBefore !== undefined ? { askedBefore } : {}) }, why === "unreadable" ? 502 : why === "unsaved" ? 500 : 409);
@@ -1256,8 +1282,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { requestId } = await body(c);
     if (c.req.param("agent") !== "antigravity" || typeof requestId !== "string")
       return c.json({ error: "Expected an Antigravity follow-up ID." }, 400);
-    return antigravity.withdraw(c.req.param("id")!, requestId)
-      ? c.json({ ok: true }) : c.json({ error: "This message is no longer waiting." }, 409);
+    const id = c.req.param("id")!, taken = antigravity.withdraw(id, requestId);
+    if (taken === "unwritten") oneReceiver.withdrawn(sideOf({ agent: "antigravity", id }), requestId);
+    return taken ? c.json({ ok: true }) : c.json({ error: "This message is no longer waiting." }, 409);
   });
   // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
   // runs) and the conversation stays.

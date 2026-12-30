@@ -114,15 +114,18 @@ export function dropText(path, went) {
   shown.get(path)?.dropped?.(text);
 }
 
+/** Whether `text` is the last attempt's with the line of another receiver above it or gone. */
+const moved = (last, text, draft) => last?.draft === draft && (!last.text || !text || last.text.endsWith(`\n\n${text}`) || text.endsWith(`\n\n${last.text}`));
 /**
  * A send of `text` starts; `draft`, when it differs, is the typed text it was made from (text with mentions added,
  * mentions.js), and `about` names what it answers for `settled`. Answers its request ID: the last
- * attempt's, while the text, files and question are the same.
+ * attempt's, while the text, files and question are the same. The line that a changed receiver puts above the same typed
+ * text, or takes away, keeps it too: the server sends one request to one receiver only (src/one-receiver.ts).
  */
 export function startSend(path, { text, draft = text, answerTo, about = answerTo }) {
   const record = read(path) ?? { text: draft };
-  if (record.attempt?.text !== text || record.attempt?.answerTo !== answerTo)
-    record.attempt = { text, answerTo, requestId: uuid() };
+  const last = record.attempt, again = !!last && last.answerTo === answerTo && (last.text === text || moved(last, text, draft));
+  record.attempt = { text, draft, answerTo, requestId: again ? last.requestId : uuid() };
   record.sending = Date.now();
   delete record.error;
   out.set(path, about);

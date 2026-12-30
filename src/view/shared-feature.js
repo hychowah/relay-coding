@@ -1,7 +1,7 @@
 // A feature that sessions of several projects build together: how far each half is, what was decided, which merges first
 // and what they said to each other, with one message to all of them (group-message.js).
 import { duration, html, useEffect, useState } from './ui.js';
-import { postMessage } from './composer-send.js';
+import { nobodyFor, lineFor, messageFor, postMessage } from './composer-send.js';
 import { editGroupMessage, nextGroupMessage, onGroupMessage, openGroupMessage, sendGroupMessage, sentTo } from './group-message.js';
 import { MessageList } from './messages.js';
 import { StageBar, stageLabel } from './change-progress.js';
@@ -41,32 +41,39 @@ export function SharedFeature({ feature, graph, sessions, stamp, app }) {
 
 const conversationOf = ({ session: { conversation } }) => `${conversation.agent}:${conversation.id}`;
 const WENT = { sending: 'Sending…', sent: 'Sent', queued: 'Queued' };
+/** Who gets the message for a half, where its session cannot: its project's orchestrator, or nobody. */
+const Receiver = ({ half: { session, session: { instead } } }) => instead && html`<p class="quiet">${instead.to ? `Cannot go on, so ${instead.to.title} gets it, under this line: “${lineFor(session)}”` : nobodyFor(instead)}</p>`;
 /** `members`: the conversations of the whole feature, also those that do not show; `halves`: those that get the message. */
 function MessageAll({ members, halves, whole, app }) {
   const [message, setMessage] = useState(() => openGroupMessage(members));
   useEffect(() => onGroupMessage((changed) => setMessage((shown) => shown.id === changed.id ? changed : shown)), []);
   const send = async (to) => {
-    await sendGroupMessage({ ...message, members }, to.map(conversationOf), (side, payload) => postMessage(to.find((half) => conversationOf(half) === side).session, payload));
+    await sendGroupMessage({ ...message, members }, to.map(conversationOf), (side, { text, requestId }) => {
+      const { session } = to.find((half) => conversationOf(half) === side), { instead } = session;
+      return postMessage(session, { text: messageFor(session, text, instead), requestId }, [], instead).then((outcome) => ({ ...outcome, ...(instead?.to ? { agent: instead.to.conversation.agent } : {}) }));
+    });
     await app.reloadBar();
   };
-  const all = !whole ? `the ${halves.length} sessions that show` : halves.length === 2 ? 'both sessions' : `all ${halves.length} sessions`;
+  // One that nobody can get a message for gets none; whether another gets it stands beside its name before the press.
+  const takers = halves.filter(({ session: { instead } }) => !instead || instead.to), moved = halves.some(({ session: { instead } }) => instead);
+  const all = moved ? listOf(takers.map((half) => half.session.instead?.to.title ?? half.name)) : !whole ? `the ${halves.length} sessions that show` : halves.length === 2 ? 'both sessions' : `all ${halves.length} sessions`;
   const sending = halves.some((half) => sentTo(message, conversationOf(half))?.how === 'sending');
   const field = (rows, placeholder) => html`<textarea aria-label=${`Message ${all}`} placeholder=${placeholder} rows=${rows} value=${message.text} onInput=${(event) => setMessage(editGroupMessage(message, members, event.target.value))}></textarea>`;
-  const button = (label) => html`<button type="button" class="primary" aria-label=${`Send to ${all}`} disabled=${!message.text.trim()} onClick=${() => send(halves)}>${label}</button>`;
+  const button = (label) => html`<button type="button" class="primary" aria-label=${`Send to ${all}`} disabled=${!message.text.trim() || !takers.length} onClick=${() => send(takers)}>${label}</button>`;
   // On a phone it is the panel's box at the bottom. Who gets the message stands beside its button, and once it is sent how it went for each.
-  if (app.phone && !message.sent) return html`<section class="message-all in-panel"><div class="composer">
+  if (app.phone && !message.sent && takers.length) return html`<section class="message-all in-panel">${halves.filter(({ session }) => session.instead).map((half) => html`<div key=${conversationOf(half)}><strong>${half.name}</strong><${Receiver} half=${half} /></div>`)}<div class="composer">
     ${field(1, `Message ${all}`)}
     <div class="composer-row"><span class="quiet">To ${all}</span><span class="spacer"></span>${button('Send')}</div></div></section>`;
-  return html`<section class="message-all ${app.phone ? 'in-panel' : ''}"><h3>Message ${all}</h3>
+  return html`<section class="message-all ${app.phone ? 'in-panel' : ''}"><h3>Message ${all || 'the sessions'}</h3>
     ${message.sent ? html`<p class="said">${message.text}</p>`
-      : field(2)}
+      : takers.length > 0 && field(2)}
     <ul>${halves.map((half) => {
-      const went = sentTo(message, conversationOf(half)), missing = message.sent && !WENT[went?.how];
-      return html`<li key=${conversationOf(half)}><span><strong>${half.name}</strong> <span class="quiet">${half.project}</span></span>
+      const went = sentTo(message, conversationOf(half)), missing = message.sent && !WENT[went?.how], can = takers.includes(half);
+      return html`<li key=${conversationOf(half)}><span><strong>${half.name}</strong> <span class="quiet">${half.project}</span>${!WENT[went?.how] && html`<${Receiver} half=${half} />`}</span>
         ${message.sent && html`<span role="status">${WENT[went?.how] ?? (went ? '' : 'Not sent')}</span>`}
-        ${missing && html`${went && html`<p class="error" role="status">${went.error}</p>`}<button type="button" onClick=${() => send([half])}>${went ? 'Send again' : 'Send'}</button>`}</li>`;
+        ${missing && html`${went && html`<p class="error" role="status">${went.error}</p>`}${can && html`<button type="button" onClick=${() => send([half])}>${went ? 'Send again' : 'Send'}</button>`}`}</li>`;
     })}</ul>
     <div class="actions">${message.sent ? html`<button type="button" disabled=${sending} onClick=${() => setMessage(nextGroupMessage(message, members))}>Write another message</button>`
-      : button(`Send to ${all}`)}</div>
+      : takers.length > 0 && button(`Send to ${all}`)}</div>
   </section>`;
 }

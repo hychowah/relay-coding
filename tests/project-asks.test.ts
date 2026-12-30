@@ -27,9 +27,9 @@ function world(t: TestContext, agent = "claude") {
     file: join(dir, "project-asks.json"),
     of, one, possible: () => asks.possible(session, log, projects, { own: "/srv/repo" }),
     covers: (question: { text: string; at: number; choices: string[]; files?: never[] }) => asks.covers(session, question, of()),
-    press(step: AskStep, to: string, end: () => any = () => ({ kind: "sent" }), view: AskPress | AskView = one()) {
+    press(step: AskStep, to: string, end: () => any = () => ({ kind: "sent" }), view: AskPress | AskView = one(), instead = false) {
       const { id, rev } = view, own = typeof view.own === "object" ? view.own : undefined;
-      return asks.press({ id, rev, session, own }, step, to, async (requestId, delivered) => { sent.push({ to, requestId }); const how = await end(); if (how.kind === "sent") delivered(); else if (how.late) how.late(delivered); return how; });
+      return asks.press({ id, rev, session, own }, step, to, async (requestId, delivered) => { sent.push({ to, requestId }); const how = await end(); if (how.kind === "sent") delivered(); else if (how.late) how.late(delivered); return how; }, instead);
     },
     settle: (action: "arrived" | "missed" | "dismiss", { id, rev }: AskView) => asks.settle({ id, rev, session }, action) };
 }
@@ -235,4 +235,18 @@ test("a project whose Git data is in a folder of its own is named by its working
   for (const name of ["atlas", "/srv/atlas", "/srv/atlas/", git, ".git-local"]) assert.deepEqual([asked(name).project, asked(name).holder, asked(name).problem], [git, w.lead, undefined], name);
   assert.equal(asks.of(w.session, w.log, projects, { own: git })[0]!.problem, "own");
   assert.deepEqual(asks.possible(w.session, w.log, projects, { own: "/srv/repo" }).map(({ project, named }) => [project, named]), [[git, "atlas"], ["/srv/ledger", "ledger"]]);
+});
+
+test("the asking session's message goes to another only where the caller found that one gets it, and the ask keeps who did", async (t) => {
+  const it = world(t), other = `claude:${randomUUID()}`, lost = () => ({ kind: "unconfirmed", reason: "No answer" });
+  assert.ok("refused" in await it.press("keep", other));
+  await it.press("ask", it.lead);
+  await it.press("tell", other, lost, it.one(), true);
+  assert.deepEqual([it.one().how, it.one().toldTo, it.one().offers], ["unconfirmed", other, ["arrived", "missed"]]);
+  it.start();
+  assert.equal(it.one().toldTo, other);
+  await it.settle("missed", it.one());
+  await it.press("tell", it.session);
+  assert.deepEqual([it.of(), it.sent.map(({ to }) => to)], [[], [it.lead, other, it.session]]);
+  assert.equal(new Set(it.sent.map(({ requestId }) => requestId)).size, 3);
 });

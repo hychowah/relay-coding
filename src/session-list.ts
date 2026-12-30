@@ -49,7 +49,7 @@ export const canFinish = (activity: SessionActivity) => activity.status === "idl
 /** A conversation in the listing without a cut. `uncertain`: its agent could not say which conversations run, so a row
     that looks idle may be working. `finished`: by hand or by automatic cleanup, as the sidebar decides it. `firstPrompt` reads the
     transcript, unlike the rest. */
-export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryAt"> & { uncertain: boolean; finished: boolean; firstPrompt?: FirstPrompt };
+export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryAt"> & Pick<SessionActivity, "needsFolder"> & { uncertain: boolean; finished: boolean; firstPrompt?: FirstPrompt };
 
 /**
  * The two listings over the same candidates.
@@ -113,7 +113,7 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       if (looked && !looked.listed && live(rowOf(agent, looked.row))) looked = await look(() => true);
       if (!looked?.listed) continue;
       const row = rowOf(agent, looked.row), finished = !!await of({ agent, candidate, warning }).how(row, looked.messages);
-      rows.push({ ...row, startedAt: looked.row.startedAt, lastReply: looked.row.lastReply, lastEntryAt: looked.row.lastEntryAt, uncertain: !!warning, finished, firstPrompt: looked.messages?.firstPrompt });
+      rows.push({ ...row, startedAt: looked.row.startedAt, lastReply: looked.row.lastReply, lastEntryAt: looked.row.lastEntryAt, uncertain: !!warning, finished, ...(looked.row.activity.needsFolder ? { needsFolder: true as const } : {}), firstPrompt: looked.messages?.firstPrompt });
     }
     return { rows, warning: warningOf(answers) };
   }

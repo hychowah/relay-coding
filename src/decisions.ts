@@ -49,11 +49,12 @@ export function createDecisions({ mailbox, settled, queued }: { mailbox: Pick<Ma
     /**
      * Sends the user's answer with `send`, or answers why not. `send` calls `delivered` once the session has the answer,
      * however late, and that settles the question. The request that already waits in the queue may be sent again.
+     * `conversation` asked it, and `to` gets the answer, where that is another.
      */
-    async answer<T>(id: string, conversation: Conversation, requestId: string, send: (delivered: () => void) => Promise<T>): Promise<{ sent: T } | { refused: Refusal }> {
+    async answer<T>(id: string, conversation: Conversation, requestId: string, send: (delivered: () => void) => Promise<T>, to = conversation): Promise<{ sent: T } | { refused: Refusal }> {
       const refused = refusal(id, conversation), under = answers.get(id);
       if (refused && !(refused === "answering" && !under!.sending && under!.requestId === requestId)) return { refused };
-      const answer: Answer = { conversation, requestId, sending: true };
+      const answer: Answer = { conversation: to, requestId, sending: true };
       answers.set(id, answer);
       try { return { sent: await send(() => { answer.arrivedAt = Date.now(); setAside.delete(id); settled.addDelivered(id); }) }; }
       finally { answer.sending = false; }

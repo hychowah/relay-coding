@@ -1,13 +1,13 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { agentNames, DRIVEN_AGENTS, type DrivenAgent, type Target } from "./config.ts";
+import { agentNames, AGENTS, type Agent, type Target } from "./config.ts";
 import type { Draft, DraftStore } from "./store.ts";
 
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
 
-// The agents a draft may choose, by name: "Claude Code, Codex, or Antigravity".
-const agentList = new Intl.ListFormat("en", { type: "disjunction" }).format(DRIVEN_AGENTS.map((agent) => agentNames[agent]));
+// The agents a draft may choose, by name: "Claude Code, Codex, Antigravity, or OpenCode".
+const agentList = new Intl.ListFormat("en", { type: "disjunction" }).format(AGENTS.map((agent) => agentNames[agent]));
 const instructions = `Hands a written request to a ${agentList} session in a configured repository.
 1. Call sessions.targets to list the repositories and the agents each allows.
 2. Call sessions.draft with a self-contained request (include the links it needs) and a short title.
@@ -23,7 +23,7 @@ const operations = [
   { name: "sessions.draft", description: "Save a request for the user to review. It starts nothing. Present the returned intent so the user can press Start.",
     inputSchema: { type: "object", properties: {
       targetId: text,
-      agent: { type: "string", enum: [...DRIVEN_AGENTS], description: "Defaults to the target's first agent." },
+      agent: { type: "string", enum: [...AGENTS], description: "Defaults to the target's first agent." },
       request: { type: "string", minLength: 1, maxLength: MAX_REQUEST },
       title: { type: "string", maxLength: MAX_TITLE },
     }, required: ["targetId", "request"], additionalProperties: false } },
@@ -79,7 +79,7 @@ export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pi
       keys(["targetId", "agent", "request", "title"]);
       const target = typeof args.targetId === "string" ? targets.find(({ id }) => id === args.targetId) : undefined;
       if (!target) throw new InputError("Unknown targetId. Use sessions.targets.");
-      const agent = (args.agent ?? target.agents[0]) as DrivenAgent;
+      const agent = (args.agent ?? target.agents[0]) as Agent;
       if (!target.agents.includes(agent)) throw new InputError(`${target.name} allows ${target.agents.join(" or ")}.`);
       const request = bounded(args.request, MAX_REQUEST, "request");
       const title = args.title === undefined ? `Request for ${target.name}` : bounded(args.title, MAX_TITLE, "title");

@@ -752,9 +752,4 @@ test("a session at rest whose folder is gone gets no message, and its project's 
   assert.deepEqual([await instead(cut), await instead(lead)], [{ why: "folder-gone" }, { why: "folder-gone" }], "the orchestrator is cut off too, and has nobody to stand in for it");
   delete row(lead).needsFolder;
   assert.deepEqual([(await instead(cut))!.to!.title, await instead(lead)], ["Relay orchestrator", undefined], "it still runs");
-  // An agent whose sessions are only read: nobody stands in, whether the folder is there or not.
-  for (const folder of [dir, gone]) {
-    Object.assign(row(cut), { agent: "opencode", folder });
-    assert.deepEqual(await instead(cut), { why: "read-only" });
-  }
 });

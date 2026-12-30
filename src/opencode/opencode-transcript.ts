@@ -33,10 +33,10 @@ const UNSUPPORTED = "This OpenCode version is not supported. This app reads Open
  * One top-level session that is not archived. Its text is untrusted and unbounded. `turn`: `open`, its newest answer is
  * not finished; `between`, a prompt or finished tool calls that an answer should follow at once; `ended`. A process that
  * died leaves `open` or `between` for ever, so neither alone means that it works. `lastMessageAt` is the position of its
- * newest message, or 0. `mark` changes whenever what a page shows may have changed.
+ * newest message, or 0. `prompt`: the message that began a turn that has not ended. `mark` changes whenever what a page shows may have changed.
  */
 export interface Session { id: string; title: string; folder: string; startedAt: number; lastWriteAt: number; lastMessageAt: number;
-  turn: "open" | "between" | "ended"; model?: string; effort?: string; mark: string }
+  turn: "open" | "between" | "ended"; prompt?: string; model?: string; effort?: string; mark: string }
 
 /** One message as the screen reads it. Its position is when it was created (ms): it stays the same across reads and
     grows with each new message. `writtenAt`: when it was finished, or last written while it is not (ms). */
@@ -80,13 +80,20 @@ const NEWEST = `SELECT id, time_updated, data, (SELECT max(time_updated) FROM pa
     (SELECT count(*) || '.' || coalesce(sum(octet_length(data)), 0) FROM part WHERE message_id = message.id) AS parts
   FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT 20`;
 
+// The message that began the turn of message `?`: OpenCode adds messages of its own on the way, when it shortens the session by itself.
+const BEGAN = `SELECT id FROM message AS m WHERE session_id = ?1 AND (time_created, id) <= (SELECT time_created, id FROM message WHERE id = ?2)
+    AND CASE WHEN json_valid(data) THEN data ->> '$.role' END = 'user'
+    AND NOT EXISTS (SELECT 1 FROM part WHERE message_id = m.id AND CASE WHEN json_valid(data)
+      THEN (data ->> '$.type' = 'compaction' AND data ->> '$.auto') OR data ->> '$.metadata.compaction_continue' END)
+  ORDER BY time_created DESC, id DESC LIMIT 1`;
+
 const isAnswer = (data: any) => data?.role === "assistant";
 const isOver = (data: any) => !!num(data?.time?.completed) || !!data?.error;
 
 function sessionOf(database: DatabaseSync, row: Row): Session | undefined {
   const folder = str(row.directory).replace(/(.)\/+$/, "$1");
   if (typeof row.id !== "string" || !isAbsolute(folder)) return;
-  let data = json(row.data), turn: Session["turn"] = "ended", lastWriteAt = Math.max(num(row.time_updated), num(row.message_written), num(row.parts_written));
+  let data = json(row.data), prompt = isAnswer(data) ? str(data.parentID) : str(row.message), turn: Session["turn"] = "ended", lastWriteAt = Math.max(num(row.time_updated), num(row.message_written), num(row.parts_written));
   // OpenCode writes a new title without a new time.
   let mark = JSON.stringify([row.time_updated, row.title, row.directory, row.model, row.revert, row.message, row.message_written, str(row.data).length, row.parts_written, row.parts]);
   if (row.message && !row.revert) {
@@ -96,14 +103,15 @@ function sessionOf(database: DatabaseSync, row: Row): Session | undefined {
       turn = "between";
       const answer = database.prepare(NEWEST).all(row.id).find((message) => isAnswer(data = json(message.data)));
       if (answer) {
-        if (!isOver(data)) turn = "open";
+        if (!isOver(data)) { turn = "open"; prompt = str(data.parentID); }
         lastWriteAt = Math.max(lastWriteAt, num(answer.time_updated), num(answer.parts_written));
         mark += `:${[answer.id, answer.time_updated, answer.parts_written, answer.parts].join(":")}`;
       }
     }
   }
+  prompt = turn === "ended" ? "" : str(database.prepare(BEGAN).get(row.id, prompt)?.id);
   const model = json(row.model), effort = str(model?.variant);
-  return { id: row.id, title: str(row.title), folder, startedAt: num(row.time_created), lastWriteAt, lastMessageAt: num(row.message_at), turn, mark,
+  return { id: row.id, title: str(row.title), folder, startedAt: num(row.time_created), lastWriteAt, lastMessageAt: num(row.message_at), turn, mark, ...(prompt ? { prompt } : {}),
     ...(str(model?.id) ? { model: model.id } : {}), ...(effort && effort !== NO_VARIANT ? { effort } : {}) };
 }
 

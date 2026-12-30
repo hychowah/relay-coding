@@ -42,7 +42,7 @@ at the same time; a command that ran without asking in a mode that promised to a
   because OpenCode does not pass "ask" rules on to them. The user's own "deny" rules must still hold.
 - The rules in `AGENTS.md` for a mode that skips approvals hold for **OpenCode's own rules** and **Plan**, because both
   run commands without asking: another app or an automatic handover never starts one without the user's press, and the
-  report form starts OpenCode in **Ask first** unless the user picks another mode there. A start
+  report form starts no OpenCode session while those take no files. A start
   by the user keeps **OpenCode's own rules** as its default.
 - There is no "always approve" mode. The app never answers an approval for the user, and never sends OpenCode's
   "always".
@@ -200,15 +200,21 @@ database shows reliably enough that a session is busy in another program.
 
 ## Open decisions
 
-- In phase 4: how the mailbox learns which session calls it. And before OpenCode sessions can post a status, the
-  server must refuse to ask another project in the name of a session that can get no message (`projectAsk`, step `ask`).
+- In phase 4: how the mailbox learns which session calls it. The server refuses to ask another project in the name of
+  an OpenCode session (`projectAsk`, step `ask`) until it can get the answer.
 
 ## Next
 
 - Phase 1: after a deploy the user opens one of their sessions.
 - Phase 2 is built on one branch in steps: the server and the modes, then the driver, then the screen; it merges once, when
   all of it stands. The real round trip needs the user's yes to the exact commands and to the use of their provider.
-  The server, the modes and the driver are built; the screen is next.
+  All of it is built against stand-ins.
+- Never observed with a real OpenCode, so the first real round trip looks at each:
+  - how long OpenCode takes to store a message after it accepts it;
+  - that a tool call's input is in the database while its approval waits;
+  - that the npm wrapper of `opencode` passes a stop signal on to the server;
+  - that the rules of a session come back equal to those sent, field by field, so that a later message sends none again;
+  - that the empty folder the server runs in stays empty.
 - New rules in `AGENTS.md`, changes to its rules and a `src/opencode/AGENTS.md` need the user's yes to the exact words.
   What phase 2 touches there: the agents it names, UUID ids, who starts and stops a run (the app stops its own quiet
   server), the exceptions to `execFile`, the commands that go through `inOwnScope`, the files never shown (the server's

@@ -5,7 +5,7 @@ import { useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend, wentTo } from './drafts.js';
 import { useAnswer } from './answers.js';
 import { forgetDraft, useHeld } from './held-press.js';
-import { followUpKind, lineFor, messageFor, nobodyFor, postMessage, receiverFor } from './composer-send.js';
+import { followUpKind, lineFor, messageFor, LOST, postMessage, receiverFor, waitsFor } from './composer-send.js';
 import { AskAProject } from './project-ask.js';
 import { useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
@@ -198,9 +198,9 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const { instead } = session, to = instead?.to, lost = !!instead && !to, went = !sending && wentTo(path);
   // Sessions named with @: the message a send carries adds their references under the typed text (mentions.js).
   const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
-  const filled = !!files.length || !!text.trim(), canSend = filled && !lost;
-  // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with, and one that gets no message cannot go on with the answer.
-  const canAsk = !session.device && !instead && !files.length, [asking, setAsking] = useState(false);
+  const waits = to ? '' : waitsFor(session), filled = !!files.length || !!text.trim(), canSend = filled && !lost && !waits;
+  // Another project's orchestrator, asked with the message as written. A session on another device, or an OpenCode one, has no mailbox to answer with, and one that gets no message cannot go on with the answer.
+  const canAsk = !session.device && session.conversation?.agent !== 'opencode' && !instead && !files.length, [asking, setAsking] = useState(false);
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
     if (resuming || sending) return;
@@ -288,7 +288,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     ${!panel && blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${to && !session.cannotSend && html`<p class="receives">${receiverFor(session.title, to, lineFor(session, instead.about), 'your message')}</p>`}
-    ${lost && !session.cannotSend && html`<p class="quiet">${nobodyFor(instead)}${filled ? ' Your draft stays here.' : ''}</p>`}
+    ${lost && !session.cannotSend && html`<p class="quiet">${LOST}${filled ? ' Your draft stays here.' : ''}</p>`}
     ${asking && canAsk && !session.cannotSend && html`<${AskAProject} key=${path} session=${session} text=${mentions.message} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
       ${mentions.picker}
@@ -297,7 +297,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${(!lost || filled) && html`<textarea ref=${message} rows=${panel ? 1 : 2} value=${text} readOnly=${lost || (sending && !!files.length)}
         onPaste=${attachments.onPaste} onFocus=${() => panel && setOpen(true)} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
         onKeyUp=${mentions.track} onClick=${mentions.track} onBlur=${mentions.onBlur} ...${mentions.textareaProps}
-        placeholder=${files.length ? 'Add a caption (optional)…' : to ? `Write to ${to.title}…` : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
+        placeholder=${files.length ? 'Add a caption (optional)…' : to ? `Write to ${to.title}…` : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : session.conversation?.agent === 'opencode' ? 'Give OpenCode a follow-up task…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
         aria-label="Message"></textarea>`}
       ${mentions.block}
       <div class="composer-row">
@@ -317,7 +317,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     </div>` : html`<p class="quiet">${session.cannotSend}</p>`}
     ${!session.cannotSend && !lost && (!panel || promptChanged || (question && files.length > 0)) && html`<div class="composer-foot">${panel && question && files.length ? html`<span>A message with files waits for the next turn. It does not answer the question.</span>` : to ? html`<span class="spacer"></span><span>Enter to send · Shift+Enter for a new line</span>` : stopped && claude ? html`<span>Resume runs this conversation again without a message. Resume and send runs it again under its own ID, then sends. Your draft stays here if either step fails.</span>` : closedQuestion ? html`<span>This question closed. Edit your draft or use the send button to start a new turn.</span>` : blocked
       ? html`<span>${promptChanged ? 'The question changed. Edit your reply or choose an option to answer it.' : 'Queued follow-ups wait until Claude can start its next turn.'}</span>`
-      : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}Enter to ${queueAgy ? 'queue' : 'send'} · Shift+Enter for a new line</span>`}</div>`}
+      : html`<span class="spacer"></span><span>${busy ? 'Esc to stop · ' : ''}${waits || html`Enter to ${queueAgy ? 'queue' : 'send'} · Shift+Enter for a new line`}</span>`}</div>`}
     ${error ? html`<p class="error" role="status">${error}</p>`
       : went ? html`<p class="quiet" role="status">Sent to ${went.title}. It does not show in this chat. <button type="button" class="link" onClick=${() => app.openChat(went.conversation)}>Open its chat</button></p>`
       : queued !== null ? html`<p class="quiet" role="status">Follow-up queued for Claude’s next turn.</p>` : ''}

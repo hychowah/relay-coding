@@ -98,7 +98,7 @@ function ReportStart({ workspace, action, setSaved, exchange, setBusy, rememberA
   useLayoutEffect(() => {
     if (trust || error) notice.current?.scrollIntoView({ block: 'nearest' });
   }, [trust, error]);
-  const limit = choices.attachmentLimits?.fileBytes;
+  const limit = choices.attachmentLimits?.fileBytes, noFiles = choices.selection.agent === 'opencode';
   const start = async (event, trustDirectory) => {
     if (!event.isTrusted || exchange.pending || !limit || !choices.ready) return;
     setBusy(true);
@@ -132,7 +132,7 @@ function ReportStart({ workspace, action, setSaved, exchange, setBusy, rememberA
     else setError(uncertain ? 'Start unconfirmed. Check Coding before starting again.' : body.error);
     setBusy(false);
   };
-  return html`${choices.cards}${choices.pills}${choices.retry}
+  return html`${choices.cards}${noFiles ? html`<p class="quiet" role="status">OpenCode sessions take no files here yet, so one cannot get this report. Choose another agent.</p>` : choices.pills}${choices.retry}
     <div class="report-brief">
       <pre>${promptText()}</pre>
       ${limit && html`<div>Attaches the saved recording (JSON) and any screenshot (PNG), up to ${limit / (1024 * 1024)} MiB each. These may contain private data.</div>`}

@@ -67,6 +67,8 @@ export const compose = (text, mentions) => mentions.length
 /** The message a send of the draft `text` of the conversation at `path` would carry, as its composer makes it. */
 export const messageOf = (path, text) => compose(text, inText(readKept(path), text));
 
+// OpenCode sessions have no coding mailbox yet: none can be written to by another session, or write to one.
+const noMailbox = ({ conversation }) => conversation?.agent === 'opencode';
 const sameConversation = (a, b) => a.agent === b.agent && a.id === b.id;
 const keyOf = (row) => `${row.conversation.agent}:${row.conversation.id}`;
 
@@ -85,7 +87,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
   const targetId = session.targetId, self = session.conversation;
   // A conversation on another device runs with every MCP server of the user's off (codex-remote.ts), so its agent has
   // no coding mailbox: @ lists nothing there and a send adds no references.
-  const unavailable = !!session.device;
+  const unavailable = !!session.device || noMailbox(session);
   const mentions = unavailable ? [] : inText(kept, text);
 
   useEffect(() => () => { mounted.current = false; }, []);
@@ -162,7 +164,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
   ];
   const shown = sections.filter((section) => section.entries.length);
   const options = shown.flatMap((section) => section.entries);
-  const reachable = ({ row }) => !row.onDevice && !row.instead;
+  const reachable = ({ row }) => !row.onDevice && !noMailbox(row);
   const pending = scope === 'workspace' ? lists.workspace === null : lists.all === null;
   const failed = scope === 'workspace' ? lists.workspace === 'failed' : lists.all === 'failed';
   const current = Math.min(active, Math.max(options.length - 1, 0));
@@ -227,7 +229,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
             <${AgentMark} agent=${row.conversation.agent} /><span class="title">${row.title}</span>
             <span class="when">${row.lastUsedAt ? ago(row.lastUsedAt) : ''}</span>
             <span class="sub">${ok ? html`${section.place && html`<span>${entry.workspace || row.folder}</span>`}<${StatusBadge} session=${row} />${entry.label && html`<code>${entry.label}</code>`}`
-              : html`<span class="why">${row.instead ? 'The mailbox cannot reach it yet' : 'On another device: the mailbox cannot reach it'}</span>`}</span>
+              : html`<span class="why">${noMailbox(row) ? 'The mailbox cannot reach it yet' : 'On another device: the mailbox cannot reach it'}</span>`}</span>
           </li>`;
         })}`)}
     </ul>` : html`<p class="mention-empty" role="status">${pending ? 'Loading sessions…' : failed ? 'The sessions could not be listed.'

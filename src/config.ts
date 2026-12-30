@@ -6,13 +6,14 @@ import { delimiter, isAbsolute, join } from "node:path";
 import type { TerminalLaunch } from "./terminal.ts";
 import { LOCAL_DEVICE, parseDevices, type Device } from "./devices.ts";
 
-export type Agent = "claude" | "codex" | "antigravity" | "opencode";
+/** The agents this app starts, sends to and stops, the one list the targets file, the Relay draft operation and added folders take them from. */
+export const AGENTS = ["claude", "codex", "antigravity", "opencode"] as const;
+export type Agent = typeof AGENTS[number];
+const isAgent = (agent: unknown): agent is Agent => (AGENTS as readonly unknown[]).includes(agent);
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode" };
-/** The agents this app starts, sends to and stops, the one list the targets file, the Relay draft operation, added
-    folders and the action routes take them from. OpenCode's conversations are only read. */
-export const DRIVEN_AGENTS = ["claude", "codex", "antigravity"] as const satisfies readonly Agent[];
-export type DrivenAgent = typeof DRIVEN_AGENTS[number];
-export const isDriven = (agent: unknown): agent is DrivenAgent => (DRIVEN_AGENTS as readonly unknown[]).includes(agent);
+/** The agents that can hold a project's orchestrator role. OpenCode has no coding mailbox yet, through which the role is held. */
+export type OrchestratorAgent = Exclude<Agent, "opencode">;
+export const isOrchestratorAgent = (agent: unknown): agent is OrchestratorAgent => isAgent(agent) && agent !== "opencode";
 /** A UUID in lower case: the app's own request, question and file ids, and three agents' conversation ids. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CONVERSATION_IDS: Record<Agent, RegExp> = { claude: UUID, codex: UUID, antigravity: UUID, opencode: /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/ };
@@ -50,7 +51,7 @@ export interface Target {
   reportApps?: string[];
   startApps?: string[]; // other apps of the user's that may start sessions here and stop those (AGENTS.md)
   directory: string; // a path on its device
-  agents: DrivenAgent[];
+  agents: Agent[];
   permissionMode: string;
   device?: string; // one of the devices file's (devices.ts); absent or `local` for this computer
 }
@@ -75,9 +76,9 @@ export function parseTargets(value: unknown, devices: readonly Pick<Device, "id"
     if (typeof directory !== "string" || !isAbsolute(directory)) throw new Error(`${where} needs an absolute directory.`);
     const remote = device === LOCAL_DEVICE ? undefined : devices.find((entry) => entry.id === device);
     if (device !== LOCAL_DEVICE && !remote) throw new Error(`${where} names a device the devices file does not list.`);
-    if (!Array.isArray(agents) || (agents.length === 0 && !remote) || !agents.every(isDriven) ||
+    if (!Array.isArray(agents) || (agents.length === 0 && !remote) || !agents.every(isAgent) ||
       new Set(agents).size !== agents.length)
-      throw new Error(`${where} needs agents chosen from ${new Intl.ListFormat("en", { type: "disjunction" }).format(DRIVEN_AGENTS)}.`);
+      throw new Error(`${where} needs agents chosen from ${new Intl.ListFormat("en", { type: "disjunction" }).format(AGENTS)}.`);
     if (remote && !agents.every((agent) => (remote.agents as readonly string[]).includes(agent)))
       throw new Error(`${where} names agents its device does not allow.`);
     if (typeof permissionMode !== "string" || !permissionMode.trim()) throw new Error(`${where} has an empty permissionMode.`);
@@ -119,7 +120,7 @@ export function inOwnScope(name: string, command: string, args: string[], env: R
 // The variables loadSettings reads: this app's own, so neither the user's terminal nor agy or OpenCode inherits them
 // (`userEnvironment`). A new setting outside the CODING_ prefix goes in this list too.
 const isAppSetting = (name: string) => name.startsWith("CODING_")
-  || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH", "AGY_PATH"].includes(name);
+  || ["PORT", "RELAY_ALLOWED_ORIGINS", "CLAUDE_PATH", "CODEX_PATH", "AGY_PATH", "OPENCODE_PATH"].includes(name);
 // Markers of whatever launched this server: an agent, a systemd service, a terminal multiplexer or `npm start`.
 // A person's shell, or agy or OpenCode and the commands they run, must not inherit them: tools would take it for an agent's
 // shell, talk to this service's systemd, or use this app's Node options, npm settings and node_modules/.bin
@@ -163,6 +164,7 @@ export interface Settings {
   claudePath: string;
   codexPath: string;
   agyPath: string;
+  opencodePath: string;
   terminal: TerminalLaunch;
 }
 
@@ -186,6 +188,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     codexPath: env.CODEX_PATH ?? "codex",
     claudePath: env.CLAUDE_PATH ?? "claude",
     agyPath: env.AGY_PATH ?? "agy",
+    opencodePath: env.OPENCODE_PATH ?? "opencode",
     terminal: {
       shell: env.SHELL || userInfo().shell || "/bin/sh",
       env: userEnvironment(env),

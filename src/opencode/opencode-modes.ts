@@ -9,11 +9,16 @@ import type { Rule } from "./opencode-server.ts";
 
 /** Each mode is one of OpenCode's own agents; Ask first adds rules to the session. OpenCode's own rules and Plan both run commands without asking. */
 export const MODES = {
-  "own-rules": { label: "OpenCode's own rules", agent: "build", skipsApprovals: true },
-  plan: { label: "Plan", agent: "plan", skipsApprovals: true },
-  "ask-first": { label: "Ask first", agent: "build", skipsApprovals: false },
-} as const satisfies Record<string, { label: string; agent: string; skipsApprovals: boolean }>;
+  "own-rules": { label: "OpenCode's own rules", agent: "build", skipsPermissions: true, note: "OpenCode asks only where your OpenCode settings say so, as in its terminal." },
+  plan: { label: "Plan", agent: "plan", skipsPermissions: true, note: "OpenCode plans with its file editing off. It can still run commands without asking." },
+  "ask-first": { label: "Ask first", agent: "build", skipsPermissions: false, note: "OpenCode asks before it changes a file or runs a command, and what your OpenCode settings deny stays denied. "
+    + "Subagents and tools of plugins are off. Two gaps stay. A shell line without a command, such as “> file”, runs without asking and can empty a file. "
+    + "And a command you approve can reach the password of this app’s OpenCode server, so it could answer later approvals itself." },
+} as const satisfies Record<string, { label: string; agent: string; skipsPermissions: boolean; note: string }>;
 export type OpencodeMode = keyof typeof MODES;
+export const isMode = (mode: unknown): mode is OpencodeMode => typeof mode === "string" && Object.hasOwn(MODES, mode);
+/** As a form offers them. `note`: what the user must know of the mode before they start in it. */
+export const MODE_CHOICES = Object.entries(MODES).map(([id, { label, note }]) => ({ id, label, note }));
 
 /** What an Ask first session carries in OpenCode's own data, so its mode needs no record here. */
 export const ASK_FIRST_METADATA = { codingSessionsMode: "ask-first" } as const;

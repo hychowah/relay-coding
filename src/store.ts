@@ -8,14 +8,14 @@ import { placeOf } from "./devices.ts";
 import { USUAL, type AssistantRecord } from "./assistant.ts";
 import { NO_NOTES } from "./assistant-notes.ts";
 import type { VisitRecord } from "./visits.ts";
-import { DRIVEN_AGENTS, isDriven, type Agent, type DrivenAgent, type SessionSettings, type Target } from "./config.ts";
+import { AGENTS, isOrchestratorAgent, type Agent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
 export interface Draft {
   id: string;
   targetId: string;
-  agent: DrivenAgent;
+  agent: Agent;
   title: string;
   request: string;
   status: Status;
@@ -264,7 +264,7 @@ export class OrchestratorStore {
       const text = (value: unknown) => typeof value === "string", textOrNone = (value: unknown) => value === undefined || text(value);
       const takeover = (value: unknown) => value === undefined || (plain(value) && text(value.id) && Number.isSafeInteger(value.rev) && Number.isFinite(value.at)
         && STEPS.includes(value.step as Step) && (value.by === "user" || value.by === "auto") && textOrNone(value.from) && textOrNone(value.session));
-      const choices = (value: unknown) => value === undefined || (plain(value) && isDriven(value.agent) && text(value.permissionMode) && text(value.message) && textOrNone(value.model) && textOrNone(value.effort));
+      const choices = (value: unknown) => value === undefined || (plain(value) && isOrchestratorAgent(value.agent) && text(value.permissionMode) && text(value.message) && textOrNone(value.model) && textOrNone(value.effort));
       if (!plain(saved) || !Object.values(saved).every((record) => plain(record) && takeover(record.takeover) && choices(record.choices))) throw new Error("Not the orchestrators' records.");
       this.records = saved as Record<string, OrchestratorRecord>;
     } catch { this.unreadable = true; }
@@ -579,7 +579,7 @@ type LastModel = Pick<SessionSettings, "model" | "effort">;
  */
 export class LastModels {
   private readonly file: string;
-  private last: Partial<Record<DrivenAgent, LastModel>> = {};
+  private last: Partial<Record<Agent, LastModel>> = {};
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -587,9 +587,9 @@ export class LastModels {
     try { this.last = JSON.parse(readFileSync(this.file, "utf8")) ?? {}; } catch { /* No file, or one that cannot be read. */ }
   }
 
-  get(agent: DrivenAgent): LastModel { return this.last[agent] ?? {}; }
+  get(agent: Agent): LastModel { return this.last[agent] ?? {}; }
 
-  set(agent: DrivenAgent, { model, effort }: LastModel) {
+  set(agent: Agent, { model, effort }: LastModel) {
     this.last = { ...this.last, [agent]: { model, effort } };
     try { save(this.file, this.last); } catch { /* The next start saves again. */ }
   }
@@ -597,8 +597,9 @@ export class LastModels {
 
 /** The last message this app sent to an OpenCode conversation: the screen's request, the message's id in OpenCode, and the
     run of the server that got it, and when (ms). `open`: not known yet; `nothing`: OpenCode has nothing of it. `passed`:
-    earlier ones that were never known to arrive, which later messages went past. */
-export interface OpencodeSend { requestId: string; messageId: string; server: string; at: number; state: "open" | "sent" | "nothing"; passed?: { requestId: string; messageId: string }[] }
+    earlier ones that were never known to arrive, which later messages went past. `arrived`: the message id of the last
+    earlier one that did. */
+export interface OpencodeSend { requestId: string; messageId: string; server: string; at: number; state: "open" | "sent" | "nothing"; passed?: { requestId: string; messageId: string }[]; arrived?: string }
 
 /** The last send of each OpenCode conversation, saved before it goes out, so that no restart of this app sends it twice. */
 export class OpencodeSends {
@@ -775,7 +776,7 @@ export class UsageLog {
 
 /**
  * The folders the user added as workspaces on the screen, in one small JSON file. Each is a workspace like a target
- * that allows every agent this app drives (`DRIVEN_AGENTS`), in Codex's `default` mode (codex.ts); Claude Code gets the + form's mode.
+ * that allows every agent this app drives (`AGENTS`), in Codex's `default` mode (codex.ts); Claude Code gets the + form's mode.
  */
 export class FolderStore {
   private readonly file: string;
@@ -802,7 +803,7 @@ export class FolderStore {
   }
 
   list(): Target[] {
-    return this.folders.map((folder) => ({ ...folder, description: "", agents: [...DRIVEN_AGENTS], permissionMode: "default" }));
+    return this.folders.map((folder) => ({ ...folder, description: "", agents: [...AGENTS], permissionMode: "default" }));
   }
 
   /** Adds a resolved folder, named by its last segment and made unique among `names`, or answers it if already added. */

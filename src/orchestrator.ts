@@ -15,13 +15,13 @@
 // not known moves nothing. This module knows no agent: server.ts gives it what it may do to sessions.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { phraseOf, type DrivenAgent, type StartOutcome } from "./config.ts";
+import { phraseOf, type OrchestratorAgent, type StartOutcome } from "./config.ts";
 import type { ConversationNow } from "./agent-conversations.ts";
 import type { Role, Side } from "./mailbox-log.ts";
 import type { OrchestratorStore } from "./store.ts";
 
 /** What a project's new orchestrators start with. `model` and `effort` as the form names them; none is the agent's own. */
-export interface OrchestratorChoices { agent: DrivenAgent; model?: string; effort?: string; permissionMode: string; message: string }
+export interface OrchestratorChoices { agent: OrchestratorAgent; model?: string; effort?: string; permissionMode: string; message: string }
 
 /**
  * `waiting`: nothing was sent; the old session is still at something. `asked`: the request to hand over went out, or may have.

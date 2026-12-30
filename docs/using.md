@@ -638,7 +638,7 @@ come back from the graph; **↻** refreshes the explorer. A changed file keeps i
 old selection. The terminal is your login shell in the code pane's worktree, opened
 only by clicking **Terminal** at the bottom of the code pane, choosing the **Terminal** layout or
 pressing its **Open the terminal** or **Open a new shell**. It works the same for
-Claude Code, Codex and Antigravity conversations and a worktree browsed with no session. It stays open when
+every agent's conversations and a worktree browsed with no session. It stays open when
 collapsed, in any layout, on **+**, a draft or the home view, and while sessions in
 the same worktree are shown, and closes when the code pane shows another worktree, when you leave the screen or when
 the shell exits. A folder outside every workspace has no terminal until you add it
@@ -881,7 +881,7 @@ A message whose answer did not come back is not sent again: check the conversati
   While a start is out, the workspace takes no second one. Closing or reloading the
   tab forgets them, except that a reload for a new build keeps them. Such a reload
   does not wait for files chosen in a form that is closed.
-- **Files.** For all three agents, choose **Attach** or paste a screenshot on the **+**
+- **Files.** For Claude Code, Codex and Antigravity, choose **Attach** or paste a screenshot on the **+**
   form to include files with the first request. The request still needs text.
   The same files stay selected when you switch agents. If the agent refuses to
   start, the app deletes the copies and the form keeps the files for the
@@ -1144,11 +1144,36 @@ A message whose answer did not come back is not sent again: check the conversati
     recorded, so the conversation shows idle and the next **Send** resumes it. Sends
     still waiting for agy's confirmation are forgotten at a restart, so after a
     "did not confirm" message, check the conversation before sending it again.
-- **OpenCode sessions** (1.x, from 1.18.32) are only shown for now. The sidebar lists each one whose folder
-  matches, under OpenCode's own title, and opening one shows its messages, thinking, replies and tool steps from
-  OpenCode's own database, read without starting or attaching anything. Continue the session in OpenCode: it takes no
-  message here, and an @ mention cannot choose it. In the graph and For you its cards say so and offer nothing to send,
-  and nothing goes to its project's orchestrator in its place. Pin, Rename, Finish and Not waiting work as for the other agents.
+- **OpenCode sessions** (1.x, from 1.18.32), started here or in a terminal on this computer. The sidebar lists each one whose
+  folder matches, under OpenCode's own title, and opening one shows its messages, thinking, replies and tool steps from
+  OpenCode's own database, read without starting or attaching anything. Pin, Rename, Finish and Not waiting work as for the other agents.
+  - **Your OpenCode settings run.** A start, a message, an answer or a stop here loads the folder's own OpenCode settings and
+    plugins, and those can run code. This happens as it does in the terminal, and **without a trust question**, because
+    OpenCode has none. So start OpenCode only in a folder whose files you trust.
+  - **Starting and sending.** **+** and a draft's **Start** start one, and **Send** continues one, also one from the terminal. OpenCode
+    uses its own model. This app runs one private OpenCode server for all of it, which goes on when this app restarts and
+    stops by itself when it is quiet. A session takes no files here, and you cannot change its model, effort or mode after the start yet.
+  - **Modes.** **OpenCode's own rules** (the default) asks only where your OpenCode settings say so, which is seldom unless you
+    set it. **Plan** turns OpenCode's file editing off, but it can still run commands without asking. **Ask first** asks before
+    OpenCode changes a file or runs a command, keeps what your settings deny, and turns subagents and the tools of plugins off.
+  - **What Ask first cannot do.** A shell line without a command, such as `> file`, runs without asking and can empty a file:
+    OpenCode finds no command in it to ask about. A command that you approve can read the password of this app's OpenCode server, and
+    with it answer what the session asks later. So approve only commands whose work you know.
+  - **One message at a time.** While OpenCode works or waits for you, it takes no message, and your draft stays. If OpenCode
+    refuses a message, the composer shows its reason and keeps the draft. When OpenCode does not confirm it in 30 seconds,
+    the composer says so: look at the conversation first. The same draft again never sends it twice; another message can go
+    after 5 minutes. A message sent right after an error of your model's provider can stay without an answer: send another one.
+  - **Approvals and questions.** A card shows the whole command, change or request; one that cannot be shown whole offers
+    only **Deny**. **Approve** allows it once, never always. **Deny** also denies the other requests that wait in the same
+    session, and the turn ends, because OpenCode does so. A question shows its choices; **Dismiss** declines it, with the others asked together.
+    A request in a session that runs in your terminal does not show here: answer it there.
+  - **Stop** ends the turn that this app's server runs, with its subagents. It does not reach a turn in your terminal.
+  - **Another program.** OpenCode has no lock between its programs. While a session seems to work in your terminal, the
+    message box is replaced by a line that says so. This app knows it only from what was written lately, so it cannot see everything: an
+    approval that waits in a terminal for over 15 minutes, or a turn that begins there in the same moment, does not stop a
+    message from here, and then both work in the session.
+  - **No mailbox yet.** An OpenCode session cannot write to another session, ask another project or be an orchestrator, and an
+    @ mention cannot choose it.
   - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.
   - OpenCode's database does not say what runs. A session shows Working while its answer is unfinished and it, or a
     subagent of it, wrote in the last 15 minutes, and for a minute after a prompt or a tool step that an answer should
@@ -1174,6 +1199,8 @@ Choose the agent, then expand a setting to pick the model, effort or
 permission mode. Permissions start at
 **manual** for Claude Code and **Default** for Codex and Antigravity on
 each report, regardless of workspace defaults or earlier choices.
+OpenCode cannot get a report, because its sessions take no files here yet; the
+form says so and starts nothing.
 
 The form shows the fixed `$deliver-change` request. **Save & start** saves
 the report in Relay and starts a session in the project root in one click.

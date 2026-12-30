@@ -5,8 +5,8 @@ import { chooseWorkspace, claudeLines, gitTarget, opencodeId, opencodeStore, par
 import { decide, graphScene } from './graph-scene.ts';
 import { servedPage } from './served-page.ts';
 
-test('an OpenCode session shows its history and why it takes no message, and cannot be mentioned in another session', async (t) => {
-  const { app, dir } = await setup(t, (root) => [gitTarget(root)]), repo = join(dir, 'repo'), at = Date.now() - 3_600_000;
+test('an OpenCode session starts in a mode that says what it does, takes messages when it rests, and cannot be mentioned in another session', async (t) => {
+  const { app, dir, opencode } = await setup(t, (root) => [{ ...gitTarget(root), agents: ['claude', 'opencode'] }]), repo = join(dir, 'repo'), at = Date.now() - 3_600_000;
   const store = opencodeStore(join(dir, 'opencode')), id = opencodeId('ses', 1);
   store.session(id, { title: 'Trail notes', folder: repo, at });
   store.prompt(id, 1, at, 'List the trails.');
@@ -18,31 +18,57 @@ test('an OpenCode session shows its history and why it takes no message, and can
   await chooseWorkspace(page, 'Repo');
   await page.getByRole('button', { name: 'Sessions 2', exact: true }).click();
   await page.locator('.session-row .session').filter({ hasText: 'Trail notes' }).click();
-  await page.getByText('This app only shows OpenCode sessions for now. Continue it in OpenCode.').waitFor();
-  assert.equal(await page.locator('.agent strong', { hasText: 'trails' }).count(), 1);
   await page.getByText('Shall I <b>sort</b> them?').waitFor();
-  assert.equal(await page.getByRole('textbox', { name: 'Message', exact: true }).count(), 0);
-  for (const name of ['Send', 'Stop', 'Resume']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+  assert.equal(await page.locator('.agent strong', { hasText: 'trails' }).count(), 1);
+  const box = page.getByRole('textbox', { name: 'Message', exact: true });
+  await box.fill('Yes, sort them.');
+  for (const name of ['Attach', 'Ask a project']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('.user').filter({ hasText: 'Yes, sort them.' }).waitFor();
+  assert.equal(await box.inputValue(), '');
+  // While its turn runs, the draft waits.
+  await opencode.put({ status: { [id]: { type: 'busy' } } });
+  await opencode.event(repo, 'session.status');
+  await page.getByText('OpenCode takes the next message once this turn ends.').waitFor();
+  await box.fill('And the maps.');
+  assert.equal(await page.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
+  await box.press('Enter');
+  assert.equal(await box.inputValue(), 'And the maps.');
   // In another session's message box it is listed, but cannot be chosen.
   await page.locator('.session-row .session').filter({ hasNotText: 'Trail notes' }).click();
-  const box = page.getByRole('textbox', { name: 'Message', exact: true });
+  await page.getByText('OpenCode takes the next message once this turn ends.').waitFor({ state: 'detached' });
   await box.pressSequentially('Ask @Trail');
   const option = page.getByRole('option').filter({ hasText: 'Trail notes' });
   await option.getByText('The mailbox cannot reach it yet').waitFor();
   assert.equal(await option.getAttribute('aria-disabled'), 'true');
   await option.click({ force: true });
   assert.equal(await box.inputValue(), 'Ask @Trail');
+  await page.keyboard.press('Escape');
+  // + names no model, takes no file, and says what the mode does.
+  await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click();
+  await page.getByText('OpenCode asks only where your OpenCode settings say so').waitFor();
+  await page.locator('.pill').filter({ hasText: 'Permission' }).locator('select').selectOption('ask-first');
+  await page.getByText('can empty a file').waitFor();
+  assert.deepEqual([await page.locator('.pill').filter({ hasText: 'Model' }).count(), await page.getByRole('button', { name: 'Attach' }).count()], [0, 0]);
+  await opencode.put({ agent: [{ name: 'build', permission: [{ permission: '*', pattern: '*', action: 'allow' }] }] });
+  await page.getByRole('textbox', { name: 'Request' }).fill('Draw the map.');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.locator('.user').filter({ hasText: 'Draw the map.' }).waitFor();
+  await page.getByRole('button', { name: /OpenCode · .*Ask first/ }).click();
+  await page.getByText('cannot be changed here yet').waitFor();
 });
 
-test("the graph's card for an OpenCode session that asks says why, and offers nothing to send, also with an orchestrator", { timeout: 60_000 }, async (t) => {
+test("the graph's card for an OpenCode session that asks sends the user's answer", { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, at = Date.now() - 600_000, id = opencodeId('ses', 1), store = opencodeStore(join(s.dir, 'opencode'));
   store.session(id, { title: 'Trail notes', folder: join(s.dir, 'repo'), at });
   store.answer(id, 1, at, [{ type: 'text', text: 'Shall I sort the trails?' }]);
   await s.openGraph();
   await page.getByRole('button', { name: /^You, / }).click();
   const card = await decide(page, 'Shall I sort the trails?');
-  await card.getByText('This app only shows OpenCode sessions for now. Continue it in OpenCode.').first().waitFor();
-  assert.equal(await card.getByRole('textbox').count(), 0);
-  assert.deepEqual((await card.getByRole('button').allInnerTexts()).filter((name) => !['See session', 'Later', 'Dismiss', 'Not waiting'].includes(name)), []);
-  assert.deepEqual([s.daemon.requests, s.failures], [[], []]);
+  await card.getByRole('textbox').fill('Yes, by length.');
+  await card.getByRole('button', { name: 'Send answer' }).click();
+  const sent = () => s.opencode.requests().filter(({ path }) => path.endsWith('/prompt_async')).map(({ body }) => body.parts[0].text);
+  for (let tries = 0; tries < 100 && !sent().length; tries++) await page.waitForTimeout(100);
+  assert.deepEqual([sent(), s.daemon.requests, s.failures], [['Yes, by length.'], [], []]);
 });

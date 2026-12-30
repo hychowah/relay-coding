@@ -7,7 +7,7 @@ import { VersionDialog } from './design-versions.js';
 import { CanvasIcon, DesignSessions } from './design-canvas.js';
 import { DesignMode } from './design.js';
 import { CodePane } from './code-browser.js';
-import { cannotFor, followUpKind, postMessage } from './composer-send.js';
+import { cannotFor, followUpKind, postMessage, waitsFor } from './composer-send.js';
 
 // xterm loads only when the user first opens a terminal.
 const TerminalTab = lazy(() => import('./terminal.js'), 'TerminalTab', html`<p class="quiet line" role="status">Opening the terminal…</p>`);
@@ -82,11 +82,11 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
   // leaves the composer's draft alone; `append` puts one that could not be sent into that draft.
   const designSessions = {
     destinations, opened, open: (conversation) => app.openConversation(conversation, true),
-    ready: matchingComposer && !session.instead && !snapshotError && !mustAnswer && pathOf(session) === opened,
+    ready: matchingComposer && !session.instead && !snapshotError && !mustAnswer && !waitsFor(session) && pathOf(session) === opened,
     kind: session && followUpKind(session),
     error: snapshotError || session?.cannotSend
       || (session?.instead ? cannotFor(session.instead) : '')
-      || (mustAnswer ? 'This session is waiting for your answer. Answer it in Chat first.' : ''),
+      || (mustAnswer ? 'This session is waiting for your answer. Answer it in Chat first.' : '') || (session ? waitsFor(session) : ''),
     async send(text, requestId) {
       const outcome = await postMessage(session, { text, requestId });
       app.refresh();

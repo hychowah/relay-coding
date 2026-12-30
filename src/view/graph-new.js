@@ -61,7 +61,7 @@ function Form({ app, place, project, close }) {
   };
   useEffect(() => { read(); }, []);
   const { text, setText, name, setName, error, starting, blocked, asksTrust, start, attachments, choices } = useSessionStart(place.id, workspace, app.startedInGraph);
-  const { selection, agents, chooseAgent, fields, skipsApprovals, retry, titlePrompt, branch } = choices;
+  const { selection, agents, chooseAgent, fields, skipsApprovals, modeNote, retry, titlePrompt, branch } = choices;
   const [more, setMore] = useState(!!name), field = (id) => fields.find((field) => field.id === id);
   // Seldom changed, so they wait behind the line that states the worktree. A name that is set shows.
   const worktree = selection && field('worktree'), named = selection?.agent === 'claude', extra = [worktree && 'worktree', named && 'name'].filter(Boolean).join(' and ');
@@ -84,6 +84,7 @@ function Form({ app, place, project, close }) {
         <div class="new-message"><textarea rows="4" aria-label="Request" placeholder="What should the session do?" value=${text} onInput=${(event) => setText(event.target.value)} onPaste=${attachments.onPaste}></textarea>
           ${attachments.tray}
           <div class="new-actions">${attachments.attach('ghost')}<button type="button" class="primary" disabled=${blocked} onClick=${() => start()}>${starting ? 'Starting…' : `Start${inMode}`}</button></div></div>
+        ${modeNote && html`<p class="quiet mode-note">${modeNote}</p>`}
         ${skipsApprovals && html`<p class="new-warning">${skipsApprovals} skips approvals: the session acts without asking you.</p>`}
         ${titlePrompt && html`<small class="quiet">One extra Codex request uses the first turn and its attachments. <q>${titlePrompt}</q></small>`}
         ${asksTrust ? html`<${TrustFolder} directory=${asksTrust} inMode=${inMode} disabled=${blocked} approve=${() => start(asksTrust)} />` : error && html`<p class="error" role="alert">${error}</p>`}

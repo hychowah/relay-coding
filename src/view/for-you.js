@@ -6,7 +6,7 @@
 import { api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { FollowUp, GroupReply } from './composer.js';
-import { cannotFor, nobodyFor, lineFor, messageFor, postMessage, receiverFor } from './composer-send.js';
+import { cannotFor, LOST, lineFor, messageFor, postMessage, receiverFor } from './composer-send.js';
 import { ProjectAsk } from './project-ask.js';
 import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
 import { useAnswer } from './answers.js';
@@ -76,7 +76,7 @@ const short = (name) => name.length > 80 ? `${name.slice(0, 79)}…` : name;
 const Exactly = ({ to }) => html`<p class="receives">${short(to)} receives exactly the words you choose, as a message from you.</p>`;
 /** The same where the session cannot get them and its project's orchestrator does. */
 const Redirected = ({ name, to, line }) => html`<p class="receives">${receiverFor(name, to, line, 'the words you choose')}</p>`;
-const Lost = ({ instead }) => html`<p class="quiet">${nobodyFor(instead)} You can dismiss this.</p>`;
+const Lost = () => html`<p class="quiet">${LOST} You can dismiss this.</p>`;
 const isLost = ({ kind, instead }) => kind !== 'stopped' && kind !== 'project' && !!instead && !instead.to;
 /** Names a receiver for `Answers`. */
 const keyOf = (to) => to && `${to.conversation.agent}:${to.conversation.id}`;

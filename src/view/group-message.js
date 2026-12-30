@@ -37,7 +37,7 @@ export const editGroupMessage = (record, members, text) =>
   save({ ...records.read(record.id)?.sent ? fresh(members) : record, members, text, at: Date.now() });
 
 // The agents that know a second try only by the first one's request ID, also after an outcome the app could not confirm.
-const KNOWS_BY_REQUEST = ['antigravity'];
+const KNOWS_BY_REQUEST = ['antigravity', 'opencode'];
 
 /** How it went for `side`: undefined before a send. One that this tab did not see end may have arrived. */
 export function sentTo({ id, to }, side) {

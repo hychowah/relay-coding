@@ -93,17 +93,20 @@ export function useSessionChoices(targetId, workspace, { own, settings: keptSett
   // What the form chooses besides the agent, for a form that draws it in its own way.
   const fields = [
     ...workspace.worktrees.length ? [field('worktree', 'Worktree', folder, workspace.worktrees.map((tree) => ({ id: tree.folder, label: branch(tree) })), change('worktree'), '')] : [],
-    field('model', 'Model', chosenModel?.id ?? '', list.models, change('model')),
+    // OpenCode's model is its own.
+    ...chosenAgent === 'opencode' ? [] : [field('model', 'Model', chosenModel?.id ?? '', list.models, change('model'))],
     ...efforts.length ? [field('effort', 'Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'), chosenModel?.effort ? '' : 'Default')] : [],
     ...!bare && list.permissionModes ? [field('permission', 'Permission', chosenPermission, list.permissionModes, report ? setReportMode : change('permissionMode'),
       !report && chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '')] : [],
   ];
-  const pills = html`<div class="pills">${fields.map(pill)}</div>`;
+  // What the chosen mode does, where its name does not say it.
+  const modeNote = list.permissionModes?.find((mode) => mode.id === chosenPermission)?.note;
+  const pills = html`<div class="pills">${fields.map(pill)}</div>${modeNote && html`<p class="quiet mode-note">${modeNote}</p>`}`;
   // The mode it starts in when that one skips approvals: the workspace's where the form sends none.
   const skipsApprovals = list.permissionModes?.find((mode) => mode.skipsApprovals && mode.id === (chosenPermission || workspace.permissionMode))?.label;
   const retry = choices[chosenAgent] === null ? html`<p class="error" role="status">Could not load the session settings.
       <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : '';
-  return { folder, selection, remember, cards, pills, agents: workspace.agents, chooseAgent, fields, skipsApprovals, retry, ready: !!choices[chosenAgent] && (!report || list.permissionModes.some((mode) => mode.id === chosenPermission)),
+  return { folder, selection, remember, cards, pills, agents: workspace.agents, chooseAgent, fields, skipsApprovals, modeNote, retry, ready: !!choices[chosenAgent] && (!report || list.permissionModes.some((mode) => mode.id === chosenPermission)),
     resetReportMode: () => setReportMode(''),
     titlePrompt: !report && !workspace.device ? list.titlePrompt : undefined,
     attachmentLimits: list.attachmentLimits, runsIn, branch: branch(runsIn ?? { folder }) };

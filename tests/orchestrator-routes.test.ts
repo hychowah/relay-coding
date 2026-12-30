@@ -16,7 +16,7 @@ const minute = 60_000;
     repository's Git data is in that folder of its own, inside it. */
 async function led(t: TestContext, gitFolder?: string) {
   const target = (dir: string) => gitFolder ? { id: "repo", name: "Repo", description: "Synthetic repository.", directory: separate(join(dir, "repo")).folder, permissionMode: "acceptEdits" } : gitTarget(dir);
-  const app = await setup(t, (dir) => [{ ...target(dir), agents: ["claude", "codex", "antigravity"] }]), { dir, request, post } = app, repo = join(dir, "repo"), project = join(repo, gitFolder ?? "");
+  const app = await setup(t, (dir) => [{ ...target(dir), agents: ["claude", "codex", "antigravity", "opencode"] }]), { dir, request, post } = app, repo = join(dir, "repo"), project = join(repo, gitFolder ?? "");
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 }); // past an earlier test's read of Claude Code's list
   const db = openLog(join(dir, "mailbox")), daemon = await standInDaemon(t, join(dir, "claude"));
   t.after(() => { db.close(); writeFileSync(claudeAgents.list, "[]"); });
@@ -54,7 +54,9 @@ test("Start orchestrator starts one session with the project's own choices, and 
   const first = await read();
   assert.deepEqual([first.role.kind, first.auto, first.choices, first.workspace.worktrees], ["never", false, { agent: "claude", permissionMode: "acceptEdits", message: TEXTS.message }, []]);
   const choices = { agent: "claude", model: "opus", effort: "high", permissionMode: "auto", message: "/lead this repository" };
-  for (const wrong of [{ agent: "other" }, { message: " " }, { permissionMode: "read-only" }, { model: 5 }, { trustDirectory: "x" }, { agent: "antigravity", permissionMode: "default" }, { project: "/srv/example/notes" }, { project: 5 }])
+  // OpenCode has no coding mailbox to hold the role through.
+  assert.deepEqual(first.workspace.agents, ["claude", "codex", "antigravity"]);
+  for (const wrong of [{ agent: "other" }, { agent: "opencode", permissionMode: "ask-first" }, { message: " " }, { permissionMode: "read-only" }, { model: 5 }, { trustDirectory: "x" }, { agent: "antigravity", permissionMode: "default" }, { project: "/srv/example/notes" }, { project: 5 }])
     assert.equal((await act("start", { ...choices, ...wrong })).status, 400, JSON.stringify(wrong));
   assert.equal((await act("start", choices, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.deepEqual(ran().started, []);

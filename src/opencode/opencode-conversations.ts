@@ -1,34 +1,57 @@
-// OpenCode conversations as this app shows them, from OpenCode's own store only (opencode-transcript.ts): listing,
-// snapshot, history and watch. It starts, attaches and sends nothing. The store does not say what runs, so the activity
-// is worked out from how the newest messages stand and when they were last written.
+// OpenCode conversations as this app shows and acts on them: listing, snapshot, history and watch from OpenCode's own
+// store (opencode-transcript.ts) with what this app's OpenCode server holds (opencode-drive.ts), and the send, which is
+// refused while another program works in the session. The store does not say what runs, so whether another program works
+// is worked out from how the newest messages stand and when they were last written. server.ts routes start, stop and
+// answers to the driver.
+import { uptime } from "node:os";
 import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
 import { oneLine, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import { isConversationId } from "../config.ts";
+import { RpcUnavailable } from "../json-rpc.ts";
 import type { ReplyQuestions } from "../reply-questions.ts";
 import { NO_REPLY, replyTracker, watchTranscript, type LatestReply } from "../transcripts.ts";
+import type { OpencodeDrive, OpencodeLive } from "./opencode-drive.ts";
+import { MODE_CHOICES, modeOf } from "./opencode-modes.ts";
 import * as opencode from "./opencode-transcript.ts";
+
+export interface OpencodeConversations extends AgentConversations {
+  /** The user's message, refused while another program works in the session; see OpencodeDrive.send for what each failure means. */
+  send(id: string, message: { text: string; requestId: string }): Promise<void>;
+}
 
 // An answer that is not finished counts as working only this long after the session or a subagent of it last wrote: an
 // OpenCode that died leaves it so for ever.
 const OPEN_TURN = 15 * 60_000;
 // After a prompt or a step's tool calls the next answer follows at once. A denied approval ends a turn there, so this is short.
 const NEXT_ANSWER = 60_000;
-const READ_ONLY = "This app only shows OpenCode sessions for now. Continue it in OpenCode.";
+const OTHER_PROGRAM = "OpenCode is working on this session in another program. Send to it or stop it there.";
+const SETTINGS = "The model, effort and permission mode of an OpenCode session cannot be changed here yet.";
 // Messages first read for a row's latest reply; the whole page only when none of them holds one.
 const REPLY_WITHIN = 10;
 
-/** OpenCode conversations in the store under OpenCode's data folder `root`, for the agents table (agent-conversations.ts). */
-export function createOpencodeConversations(root: string, questions: ReplyQuestions): AgentConversations {
-  const recent = (at: number, within: number) => Date.now() - at < within;
-  function works({ id, turn, lastWriteAt }: opencode.Session) {
+/** OpenCode conversations in the store under OpenCode's data folder `root`, for the agents table (agent-conversations.ts), with `drive`'s live state. */
+export function createOpencodeConversations(root: string, drive: OpencodeDrive, questions: ReplyQuestions): OpencodeConversations {
+  // Nothing written before this computer started still runs.
+  const recent = (at: number, within: number) => Date.now() - at < Math.min(within, uptime() * 1000);
+  /** The turn is not this app's: that one runs in its server, or ended with it. */
+  const notOwn = ({ id, prompt }: opencode.Session, live: OpencodeLive | undefined) => !live?.running && !(prompt && drive.sent(id, prompt));
+  /** Whether another program works in the session. The one guard for the page's `cannotSend` and for `send`. */
+  function otherProgram(session: opencode.Session, live: OpencodeLive | undefined) {
+    const { id, turn, lastWriteAt } = session;
+    if (turn === "ended" || !notOwn(session, live)) return false;
     if (turn === "between") return recent(lastWriteAt, NEXT_ANSWER);
-    return turn === "open" && (recent(lastWriteAt, OPEN_TURN) || recent(opencode.subagentsWroteAt(root, id), OPEN_TURN));
+    return recent(lastWriteAt, OPEN_TURN) || recent(opencode.subagentsWroteAt(root, id), OPEN_TURN);
   }
-  const activityOf = (session: opencode.Session, working: boolean, reply: LatestReply): SessionActivity =>
-    working ? { status: "running" } : { status: "idle", ...questions.of("opencode", { id: session.id, lastWriteAt: session.lastWriteAt, reply }) };
+  /** A held question waits and asks, a held approval waits; a message on its way, a turn here or another program's runs; else its latest reply may ask. */
+  function activityOf({ id, lastWriteAt }: opencode.Session, live: OpencodeLive | undefined, elsewhere: boolean, reply: LatestReply): SessionActivity {
+    const requests = [...live?.requests.values() ?? []];
+    if (requests.some(({ followUp }) => followUp)) return { status: "waiting", asking: true };
+    if (requests.length) return { status: "waiting" };
+    return live || elsewhere ? { status: "running" } : { status: "idle", ...questions.of("opencode", { id, lastWriteAt, reply }), needsFolder: true };
+  }
   const rowOf = ({ id, title, folder, startedAt, lastWriteAt }: opencode.Session, reply: LatestReply, activity: SessionActivity): Listed =>
-    ({ id, title: oneLine(title || "OpenCode conversation", 200), folder, startedAt, lastWriteAt, ...reply, activity: { ...activity, running: activity.status === "running" } });
+    ({ id, title: oneLine(title || "OpenCode conversation", 200), folder, startedAt, lastWriteAt, ...reply, activity: { ...activity, running: activity.status !== "idle" } });
 
   const replyOf = (entries: opencode.Positioned[]) => {
     const tracker = replyTracker();
@@ -58,10 +81,12 @@ export function createOpencodeConversations(root: string, questions: ReplyQuesti
       for (const id of replies.keys()) if (!listed.has(id)) replies.delete(id);
       return { candidates: sessions.map((session) => ({ id: session.id, lastWriteAt: session.lastWriteAt, look: async (accept: (folder: string) => boolean) => {
         const { id, lastWriteAt, lastMessageAt } = session, listed = accept(session.folder);
-        let working = false;
-        try { working = works(session); } catch { /* Its subagents could not be read now, so nothing shows that it works. */ }
+        const live = drive.live(id);
+        let elsewhere = false;
+        try { elsewhere = otherProgram(session, live); } catch { /* Its subagents could not be read now, so nothing shows that it works. */ }
+        const working = !!live || elsewhere;
         if (!listed && !working && !questions.mayAsk("opencode", id, lastWriteAt)) return;
-        const reply = !listed && working ? NO_REPLY : latestReply(session), row = rowOf(session, reply, activityOf(session, working, reply));
+        const reply = !listed && working ? NO_REPLY : latestReply(session), row = rowOf(session, reply, activityOf(session, live, elsewhere, reply));
         return listed || working || row.activity.asking ? { row, listed, messages: { end: lastMessageAt,
           since: async (after: number) => lastMessageAt > after && opencode.page(root, id).entries.some((entry) =>
             entry.position > after && (entry.unread || entry.parts.some((part) => part.type === "user"))),
@@ -72,18 +97,19 @@ export function createOpencodeConversations(root: string, questions: ReplyQuesti
     async read(id) {
       const session = opencode.session(root, id);
       if (!session) return;
-      const { entries, before } = opencode.page(root, id), reply = replyOf(entries);
-      const shown: ConversationPage = { blocks: pageBlocks(entries, session.folder).blocks, cannotSend: READ_ONLY,
-        model: session.model ?? null, effort: session.effort ?? null, permissionMode: null, choices: { models: [], efforts: [], permissionModes: [] } };
-      return { listed: rowOf(session, reply, activityOf(session, works(session), reply)), before, page: shown };
+      const live = drive.live(id), elsewhere = otherProgram(session, live), { entries, before } = opencode.page(root, id), reply = replyOf(entries);
+      const shown: ConversationPage = { blocks: pageBlocks(entries, session.folder, live?.requests).blocks, ...(elsewhere ? { cannotSend: OTHER_PROGRAM } : {}),
+        model: session.model ?? null, effort: session.effort ?? null, permissionMode: modeOf(opencode.stored(root, id) ?? {}),
+        choices: { models: [], efforts: [], permissionModes: MODE_CHOICES.map(({ id, label }) => ({ id, label })) }, own: { settingsUnavailable: SETTINGS } };
+      return { listed: rowOf(session, reply, activityOf(session, live, elsewhere, reply)), before, page: shown };
     },
 
     async now(id) {
       const session = opencode.session(root, id);
       if (!session) return;
-      const working = session.turn === "open" || works(session);
-      const { asking } = activityOf(session, working, replyOf(opencode.page(root, id).entries));
-      return { folder: session.folder, runs: working ? "turn" : "nothing", needsUser: !!asking };
+      const live = drive.live(id), elsewhere = otherProgram(session, live) || (session.turn === "open" && notOwn(session, live));
+      const { status, asking } = activityOf(session, live, elsewhere, replyOf(opencode.page(root, id).entries));
+      return { folder: session.folder, runs: status === "idle" ? "nothing" : "turn", needsUser: !!asking || status === "waiting" };
     },
 
     async history(id, before) {
@@ -93,7 +119,7 @@ export function createOpencodeConversations(root: string, questions: ReplyQuesti
       return entries.length || earlier !== null ? { blocks: pageBlocks(entries, session.folder).blocks, before: earlier } : undefined;
     },
 
-    // Every OpenCode session writes to the same files, so only a change of this one's mark counts.
+    // What this app's server holds, then the store. Every OpenCode session writes to the same files, so there only a change of this one's mark counts.
     watch(id, onChange) {
       let last: string | undefined | null = null;
       const look = () => {
@@ -103,7 +129,13 @@ export function createOpencodeConversations(root: string, questions: ReplyQuesti
         last = mark;
         onChange();
       };
-      return watchAll(opencode.databaseFiles(root).map((path) => () => watchTranscript(async () => path, look)));
+      return watchAll([() => drive.onChange(id, onChange), ...opencode.databaseFiles(root).map((path) => () => watchTranscript(async () => path, look))]);
     },
+
+    send: (id, message) => drive.send(id, message, () => {
+      const session = opencode.session(root, id);
+      if (!session) throw new RpcUnavailable("This session is no longer in OpenCode, or it is archived");
+      if (otherProgram(session, drive.live(id))) throw new RpcUnavailable(OTHER_PROGRAM);
+    }),
   };
 }

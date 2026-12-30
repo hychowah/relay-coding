@@ -10,12 +10,15 @@ import type { FrameLocator, Page } from "playwright";
 import { parseTargets, type Target } from "../src/config.ts";
 import { createCodingApp } from "../src/server.ts";
 import { listenForClaudePermissions } from "../src/claude/claude-permissions.ts";
-import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore, UsageLog } from "../src/store.ts";
+import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore, OpencodeSends, UsageLog } from "../src/store.ts";
 import { createCodex, sharedRuntime } from "../src/codex/codex.ts";
 import { createAntigravityAcp } from "../src/antigravity/antigravity-acp.ts";
 import { createAntigravityModels } from "../src/antigravity/antigravity-models.ts";
 import { standInCodex } from "./codex-stand-in.ts";
 import { standInAgy } from "./agy-stand-in.ts";
+import { standInOpencode } from "./opencode-stand-in.ts";
+import { createOpencodeDrive } from "../src/opencode/opencode-drive.ts";
+import { createOpencodeServer } from "../src/opencode/opencode-server.ts";
 import { claudeAgents, standInDaemon } from "./claude-stand-in.ts";
 import { createRemoteWorkspaces, type RemoteWorkspaces } from "../src/remote/remote-workspace.ts";
 import { codexBuild } from "../src/remote/worker.ts";
@@ -53,8 +56,10 @@ export function shells(dir: string) {
  * may also seed the data folder there.
  */
 export async function setup(t: { after: (fn: () => void) => void }, extraTargets: (dir: string) => Target[] = () => [],
-  options: { remote?: (dir: string) => RemoteWorkspaces; deviceCodexPath?: () => string; claudePath?: string } = {}) {
+  options: { opencodeWaits?: { confirm: number }; remote?: (dir: string) => RemoteWorkspaces; deviceCodexPath?: () => string; claudePath?: string } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "coding-sessions-")));
+  // Before the folder's own removal, because it ends the processes that its log there names.
+  const opencodeRoot = join(dir, "opencode"), opencode = standInOpencode(t, dir, opencodeRoot);
   t.after(() => rmSync(dir, { recursive: true }));
   const extra = extraTargets(dir);
   const dataFile = join(dir, "data", "drafts.json");
@@ -86,6 +91,9 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   mkdirSync(join(dir, "agy-models"));
   const agyModels = await standInAgy(t, join(dir, "agy-models"), { typed: () => {} });
   const antigravityModels = createAntigravityModels({ command: agyModels.command, kept: new AntigravityKept(join(dir, "data")) });
+  // This app's OpenCode server, as that stand-in over the synthetic store (opencodeStore); it runs once a test starts or sends.
+  const opencodeDrive = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(join(dir, "data")), waits: { confirm: 5000, late: 300, look: 10, again: 10, ...options.opencodeWaits },
+    server: createOpencodeServer({ command: opencode.command, dataDir: join(dir, "data"), waits: { again: 10 } }) });
   // Other devices, when a test gives them (tests/remote-stand-in.ts), each Codex conversation there through the stand-in
   // for Codex's private app-server the test names; else none.
   const build = () => {
@@ -96,7 +104,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
       pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: options.claudePath ?? claudeAgents.command, codexPath: join(dir, "codex-cli"),
       codex: codexes,
-      mailboxDir: join(dir, "mailbox"), opencodeRoot: join(dir, "opencode"), antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
+      mailboxDir: join(dir, "mailbox"), opencodeRoot, opencode: opencodeDrive, antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
       terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   };
   let app = build();
@@ -128,7 +136,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
-  return { app, codex, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket, restart,
+  return { app, codex, opencode, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket, restart,
     /** What the server's timer does for the orchestrators. */
     check: () => app.check() };
 }
@@ -291,7 +299,8 @@ export function opencodeStore(root: string) {
     database.prepare("INSERT OR REPLACE INTO message VALUES (?, ?, ?, ?, ?)").run(id, sessionId, at, written, text(data));
     parts.forEach((part, k) => database.prepare("INSERT OR REPLACE INTO part VALUES (?, ?, ?, ?, ?, ?)").run(opencodeId("prt", n * 100 + k), id, sessionId, at, written, text(part)));
   });
-  return { session, message, write,
+  const read = (query: string, ...values: string[]) => { let rows: object[] = []; write((database) => { rows = database.prepare(query).all(...values); }); return rows; };
+  return { session, message, write, read,
     /** A prompt, and an answer: finished with `stop` unless `fields` say otherwise. */
     prompt: (sessionId: string, n: number, at: number, said: string) => message(sessionId, n, at, { role: "user", time: { created: at } }, [{ type: "text", text: said }]),
     answer: (sessionId: string, n: number, at: number, parts: (object | string)[], fields: object = {}, written = at) =>

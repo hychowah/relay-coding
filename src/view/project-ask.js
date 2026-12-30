@@ -2,7 +2,7 @@
 // same ask here, with the messages it sends. The server decides how far an ask is and what can be pressed (`offers`,
 // src/project-asks.ts); this words it, and sends only on a press.
 import { api, html, pathOf, time, useEffect, useRef, useState } from './ui.js';
-import { nobodyFor, messageFor, postMessage } from './composer-send.js';
+import { LOST, messageFor, postMessage } from './composer-send.js';
 import { dropText, uuid } from './drafts.js';
 import { compose, messageOf } from './mentions.js';
 import { recordActivity } from './bridge.js';
@@ -123,7 +123,7 @@ export function ProjectAsk({ ask, session, app, reload, asked, hold, settled }) 
     ${!app.phone && texts}
     <div class="ask-foot">
     ${to && offers.some((offer) => TEXTS[offer]) && html`<p>“${session.title || 'Untitled session'}” cannot go on, so ${name} gets the messages for it.</p>`}
-    ${session.instead && !to && html`<p class="quiet">${nobodyFor(session.instead)}</p>`}
+    ${session.instead && !to && html`<p class="quiet">${LOST}</p>`}
     ${words && html`<p role="status">${words}</p>`}
     ${ask.reason && html`<p class=${ask.how === 'refused' ? 'error' : 'quiet'}>${ask.reason}.</p>`}
     ${error && html`<p class="error" role="status">${error}</p>`}

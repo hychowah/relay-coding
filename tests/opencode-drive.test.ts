@@ -31,7 +31,8 @@ function world(t: TestContext) {
   /** The app; another one over the same folders is the app after a restart. */
   const app = (confirm = 5_000, lost = 300_000) => {
     const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10 } });
-    return createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
+    const drive = createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
+    return { ...drive, send: (id: string, message: { text: string; requestId: string }, free = () => {}) => drive.send(id, message, free) };
   };
   const rows = (query: string, ...values: string[]) => { const database = new DatabaseSync(join(root, "opencode.db"), { readOnly: true }); try { return database.prepare(query).all(...values); } finally { database.close(); } };
   const texts = (id: string) => rows("SELECT p.data FROM part p WHERE p.session_id = ? ORDER BY p.time_created, p.id", id).map(({ data }) => JSON.parse(data as string).text);
@@ -92,6 +93,15 @@ test("before each Ask first message a rule the user added holds, and one they re
   // OpenCode now keeps the rules' fields in another order, which is no change.
   await drive.send(id, { text: "Same again", requestId: "3" });
   assert.equal(changes(), 1);
+});
+
+test("a session another program took meanwhile gets nothing, although the server runs by then", async (t) => {
+  const { drive, started, prompts, texts } = world(t), id = await started(), before = prompts().length;
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }, () => { throw new RpcUnavailable("Another program works in it"); }), /Another program/);
+  assert.equal(prompts().length, before);
+  // Nothing of it holds back the next press.
+  await drive.send(id, { text: "Hello", requestId: "1" });
+  assert.deepEqual(texts(id), ["First", "Hello"]);
 });
 
 test("a message OpenCode refuses keeps the draft, and its next press sends it once", async (t) => {

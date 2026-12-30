@@ -1,7 +1,7 @@
 // A feature that sessions of several projects build together: how far each half is, what was decided, which merges first
 // and what they said to each other, with one message to all of them (group-message.js).
 import { duration, html, useEffect, useState } from './ui.js';
-import { nobodyFor, lineFor, messageFor, postMessage } from './composer-send.js';
+import { LOST, lineFor, messageFor, postMessage } from './composer-send.js';
 import { editGroupMessage, nextGroupMessage, onGroupMessage, openGroupMessage, sendGroupMessage, sentTo } from './group-message.js';
 import { MessageList } from './messages.js';
 import { StageBar, stageLabel } from './change-progress.js';
@@ -42,7 +42,7 @@ export function SharedFeature({ feature, graph, sessions, stamp, app }) {
 const conversationOf = ({ session: { conversation } }) => `${conversation.agent}:${conversation.id}`;
 const WENT = { sending: 'Sending…', sent: 'Sent', queued: 'Queued' };
 /** Who gets the message for a half, where its session cannot: its project's orchestrator, or nobody. */
-const Receiver = ({ half: { session, session: { instead } } }) => instead && html`<p class="quiet">${instead.to ? `Cannot go on, so ${instead.to.title} gets it, under this line: “${lineFor(session)}”` : nobodyFor(instead)}</p>`;
+const Receiver = ({ half: { session, session: { instead } } }) => instead && html`<p class="quiet">${instead.to ? `Cannot go on, so ${instead.to.title} gets it, under this line: “${lineFor(session)}”` : LOST}</p>`;
 /** `members`: the conversations of the whole feature, also those that do not show; `halves`: those that get the message. */
 function MessageAll({ members, halves, whole, app }) {
   const [message, setMessage] = useState(() => openGroupMessage(members));

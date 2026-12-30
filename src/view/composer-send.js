@@ -14,16 +14,17 @@ export function followUpKind({ conversation, status, turnStartedAt }) {
   return 'send';
 }
 
+/** What to say while an OpenCode session takes no message, since one sent then could go unanswered: until its turn ends. The server refuses one too. */
+export const waitsFor = ({ conversation, status }) => conversation?.agent === 'opencode' && ['running', 'waiting'].includes(status)
+  ? 'OpenCode takes the next message once this turn ends.' : '';
+
 // A session that cannot get a message has `instead` from the server (src/session-graph.ts): `to` is who gets the user's
 // words in its place, and without `to` nobody does. `why` is the reason. A form shows that before the press and passes on what it showed.
-const LOST = 'This session can no longer get messages, and this app finds no orchestrator of its project to ask instead.';
-const READ_ONLY = 'This app only shows OpenCode sessions for now. Continue it in OpenCode.';
-const NOBODY = { 'folder-gone': LOST, over: LOST, 'read-only': READ_ONLY };
-const CANNOT = { 'folder-gone': 'The folder this session ran in was removed, so it cannot go on.', 'read-only': READ_ONLY };
+const CANNOT = { 'folder-gone': 'The folder this session ran in was removed, so it cannot go on.' };
 /** Why the session itself gets no message. */
 export const cannotFor = ({ why }) => CANNOT[why];
 /** Why the user's words can go nowhere. */
-export const nobodyFor = ({ why }) => NOBODY[why];
+export const LOST = 'This session can no longer get messages, and this app finds no orchestrator of its project to ask instead.';
 const cut = (text, most) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > most ? `${line.slice(0, most - 1)}…` : line; };
 /** The line above words that another session than `session` gets, which may not know the matter. `about`: what the session wrote that they answer. */
 export const lineFor = ({ title }, about) => about ? `About “${cut(about, 300)}”, which the session “${cut(title || 'Untitled session', 80)}” wrote. That session cannot go on, so my answer is for you:`
@@ -37,7 +38,7 @@ export const messageFor = (session, text, instead, about) => instead?.to ? [line
  * as its button said. Answers the API's outcome, with `read` when the files could not be read and nothing was posted, and
  * with `went` when `instead.to` was the receiver. That one's stale record is cleared in its own chat, never from this form. */
 export async function postMessage(meant, payload, files = [], instead = undefined) {
-  if (instead && !instead.to) return { ok: false, body: { error: nobodyFor(instead) } };
+  if (instead && !instead.to) return { ok: false, body: { error: LOST } };
   const session = instead?.to ?? meant;
   if (instead) payload = { ...payload, meantFor: `${meant.conversation.agent}:${meant.conversation.id}` };
   const target = agentTarget(session.conversation?.agent);

@@ -6,8 +6,8 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** `prompt`: what becomes of the next messages: stored (the default, `works`: and its turn runs until it is stopped), refused by an event (with `after`, the error was another turn's and the message is stored later), never
-    stored, or the server ends first. */
-export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; refuse?: Record<string, [number, object]> }
+    stored, or the server ends first. `mute`: the path whose next request gets no answer. */
+export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; refuse?: Record<string, [number, object]> }
 export interface SeenRequest { method: string; path: string; folder?: string; loads?: string; body?: any }
 export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid: number; env: Record<string, string> }
 
@@ -46,6 +46,7 @@ require("node:http").createServer(async (request, response) => {
   if (path === "/global/dispose") { if (how.dispose === "fails") return answer({ name: "UnknownError" }, 500); if (how.dispose !== "ends") return answer(true);
     // An answer without a length ends when the process does.
     response.useChunkedEncodingByDefault = false; response.writeHead(200, { connection: "close" }); return response.write("true", () => process.exit(0)); }
+  if (path === state.mute) { const { mute: _, ...rest } = state; state = rest; return response.destroy(); }
   if (path === "/session/status") return answer(state.status ?? {});
   if (path === "/permission" || path === "/question") return answer(state[path.slice(1)] ?? []);
   if (path === "/agent") return answer(state.agent ?? []);

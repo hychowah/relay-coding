@@ -1,6 +1,7 @@
 # Relay coding sessions
 
-One screen for the coding agents you run in several projects at once: **Claude Code**, **Codex** and **Antigravity**.
+One screen for the coding agents you run in several projects at once: **Claude Code**, **Codex**,
+**Antigravity** and **OpenCode**.
 Its graph shows what each session does, which one waits for another, and what waits for you. In each project, one
 session can be the orchestrator: it hands out the changes, reviews them and merges them.
 
@@ -117,11 +118,13 @@ click, which also wakes a stopped session, and an orchestrator can start Claude 
   ([remote devices](docs/remote-devices.md)).
 
 Claude Code sessions run as its own background sessions, Codex conversations through Codex's shared app-server, and
-Antigravity conversations through `agy acp`. OpenCode sessions are shown too, but only to read for now.
+Antigravity conversations through `agy acp`. OpenCode sessions run in a private `opencode serve` that this app starts;
+they cannot write to other sessions, take files or be an orchestrator yet.
 
 ## Quick start
 
-You need Node 24 (24.9 or later) and at least one of Claude Code, Codex or Antigravity (agy 1.5.10 or later).
+You need Node 24 (24.9 or later) and at least one of Claude Code, Codex, Antigravity (agy 1.5.10 or later)
+or OpenCode (1.x, from 1.18.32).
 
 ```sh
 npm install

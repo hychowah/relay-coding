@@ -1,5 +1,5 @@
-// OpenCode conversations through the screen's routes, read from a synthetic store only (tests/fixture.ts
-// `opencodeStore`); no real OpenCode runs and no real database is opened.
+// OpenCode conversations through the screen's routes, over a synthetic store (tests/fixture.ts `opencodeStore`) and the
+// stand-in server (opencode-stand-in.ts); no real OpenCode runs and no real database is opened.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -11,11 +11,11 @@ import { createOpencodeConversations } from "../src/opencode/opencode-conversati
 import { claudeLines, gitTarget, OPENCODE_SECRET, opencodeId, opencodeStore, setup, transcript, updateStream } from "./fixture.ts";
 
 const MINUTE = 60_000, ses = (n: number) => opencodeId("ses", n), url = (n: number) => `/api/conversations/opencode/${ses(n)}`;
-const READ_ONLY = "This app only shows OpenCode sessions for now. Continue it in OpenCode.";
+const ELSEWHERE = "OpenCode is working on this session in another program. Send to it or stop it there.";
 
 /** A workspace over a git repository, with OpenCode's store beside it. */
-async function setUp(t: { after: (fn: () => void) => void }) {
-  const app = await setup(t, (dir) => [gitTarget(dir)]), repo = join(app.dir, "repo"), store = opencodeStore(join(app.dir, "opencode"));
+async function setUp(t: { after: (fn: () => void) => void }, options = {}) {
+  const app = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ["claude", "opencode"], startApps: ["cards"] }], options), repo = join(app.dir, "repo"), store = opencodeStore(join(app.dir, "opencode"));
   const json = async (path: string) => (await app.request(path)).json();
   const listing = () => json("/api/workspaces/repo?sessions=only");
   const statusOf = async (n: number) => {
@@ -23,7 +23,15 @@ async function setUp(t: { after: (fn: () => void) => void }) {
     assert.equal(row.status, session.status);
     return row.status;
   };
-  return { ...app, repo, fix: join(app.dir, "repo-fix-x"), store, json, listing, statusOf };
+  const say = async (path: string, body: object) => { const response = await app.post(path, body); return [response.status, await response.json()] as [number, any]; };
+  const start = (more: object = {}) => say("/api/sessions", { targetId: "repo", agent: "opencode", worktree: repo, permissionMode: "own-rules", text: "First.", ...more });
+  /** A session this app started. */
+  const started = async (more: object = {}) => { const [code, { id }] = await start(more); assert.equal(code, 200); return `/api/conversations/opencode/${id}`; };
+  /** What the server holds, told to the app. */
+  const put = async (state: Parameters<typeof app.opencode.put>[0]) => { await app.opencode.put(state); await app.opencode.event(repo, "session.status"); };
+  const until = async (path: string, check: (session: any) => unknown) => { for (let tries = 0; tries < 300; tries++) { const page = await json(path); if (check(page.session)) return page; await new Promise((done) => setTimeout(done, 10)); } throw new Error("timed out"); };
+  const texts = async (path: string) => (await json(path)).blocks.filter(({ kind }: any) => kind === "user").map(({ text }: any) => text);
+  return { ...app, repo, fix: join(app.dir, "repo-fix-x"), store, json, listing, statusOf, say, start, started, put, until, texts };
 }
 
 test("each agent's conversation ids have one form, by case, and no other file has a pattern for them", () => {
@@ -52,33 +60,165 @@ test("OpenCode's sessions list in their workspace beside the others, without sub
   assert.deepEqual(sessions.map((row: any) => [row.conversation.agent, row.title, row.agentName, row.status, row.worktree]), [
     ["opencode", "OpenCode's title", "OpenCode", "idle", "main"], ["opencode", "OpenCode conversation", "OpenCode", "idle", "fix-x"], ["claude", sessions[2].title, "Claude Code", sessions[2].status, "main"]]);
   assert.equal(sessions[0].replyRevision, now - 30 * MINUTE);
-  assert.deepEqual(sessions.map((row: any) => row.instead?.why), ["read-only", "read-only", undefined]);
   assert.equal(warning, undefined);
   const { groups } = await json("/api/sessions");
   assert.deepEqual(groups.map(({ project }: any) => project), ["repo", "repo-fix-x", "other"]);
 });
 
-test("a session opens with its history, says why it takes no message, and every action on it is refused", async (t) => {
-  const { store, repo, json, request, post, seen } = await setUp(t), at = Date.now() - 60 * MINUTE;
+test("a session opens with its history, and what cannot be done with it is refused before OpenCode is asked", async (t) => {
+  const { store, repo, json, request, post, seen, say, start, opencode } = await setUp(t), at = Date.now() - 60 * MINUTE;
   store.session(ses(1), { title: "Notes", folder: repo, at, model: { id: "example-model", providerID: "example", variant: "high" } });
   for (let n = 1; n <= 250; n++) store.prompt(ses(1), n, at + n, `m${n}`);
   const { session, blocks, before } = await json(url(1));
-  assert.deepEqual([session.title, session.agentName, session.status, session.cannotSend, session.model, session.effort, session.worktree], ["Notes", "OpenCode", "idle", READ_ONLY, "example-model", "high", repo]);
-  assert.deepEqual(session.instead, { why: "read-only" });
-  assert.deepEqual((await json("/api/graph")).projects.flatMap(({ sessions }: any) => sessions).map((one: any) => one.instead), [{ why: "read-only" }]);
+  assert.deepEqual([session.title, session.agentName, session.status, session.cannotSend, session.instead, session.model, session.effort, session.permissionMode, session.worktree, session.attachmentLimits],
+    ["Notes", "OpenCode", "idle", undefined, undefined, "example-model", "high", "own-rules", repo, undefined]);
   assert.deepEqual([blocks.length, blocks[0].text, blocks.at(-1).text], [200, "m51", "m250"]);
   const older = await json(`${url(1)}/history?before=${before}`);
   assert.deepEqual([older.blocks.length, older.blocks.at(-1).text, older.before], [50, "m50", null]);
   // Its id counts by case.
   for (const id of [ses(1).toLowerCase(), ses(9), randomUUID()]) assert.equal((await request(`/api/conversations/opencode/${id}`)).status, 404);
-  for (const [action, body] of [["messages", { text: "Hi.", requestId: randomUUID() }], ["stop", {}], ["settings", { model: "x" }], [`approvals/${randomUUID()}`, { decision: "approve" }], [`questions/${randomUUID()}`, { text: "x" }], ["withdraw", { requestId: randomUUID() }]] as const)
-    assert.equal((await post(`${url(1)}/${action}`, body)).status, 400, action);
-  assert.equal((await post("/api/sessions", { targetId: "repo", agent: "opencode", worktree: "main", text: "Go." })).status, 400);
+  const file = [{ filename: "a.txt", mimeType: "text/plain", content: "YQ==" }], requestId = randomUUID();
+  for (const body of [{ files: file }, { answerTo: "x" }, { resume: true }, { clearStaleClaim: true }, { text: " " }]) assert.equal((await say(`${url(1)}/messages`, { text: "Hi.", requestId, ...body }))[0], 400, JSON.stringify(body));
+  assert.match((await say(`${url(1)}/messages`, { text: "Hi.", requestId, files: file }))[1].error, /takes? no files/);
+  assert.match((await say(`${url(1)}/settings`, { model: "x" }))[1].error, /cannot be changed here yet/);
+  for (const body of [{ files: file }, { permissionMode: undefined }, { permissionMode: "yolo" }, { model: "x" }, { effort: "high" }, { name: "Mine" }]) assert.equal((await start(body))[0], 400, JSON.stringify(body));
+  // Another app never starts it in a mode that acts without asking.
+  for (const permissionMode of ["own-rules", "plan"]) assert.match((await start({ caller: "cards", permissionMode }))[1].error, /skips approvals/);
+  const projectAsk = { id: randomUUID(), rev: 0, step: "ask", session: `opencode:${ses(1)}`, own: { project: repo, why: "x" } };
+  assert.match((await say(`${url(1)}/messages`, { text: "Hi.", requestId, projectAsk }))[1].error, /no coding mailbox/);
+  // Nothing ran here, so nothing waits and nothing stops.
+  assert.deepEqual([(await say(`${url(1)}/approvals/per_1`, { decision: "approve" }))[0], (await say(`${url(1)}/questions/que_1`, { text: "x" }))[0], (await say(`${url(1)}/stop`, {}))[0]], [409, 409, 502]);
+  assert.deepEqual(opencode.runs(), []);
   // What only this app keeps works.
   assert.equal((await post(`${url(1)}/pin`, { pinned: true })).status, 200);
   assert.equal((await post(`${url(1)}/rename`, { title: "Mine" })).status, 200);
   assert.equal((await json(url(1))).session.title, "Mine");
   assert.ok(seen.every((answer) => !answer.includes(OPENCODE_SECRET)));
+});
+
+test("the user starts a session in a mode, sends to it, and a second press sends nothing more", async (t) => {
+  const { json, say, started, texts, call, draft, action } = await setUp(t);
+  const { models, efforts, permissionMode, permissionModes, attachmentLimits } = await json("/api/choices/opencode");
+  assert.deepEqual([models, efforts, permissionMode, attachmentLimits, permissionModes.map(({ id, skipsApprovals }: any) => [id, !!skipsApprovals])], [[], [], "own-rules", undefined, [["own-rules", true], ["plan", true], ["ask-first", false]]]);
+  assert.match(permissionModes[2].note, /can empty a file.*password/);
+  const plan = await started({ permissionMode: "plan" }), message = { text: "Second.", requestId: randomUUID() };
+  assert.equal((await json(plan)).session.permissionMode, "plan");
+  assert.deepEqual(await say(`${plan}/messages`, message), [200, {}]);
+  assert.equal((await say(`${plan}/messages`, message))[0], 200);
+  assert.deepEqual(await texts(plan), ["First.", "Second."]);
+  // A draft of Relay's agent, on the user's Start.
+  assert.ok(call);
+  const { draftId } = await draft({ targetId: "repo", agent: "opencode", request: "From a draft." }), { draft: begun } = await (await action(draftId, "start", { text: "From a draft." })).json();
+  assert.deepEqual([begun.status, begun.conversation.agent, await texts(`/api/conversations/opencode/${begun.conversation.id}`)], ["started", "opencode", ["From a draft."]]);
+});
+
+test("a refused message says OpenCode's reason, and the same press again sends it", async (t) => {
+  const { say, started, texts, opencode, store, json } = await setUp(t), id = await started(), message = { text: "Hello.", requestId: randomUUID() };
+  // The answer to this app's first message never ended.
+  const [{ id: first }] = store.read("SELECT id FROM message WHERE session_id = ?", id.split("/").at(-1)!) as [{ id: string }];
+  store.message(id.split("/").at(-1)!, 9, Date.now() + 1, { role: "assistant", parentID: first, time: { created: Date.now() } }, [{ type: "text", text: "Working" }]);
+  await opencode.put({ prompt: { fails: "No provider is connected" } });
+  const [code, body] = await say(`${id}/messages`, message);
+  assert.deepEqual([code, body.uncertain, /No provider is connected/.test(body.error)], [502, undefined, true]);
+  // That turn is still this app's and not another program's.
+  const { session } = await json(id);
+  assert.deepEqual([session.status, session.cannotSend], ["idle", undefined]);
+  await opencode.put({ prompt: { after: 10 } });
+  assert.deepEqual(await say(`${id}/messages`, message), [200, {}]);
+  assert.deepEqual(await texts(id), ["First.", "Hello."]);
+});
+
+test("the same press again finds a message that came late, also while another program works by then", async (t) => {
+  const { say, started, texts, opencode, store } = await setUp(t, { opencodeWaits: { confirm: 200 } }), path = await started(), id = path.split("/").at(-1)!, message = { text: "Hello.", requestId: randomUUID() };
+  await opencode.put({ prompt: { after: 500 } });
+  const [code, body] = await say(`${path}/messages`, message);
+  assert.deepEqual([code, body.unconfirmed, /did not confirm the message/.test(body.error)], [502, true, true]);
+  // Not there yet, and a terminal goes on in it: this message's state is still not known.
+  store.message(id, 8, Date.now() + 10_000, { role: "user" }, [{ type: "text", text: "From a terminal." }]);
+  assert.equal((await say(`${path}/messages`, message))[1].unconfirmed, true);
+  for (let tries = 0; tries < 200 && !(await texts(path)).includes("Hello."); tries++) await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(await say(`${path}/messages`, message), [200, {}]);
+  assert.equal((await texts(path)).filter((text: string) => text === "Hello.").length, 1);
+});
+
+test("a turn that OpenCode shortened on its way is still this app's, and a terminal's stays the terminal's", async (t) => {
+  const { store, repo, json, started } = await setUp(t), path = await started(), now = Date.now();
+  store.session(ses(1), { folder: repo, at: now });
+  store.prompt(ses(1), 20, now, "From a terminal.");
+  for (const [id, n] of [[path.split("/").at(-1)!, 30], [ses(1), 40]] as const) {
+    store.message(id, n, now + 5_000, { role: "user" }, [{ type: "compaction", auto: true }]);
+    store.answer(id, n + 1, now + 5_001, [{ type: "text", text: "A summary." }], { summary: true, parentID: opencodeId("msg", n) });
+    store.message(id, n + 2, now + 5_002, { role: "user" }, [{ type: "text", text: "Continue.", synthetic: true, metadata: { compaction_continue: true } }]);
+    store.message(id, n + 3, now + 5_003, { role: "assistant", parentID: opencodeId("msg", n + 2), time: { created: now } }, [{ type: "text", text: "Working" }]);
+  }
+  assert.deepEqual([(await json(path)).session.cannotSend, (await json(url(1))).session.cannotSend], [undefined, ELSEWHERE]);
+});
+
+test("a question and an approval show on the page, take the user's answer, and Stop ends the turn", async (t) => {
+  const { say, started, put, until, listing, opencode } = await setUp(t), path = await started(), id = path.split("/").at(-1)!, busy = { [id]: { type: "busy" } };
+  assert.equal((await until(path, ({ status }) => status === "idle")).session.turnStartedAt, undefined);
+  await put({ status: busy, permission: [{ id: "per_1", sessionID: id, permission: "bash", patterns: ["npm test"], metadata: {}, always: [] }] });
+  const { blocks } = await until(path, ({ status }) => status === "waiting"), { approval } = blocks.find((block: any) => block.approval);
+  assert.deepEqual([approval.requestId, approval.state, (await listing()).sessions[0].status], ["per_1", "pending", "waiting"]);
+  assert.equal((await say(`${path}/messages`, { text: "More.", requestId: randomUUID() }))[0], 502);
+  assert.deepEqual(await say(`${path}/approvals/per_1`, { decision: "deny" }), [200, { ok: true }]);
+  assert.equal((await say(`${path}/approvals/per_1`, { decision: "deny" }))[0], 409);
+  // One that OpenCode took without saying so is not said to have failed.
+  await put({ permission: [{ id: "per_2", sessionID: id, permission: "bash", patterns: ["ls"], metadata: {}, always: [] }], mute: "/permission/per_2/reply" });
+  await until(path, ({ status }) => status === "waiting");
+  assert.match((await say(`${path}/approvals/per_2`, { decision: "deny" }))[1].error, /did not confirm it .*Look at the conversation/);
+  await put({ permission: [] });
+  await until(path, ({ status }) => status === "running");
+  await put({ question: [{ id: "que_1", sessionID: id, questions: [{ question: "Which colour?", header: "Colour", options: [{ label: "Red", description: "" }] }] }] });
+  const page = await until(path, ({ asking }) => asking), asked = page.blocks.find((block: any) => block.approval?.followUp).approval;
+  assert.equal(page.session.status, "waiting");
+  assert.deepEqual(await say(`${path}/questions/${asked.requestId}`, { text: "Red" }), [200, { ok: true }]);
+  await until(path, ({ status }) => status === "running");
+  assert.deepEqual(await say(`${path}/stop`, {}), [200, { ok: true }]);
+  await until(path, ({ status }) => status === "idle");
+  assert.equal(opencode.requests().filter(({ path }) => path.endsWith("/abort")).length, 1);
+});
+
+test("while another program works in a session it takes no message, also when the page was older, and this app's own turn is not another's", async (t) => {
+  const { store, repo, json, say, started, texts, opencode } = await setUp(t), now = Date.now(), message = () => ({ text: "Hello.", requestId: randomUUID() });
+  store.session(ses(1), { folder: repo, at: now - 60 * MINUTE });
+  store.answer(ses(1), 1, now - 60 * MINUTE, [{ type: "text", text: "Done." }]);
+  assert.equal((await json(url(1))).session.cannotSend, undefined);
+  // A terminal goes on with it after the page was read.
+  store.prompt(ses(1), 2, now, "Go on.");
+  store.message(ses(1), 3, now, { role: "assistant", parentID: opencodeId("msg", 2), time: { created: now } }, [{ type: "text", text: "Working" }]);
+  const [code, { error }] = await say(`${url(1)}/messages`, message());
+  assert.deepEqual([code, error.includes(ELSEWHERE)], [502, true]);
+  assert.deepEqual([(await json(url(1))).session.cannotSend, (await json(url(1))).session.status, opencode.runs()], [ELSEWHERE, "running", []]);
+  // An answer to this app's own message that never ended, as after its server died: nothing works in it.
+  const path = await started(), id = path.split("/").at(-1)!;
+  const [{ id: prompt }] = store.read("SELECT id FROM message WHERE session_id = ?", id) as [{ id: string }];
+  store.message(id, 9, Date.now() + 1, { role: "assistant", parentID: prompt, time: { created: now } }, [{ type: "text", text: "Working" }]);
+  const { session } = await json(path);
+  assert.deepEqual([session.status, session.cannotSend], ["idle", undefined]);
+  assert.equal((await say(`${path}/messages`, message()))[0], 200);
+  assert.deepEqual(await texts(path), ["First.", "Hello."]);
+});
+
+test("an answer given in For you says why OpenCode cannot take it, and the decision stays", async (t) => {
+  const { store, repo, json, say, opencode, texts } = await setUp(t), at = Date.now() - 10 * MINUTE;
+  store.session(ses(1), { folder: repo, at });
+  store.answer(ses(1), 1, at, [{ type: "text", text: "Shall I go on?" }]);
+  const decision = `opencode:${ses(1)}:reply:${at}`, decisions = async () => (await json("/api/graph")).forYou.decisions.map(({ id }: any) => id);
+  assert.deepEqual(await decisions(), [decision]);
+  opencode.behave({ version: "2.0.0" });
+  const answer = { text: "Yes.", decision, requestId: randomUUID() }, [code, body] = await say(`${url(1)}/messages`, answer);
+  assert.deepEqual([code, /OpenCode 2\.0\.0 is not supported/.test(body.error), await decisions()], [502, true, [decision]]);
+  opencode.behave({});
+  assert.equal((await say(`${url(1)}/messages`, answer))[0], 200);
+  assert.deepEqual([await texts(url(1)), await decisions()], [["Yes."], []]);
+});
+
+test("a session at rest whose folder was removed gets no message", async (t) => {
+  const { store, dir, json } = await setUp(t), at = Date.now() - 10 * MINUTE;
+  store.session(ses(1), { folder: join(dir, "gone"), at });
+  store.answer(ses(1), 1, at, [{ type: "text", text: "Shall I go on?" }]);
+  assert.deepEqual((await json(url(1))).session.instead, { why: "folder-gone" });
 });
 
 test("a session works while its turn is open and it or a subagent wrote lately, and a turn nothing follows ends soon", async (t) => {
@@ -99,7 +239,7 @@ test("a session works while its turn is open and it or a subagent wrote lately, 
 test("for an action, an open turn runs however quiet it is, and a session at rest may need the user", async (t) => {
   const { dir, store, repo } = await setUp(t), at = Date.now() - 20 * MINUTE;
   // Every question counts here; which ones do is reply-questions.ts's own rule.
-  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} });
+  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { live: () => undefined, sent: () => false } as any, { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} });
   for (const n of [1, 2, 3]) store.session(ses(n), { folder: repo, at });
   store.message(ses(1), 1, at, { role: "assistant", time: { created: at } }, [{ type: "text", text: "Working" }]);
   store.answer(ses(2), 2, at, [{ type: "text", text: "Shall I go on?" }]);

@@ -29,7 +29,7 @@ test('standalone opens Workspace and Graph even with Relay report parameters', a
 test('a click consumes one saved report in the mapped project with the selected settings', async (t) => {
   const { app, dir } = await setup(t, (dir) => {
     const repo = gitTarget(dir);
-    return [{ ...repo, directory: repo.directory + '/', agents: ['claude', 'codex', 'antigravity'], permissionMode: 'yolo', reportApps: ['example', 'shared'] },
+    return [{ ...repo, directory: repo.directory + '/', agents: ['claude', 'codex', 'antigravity', 'opencode'], permissionMode: 'yolo', reportApps: ['example', 'shared'] },
       { ...repo, id: 'second', name: 'Second', reportApps: ['shared'] },
       { ...repo, id: 'third', name: 'Third' },
       { ...repo, id: 'fourth', name: 'Documentation and reference guides for customer support' }];
@@ -83,6 +83,10 @@ test('a click consumes one saved report in the mapped project with the selected 
   await form.getByRole('button', { name: 'Antigravity' }).click();
   await permission.getByText('Default').waitFor();
   await choose('Permission', 'always-proceed');
+  // OpenCode takes no files here, so it cannot get the report.
+  await form.getByRole('button', { name: 'OpenCode' }).click();
+  await form.getByText('one cannot get this report. Choose another agent.').waitFor();
+  assert.deepEqual([await form.locator('.pills').count(), await form.getByRole('button', { name: 'Save & start' }).isDisabled()], [0, true]);
   await form.getByRole('button', { name: 'Codex' }).click();
   await selected.waitFor();
   await choose('Model', 'gpt-5-mini');

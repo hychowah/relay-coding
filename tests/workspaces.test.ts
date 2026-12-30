@@ -112,7 +112,7 @@ test("an added folder joins the workspace menu until removed, and Relay operatio
   const add = (folder: unknown) => post("/api/workspaces", { folder });
   const { workspace } = await (await add(join(dir, "one", "site"))).json();
   assert.match(workspace.id, /^folder-[0-9a-f]{16}$/);
-  assert.deepEqual({ ...workspace, id: "" }, { id: "", name: "site", folderLabel: join(dir, "one", "site"), agents: ["claude", "codex", "antigravity"], added: true });
+  assert.deepEqual({ ...workspace, id: "" }, { id: "", name: "site", folderLabel: join(dir, "one", "site"), agents: ["claude", "codex", "antigravity", "opencode"], added: true });
   // The menu shows a folder in the home folder as ~/…, and any other in full.
   const home = process.env.HOME;
   process.env.HOME = join(dir, "one");

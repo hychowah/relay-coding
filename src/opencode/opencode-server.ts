@@ -252,7 +252,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
 
   async function supported(env: Record<string, string>) {
     const { stdout } = await run(command, ["--version"], { cwd: workFolder, env, timeout: waits.answer, maxBuffer: 64 * 1024 }).catch((error) => {
-      throw new RpcUnavailable(error?.code === "ENOENT" ? "OpenCode was not found on this computer" : "OpenCode did not say its version");
+      throw new RpcUnavailable(error?.code === "ENOENT" ? "OpenCode was not found on this computer. OPENCODE_PATH names its command (docs/setup.md)" : "OpenCode did not say its version");
     });
     const version = /^(\d+)\.(\d+)\.(\d+)/.exec(stdout.trim())?.slice(1).map(Number);
     if (!version) throw new RpcUnavailable("OpenCode did not say its version");

@@ -2,7 +2,7 @@
 // device; the others come only from the devices file, each reached through the user's own OpenSSH by the alias it
 // names (docs/remote-devices.md). A folder on another device is named everywhere as `<device>:<path>`, its place key,
 // so it can never equal a folder here (always absolute, starting with `/`) or the same path on another device.
-import type { DrivenAgent } from "./config.ts";
+import type { Agent } from "./config.ts";
 
 export const LOCAL_DEVICE = "local";
 /** The device of a conversation that ran on another device this app has no record of: no device id can be it. */
@@ -10,7 +10,7 @@ export const UNKNOWN_DEVICE = "?";
 
 /** The agents that may run for a workspace on another device. Only Codex: Claude Code and Antigravity have no remote
     route yet, so a devices file that names them is refused. */
-export const REMOTE_AGENTS = ["codex"] as const satisfies readonly DrivenAgent[];
+export const REMOTE_AGENTS = ["codex"] as const satisfies readonly Agent[];
 export type RemoteAgent = typeof REMOTE_AGENTS[number];
 
 /** Another machine, from the devices file. `agents`: the agents allowed to run there (none: browsing only). */

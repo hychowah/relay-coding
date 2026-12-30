@@ -27,14 +27,16 @@ import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { createOpencodeConversations } from "./opencode/opencode-conversations.ts";
-import { privateFiles as opencodePrivateFiles } from "./opencode/opencode-server.ts";
+import { createOpencodeDrive, type OpencodeDrive } from "./opencode/opencode-drive.ts";
+import { MODE_CHOICES as OPENCODE_MODE_CHOICES, MODES as OPENCODE_MODES, isMode as isOpencodeMode, type OpencodeMode } from "./opencode/opencode-modes.ts";
+import { createOpencodeServer, privateFiles as opencodePrivateFiles } from "./opencode/opencode-server.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
-import { agentNames, DRIVEN_AGENTS, isConversationId, isDriven, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type DrivenAgent, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
+import { agentNames, AGENTS, isConversationId, isOrchestratorAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type OrchestratorAgent, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -63,10 +65,10 @@ import { createRemoteWorkspaces, type RemoteWorkspaces } from "./remote/remote-w
 import { codexBuild } from "./remote/worker.ts";
 
 // This file tells the agents it starts, sends to, stops and answers apart with switch statements over the agent, each
-// ending in `default: return noCase(agent)`, which fails the type check for a new member of DrivenAgent, and with the
+// ending in `default: return noCase(agent)`, which fails the type check for a new member of Agent, and with the
 // MODES table below. The next line fails it once as well: decide each of those places for the new agent, then name it
 // here. The line does nothing at run time.
-(undefined as unknown as Exclude<DrivenAgent, "claude" | "codex" | "antigravity">) satisfies never;
+(undefined as unknown as Exclude<Agent, "claude" | "codex" | "antigravity" | "opencode">) satisfies never;
 // The end of each agent switch: an agent the switch has no case for fails the type check here.
 function noCase(agent: never): never { throw new Error(`No case for agent ${String(agent)}.`); }
 
@@ -107,8 +109,11 @@ const failure = (what: string, error: unknown) => `${what}: ${phraseOf(error)}`;
 const failed = (what: string, error: unknown) => ({ error: `${failure(what, error)}.` });
 // The agent may have taken the message (Codex keeps every copy; agy may yet type it), so the user checks before
 // sending it again.
-const unconfirmed = (agent: DrivenAgent, error: Error) =>
+const unconfirmed = (agent: Agent, error: Error) =>
   `${agentNames[agent]} did not confirm the message (${error.message}). Check the conversation before sending it again`;
+// The same for what is not a message: OpenCode may have taken an answer or a stop that nothing confirms.
+const unsure = (what: string, error: unknown) => error instanceof RpcUnconfirmed
+  ? { error: `OpenCode did not confirm it (${error.message}). Look at the conversation before you try again.` } : failed(what, error);
 // Nothing started: the screen offers to clear the stale Claude Code record, and only the user's next press does.
 const staleClaim = (c: Context, what: string, error: unknown) =>
   error instanceof StaleClaim ? c.json({ ...failed(what, error), staleClaim: true }, 409) : undefined;
@@ -127,6 +132,7 @@ export interface CodingAppOptions {
   claudePermissions: ClaudePermissions; // tool permission requests Claude Code background sessions hold for the screen
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
   opencodeRoot: string; // OpenCode's data folder, where only its database is read
+  opencode: OpencodeDrive; // drives OpenCode conversations through this app's own `opencode serve`
   antigravity: AntigravityAcp; // the `agy acp` processes that drive Antigravity conversations
   antigravityModels: AntigravityModels; // agy's model list, from `agy models`, and its account usage
   usageLog: UsageLog; // every good account usage reading, kept for good (usage-log.jsonl)
@@ -136,7 +142,7 @@ export interface CodingAppOptions {
   remote: RemoteWorkspaces; // workspaces on other devices (docs/remote-devices.md); none without a devices file
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot, opencodeRoot,
+export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot, opencodeRoot, opencode,
   antigravity, antigravityModels, usageLog, dataDir, mailboxDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
   const app = new Hono();
   // The machine a workspace's folders are on (workspace-host.ts): this computer, or the device its target names, which
@@ -206,9 +212,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
     if (c.req.method === "POST" && /^\/api\/workspaces\/[^/]+\/designs$/.test(c.req.path)) return designLimit(c, next);
-    // Every driven agent takes files on + and on messages.
-    const acceptsFile = c.req.method === "POST" && (c.req.path === "/api/sessions"
-      || isDriven(/^\/api\/conversations\/([^/]+)\/[^/]+\/messages$/.exec(c.req.path)?.[1]));
+    // + and messages take files. An OpenCode session takes none, and its route says so.
+    const acceptsFile = c.req.method === "POST" && (c.req.path === "/api/sessions" || /^\/api\/conversations\/[^/]+\/[^/]+\/messages$/.test(c.req.path));
     if (!acceptsFile) return screenLimit(c, next);
     // JSON parsing briefly needs several copies. Reserve before buffering, including for chunked bodies.
     const length = Number(c.req.header("Content-Length"));
@@ -240,9 +245,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     claude: { is: claudeCode.isPermissionMode, default: claudeCode.DEFAULT_MODE, choices: labelled(claudeCode.PERMISSION_MODES), skipsApprovals: skipping(claudeCode.PERMISSION_MODES) },
     codex: { is: isCodexMode, default: CODEX_DEFAULT_MODE, choices: CODEX_MODE_CHOICES, skipsApprovals: skipping(CODEX_MODES) },
     antigravity: { is: isAgyMode, default: AGY_DEFAULT_MODE, choices: AGY_MODE_CHOICES, skipsApprovals: skipping(AGY_MODES) },
-  } satisfies Record<DrivenAgent, { is: (mode: unknown) => boolean; default: string; choices: { id: string; label: string }[]; skipsApprovals: (mode: string) => boolean }>;
+    opencode: { is: isOpencodeMode, default: "own-rules", choices: OPENCODE_MODE_CHOICES, skipsApprovals: skipping(OPENCODE_MODES) },
+  } satisfies Record<Agent, { is: (mode: unknown) => boolean; default: string; choices: { id: string; label: string; note?: string }[]; skipsApprovals: (mode: string) => boolean }>;
   // A session's mode from its target. Each agent always gets one of its own modes, else its default.
-  const modeOf = (target: Target, agent: DrivenAgent): string => MODES[agent].is(target.permissionMode) ? target.permissionMode : MODES[agent].default;
+  const modeOf = (target: Target, agent: Agent): string => MODES[agent].is(target.permissionMode) ? target.permissionMode : MODES[agent].default;
   // What the screen shows the user.
   const view = (draft: Draft) => {
     const target = findTarget(draft.targetId);
@@ -259,9 +265,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The one start path, for a draft's Start and for a new session from "+". Claude Code starts its own background
   // session with the text, always in an explicit permission mode; Codex's shared app-server creates the conversation
-  // in the chosen mode, then gets the text; a new `agy acp` process creates one in the chosen mode, then gets the text.
+  // in the chosen mode, then gets the text; a new `agy acp` process creates one in the chosen mode, then gets the text;
+  // this app's OpenCode server creates one in the chosen mode, then gets the text.
   // Files from "+" go with the first message as each agent's send stages them.
-  async function start(target: Target, agent: DrivenAgent, directory: string, text: string,
+  async function start(target: Target, agent: Agent, directory: string, text: string,
     choice: SessionSettings & { name?: string; acceptedDirectory?: string; suggestTitle?: boolean } = {}, files: MessageFile[] = []) {
     const permissionMode = choice.permissionMode ?? modeOf(target, agent);
     let outcome: StartOutcome;
@@ -271,6 +278,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode, files,
         onTitle: choice.suggestTitle ? (id, title) => codexTitles.set("codex", id, title) : undefined }); break;
       case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model, files }); break;
+      case "opencode": outcome = await opencode.start(directory, text, permissionMode as OpencodeMode); break;
       default: return noCase(agent);
     }
     if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}` };
@@ -282,7 +290,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const typed = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
   // agy runs a message that starts with / as one of its commands, so no such text is sent to Antigravity.
   const AGY_COMMAND = "Type Antigravity's commands in agy itself";
-  const agyCommand = (agent: DrivenAgent, text: string) => agent === "antigravity" && text.trimStart().startsWith("/");
+  const agyCommand = (agent: Agent, text: string) => agent === "antigravity" && text.trimStart().startsWith("/");
+  const NO_FILES = "OpenCode sessions take no files here yet.";
   // agy's list as it is now, split into models and their efforts (antigravity-models.ts): a model is one of its models,
   // an effort one of that model's, and what is sent to agy is always one of agy's own entries.
   // `choice`: the agent does not have what was chosen; `unread`: its list, which would say, could not be read.
@@ -311,7 +320,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   };
 
   // A new session's settings as the screen names them, checked but for what only its agent's own list can say.
-  function chosenFor(agent: DrivenAgent, input: Record<string, unknown>): SessionSettings | Refused {
+  function chosenFor(agent: Agent, input: Record<string, unknown>): SessionSettings | Refused {
     const choice = chosen(input, ["model", "effort", "permissionMode"]);
     if (!choice) return { refused: "Not a model, effort or permission mode", why: "choice" };
     if (choice.permissionMode !== undefined && !MODES[agent].is(choice.permissionMode))
@@ -319,7 +328,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return choice;
   }
   // Those settings as the agent's start takes them now.
-  async function asSent(agent: DrivenAgent, choice: SessionSettings): Promise<SessionSettings | Refused> {
+  async function asSent(agent: Agent, choice: SessionSettings): Promise<SessionSettings | Refused> {
     switch (agent) {
       case "claude": case "codex": return choice; // each takes the model and effort its own start checks, and a default mode
       case "antigravity": {
@@ -334,6 +343,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const pick = catalog.choose(choice);
         return "refused" in pick ? { refused: pick.refused, why: "choice" } : { ...choice, model: pick.entry, effort: undefined };
       }
+      case "opencode":
+        if (choice.permissionMode === undefined) return { refused: "Choose an OpenCode permission mode", why: "choice" };
+        return choice.model === undefined && choice.effort === undefined ? choice : { refused: "OpenCode uses its own model here", why: "choice" };
       default: return noCase(agent);
     }
   }
@@ -378,7 +390,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (oversized(input)) return c.json({ error: "The request is too large." }, 413);
     const target = typeof input.targetId === "string" ? workspaces.find(input.targetId) : undefined;
     if (!target) return c.json({ error: "Unknown workspace." }, 400);
-    const agent = input.agent as DrivenAgent;
+    const agent = input.agent as Agent;
     if (!target.agents.includes(agent)) return c.json({ error: `${target.name} allows ${target.agents.join(" or ")}.` }, 400);
     const text = typed(input.text);
     if (!text) return c.json({ error: "The request is empty." }, 400);
@@ -389,6 +401,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const parsed = message(c, input);
       if (parsed instanceof Response) return parsed;
       files = parsed.files;
+      if (agent === "opencode" && files.length) return c.json({ error: NO_FILES }, 400);
     }
     // Only the local Codex + form shows this second request. Never forward browser text as a model instruction.
     if (input.titlePrompt !== undefined && (agent !== "codex" || deviceOf(target) !== LOCAL_DEVICE || input.titlePrompt !== TITLE_PROMPT))
@@ -444,7 +457,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
   const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels, replyQuestions, workspaces.permissionModeFor);
-  const opencodeConversations = createOpencodeConversations(opencodeRoot, replyQuestions);
+  const opencodeConversations = createOpencodeConversations(opencodeRoot, opencode, replyQuestions);
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
     antigravity: antigravityConversations, opencode: opencodeConversations } satisfies Record<Agent, AgentConversations>;
@@ -682,8 +695,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const questions = createDecisions({ mailbox, settled: new SettledQuestions(dataDir), queued: inQueue });
   // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.
   const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await workspaces.places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
-    // Antigravity decides by the request whether its first try may still arrive (src/antigravity/AGENTS.md).
-    sameRequest: (side) => conversationOf(side).agent === "antigravity" });
+    // Antigravity and OpenCode decide by the request whether its first try may still arrive.
+    sameRequest: (side) => ["antigravity", "opencode"].includes(conversationOf(side).agent) });
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
     places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
   const setNotWaiting = ({ agent, id }: { agent: Agent; id: string }, asked: string) => { dismissed.set(agent, id, asked); void orchestrators.check(); };
@@ -782,8 +795,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The + form's choices. A Codex model lists its own efforts; the top-level efforts are for the machine's default model.
   // Antigravity's are agy's entries split into models, each with its own efforts; none when agy cannot list them, so
   // + still starts in agy's own model. `last` is the model and effort of the agent's last start from the form.
-  app.get("/api/choices/:agent{claude|codex|antigravity}", async (c) => {
-    const agent = c.req.param("agent") as DrivenAgent;
+  app.get("/api/choices/:agent{claude|codex|antigravity|opencode}", async (c) => {
+    const agent = c.req.param("agent") as Agent;
     const common = { attachmentLimits: ATTACHMENT_LIMITS, last: lastModels.get(agent),
       permissionModes: MODES[agent].choices.map((mode) => ({ ...mode, ...(MODES[agent].skipsApprovals(mode.id) ? { skipsApprovals: true } : {}) })) };
     switch (agent) {
@@ -799,6 +812,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const models = await antigravityModels.list().catch(() => []);
         return c.json({ models: catalogOf(models).models, efforts: [], permissionMode: MODES.antigravity.default, ...common });
       }
+      // Its model is OpenCode's own, and it takes no files, so it has no limits for them.
+      case "opencode": return c.json({ models: [], efforts: [], permissionMode: MODES.opencode.default, permissionModes: common.permissionModes, last: common.last });
       default: return noCase(agent);
     }
   });
@@ -812,15 +827,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     && isConversationId(agent as Agent, id);
   for (const path of [CONVERSATION, `${CONVERSATION}/*`]) app.use(path, async (c, next) => {
     if (!isConversation(c.req.param("agent"), c.req.param("id"))) return c.json({ error: "Not a conversation." }, 404);
-    await next();
-  });
-  // Every action on a conversation is for the agents this app drives, except pin, finish, rename, Not waiting and the graph's
-  // choices, which only this app keeps; inside the action routes the agent is a DrivenAgent. A new action route is refused here by default.
-  const ownActions = ["pin", "finish", "rename", "not-waiting", "graph"];
-  app.post(`${CONVERSATION}/:action/*`, async (c, next) => {
-    const agent = c.req.param("agent") as Agent;
-    if (!isDriven(agent) && !ownActions.includes(c.req.param("action")))
-      return c.json({ error: `This app does not act on ${agentNames[agent]} conversations yet.` }, 400);
     await next();
   });
   app.get(CONVERSATION, async (c) => {
@@ -840,7 +846,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own,
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || (listed.folder === assistantDir ? ASSISTANT : listed.title) || lastName(listed.folder),
-      agent, agentName: agentNames[agent], attachmentLimits: ATTACHMENT_LIMITS,
+      agent, agentName: agentNames[agent], ...(agent === "opencode" ? {} : { attachmentLimits: ATTACHMENT_LIMITS }),
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
       ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
@@ -1013,11 +1019,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   type Outgoing = { text: string; files: MessageFile[]; requestId: string; answerTo?: string; resume?: ResumeRule; clearStaleClaim?: boolean; wanted?: () => boolean }; // `wanted`: false right before it is written sends nothing
   // Sends a checked message to its conversation. `delivered` is called once the agent has it, which for Antigravity can
   // be after the answer to this request: for one that waits in its queue, or that agy confirms late.
-  async function deliverTo(agent: DrivenAgent, id: string, message: Outgoing, delivered: () => void = () => {}): Promise<Delivery> {
+  async function deliverTo(agent: Agent, id: string, message: Outgoing, delivered: () => void = () => {}): Promise<Delivery> {
     const { text, files, requestId } = message;
-    // Codex and agy say whether they took a message, which is never sent twice: an unclear one asks the user to check
+    // Codex, agy and OpenCode say whether they took a message, which is never sent twice: an unclear one asks the user to check
     // first, and every failure keeps the draft.
-    const confirmed = (method: "codex" | "antigravity", send: () => Promise<void | "queued">) => withSendLog(id, async (receipt): Promise<Delivery> => {
+    const confirmed = (method: "codex" | "antigravity" | "opencode", send: () => Promise<void | "queued">) => withSendLog(id, async (receipt): Promise<Delivery> => {
       try {
         receipt.method = method;
         receipt.resultingSessionId = id;
@@ -1028,7 +1034,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         }
         receipt.outcome = "sent";
         delivered();
-        if (method === "codex") reopen(agent, id);
+        if (method !== "antigravity") reopen(agent, id);
         return { kind: "sent", answer: {} };
       } catch (error) {
         if (error instanceof RpcUnconfirmed) return { kind: "unconfirmed", reason: unconfirmed(agent, error) };
@@ -1041,6 +1047,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return confirmed("codex", () => codexConversations.send(id, { text, files, requestId, wanted: message.wanted }));
       case "antigravity":
         return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id), onDelivered: delivered }));
+      case "opencode":
+        return confirmed("opencode", () => opencodeConversations.send(id, { text, requestId }));
       case "claude":
         try {
           const result = await claudeConversations.send(id, requestId, message);
@@ -1053,7 +1061,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
   }
   // The fields of a send only its agent takes, checked; or why the send is refused.
-  function sendOptions(agent: DrivenAgent, text: string, files: MessageFile[], input: Record<string, unknown>): Pick<Outgoing, "answerTo" | "resume" | "clearStaleClaim"> | { refused: string } {
+  function sendOptions(agent: Agent, text: string, files: MessageFile[], input: Record<string, unknown>): Pick<Outgoing, "answerTo" | "resume" | "clearStaleClaim"> | { refused: string } {
     const { answerTo, resume, clearStaleClaim } = input;
     switch (agent) {
       case "codex": return {};
@@ -1061,6 +1069,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (answerTo !== undefined || resume !== undefined || clearStaleClaim !== undefined)
           return { refused: "Antigravity messages cannot answer a question or request a resume." };
         return agyCommand(agent, text) ? { refused: `${AGY_COMMAND}.` } : {};
+      case "opencode":
+        if (answerTo !== undefined || resume !== undefined || clearStaleClaim !== undefined)
+          return { refused: "OpenCode messages cannot answer a question or request a resume." };
+        return files.length ? { refused: NO_FILES } : {};
       case "claude":
         if (answerTo !== undefined && (typeof answerTo !== "string" || !/^[0-9a-f]{64}$/.test(answerTo))) return { refused: "Invalid question." };
         if (files.length && answerTo) return { refused: "Send attachments as a follow-up to Claude Code." };
@@ -1080,7 +1092,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (parsed instanceof Response) return parsed;
     const { text, files } = parsed;
     if (typeof requestId !== "string") return c.json({ error: "Expected a requestId." }, 400);
-    const agent = c.req.param("agent") as DrivenAgent;
+    const agent = c.req.param("agent") as Agent;
     const options = sendOptions(agent, text, files, input);
     if ("refused" in options) return c.json({ error: options.refused }, 400);
     // The session the words are for, where that cannot get them and this one, its project's orchestrator, does.
@@ -1120,6 +1132,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (input.projectAsk !== undefined) {
       const { step, ...press } = askPress(input.projectAsk, `${meant.agent}:${meant.id}`) ?? {};
       if (!step || !SENDS.includes(step as AskStep) || files.length || decision !== undefined || input.answerTo !== undefined) return c.json({ error: "Invalid ask of another project." }, 400);
+      if (step === "ask" && meant.agent === "opencode") return c.json({ error: "Another project cannot answer an OpenCode session yet, because it has no coding mailbox." }, 400);
       const pressed = await asks.press(press as AskPress, step as AskStep, `${agent}:${id}`, send, !!instead);
       return "refused" in pressed ? askRefused(c, pressed) : answer(pressed.sent, { ask: pressed.ask });
     }
@@ -1230,8 +1243,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     console.info(JSON.stringify({ event: "antigravity-answer", at: new Date().toISOString(), conversationId, answer,
       outcome: typeof outcome === "string" ? outcome : "refused" in outcome ? `refused: ${outcome.refused}` : "unreadable" }));
   app.post(`${CONVERSATION}/questions/:requestId`, async (c) => {
-    const agent = c.req.param("agent") as DrivenAgent;
-    if (agent === "claude") return c.json({ error: "Only a Codex or Antigravity conversation asks follow-up questions." }, 400);
+    const agent = c.req.param("agent") as Agent;
+    if (agent === "claude") return c.json({ error: "A Claude Code conversation asks no follow-up questions." }, 400);
     const input = await body(c), text = typed(input.text);
     const dismiss = input.dismiss === true && input.text === undefined;
     const id = c.req.param("id")!, requestId = c.req.param("requestId");
@@ -1255,16 +1268,23 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (answered === "gone") return gone();
         return answered === "done" ? c.json({ ok: true }) : c.json({ error: `${answered.refused}.` }, 409);
       }
+      // A question OpenCode asks through this app's server. Dismiss declines it, with the others it came with.
+      case "opencode":
+        try {
+          const answered = await opencode.reply(id, requestId, dismiss ? { decline: true } : { text: text! });
+          return answered === "done" ? c.json({ ok: true }) : answered === "gone" ? gone() : c.json({ error: `${answered.refused}.` }, 409);
+        } catch (error) { return c.json(unsure("The question could not be updated", error), 502); }
       default: return noCase(agent);
     }
   });
   app.post(`${CONVERSATION}/approvals/:requestId`, async (c) => {
     const { decision } = await body(c), requestId = c.req.param("requestId"), id = c.req.param("id")!;
-    const agent = c.req.param("agent") as DrivenAgent;
+    const agent = c.req.param("agent") as Agent;
     // Approve or Deny of a request this app holds for the agent, which `answer` finds by its id.
-    const held = (answer: (decision: "approve" | "deny") => "done" | "gone" | { unreadable: string }) => {
+    type Outcome = "done" | "gone" | { unreadable: string };
+    const held = async (answer: (decision: "approve" | "deny") => Outcome | Promise<Outcome>) => {
       if (decision !== "approve" && decision !== "deny") return c.json({ error: "Expected approve or deny." }, 400);
-      const outcome = UUID.test(requestId) ? answer(decision) : "gone";
+      const outcome = await answer(decision);
       if (outcome === "gone") return c.json({ error: "This approval is no longer waiting." }, 409);
       if (outcome !== "done") return c.json({ error: `This approval can only be denied here: ${outcome.unreadable}` }, 409);
       return c.json({ ok: true });
@@ -1280,13 +1300,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         claudeCode.forgetList();
         return c.json({ ok: true });
       }
-      // An approval Codex asked this app's connection, or agy asked this app's process.
-      case "codex": return held((decision) => codex.answer(id, requestId, decision));
+      // An approval Codex asked this app's connection, or agy asked this app's process, under an id of this app's.
+      case "codex": return held((decision) => UUID.test(requestId) ? codex.answer(id, requestId, decision) : "gone");
       case "antigravity": return held((decision) => {
+        if (!UUID.test(requestId)) return "gone";
         const outcome = antigravity.answer(id, requestId, decision);
         logAgyAnswer(id, decision, outcome);
         return outcome;
       });
+      // One OpenCode asks through this app's server, under OpenCode's own id.
+      case "opencode":
+        try { return await held((decision) => opencode.answer(id, requestId, decision)); }
+        catch (error) { return c.json(unsure("The approval could not be answered", error), 502); }
       default: return noCase(agent);
     }
   });
@@ -1300,29 +1325,32 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
   // runs) and the conversation stays.
-  async function stopSession(agent: DrivenAgent, id: string): Promise<void> {
+  async function stopSession(agent: Agent, id: string): Promise<void> {
     switch (agent) {
       case "claude": await claudeConversations.stop(id); return;
       case "codex": return codex.stop(id);
       case "antigravity": return antigravity.stop(id);
+      case "opencode":
+        if (await opencode.stop(id) === "idle") throw new Error("nothing that this app started runs in it");
+        return;
       default: return noCase(agent);
     }
   }
   // With `caller`, another app of the user's stops one it started, while a target
   // still lists that app.
   app.post(`${CONVERSATION}/stop`, async (c) => {
-    const { caller } = await body(c), agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
+    const { caller } = await body(c), agent = c.req.param("agent") as Agent, id = c.req.param("id")!;
     if (caller !== undefined) {
       if (typeof caller !== "string" || !targets.some((target) => target.startApps?.includes(caller)))
         return c.json({ error: "No workspace lists this app in startApps." }, 400);
       if (appStarts.get(agent, id) !== caller) return c.json({ error: "This app did not start this session." }, 400);
     }
     try { await stopSession(agent, id); return c.json({ ok: true }); }
-    catch (error) { return c.json(failed("The session was not stopped", error), 502); }
+    catch (error) { return c.json((agent === "opencode" ? unsure : failed)("The session was not stopped", error), 502); }
   });
   app.post(`${CONVERSATION}/settings`, async (c) => {
     const input = await body(c);
-    const agent = c.req.param("agent") as DrivenAgent, id = c.req.param("id")!;
+    const agent = c.req.param("agent") as Agent, id = c.req.param("id")!;
     // Antigravity only: a model of null means this app stops choosing one, and agy keeps the conversation's current
     // model. It is taken here, before the shared check, which takes text only, and it skips agy's list: it is the way
     // out when agy refuses the recorded model and cannot list its models.
@@ -1376,14 +1404,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json(failed("The setting was not changed", error), 502);
         }
       }
+      case "opencode": return c.json({ error: "The model, effort and permission mode of an OpenCode session cannot be changed here yet." }, 400);
       default: return noCase(agent);
     }
   });
 
   // An orchestrator's saved choices as its start takes them now. They are used hours later and without the form, so what
-  // the agent's own list or levels do not have is refused here, for all three. Claude Code's model is any name, as in +;
+  // the agent's own list or levels do not have is refused here, for all of them. Claude Code's model is any name, as in +;
   // Codex's list, when it cannot be read, refuses nothing.
-  async function asSaved(agent: DrivenAgent, choice: SessionSettings): Promise<SessionSettings | Refused> {
+  async function asSaved(agent: OrchestratorAgent, choice: SessionSettings): Promise<SessionSettings | Refused> {
     const { model, effort } = choice;
     if (agent === "claude" && effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort)) return { refused: "Not one of Claude Code's effort levels", why: "choice" };
     if (agent === "codex" && (model !== undefined || effort !== undefined)) {
@@ -1396,12 +1425,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The orchestrators this app starts and hands over (orchestrator.ts), by the same starts, sends and stops as the
   // screen's. A project is a Git repository on this computer that a workspace of the menu lists (`projectIn`).
-  const drivenOf = (side: string) => { const { agent, id } = conversationOf(side); return isDriven(agent) ? { agent, id } : undefined; };
+  const leadOf = (side: string) => { const { agent, id } = conversationOf(side); return isOrchestratorAgent(agent) ? { agent, id } : undefined; };
   const orchestrators = createOrchestrators({ store: new OrchestratorStore(dataDir), mailbox,
     reviewing: graph.hasReview,
     async defaults(project) {
-      const target = (await workspaces.orchestratorSpace(project))?.target;
-      return target && { agent: target.agents[0], permissionMode: modeOf(target, target.agents[0]), message: ORCHESTRATOR_TEXTS.message };
+      const target = (await workspaces.orchestratorSpace(project))?.target, agent = target?.agents.find(isOrchestratorAgent);
+      return target && agent && { agent, permissionMode: modeOf(target, agent), message: ORCHESTRATOR_TEXTS.message };
     },
     skipsApprovals: ({ agent, permissionMode }) => MODES[agent].skipsApprovals(permissionMode),
     sessions: {
@@ -1423,7 +1452,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           .catch((error) => ({ kind: "unknown" as const, reason: phraseOf(error) })) };
       },
       async tell(side, text) {
-        const to = drivenOf(side);
+        const to = leadOf(side);
         if (!to) return { kind: "refused", reason: "This app does not send to this agent" };
         const sent = await deliverTo(to.agent, to.id, { text, files: [], requestId: randomUUID(), resume: "if-stopped" });
         if (sent.kind === "sent") return { kind: "sent" };
@@ -1431,12 +1460,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return { kind: sent.kind, reason: sent.why === "stale-claim" ? `${sent.reason}. Open the session and resume it, then try again` : sent.reason };
       },
       async stop(side) {
-        const to = drivenOf(side);
+        const to = leadOf(side);
         if (!to) throw new Error("This app does not stop this agent's sessions");
         await stopSession(to.agent, to.id);
       },
       async stopIdle(side) {
-        const to = drivenOf(side);
+        const to = leadOf(side);
         if (!to) throw new Error("This app does not stop this agent's sessions");
         switch (to.agent) {
           case "claude": return claudeConversations.stop(to.id, true);
@@ -1448,8 +1477,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const orchestratorRefused = (c: Context, { refused, why }: OrchestratorRefusal) => c.json({ error: refused }, why === "stale" ? 409 : 502);
   // The choices the user gives a project's orchestrators, checked but for what only the agent's own list can say.
   function orchestratorChoices(target: Target, input: Record<string, unknown>): OrchestratorChoices | Refused {
-    const agent = input.agent as DrivenAgent, message = typed(input.message);
-    if (!target.agents.includes(agent)) return { refused: `${target.name} allows ${target.agents.join(" or ")}`, why: "choice" };
+    const { agent } = input, message = typed(input.message), allowed = target.agents.filter(isOrchestratorAgent);
+    if (!isOrchestratorAgent(agent) || !allowed.includes(agent)) return { refused: `An orchestrator of ${target.name} runs in ${allowed.join(" or ") || "none of its agents"}`, why: "choice" };
     if (!message) return { refused: "The start message is empty", why: "choice" };
     if (agyCommand(agent, message)) return { refused: AGY_COMMAND, why: "choice" };
     const choice = chosenFor(agent, input);
@@ -1467,7 +1496,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // Without a workspace there is nothing to start in.
       ...(space && choices ? { choices, skipsApprovals: MODES[choices.agent].skipsApprovals(choices.permissionMode),
         permissionLabel: MODES[choices.agent].choices.find(({ id }) => id === choices.permissionMode)?.label ?? choices.permissionMode,
-        workspace: { ...entry(space.target), folder: space.trees[0]!.folder, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
+        workspace: { ...entry(space.target), agents: space.target.agents.filter(isOrchestratorAgent), folder: space.trees[0]!.folder, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
   });
   app.post("/api/orchestrators/:action{start|settings|handover}", async (c) => {
     const input = await body(c), { project, trustDirectory } = input, action = c.req.param("action");
@@ -1671,13 +1700,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const settings = loadSettings();
   // A staged file is needed until the turn that takes the message reads it.
-  for (const agent of DRIVEN_AGENTS) keepAttachmentsPruned(agentAttachmentRoot(settings.dataDir, agent));
+  for (const agent of AGENTS) keepAttachmentsPruned(agentAttachmentRoot(settings.dataDir, agent));
   // Claude Code's PermissionRequest hook connects here (docs/setup.md). Startup fails when it cannot listen.
   const claudePermissions = await listenForClaudePermissions(join(resolve(settings.dataDir), "claude-permissions", "hook.sock"), settings.claudePath);
   // Antigravity keeps its conversations here and names no variable to move it.
   const antigravityRoot = join(homedir(), ".gemini", "antigravity-cli");
   // OpenCode keeps its data in the user's XDG data folder.
   const opencodeRoot = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode");
+  // Its `opencode serve` starts only for the user's start or send on the screen, or a start by an app `startApps` lists. One that
+  // still runs from before a restart is found again now, so the driver must listen from the same turn on.
+  const opencode = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(settings.dataDir),
+    server: createOpencodeServer({ command: settings.opencodePath, dataDir: settings.dataDir }) });
   // A process starts only on a user's start or send on the screen, or a start by an app `startApps` lists.
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot,
     attachmentRoot: agentAttachmentRoot(settings.dataDir, "antigravity"), runs: new AntigravityRuns(settings.dataDir) });
@@ -1691,7 +1724,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // conversation routed to where it runs.
   const codex = createCodexes({ local: createCodex(settings.codexPath, sharedRuntime(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"))),
     codexPath: settings.codexPath, dataDir: settings.dataDir, remote });
-  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, opencodeRoot, antigravity, antigravityModels, remote,
+  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, opencodeRoot, opencode, antigravity, antigravityModels, remote,
     usageLog: new UsageLog(settings.dataDir),
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });

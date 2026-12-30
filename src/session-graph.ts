@@ -5,7 +5,7 @@ import type { Listed } from "./agent-conversations.ts";
 import { agentNames, folderGone, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import { fromSession, roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
-import { needsUser, noMessage, type FullRow, type NoMessage } from "./session-list.ts";
+import { needsUser, type FullRow } from "./session-list.ts";
 import type { Decisions, Standing } from "./decisions.ts";
 import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.ts";
 import type { TakeoverView } from "./orchestrator.ts";
@@ -50,17 +50,20 @@ export interface GraphSession {
   onDevice?: true; // on another device, which the mailbox does not reach
   instead?: Instead; // it cannot get a message
 }
-/** Why a session gets no message (`NoMessage`), in words after "because". */
-export const WHY_NOT: Record<NoMessage, string> = { "folder-gone": "its folder was removed", over: "its work is over", "read-only": "this app only shows its agent's sessions" };
+/**
+ * Why a session gets no message. `folder-gone`: its folder on this computer is gone and nothing runs it, so nothing could
+ * start it. `over`: it is merged or closed, which counts only for what the assistant found (for-you.ts).
+ */
+export type NoMessage = "folder-gone" | "over";
+/** The same in words, after "because". */
+export const WHY_NOT: Record<NoMessage, string> = { "folder-gone": "its folder was removed", over: "its work is over" };
 /**
  * A session that gets no message, and `why`. `to` is who gets the user's words in its place, its project's orchestrator
- * by that name; without it they go nowhere. Whether anybody may stand in depends on `why` (`REDIRECTED`). The one answer
+ * by that name; without it they go nowhere. The one answer
  * to that for every place that sends. A session of which it cannot be told has none.
  */
 export interface Instead { why: NoMessage; to?: Recipient }
-/** The reasons for which the project's orchestrator gets the words. For any other they go nowhere. */
-const REDIRECTED: ReadonlySet<NoMessage> = new Set(["folder-gone", "over"]);
-export const insteadFor = (why: NoMessage, lead: Recipient | undefined): Instead => ({ why, ...(lead && REDIRECTED.has(why) ? { to: lead } : {}) });
+export const insteadFor = (why: NoMessage, lead: Recipient | undefined): Instead => ({ why, ...(lead ? { to: lead } : {}) });
 
 export interface GraphProject {
   key: Side; // its orchestrator's side (`projectIn`), also while nobody holds the role: a line to it ends at the project
@@ -451,6 +454,8 @@ async function goneOf(rows: Pick<FullRow, "needsFolder" | "folder">[]): Promise<
   const folders = [...new Set(rows.flatMap(({ needsFolder, folder }) => needsFolder ? [folder] : []))], gone = await Promise.all(folders.map(isGone));
   return new Set(folders.filter((_, index) => gone[index]));
 }
+/** Why this session cannot get a message now, if it cannot. `gone` has the folders that are not there. */
+const noMessage = ({ needsFolder, folder }: Pick<FullRow, "needsFolder" | "folder">, gone: ReadonlySet<string> | undefined): NoMessage | undefined => needsFolder && gone?.has(folder) ? "folder-gone" : undefined;
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */
 export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, asks, hideAfter, hidden, places, takeovers, absence }: {
@@ -519,7 +524,6 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
     async insteadOf(conversation: { agent: Agent; id: string }, { folder, activity }: Pick<Listed, "folder" | "activity">): Promise<Instead | undefined> {
       const row = { agent: conversation.agent, folder, ...activity }, why = noMessage(row, await goneOf([row]));
       if (!why) return;
-      if (!REDIRECTED.has(why)) return { why }; // whoever leads its project
       const side = sideOf(conversation), known = await factsNow((one) => sideOf(one) === side).catch(() => undefined);
       if (!known) return;
       const found = sessionsIn(known.facts).all.find(({ row }) => sideOf(row) === side);

@@ -272,7 +272,7 @@ export function opencodeStore(root: string) {
   const write = (run: (database: DatabaseSync) => void) => { const database = new DatabaseSync(join(root, "opencode.db")); try { run(database); } finally { database.close(); } };
   write((database) => database.exec(`PRAGMA journal_mode = WAL;
     CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, parent_id TEXT, slug TEXT NOT NULL, directory TEXT NOT NULL,
-      path TEXT, title TEXT NOT NULL, version TEXT NOT NULL, revert TEXT, permission TEXT, agent TEXT, model TEXT, time_created INTEGER NOT NULL,
+      path TEXT, title TEXT NOT NULL, version TEXT NOT NULL, revert TEXT, metadata TEXT, permission TEXT, agent TEXT, model TEXT, time_created INTEGER NOT NULL,
       time_updated INTEGER NOT NULL, time_compacting INTEGER, time_archived INTEGER);
     CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE INDEX message_session_time_created_id_idx ON message (session_id, time_created, id);

@@ -1,0 +1,323 @@
+// Driving OpenCode conversations (opencode-drive.ts): no message goes out twice, one that is not known to have arrived is
+// said to be so, and only what a card shows whole is approved. The server is the stand-in, the database synthetic.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
+import { createOpencodeDrive } from "../src/opencode/opencode-drive.ts";
+import { matches, type OpencodeMode } from "../src/opencode/opencode-modes.ts";
+import { createOpencodeServer, type Rule } from "../src/opencode/opencode-server.ts";
+import { OpencodeSends } from "../src/store.ts";
+import { opencodeId, opencodeStore } from "./fixture.ts";
+import { standInOpencode } from "./opencode-stand-in.ts";
+
+delete process.env.XDG_RUNTIME_DIR; // no scope of the user's own systemd
+
+const OWN: Rule[] = [{ permission: "*", pattern: "*", action: "allow" }];
+async function until(check: () => unknown) {
+  for (let tries = 0; !check(); tries++) {
+    if (tries > 400) throw new Error("timed out");
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+function world(t: TestContext) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "opencode-drive-"))), root = join(dir, "store"), folder = join(dir, "notes"), dataDir = join(dir, "data");
+  mkdirSync(folder);
+  const store = opencodeStore(root), opencode = standInOpencode(t, dir, root);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  /** The app; another one over the same folders is the app after a restart. */
+  const app = (confirm = 5_000) => {
+    const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10 } });
+    return createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), waits: { confirm, look: 10, again: 10 } });
+  };
+  const rows = (query: string, ...values: string[]) => { const database = new DatabaseSync(join(root, "opencode.db"), { readOnly: true }); try { return database.prepare(query).all(...values); } finally { database.close(); } };
+  const texts = (id: string) => rows("SELECT p.data FROM part p WHERE p.session_id = ? ORDER BY p.time_created, p.id", id).map(({ data }) => JSON.parse(data as string).text);
+  const prompts = () => opencode.requests().filter(({ path }) => path.endsWith("/prompt_async"));
+  const drive = app();
+  /** A session this app started, whose first message is "First". */
+  const started = async (mode: OpencodeMode = "own-rules") => {
+    const outcome = await drive.start(folder, "First", mode);
+    assert.equal(outcome.kind, "started");
+    return (outcome as { conversationId: string }).conversationId;
+  };
+  return { dir, root, folder, store, opencode, app, drive, started, rows, texts, prompts, sent: () => opencode.requests().filter(({ method }) => method !== "GET").length,
+    put: async (state: Parameters<typeof opencode.put>[0]) => { await opencode.put(state); await opencode.event(folder, "session.status"); } };
+}
+
+test("a session starts in each mode with its agent, and Ask first with its rules", async (t) => {
+  const { drive, folder, opencode, rows, texts, started } = world(t);
+  const own = await started(), plan = await started("plan");
+  await opencode.put({ agent: [{ name: "build", permission: [...OWN, { permission: "bash", pattern: "rm *", action: "deny" }] }], tools: ["bash", "deploy"] });
+  const ask = await started("ask-first"), [row] = rows("SELECT metadata, permission FROM session WHERE id = ?", ask), rules = JSON.parse(row!.permission as string) as Rule[];
+  assert.deepEqual([own, plan, ask].map((id) => rows("SELECT agent, directory FROM session WHERE id = ?", id)[0]).map((row) => ({ ...row })), ["build", "plan", "build"].map((agent) => ({ agent, directory: folder })));
+  assert.deepEqual([own, plan, ask].map(texts), [["First"], ["First"], ["First"]]);
+  assert.deepEqual(rows("SELECT metadata, permission FROM session WHERE id = ?", own).map((row) => ({ ...row })), [{ metadata: null, permission: null }]);
+  assert.deepEqual(JSON.parse(row!.metadata as string), { codingSessionsMode: "ask-first" });
+  assert.deepEqual([rules[0], rules.at(-1)], [{ permission: "*", pattern: "*", action: "ask" }, { permission: "task", pattern: "*", action: "deny" }]);
+  assert.ok(rules.some(({ permission, pattern, action }) => permission === "bash" && pattern === "rm *" && action === "deny"));
+  await drive.send(plan, { text: "Second", requestId: "2" });
+  assert.equal(opencode.requests().findLast(({ path }) => path.endsWith("/prompt_async"))!.body.agent, "plan");
+});
+
+test("Ask first without OpenCode's build agent starts and sends nothing", async (t) => {
+  const { drive, folder, opencode, sent, started, prompts } = world(t);
+  await started();
+  await opencode.put({ agent: [{ name: "build", permission: OWN }] });
+  const id = await started("ask-first"), before = sent();
+  await opencode.put({ agent: [{ name: "plan", permission: OWN }] });
+  const outcome = await drive.start(folder, "Text", "ask-first");
+  assert.ok(outcome.kind === "refused" && /needs OpenCode's build agent/.test(outcome.reason));
+  await assert.rejects(drive.send(id, { text: "More", requestId: "1" }), (error: Error) => error instanceof RpcUnavailable && /build agent/.test(error.message));
+  assert.equal(sent(), before);
+  assert.equal(prompts().length, 2);
+});
+
+test("before each Ask first message a rule the user added holds, and one they removed no longer does", async (t) => {
+  const { drive, opencode, rows, started } = world(t);
+  const settings = async (...user: Rule[]) => { await opencode.put({ agent: [{ name: "build", permission: [...OWN, ...user] }], tools: ["bash"] }); return [...OWN, ...user]; };
+  await started();
+  const deny = (pattern: string): Rule => ({ permission: "bash", pattern, action: "deny" });
+  await settings(deny("curl *"));
+  const id = await started("ask-first"), changes = () => opencode.requests().filter(({ method }) => method === "PATCH").length;
+  const decide = (agent: Rule[], command: string) => [...agent, ...JSON.parse(rows("SELECT permission FROM session WHERE id = ?", id)[0]!.permission as string) as Rule[]]
+    .findLast((rule) => matches("bash", rule.permission) && matches(command, rule.pattern))!.action;
+  await drive.send(id, { text: "Same settings", requestId: "1" });
+  assert.equal(changes(), 0);
+  const now = await settings(deny("wget *"));
+  await drive.send(id, { text: "Other settings", requestId: "2" });
+  assert.deepEqual([changes(), decide(now, "wget x"), decide(now, "curl x"), decide(now, "ls")], [1, "deny", "ask", "ask"]);
+});
+
+test("a message OpenCode refuses keeps the draft, and its next press sends it once", async (t) => {
+  const { drive, opencode, started, texts } = world(t), id = await started();
+  await opencode.put({ prompt: { fails: "No provider is connected" } });
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), (error: Error) => error instanceof RpcRefused && error.message === "No provider is connected");
+  await opencode.put({ prompt: { after: 50 } });
+  await drive.send(id, { text: "Hello", requestId: "1" });
+  await drive.send(id, { text: "Hello", requestId: "1" });
+  assert.deepEqual(texts(id), ["First", "Hello"]);
+});
+
+test("a server that ends before it takes the message has nothing of it", async (t) => {
+  const { drive, opencode, started, texts } = world(t), id = await started();
+  await opencode.put({ prompt: "ends" });
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), (error: Error) => error instanceof RpcUnavailable && /ended before it took/.test(error.message));
+  await drive.send(id, { text: "Hello", requestId: "1" });
+  assert.deepEqual([texts(id), opencode.starts().length], [["First", "Hello"], 2]);
+});
+
+test("a message not known to have arrived is only looked for, also after a restart, and holds back the next", async (t) => {
+  const { app, opencode, started, texts, prompts, store } = world(t), id = await started(), drive = app(100);
+  await until(() => drive.live(id) === undefined && opencode.requests().some(({ path }) => path === "/global/event"));
+  await opencode.put({ prompt: "never" });
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  const restarted = app(100);
+  await assert.rejects(restarted.send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  await assert.rejects(restarted.send(id, { text: "Other", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && /not known yet/.test(error.message));
+  assert.equal(prompts().length, 2);
+  // It turns up after all.
+  store.write((database) => {
+    const message = prompts()[1]!.body.messageID;
+    database.prepare("INSERT INTO message VALUES (?, ?, 1, 1, '{\"role\":\"user\"}')").run(message, id);
+    database.prepare("INSERT INTO part VALUES ('prt_late', ?, ?, 1, 1, '{\"type\":\"text\",\"text\":\"Hello\"}')").run(message, id);
+  });
+  await restarted.send(id, { text: "Hello", requestId: "1" });
+  await opencode.put({ prompt: { after: 0 } });
+  await restarted.send(id, { text: "Other", requestId: "2" });
+  assert.deepEqual([prompts().length, texts(id).sort()], [3, ["First", "Hello", "Other"]]);
+});
+
+test("once the server that got an unconfirmed message has ended, nothing arrived and the next message goes out", async (t) => {
+  const { app, opencode, started, texts } = world(t), id = await started(), drive = app(100);
+  await opencode.put({ prompt: "never" });
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  process.kill(opencode.starts()[0]!.pid, "SIGKILL");
+  await until(() => { try { process.kill(opencode.starts()[0]!.pid, 0); return false; } catch { return true; } });
+  await drive.send(id, { text: "Other", requestId: "2" });
+  assert.deepEqual(texts(id), ["First", "Other"]);
+});
+
+test("two presses of one message send it once, and another message waits", async (t) => {
+  const { drive, opencode, started, texts } = world(t), id = await started();
+  await opencode.put({ prompt: { after: 100 } });
+  const presses = [1, 2].map(() => drive.send(id, { text: "Hello", requestId: "1" }));
+  assert.equal(drive.live(id)?.preparing, true);
+  await assert.rejects(drive.send(id, { text: "Other", requestId: "2" }), /already on its way/);
+  await Promise.all(presses);
+  assert.deepEqual([texts(id), drive.live(id)], [["First", "Hello"], undefined]);
+});
+
+test("a start whose first message is refused leaves no session, and says so when one may be left", async (t) => {
+  const { drive, folder, opencode, started, rows } = world(t);
+  await started();
+  await opencode.put({ prompt: { fails: "No provider is connected" } });
+  assert.deepEqual(await drive.start(folder, "Text", "own-rules"), { kind: "refused", reason: "No provider is connected" });
+  assert.equal(rows("SELECT id FROM session").length, 1);
+  await opencode.put({ prompt: "ends" });
+  assert.equal((await drive.start(folder, "Text", "own-rules")).kind, "unknown");
+  opencode.behave({ version: "1.17.0" });
+  const refused = await drive.start(folder, "Text", "own-rules");
+  assert.ok(refused.kind === "refused" && /is not supported/.test(refused.reason));
+});
+
+test("a turn that runs shows, also after a restart; it takes no message until it is stopped with its subagents", async (t) => {
+  const { app, opencode, started, put, store } = world(t);
+  const id = await started(), child = opencodeId("ses", 900);
+  store.session(child, { parent: id });
+  await put({ status: { [id]: { type: "busy" }, [child]: { type: "busy" } } });
+  const drive = app();
+  await until(() => drive.live(id)?.running);
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), (error: Error) => error instanceof RpcUnavailable && /still working/.test(error.message));
+  assert.equal(await drive.stop(id), "stopped");
+  assert.deepEqual(opencode.requests().filter(({ path }) => path.endsWith("/abort")).map(({ path }) => path), [id, child].map((session) => `/session/${session}/abort`));
+  assert.deepEqual([drive.live(id), await drive.stop(id)], [undefined, "idle"]);
+  await drive.send(id, { text: "Hello", requestId: "1" });
+});
+
+test("a session that was only opened has nothing live, and stopping it asks the server nothing", async (t) => {
+  const { dir, drive, opencode, started, store } = world(t), other = opencodeId("ses", 901);
+  store.session(other, { folder: join(dir, "other") });
+  assert.deepEqual([drive.live(other), await drive.stop(other), opencode.runs()], [undefined, "idle", []]);
+  await started();
+  const before = opencode.requests().length;
+  assert.deepEqual([drive.live(other), await drive.stop(other), await drive.answer(other, "per_1", "approve")], [undefined, "idle", "gone"]);
+  assert.ok(opencode.requests().slice(before).every(({ folder }) => folder !== join(dir, "other")));
+});
+
+test("a session goes on in the folder OpenCode keeps for it, also when it was reached through a link", async (t) => {
+  const { app, dir, drive, folder, opencode, put } = world(t), link = join(dir, "link");
+  symlinkSync(folder, link);
+  const outcome = await drive.start(link, "First", "own-rules");
+  assert.ok(outcome.kind === "started");
+  await drive.send(outcome.conversationId, { text: "Hello", requestId: "1" });
+  const about = opencode.requests().filter(({ loads }) => loads);
+  assert.ok(about.length >= 2 && about.every((request) => request.folder === folder && request.loads === folder));
+  // Its turn ends also for an app that found the server again: the link is no second folder.
+  const id = outcome.conversationId;
+  await put({ status: { [id]: { type: "busy" } } });
+  const restarted = app();
+  await until(() => restarted.live(id)?.running);
+  await put({ status: {} });
+  await until(() => restarted.live(id) === undefined);
+});
+
+test("the next message goes on with the agent of the last prompt, as after an approved plan", async (t) => {
+  const { drive, started, store, prompts } = world(t), id = await started("plan");
+  store.message(id, 700, Date.now() + 1, { role: "user", agent: "build" }, [{ type: "text", text: "Execute the plan", synthetic: true }]);
+  await drive.send(id, { text: "Go on", requestId: "1" });
+  assert.deepEqual(prompts().map(({ body }) => body.agent), ["plan", "build"]);
+});
+
+test("a message whose fate is open is remembered however many others follow", (t) => {
+  const { dir } = world(t), kept = join(dir, "sends"), sends = new OpencodeSends(kept), send = (state: "open" | "sent") => ({ requestId: "1", messageId: "msg", server: "1", state });
+  sends.set("open", send("open"));
+  for (let n = 0; n < 70; n++) sends.set(`sent-${n}`, send("sent"));
+  const again = new OpencodeSends(kept);
+  assert.deepEqual([again.get("open")?.state, again.get("sent-0"), again.get("sent-69")?.state], ["open", undefined, "sent"]);
+});
+
+test("a session whose folder is gone takes no message and starts nothing", async (t) => {
+  const { dir, drive, opencode, store } = world(t), id = opencodeId("ses", 902);
+  store.session(id, { folder: join(dir, "gone") });
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), (error: Error) => error instanceof RpcUnavailable && /no longer exists/.test(error.message));
+  assert.deepEqual(opencode.runs(), []);
+});
+
+/** A tool call in the store, and the request about it. */
+function calls({ store }: ReturnType<typeof world>) {
+  return (session: string, n: number, tool: string, input: object | undefined, more: object = {}) => {
+    store.message(session, n, Date.now() + n, { role: "assistant", time: { created: 1 } }, [{ type: "tool", tool, callID: `call_${n}`, state: { status: input ? "running" : "pending", input: input ?? {}, ...more } }]);
+    return { step: opencodeId("prt", n * 100), tool: { messageID: opencodeId("msg", n), callID: `call_${n}` } };
+  };
+}
+const approval = (id: string, sessionID: string, tool: object, permission: string, metadata: object, patterns = ["*"]) => ({ id, sessionID, permission, patterns, metadata, always: ["*"], tool });
+
+test("an approval shows on its step, whole, and is allowed only this once", async (t) => {
+  const all = world(t), { drive, folder, opencode, started, put } = all, id = await started(), call = calls(all)(id, 500, "bash", { command: "npm test", workdir: "web" });
+  await put({ status: { [id]: { type: "busy" } }, permission: [approval("per_1", id, call.tool, "bash", { command: "npm test" })] });
+  await until(() => drive.live(id)?.requests.size);
+  const { requests } = drive.live(id)!, request = requests.get(call.step)!;
+  assert.deepEqual([request.requestId, request.state, request.card], ["per_1", "pending", { asks: `npm test\n\nin ${folder}/web` }]);
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), /waiting for an answer/);
+  assert.equal(await drive.answer(id, "per_1", "approve"), "done");
+  assert.deepEqual([drive.live(id)!.requests.size, await drive.answer(id, "per_1", "approve")], [0, "gone"]);
+  assert.deepEqual(opencode.requests().filter(({ path }) => path.startsWith("/permission/")).map(({ body }) => body), [{ reply: "once" }]);
+});
+
+test("changes show as diffs, other requests with their input, and one not known whole can only be denied", async (t) => {
+  const all = world(t), { drive, folder, opencode, started, put } = all, id = await started(), call = calls(all);
+  const patch = (from: string) => `--- ${from}\n+++ ${from}\n@@ -1 +1 @@\n-a\n+b\n`, file = join(folder, "a.txt");
+  const there = join(folder, "there.txt"), files = (one: object) => ({ files: [{ patch: patch(file), filePath: file, ...one }] });
+  writeFileSync(there, "kept");
+  const cards = [
+    approval("per_1", id, call(id, 501, "edit", { filePath: file }).tool, "edit", { filepath: file, diff: patch(file) }),
+    approval("per_2", id, call(id, 502, "apply_patch", {}).tool, "edit", { files: [{ filePath: file, movePath: `${file}.old`, type: "move", patch: patch(file) }] }),
+    approval("per_3", id, call(id, 503, "github_issue", { title: "Hi" }).tool, "github_issue", {}),
+    approval("per_4", id, call(id, 504, "bash", undefined).tool, "bash", { command: "ls" }),
+    approval("per_5", id, call(id, 505, "edit", {}).tool, "edit", { filepath: file, diff: "" }),
+    approval("per_6", id, call(id, 506, "apply_patch", {}).tool, "edit", files({ type: "add", filePath: there })),
+    approval("per_7", id, call(id, 507, "apply_patch", {}).tool, "edit", files({ type: "move", movePath: there })),
+    approval("per_8", id, call(id, 508, "execute", { code: "github.issue(x)" }).tool, "github_issue", {}),
+    approval("per_9", id, call(id, 509, "apply_patch", {}).tool, "edit", files({ type: "delete", filePath: there })),
+  ];
+  await put({ status: { [id]: { type: "busy" } }, permission: cards });
+  await until(() => drive.live(id)?.requests.size === 9);
+  const card = (n: number) => [...drive.live(id)!.requests.values()].find(({ requestId }) => requestId === `per_${n}`)!.card as any;
+  assert.deepEqual([card(1).diffs[0].file, card(1).diffs[0].added, card(2).diffs[0].file, card(9).diffs[0].file], [file, 1, `${file} → ${file}.old`, `${there} (deleted)`]);
+  assert.deepEqual(JSON.parse(card(3).asks), { permission: "github_issue", patterns: ["*"], input: { title: "Hi" } });
+  for (const n of [4, 5, 6, 7, 8]) assert.deepEqual([typeof card(n).unreadable, typeof (await drive.answer(id, `per_${n}`, "approve") as any).unreadable], ["string", "string"]);
+  assert.equal(await drive.answer(id, "per_4", "deny"), "done");
+  assert.deepEqual(opencode.requests().filter(({ path }) => path.startsWith("/permission/")).map(({ body }) => body), [{ reply: "reject" }]);
+  assert.equal(drive.live(id)!.requests.size, 0); // a refusal takes the session's others with it
+});
+
+test("a subagent's requests show on the step that runs it, and none hides another", async (t) => {
+  const all = world(t), { drive, started, put, store } = all, id = await started(), child = opencodeId("ses", 903), call = calls(all);
+  store.session(child, { parent: id });
+  const task = call(id, 510, "task", { description: "Look" }, { metadata: { sessionId: child } }), one = call(child, 511, "bash", { command: "ls" }), two = call(child, 512, "bash", { command: "pwd" });
+  await put({ status: { [id]: { type: "busy" }, [child]: { type: "busy" } }, permission: [approval("per_1", child, one.tool, "bash", { command: "ls" }), approval("per_2", child, two.tool, "bash", { command: "pwd" })] });
+  await until(() => drive.live(id)?.requests.size === 2);
+  assert.deepEqual([...drive.live(id)!.requests].map(([key, { requestId }]) => [key, requestId]), [[task.step, "per_1"], ["per_2", "per_2"]]);
+  assert.equal(drive.live(child), undefined);
+  assert.equal(await drive.answer(id, "per_2", "approve"), "done");
+});
+
+test("several questions are asked one after another and answered together", async (t) => {
+  const all = world(t), { drive, opencode, started, put } = all, id = await started(), call = calls(all)(id, 520, "question", {});
+  const options = [{ label: "Red", description: "Warm" }, { label: "Blue", description: "" }];
+  await put({ question: [{ id: "que_1", sessionID: id, tool: call.tool, questions: [{ question: "Which colour?", header: "Colour", options }, { question: "Which sizes?", header: "Size", options: [], multiple: true }] }] });
+  await until(() => drive.live(id)?.requests.size);
+  const asked = () => drive.live(id)!.requests.get(call.step)!;
+  assert.deepEqual(asked().followUp, { id: "que_1:0", text: "Question 1 of 2\n\nWhich colour?", options: [{ label: "Red", description: "Warm" }, { label: "Blue" }] });
+  assert.deepEqual([await drive.reply(id, "que_1:0", { text: "Red" }), await drive.reply(id, "que_1:0", { text: "Red" })], ["done", "gone"]);
+  assert.match(asked().followUp!.text, /^Question 2 of 2\n\nWhich sizes\?/);
+  assert.equal(opencode.requests().filter(({ path }) => path.startsWith("/question/")).length, 0);
+  assert.equal(await drive.reply(id, "que_1:1", { text: "Small and large" }), "done");
+  assert.deepEqual(opencode.requests().findLast(({ path }) => path.startsWith("/question/"))!.body, { answers: [["Red"], ["Small and large"]] });
+  assert.equal(drive.live(id), undefined);
+});
+
+test("a question that takes only its options takes no other text, and one can be declined", async (t) => {
+  const all = world(t), { drive, opencode, started, put } = all, id = await started("plan"), call = calls(all)(id, 530, "plan_exit", {});
+  await put({ question: ["que_1", "que_2"].map((question) => ({ id: question, sessionID: id, tool: call.tool, questions: [{ question: "Switch to build?", header: "Build", custom: false, options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] }] })) });
+  await until(() => drive.live(id)?.requests.size === 2);
+  assert.ok("refused" in (await drive.reply(id, "que_1:0", { text: "Rather not" }) as object));
+  assert.ok("unreadable" in (await drive.answer(id, "que_1:0", "approve") as object));
+  assert.deepEqual([await drive.reply(id, "que_1:0", { text: "No" }), await drive.answer(id, "que_2:0", "deny")], ["done", "done"]);
+  assert.deepEqual(opencode.requests().filter(({ path }) => path.startsWith("/question/")).map(({ path, body }) => [path, body]), [["/question/que_1/reply", { answers: [["No"]] }], ["/question/que_2/reject", undefined]]);
+});
+
+test("an open approval shows again after a restart, and a stop takes it away without an event", async (t) => {
+  const all = world(t), { app, started, put } = all, id = await started(), call = calls(all)(id, 540, "bash", { command: "ls" });
+  await put({ status: { [id]: { type: "busy" } }, permission: [approval("per_1", id, call.tool, "bash", { command: "ls" })] });
+  const drive = app();
+  let changes = 0;
+  drive.onChange(id, () => changes++);
+  await until(() => drive.live(id)?.requests.has(call.step));
+  assert.ok(changes > 0);
+  assert.equal(await drive.stop(id), "stopped");
+  assert.deepEqual([drive.live(id), await drive.answer(id, "per_1", "approve")], [undefined, "gone"]);
+});

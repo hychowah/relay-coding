@@ -208,7 +208,7 @@ database shows reliably enough that a session is busy in another program.
 - Phase 1: after a deploy the user opens one of their sessions.
 - Phase 2 is built on one branch in steps: the server and the modes, then the driver, then the screen; it merges once, when
   all of it stands. The real round trip needs the user's yes to the exact commands and to the use of their provider.
-  The server and the modes are built; the driver is next.
+  The server, the modes and the driver are built; the screen is next.
 - New rules in `AGENTS.md`, changes to its rules and a `src/opencode/AGENTS.md` need the user's yes to the exact words.
   What phase 2 touches there: the agents it names, UUID ids, who starts and stops a run (the app stops its own quiet
   server), the exceptions to `execFile`, the commands that go through `inOwnScope`, the files never shown (the server's

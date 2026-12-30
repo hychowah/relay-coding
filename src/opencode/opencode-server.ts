@@ -24,10 +24,13 @@ import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../json-rpc.ts";
 const run = promisify(execFile);
 
 export interface Rule { permission: string; pattern: string; action: "allow" | "deny" | "ask" }
-/** What a session, a subagent's included, waits for the user to allow. `call` is the tool call it is about. All text is the agent's. */
-export interface Approval { id: string; session: string; permission: string; patterns: string[]; metadata: Record<string, unknown>; call?: string }
-/** What a session, a subagent's included, asks: one or more questions, answered together. `several`: it takes more than one option. */
-export interface Question { id: string; session: string; call?: string; questions: { question: string; options: { label: string; description: string }[]; several: boolean }[] }
+/** The tool call a request is about: its message and OpenCode's own id for the call. */
+export interface ToolCall { message: string; call: string }
+/** What a session, a subagent's included, waits for the user to allow. All text is the agent's. */
+export interface Approval { id: string; session: string; permission: string; patterns: string[]; metadata: Record<string, unknown>; tool?: ToolCall }
+/** What a session, a subagent's included, asks: one or more questions, answered together. `several`: it takes more than one
+    option. `onlyOptions`: OpenCode may take any other text for a yes. */
+export interface Question { id: string; session: string; tool?: ToolCall; questions: { question: string; options: { label: string; description: string }[]; several: boolean; onlyOptions: boolean }[] }
 
 /**
  * Every request about a folder or a session; besides these, this file asks only for the server's health, its events and
@@ -37,6 +40,8 @@ export interface Question { id: string; session: string; call?: string; question
  * (nothing was sent), RpcRefused (OpenCode said no) and RpcUnconfirmed (it may have done it).
  */
 export interface OpencodeApi {
+  /** Names this run of the server: while another one answers, this one has ended and does nothing more. */
+  readonly server: string;
   /** Answers the folder OpenCode keeps for the session, the real path when `folder` leads through a link. It counts as used. */
   create(folder: string, session: { agent: string; permission?: Rule[]; metadata?: Record<string, unknown> }): Promise<{ id: string; folder: string }>;
   /** Only for a session this app just made and nothing was said in. */
@@ -318,6 +323,8 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
     if (inHand || Date.now() - heard < waits.quiet || !await isOurs(kept!)) return;
     const server = kept!;
     await request("POST", "/global/dispose");
+    // It may have ended by itself meanwhile, and its number may be another program's now.
+    if (!await isOurs(server)) return forget();
     process.kill(server.pid, "SIGTERM");
     for (const until = Date.now() + waits.stop; await isOurs(server) && Date.now() < until;) await pause(50);
     if (kept === server && !await isOurs(server)) forget();
@@ -344,16 +351,16 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
     if (!isTable(sessions) || !Array.isArray(approvals) || !Array.isArray(questions)) throw unknownForm();
     return { running: Object.entries(sessions).flatMap(([id, status]: [string, any]) => status?.type === "idle" ? [] : [id]), approvals: approvals.map(approvalOf), questions: questions.map(questionOf) };
   }
-  const callOf = (tool: any) => isText(tool?.callID) ? { call: tool.callID } : {};
+  const toolOf = (tool: any) => isText(tool?.callID) && isText(tool.messageID) ? { tool: { message: tool.messageID, call: tool.callID } } : {};
   function approvalOf({ id, sessionID: session, permission, patterns, metadata, tool }: any): Approval {
     if (![id, session, permission].every(isText) || !isTexts(patterns) || !isTable(metadata)) throw unknownForm();
-    return { id, session, permission, patterns, metadata, ...callOf(tool) };
+    return { id, session, permission, patterns, metadata, ...toolOf(tool) };
   }
   function questionOf({ id, sessionID: session, questions, tool }: any): Question {
     if (![id, session].every(isText) || !Array.isArray(questions)) throw unknownForm();
-    return { id, session, ...callOf(tool), questions: questions.map(({ question, options, multiple }: any) => {
+    return { id, session, ...toolOf(tool), questions: questions.map(({ question, options, multiple, custom }: any) => {
       if (!isText(question) || !Array.isArray(options) || !options.every((option) => isText(option?.label) && isText(option.description))) throw unknownForm();
-      return { question, options: options.map(({ label, description }) => ({ label, description })), several: multiple === true };
+      return { question, options: options.map(({ label, description }) => ({ label, description })), several: multiple === true, onlyOptions: custom === false };
     }) };
   }
   function rulesOf(rules: unknown): Rule[] {
@@ -362,6 +369,10 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   }
 
   const api: OpencodeApi = {
+    get server() {
+      if (!kept) throw new RpcUnavailable("OpenCode's server does not run");
+      return `${kept.pid} ${kept.started}`;
+    },
     state,
     async create(folder, session) {
       const made = await ask("POST", "/session", folder, session);

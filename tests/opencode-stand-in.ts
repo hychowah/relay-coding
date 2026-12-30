@@ -1,16 +1,19 @@
 // A stand-in `opencode` command: `--version`, and `serve` as a process of its own, as the app starts it. The server asks for
 // the password from its environment as OpenCode does, answers the routes the app calls from a state the test sets (`put`),
-// sends events (`event`), and writes down every start and request. It stores no message: nothing in it opens a database.
+// sends events (`event`), and writes down every start and request. Given a synthetic store's folder, it keeps sessions and
+// messages there as OpenCode does: the session's real folder, a message first and its text after it, both after its answer.
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export interface StandInState { status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; refuse?: Record<string, [number, object]> }
-export interface SeenRequest { method: string; path: string; folder?: string; body?: any }
+/** `prompt`: what becomes of the next messages: stored (the default, `works`: and its turn runs until it is stopped), refused by an event, never
+    stored, or the server ends first. */
+export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; refuse?: Record<string, [number, object]> }
+export interface SeenRequest { method: string; path: string; folder?: string; loads?: string; body?: any }
 export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid: number; env: Record<string, string> }
 
-export function standInOpencode(t: { after: (fn: () => unknown) => void }, dir: string) {
+export function standInOpencode(t: { after: (fn: () => unknown) => void }, dir: string, store = "") {
   const log = (name: string) => join(dir, `opencode-${name}.log`), config = join(dir, "opencode-stand-in.json"), command = join(dir, "opencode-stand-in");
-  const behave = (how: { version?: string; serve?: "ends" | "silent" | "open" }) => writeFileSync(config, JSON.stringify({ version: "1.18.32", ...how }));
+  const behave = (how: { version?: string; serve?: "ends" | "silent" | "open"; dispose?: "ends" | "fails" }) => writeFileSync(config, JSON.stringify({ version: "1.18.32", ...how }));
   behave({});
   writeFileSync(command, `#!/usr/bin/env node
 const { appendFileSync, readdirSync, readFileSync } = require("node:fs");
@@ -21,7 +24,9 @@ if (args[0] === "--version") { console.log(how.version); process.exit(0); }
 if (how.serve === "ends") { console.error("Error: listen EADDRINUSE"); process.exit(1); }
 const port = Number(args.find((arg) => arg.startsWith("--port=")).slice(7)), password = process.env.OPENCODE_SERVER_PASSWORD;
 const right = "Basic " + Buffer.from(process.env.OPENCODE_SERVER_USERNAME + ":" + password).toString("base64");
-let state = {}; const streams = new Set();
+let state = {}, made = 0; const streams = new Set();
+const say = (directory, type, properties) => { for (const stream of streams) stream.write("event: message\\ndata: " + JSON.stringify({ directory, payload: { type, properties } }) + "\\n\\n"); };
+const inStore = (run) => { const { DatabaseSync } = require("node:sqlite"), database = new DatabaseSync(require("node:path").join(${JSON.stringify(store)}, "opencode.db"), { timeout: 2000 }); try { return run(database); } finally { database.close(); } };
 require("node:http").createServer(async (request, response) => {
   let text = ""; for await (const chunk of request) text += chunk;
   const body = text ? JSON.parse(text) : undefined, path = request.url;
@@ -30,19 +35,60 @@ require("node:http").createServer(async (request, response) => {
   if (path === "/stand-in/event") { for (const stream of streams) stream.write("event: message\\ndata: " + JSON.stringify(body) + "\\n\\n"); return answer(streams.size); }
   if (path === "/stand-in/cut") { for (const stream of streams) stream.end(); streams.clear(); return answer(true); }
   if (how.serve !== "open" && request.headers.authorization !== right) return answer(undefined, 401);
-  const folder = request.headers["x-opencode-directory"];
-  note(${JSON.stringify(log("requests"))}, { method: request.method, path, ...(folder ? { folder: decodeURIComponent(folder) } : {}), ...(body ? { body } : {}) });
+  const folder = request.headers["x-opencode-directory"], [, session, action] = /^\\/session\\/(ses_\\w+)(?:\\/(\\w+))?$/.exec(path) ?? [];
+  const row = session && ${JSON.stringify(!!store)} ? inStore((database) => database.prepare("SELECT directory, permission FROM session WHERE id = ?").get(session)) : undefined;
+  const kept = row?.directory;
+  note(${JSON.stringify(log("requests"))}, { method: request.method, path, ...(folder ? { folder: decodeURIComponent(folder) } : {}), ...(kept ? { loads: kept } : {}), ...(body ? { body } : {}) });
   const refused = state.refuse?.[path];
   if (refused) return answer(refused[1], refused[0]);
   if (path === "/global/health") return answer({ healthy: true, version: how.version });
   if (path === "/global/event") { response.writeHead(200, { "content-type": "text/event-stream" }); streams.add(response); response.write("data: " + JSON.stringify({ payload: { type: "server.connected", properties: {} } }) + "\\n\\n"); response.on("close", () => streams.delete(response)); return; }
-  if (path === "/global/dispose") return answer(true);
+  if (path === "/global/dispose") { if (how.dispose === "fails") return answer({ name: "UnknownError" }, 500); if (how.dispose !== "ends") return answer(true);
+    // An answer without a length ends when the process does.
+    response.useChunkedEncodingByDefault = false; response.writeHead(200, { connection: "close" }); return response.write("true", () => process.exit(0)); }
   if (path === "/session/status") return answer(state.status ?? {});
   if (path === "/permission" || path === "/question") return answer(state[path.slice(1)] ?? []);
   if (path === "/agent") return answer(state.agent ?? []);
   if (path === "/experimental/tool/ids") return answer(state.tools ?? []);
-  if (path === "/session") return answer({ id: "ses_00000000000100000000000000", directory: state.directory ?? decodeURIComponent(folder) });
-  if (path.endsWith("/prompt_async")) { response.writeHead(204); return response.end(); }
+  if (path === "/session") {
+    const id = "ses_" + String(++made).padStart(12, "0") + "0".repeat(14), directory = state.directory ?? require("node:fs").realpathSync(decodeURIComponent(folder));
+    if (${JSON.stringify(!!store)}) inStore((database) => database.prepare("INSERT INTO session (id, project_id, slug, version, directory, title, agent, metadata, permission, time_created, time_updated) VALUES (?, 'project', 'slug', '1.18.32', ?, '', ?, ?, ?, ?, ?)")
+      .run(id, directory, body.agent, body.metadata ? JSON.stringify(body.metadata) : null, body.permission ? JSON.stringify(body.permission) : null, Date.now(), Date.now()));
+    return answer({ id, directory });
+  }
+  if (action === "prompt_async") {
+    const fate = state.prompt, write = (table, id, more, data) => inStore((database) => database.prepare(table).run(id, ...more, Date.now(), Date.now(), JSON.stringify(data)));
+    if (fate === "ends") { response.destroy(); process.exit(0); }
+    response.writeHead(204); response.end();
+    if (fate?.fails) return say(kept, "session.error", { sessionID: session, error: { name: "UnknownError", data: { message: fate.fails } } });
+    if (fate === "never" || !kept) return;
+    if (fate === "works") state = { ...state, status: { ...state.status, [session]: { type: "busy" } } };
+    if (fate?.after) await new Promise((done) => setTimeout(done, fate.after));
+    inStore((database) => database.prepare("UPDATE session SET agent = ? WHERE id = ?").run(body.agent, session));
+    write("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)", body.messageID, [session], { role: "user", agent: body.agent });
+    write("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)", "prt_" + body.messageID.slice(4), [body.messageID, session], body.parts[0]);
+    return say(kept, "session.status", { sessionID: session, status: { type: fate === "works" ? "busy" : "idle" } });
+  }
+  if (action === "abort") {
+    // Without an event, as OpenCode drops a stopped turn's requests.
+    const { [session]: _, ...status } = state.status ?? {}, others = (list = []) => list.filter(({ sessionID }) => sessionID !== session);
+    state = { ...state, status, permission: others(state.permission), question: others(state.question) };
+    return answer(true);
+  }
+  if (row && request.method === "DELETE") { inStore((database) => database.prepare("DELETE FROM session WHERE id = ?").run(session)); return answer(true); }
+  if (row && request.method === "PATCH") {
+    inStore((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify([...JSON.parse(row.permission ?? "[]"), ...body.permission]), session));
+    return answer(true);
+  }
+  const [, list, asked] = /^\\/(permission|question)\\/(\\w+)\\/re/.exec(path) ?? [];
+  if (list) {
+    const found = (state[list] ?? []).find(({ id }) => id === asked);
+    if (!found) return answer({ message: "not found" }, 404);
+    // A refused approval takes the session's others with it.
+    state = { ...state, [list]: state[list].filter(({ id, sessionID }) => id !== asked && !(body?.reply === "reject" && sessionID === found.sessionID)) };
+    answer(true);
+    return say(decodeURIComponent(folder), list + ".replied", { sessionID: found.sessionID, requestID: asked });
+  }
   answer(true);
 }).listen(port, "127.0.0.1", () => { if (how.serve !== "silent") console.log("opencode server listening on http://127.0.0.1:" + port); })
   .on("error", (error) => { console.error(error.message); process.exit(1); });

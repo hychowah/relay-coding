@@ -121,6 +121,38 @@ export const session = (root: string, id: string): Session | undefined => read(r
 export const subagentsWroteAt = (root: string, id: string): number => read(root, 0, (database) =>
   database.prepare(`${SESSIONS} WHERE s.parent_id = ?`).all(id).reduce((last, row) => Math.max(last, sessionOf(database, row)?.lastWriteAt ?? 0), 0));
 
+/** What driving a session needs of it, a subagent's included, exactly as OpenCode keeps it. `rules`: the session's own
+    permission rules. `parent`: the session whose subagent it is. `agent`: the one its newest prompt used, which
+    OpenCode's plan mode changes without changing the session's. */
+export interface Origin { folder: string; parent?: string; agent?: string; metadata?: Record<string, unknown>; rules: unknown[] }
+export const stored = (root: string, id: string): Origin | undefined => read(root, undefined, (database) => {
+  const row = database.prepare(`SELECT directory, parent_id, agent, metadata, permission, (SELECT json_extract(data, '$.agent') FROM message
+    WHERE session_id = session.id AND CASE WHEN json_valid(data) THEN json_extract(data, '$.role') END = 'user' ORDER BY time_created DESC, id DESC LIMIT 1) AS prompted FROM session WHERE id = ?`).get(id);
+  if (!row) return;
+  const metadata = json(row.metadata), rules = json(row.permission), agent = str(row.prompted) || str(row.agent);
+  return { folder: str(row.directory), rules: Array.isArray(rules) ? rules : [], ...(str(row.parent_id) ? { parent: str(row.parent_id) } : {}),
+    ...(agent ? { agent } : {}), ...(metadata && typeof metadata === "object" ? { metadata } : {}) };
+});
+
+/** Whether the session holds that message with its text. OpenCode writes the message first and its text after it. */
+export const arrived = (root: string, id: string, message: string): boolean => read(root, false, (database) =>
+  database.prepare("SELECT p.data FROM part p JOIN message m ON m.id = p.message_id WHERE m.id = ? AND m.session_id = ?").all(message, id)
+    .some((part) => json(part.data)?.type === "text"));
+
+/** The step of a tool call, by its message and OpenCode's id for the call: the step's id on a page, the tool and the call's input.
+    Nothing until OpenCode wrote the input. */
+export const stepOf = (root: string, { message, call }: { message: string; call: string }): { id: string; tool: string; input: unknown } | undefined => read(root, undefined, (database) => {
+  for (const { id, data } of database.prepare("SELECT id, data FROM part WHERE message_id = ? ORDER BY id").all(message)) {
+    const part = json(data);
+    if (part?.type === "tool" && part.callID === call) return part.state?.status === "pending" ? undefined : { id: str(id), tool: str(part.tool), input: part.state?.input };
+  }
+});
+
+/** The id of the step in session `parent` that runs the subagent `child`. */
+export const subagentStep = (root: string, parent: string, child: string): string | undefined => read(root, undefined, (database) =>
+  str(database.prepare(`SELECT id FROM part WHERE session_id = ? AND CASE WHEN json_valid(data) THEN json_extract(data, '$.state.metadata.sessionId') END = ?
+    ORDER BY id DESC LIMIT 1`).get(parent, child)?.id) || undefined);
+
 // The last position and message id that still count: all, unless the user undid some.
 function undone(database: DatabaseSync, id: string) {
   const revert = json(database.prepare("SELECT revert FROM session WHERE id = ?").get(id)?.revert);

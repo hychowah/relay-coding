@@ -353,7 +353,9 @@ This app's own OpenCode server (`src/opencode/opencode-server.ts`) and its modes
 command (`tests/opencode-stand-in.ts`), made from the same source; no real `opencode` was run. `tests/opencode-server.test.ts`
 covers the start, finding it again, the folder rule, the quiet stop, the outcome of each request and where the password
 must not show; `tests/opencode-modes.test.ts` decides with a copy of OpenCode's own rule that Ask first is never looser
-than the user's rules.
+than the user's rules. `tests/opencode-drive.test.ts` drives conversations against the same stand-in, which then keeps
+sessions and messages in the synthetic database: starts in each mode, what becomes of a message that is refused, lost or not
+confirmed, the same press twice, restarts of this app, stops, and approvals and questions, a subagent's included.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
 blocks and paging, the watch, and a missing or unreadable store. The summaries table's schema was

@@ -77,8 +77,8 @@ test("after a restart the app finds its server, with what runs and waits there, 
   await until(() => second.changes.length > 0);
   assert.deepEqual(second.changes, [{ folder }]);
   assert.deepEqual(await second.current()!.state(folder), { running: ["ses_a", "ses_c"],
-    approvals: [{ id: "per_1", session: "ses_child", permission: "bash", patterns: ["ls"], metadata: { command: "ls" }, call: "call_1" }],
-    questions: [{ id: "que_1", session: "ses_a", questions: [{ question: "Which?", options: [{ label: "A", description: "First" }], several: true }] }] });
+    approvals: [{ id: "per_1", session: "ses_child", permission: "bash", patterns: ["ls"], metadata: { command: "ls" }, tool: { message: "msg_1", call: "call_1" } }],
+    questions: [{ id: "que_1", session: "ses_a", questions: [{ question: "Which?", options: [{ label: "A", description: "First" }], several: true, onlyOptions: false }] }] });
   await second.use(folder, async () => {});
   assert.equal(opencode.starts().length, 1);
 });
@@ -194,6 +194,19 @@ test("the server is stopped only once nothing runs, waits or is under way, and t
   assert.equal(opencode.starts().length, 2);
 });
 
+test("a server that ended by itself, or refused to put its work away, gets no signal", async (t) => {
+  const kill = t.mock.method(process, "kill"), signals = () => kill.mock.calls.filter(({ arguments: [, signal] }) => signal === "SIGTERM").length;
+  for (const dispose of ["ends", "fails"] as const) {
+    const { folder, opencode, app } = world(t);
+    opencode.behave({ dispose });
+    const server = app({ quiet: 60, look: 10 });
+    await server.use(folder, async () => {});
+    if (dispose === "ends") await until(() => server.changes.includes("lost"));
+    else { await until(() => opencode.requests().filter(({ path }) => path === "/global/dispose").length > 1); assert.ok(server.current()); }
+    assert.equal(signals(), 0, dispose);
+  }
+});
+
 test("a folder whose settings OpenCode refuses does not keep the server from stopping", async (t) => {
   const { folder, opencode, app } = world(t), server = app({ quiet: 60, look: 10 });
   await server.use(folder, async () => { await opencode.put({ refuse: { "/session/status": [400, { name: "ConfigJsonError", data: {} }] } }); });
@@ -228,7 +241,8 @@ test("events say only which folder to read again, and a lost connection reads al
 test("each request says how it ended, and an approval is only ever for once", async (t) => {
   const { folder, opencode, app } = world(t), server = app({ answer: 1_000 });
   await server.use(folder, async (api) => {
-    const { id } = await api.create(folder, { agent: "build" });
+    const { id } = await api.create(folder, { agent: "build" }), waiting = (id: string, session: string) => ({ id, sessionID: session, permission: "bash", patterns: [], metadata: {}, questions: [] });
+    await opencode.put({ permission: [waiting("per_1", "ses_a"), waiting("per_2", "ses_b")], question: [waiting("que_1", "ses_a"), waiting("que_2", "ses_a")] });
     const rules = [{ permission: "bash", pattern: "*", action: "ask" as const }];
     await opencode.put({ agent: [{ name: "build", mode: "primary", permission: rules }], tools: ["bash", "deploy"] });
     assert.deepEqual(await api.rules(folder), { agents: new Map([["build", rules]]), tools: ["bash", "deploy"] });

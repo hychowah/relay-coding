@@ -595,6 +595,33 @@ export class LastModels {
   }
 }
 
+/** The last message this app sent to an OpenCode conversation: the screen's request, the message's id in OpenCode, and the
+    run of the server that got it. `open`: not known yet; `nothing`: OpenCode has nothing of it. */
+export interface OpencodeSend { requestId: string; messageId: string; server: string; state: "open" | "sent" | "nothing" }
+
+/** The last send of each OpenCode conversation, saved before it goes out, so that no restart of this app sends it twice. */
+export class OpencodeSends {
+  private static readonly KEPT = 64; // settled ones, for a second press
+  private readonly file: string;
+  private sends: Record<string, OpencodeSend>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "opencode-sends.json");
+    this.sends = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+  }
+
+  get(id: string): OpencodeSend | undefined { return this.sends[id]; }
+
+  set(id: string, send: OpencodeSend) {
+    const { [id]: _, ...others } = this.sends, settled = Object.keys(others).filter((key) => others[key]!.state !== "open");
+    for (const key of settled.slice(0, Math.max(0, settled.length - OpencodeSends.KEPT))) delete others[key];
+    const sends = { ...others, [id]: send };
+    save(this.file, sends);
+    this.sends = sends;
+  }
+}
+
 /** One Antigravity conversation's run record: its mode and model, when this app's process for it started, and when the
     last one ended (ms). */
 export interface AntigravityRun { mode?: string; model?: string; processSince?: number; endedAt?: number }

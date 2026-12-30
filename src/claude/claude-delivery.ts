@@ -11,10 +11,11 @@
 // it keeps its own de-duplication of requests and its record of sends. Claude Code's commands run in this process's
 // environment, so a caller that runs inside a Claude Code session removes that session's markers first (the mailbox
 // does, at start).
-import { fileBytes, localFiles } from "../code-browser.ts";
+import { localFiles } from "../code-browser.ts";
 import type { MessageFile, StartOutcome } from "../config.ts";
 import type { SendReceipt } from "../send-log.ts";
 import { page } from "../transcripts.ts";
+import { viewerFile } from "../viewer-file.ts";
 import * as claudeCode from "./claude.ts";
 import * as claudeTranscript from "./claude-transcript.ts";
 
@@ -46,9 +47,9 @@ export interface DeliveryRequest {
   receipt?: SendReceipt; // the screen's send record, filled in as delivery goes
 }
 
-/** A file's bytes by the code browser's rules (`fileBytes`), for a relative path under `root`, a real path the caller checked. */
-export const readChecked = (root: string, file: string, limit: number) =>
-  fileBytes(localFiles(() => [claudeCode.daemonControlKeyPath()]), root, file, limit);
+/** `viewerFile` (viewer-file.ts) on this computer, for a relative path under `root`, a real path the caller checked. */
+export const readViewerFile = (root: string, path: string) => viewerFile(localFiles(() => [claudeCode.daemonControlKeyPath()]), root, path);
+export { hasViewerKind } from "../viewer-file.ts";
 
 /** A conversation's folder, for a resume, and, when `answering`, the transcript turn that checks a direct reply. */
 export async function conversationContext(id: string, answering: boolean) {

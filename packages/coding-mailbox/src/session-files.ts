@@ -8,10 +8,10 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { basename, isAbsolute, join, normalize, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { readChecked } from "../../../src/claude/claude-delivery.ts";
+import { hasViewerKind, readViewerFile } from "../../../src/claude/claude-delivery.ts";
 import { atomically, type Address } from "./message-log.ts";
 import { isPrivateFolder } from "./private-store.ts";
 import { callerProject } from "./roles.ts";
@@ -24,25 +24,6 @@ const UNCLAIMED = 60 * 60 * 1000; // ms after which a copy without a row is what
 
 const MiB = 1024 * 1024;
 const SESSION_FILES = 30, SESSION_BYTES = 256 * MiB, ALL_BYTES = 2048 * MiB;
-
-const starts = (...bytes: (number | string)[]) => (file: Buffer) => file.subarray(0, 16).indexOf(Buffer.concat(bytes.map(part => typeof part === "string" ? Buffer.from(part, "latin1") : Buffer.from([part])))) === 0;
-const isText = (file: Buffer) => {
-  if (file.includes(0)) return false;
-  try { new TextDecoder("utf-8", { fatal: true }).decode(file); return true; } catch { return false; }
-};
-const png = { type: "png", what: "a PNG picture", limit: 32 * MiB, holds: starts(0x89, "PNG\r\n", 0x1a, "\n") };
-const jpeg = { type: "jpeg", what: "a JPEG picture", limit: 32 * MiB, holds: starts(0xff, 0xd8, 0xff) };
-const html = { type: "html", what: "UTF-8 text", limit: 8 * MiB, holds: isText };
-const markdown = { type: "markdown", what: "UTF-8 text", limit: MiB / 2, holds: isText };
-const text = { type: "text", what: "UTF-8 text", limit: MiB / 2, holds: isText };
-/** What a file may be, by its name. Its bytes must agree. An SVG can hold scripts, so it is none of these. */
-const KINDS: Record<string, { type: string; what: string; limit: number; holds: (file: Buffer) => boolean }> = {
-  ".pdf": { type: "pdf", what: "a PDF", limit: 32 * MiB, holds: file => file.subarray(0, 1024).includes("%PDF-") },
-  ".png": png, ".jpg": jpeg, ".jpeg": jpeg,
-  ".gif": { type: "gif", what: "a GIF picture", limit: 32 * MiB, holds: file => starts("GIF87a")(file) || starts("GIF89a")(file) },
-  ".webp": { type: "webp", what: "a WebP picture", limit: 32 * MiB, holds: file => starts("RIFF")(file) && file.toString("latin1", 8, 12) === "WEBP" },
-  ".html": html, ".htm": html, ".md": markdown, ".markdown": markdown, ".txt": text, ".log": text,
-};
 
 // Checked in code: agy's schema validator takes only plain patterns.
 const oneLine = (value: string) => !/[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(value) && !!value.trim();
@@ -87,20 +68,17 @@ async function allowedFolders(session: Address) {
 
 /** Reads one file the session names, once: all that follows is about these bytes. Throws with the reason for a refusal. */
 async function read(session: Address, roots: string[], given: string) {
-  const path = normalize(given), name = basename(path), kind = KINDS[extname(name).toLowerCase()];
+  const path = normalize(given), name = basename(path);
   if (path.split(sep).some(part => part.toLowerCase() === ".git")) throw new Error("This file is never shown.");
-  if (!kind) throw new Error("Only PDF, PNG, JPEG, GIF, WebP, HTML, Markdown and text files can be shown. Export an SVG as PNG, or put it in an HTML page.");
+  if (!hasViewerKind(name)) throw new Error("Only PDF, PNG, JPEG, GIF, WebP, HTML, Markdown and text files can be shown. Export an SVG as PNG, or put it in an HTML page.");
   const root = roots.find(root => within(root, path));
   if (!root) {
     const own = ownFolder(session, true);
     throw new Error(`This file is not in a worktree of your repository.${own ? ` Copy it to ${own} and show that copy.` : " Copy it there and show that copy."}`);
   }
-  const bytes = await readChecked(root, within(root, path)!, kind.limit);
-  if (bytes === "protected") throw new Error("This file is never shown.");
-  if (bytes === "too large") throw new Error(`The file is larger than ${kind.limit < MiB ? `${kind.limit / 1024} KiB` : `${kind.limit / MiB} MiB`}.`);
-  if (!bytes.length) throw new Error("The file is empty.");
-  if (!kind.holds(bytes)) throw new Error(`The file is named ${extname(name)}, but its contents are not ${kind.what}.`);
-  return { name, type: kind.type, bytes };
+  const file = await readViewerFile(root, within(root, path)!);
+  if ("refused" in file) throw new Error(file.refused);
+  return { name, ...file };
 }
 
 /**

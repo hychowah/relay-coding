@@ -1,6 +1,6 @@
 # OpenCode as the fourth agent
 
-Status: agreed 2026-12-30; phase 1 in work
+Status: agreed 2026-12-30; phase 1 merged, phase 2 in work
 
 ## Outcome
 
@@ -185,10 +185,18 @@ describes.
 
 Licence and terms, checked 2026-12-30: OpenCode's code is under the MIT licence. Its
 [terms](https://opencode.ai/legal/terms-of-service) (effective 2026-11-25) cover the hosted services, leave software the
-user runs to its own licence, and do not name third-party interfaces. The model providers' terms are not checked yet.
+user runs to its own licence, and do not name third-party interfaces.
 
 Assumed until tried: that the server runs well in a process of its own and the app reconnects cleanly; and that the
 database shows reliably enough that a session is busy in another program.
+
+**The providers' terms**, read on 2026-12-31 on their own pages, for driving OpenCode from this app:
+
+- Allowed: your own API keys (Anthropic, OpenAI, Google), signing in with ChatGPT, GitHub Copilot, Google AI Ultra through
+  OpenCode's own option (a pilot until 2027-01-09), and OpenCode Zen and Go.
+- Not allowed: a Claude Pro or Max login held by OpenCode, and an Antigravity login used in OpenCode.
+- No page says clearly whether one local app may drive another. OpenCode's terms for its hosted services (from 2026-11-25)
+  bar processes that run while you are not logged in to them; how that applies to a program on your own computer is unclear.
 
 ## Open decisions
 
@@ -197,6 +205,11 @@ database shows reliably enough that a session is busy in another program.
 
 ## Next
 
-Finish phase 1: after a deploy the user opens one of their sessions. Then phase 2, which starts with a look at the model providers' terms and /strategic-design-plan. New rules in
-`AGENTS.md`, changes to its rules (it names only three agents and UUID ids today) and a `src/opencode/AGENTS.md` need the
-user's yes to the exact words.
+- Phase 1: after a deploy the user opens one of their sessions.
+- Phase 2 is built on one branch in steps: the server and the modes, then the driver, then the screen; it merges once, when
+  all of it stands. The real round trip needs the user's yes to the exact commands and to the use of their provider.
+  The server and the modes are built; the driver is next.
+- New rules in `AGENTS.md`, changes to its rules and a `src/opencode/AGENTS.md` need the user's yes to the exact words.
+  What phase 2 touches there: the agents it names, UUID ids, who starts and stops a run (the app stops its own quiet
+  server), the exceptions to `execFile`, the commands that go through `inOwnScope`, the files never shown (the server's
+  password and output), the permission modes, when a draft returns to `draft`, and the stand-ins.

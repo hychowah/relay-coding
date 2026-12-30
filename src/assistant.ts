@@ -229,8 +229,8 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     },
     /** What For you shows of what it said: nothing written by one that knew of a project the user hides now. */
     async notes(): Promise<ShownNotes> {
-      const hides = await hiddenNow(), { notes, dismissed = [], problem } = store.read();
-      return { ...(isOn() && (!problem || problem.passing) ? { current: true as const } : {}), ...shownOf(hides ? without(notes, hides) : NO_NOTES, dismissed) };
+      const hides = await hiddenNow(), { notes, dismissed = [], problem, session } = store.read();
+      return { ...(isOn() && session ? { session: { agent: session.agent, id: session.id } } : {}), ...(isOn() && (!problem || problem.passing) ? { current: true as const } : {}), ...shownOf(hides ? without(notes, hides) : NO_NOTES, dismissed) };
     },
     /** The user's choices. They hold from the next check. */
     set(settings: AssistantSettings) {

@@ -26,8 +26,8 @@ type What =
   | { kind: "project"; ask: GraphAsk }
   | { kind: "handover" }
   | { kind: "stopped"; replyRevision: number }
-  /** What the assistant found: `quote` is in `text`, which the session wrote. Its answers are the assistant's (`explained`). */
-  | { kind: "found"; source: string; quote: string; text: string;
+  /** What the assistant found: `quote` is in `text`, which the session wrote. Its answers are the assistant's (`explained`), and `about` has every session it is about. */
+  | { kind: "found"; source: string; quote: string; text: string; about: Side[];
       /** Who gets the answer when the session's work is over or its folder is gone: its project's orchestrator, with `above` over the answer, because it may not know the matter. */
       to?: { key: Side; conversation: Conversation; above: string };
       lost?: true }; // and nobody does
@@ -46,8 +46,9 @@ export type Decision = What & {
 /** `count` is how many need the user now. Absent while the mailbox cannot be read, when nobody can say. */
 export interface ForYou { decisions: Decision[]; count?: number }
 /** The graph as the screen gets it. `waiting` of a hidden workspace: how much waits for the user there.
-    `catchUp` is there while the assistant has a word on a session. */
-export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"> & { workspaces: (GraphWorkspace & { waiting?: number })[]; forYou: ForYou; catchUp?: CatchUp };
+    `catchUp` is there while the assistant has a word on a session, and `assistant` is its conversation while it is on.
+    `tells`: a new decision shows on the graph by itself. */
+export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"> & { workspaces: (GraphWorkspace & { waiting?: number })[]; forYou: ForYou; catchUp?: CatchUp; assistant?: Conversation; tells: boolean };
 
 /** What one asking session's snapshot says; none when it could not be read. */
 export type Asking = ReturnType<typeof asksIn>;
@@ -130,14 +131,14 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
   // What the assistant found shows only while it is no matter that is here already, or that the user settled: its text is
   // the one that asks, or the words are the same, also as in another of its own. Two sessions never share a matter. Once the user wrote to the session, the next check says whether it still holds.
   const covers = new Map<string, Quoted[]>(), present = new Map(graph.projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).map(({ key, conversation }) => [key, conversation]));
-  for (const { id, session, conversation, at, source, quote, text, explained, checked } of notes.found) {
+  for (const { id, session, conversation, at, source, quote, text, about, explained, checked } of notes.found) {
     const now = present.get(session), one = asking.get(session);
     if (now?.id !== conversation.id || now.agent !== conversation.agent) continue; // another session has the role now
     const known = found.find((other) => other.session === session && ((other.kind === "reply" && source === `reply:${session}:${one?.reply}`)
       || (other.kind === "found" ? [other.quote] : [other.says, ...(other.kind === "question" ? [other.text, other.also ?? ""] : other.kind === "project" ? [other.ask.why] : one?.asks.flatMap(({ id, whole }) => whole && other.id === `${session}:${id}` ? [whole] : []) ?? [])]).some((said) => alike(said, quote))));
     if (known) { covers.set(known.id, [...covers.get(known.id) ?? [], { source, quote }]); continue; }
     if ((one?.answeredAt ?? 0) > checked || questions.some((question) => question.session === `${conversation.agent}:${conversation.id}` && alike(question.text, quote))) continue;
-    add({ kind: "found", id, session, at, says: explained.ask, source, quote, text, explained, ...receiverOf(graph.projects, session, quote, gone) });
+    add({ kind: "found", id, session, at, says: explained.ask, source, quote, text, about, explained, ...receiverOf(graph.projects, session, quote, gone) });
   }
   for (const decision of found) if (decision.kind !== "found") {
     const explained = notes.explained[decision.id], what = notes.accounts[decision.session]?.what;
@@ -203,7 +204,7 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     const facts = { graph: shown, gone, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
     const { decisions: listed, covers } = forYouOf({ ...facts, waiting, notes: said });
     const catchUp = catchUpOf(shown, listed, said);
-    const answer: ScreenGraph = { ...shown, ...(catchUp ? { catchUp } : {}), forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
+    const answer: ScreenGraph = { ...shown, ...(catchUp ? { catchUp } : {}), ...(said.session ? { assistant: said.session } : {}), tells: store.tells, forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
       workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [], notes: NONE }).decisions); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
     return { answer, asking, conversations, covers };
   }

@@ -36,23 +36,27 @@ const PARTS = `.waiting-card, .answers, .asks, .shown-file, .why, .more, ${FORMS
 /**
  * The ref of the list. It watches the forms themselves, because a card may lose its own and stay. A form added after the
  * others moves none, except in the orchestrator's section, which has more below it and whose buttons come late. Give a form that something may appear above a key: typing must not make it a new one.
+ `arrives`: the list itself has just come up over something else.
  */
-function useSettling() {
+function useSettling(arrives) {
   const box = useRef(null);
   useLayoutEffect(() => {
     const list = box.current, forms = () => [...list.querySelectorAll(FORMS)], parts = () => [...list.querySelectorAll(PARTS)];
     let before = forms(), stood = parts(), timer;
+    // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
+    const settle = () => {
+      list.style.pointerEvents = 'none';
+      clearTimeout(timer);
+      timer = setTimeout(() => { list.style.pointerEvents = ''; }, SETTLE);
+    };
+    if (arrives) settle();
     const observer = new MutationObserver(() => {
       const now = forms(), stand = parts(), last = now.findLast((form) => before.includes(form));
       const above = (all) => all.slice(0, all.indexOf(last)), pushed = !!last && (above(stood).length !== above(stand).length || above(stood).some((part, index) => part !== stand[index]));
       const moved = pushed || (before.length ? before.some((form, index) => form !== now[index]) || now.some((form) => form.closest('.orchestrator') && !before.includes(form)) : now.length > 0);
       before = now;
       stood = stand;
-      if (!moved) return;
-      // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
-      list.style.pointerEvents = 'none';
-      clearTimeout(timer);
-      timer = setTimeout(() => { list.style.pointerEvents = ''; }, SETTLE);
+      if (moved) settle();
     });
     observer.observe(list, { childList: true, subtree: true });
     return () => { observer.disconnect(); clearTimeout(timer); };
@@ -71,7 +75,7 @@ const short = (name) => name.length > 80 ? `${name.slice(0, 79)}…` : name;
 /** Under answers whose words the assistant wrote. */
 const Exactly = ({ to }) => html`<p class="receives">${short(to)} receives exactly the words you choose, as a message from you.</p>`;
 /** The heading of a decision. What an approval asks is never put in the assistant's words. */
-const headOf = ({ kind, says, text, explained }) => explained && kind !== 'approval' ? explained.ask : kind === 'question' ? text : says;
+export const headOf = ({ kind, says, text, explained }) => explained && kind !== 'approval' ? explained.ask : kind === 'question' ? text : says;
 /** The field for the user's own words. `other`: it stands under the answers of one press. `useAnswer` gives `answer`. */
 function OwnWords({ answer, other, receives, disabled, note, skip }) {
   return html`<textarea rows="2" aria-label="Your answer" placeholder=${other ? 'Write another answer…' : 'Write your answer…'} value=${answer.text} disabled=${answer.sending} onInput=${(event) => answer.edit(event.target.value)} />
@@ -249,23 +253,55 @@ function Decision({ item, place, where, see, session, app, told, ...own }) {
   </article>`;
 }
 
+/** Whether the small card on the graph can take the answer itself: one press of at most two, or of an approval's own. */
+const isShort = ({ kind, choices, explained, lost }) => !lost && (kind === 'question' ? choices.length > 0 && choices.length < 3 : kind === 'reply' ? !!explained?.answers : ['found', 'stopped', 'approval'].includes(kind));
+/**
+ * One decision on a small card over the graph (graph-note.js), with the same body and so the same sending as in the list. What
+ * does not show whole there, or takes more than one press, has only Open. `from` is its project, and `all` the words that lead to the list.
+ */
+export function Brief({ item, session, receiver, name, from, orchestrates, app, stamp, all, see, open, close }) {
+  const box = useSettling(true), card = useRef(null), [tooBig, setTooBig] = useState(false), cut = tooBig || !isShort(item), { back } = useHeld(), matter = matterOf(item);
+  // Before the first paint, and again when what it asks was read: a request that is cut or scrolls is not the whole one.
+  useLayoutEffect(() => {
+    if (cut) return;
+    const whole = (part) => part.scrollHeight <= part.clientHeight + 1 && part.scrollWidth <= part.clientWidth + 1;
+    const look = () => { if (![card.current, ...card.current.querySelectorAll('pre, .diff, .step.card .detail')].every(whole)) setTooBig(true); };
+    const sizes = new ResizeObserver(look), changes = new MutationObserver(look);
+    look();
+    sizes.observe(box.current);
+    changes.observe(box.current, { childList: true, subtree: true, characterData: true });
+    addEventListener('resize', look);
+    return () => { sizes.disconnect(); changes.disconnect(); removeEventListener('resize', look); };
+  }, [cut]);
+  const { explained, what, kind } = item, approval = kind === 'approval', returned = back.get(matter), why = !approval && (explained?.why ?? what);
+  const where = whereOf({ name, project: from }), short = explained && { ...item, explained: { ...explained, leads: [], suggested: undefined } };
+  return html`<section class="brief ${cut ? 'cut' : ''}" aria-label="New for you" ref=${card}><div ref=${box}>
+    <header><span title=${where}>${where}</span>${all && html`<button type="button" class="ghost" onClick=${see}>${all}</button>`}<button type="button" class="ghost overlay-close" aria-label="Close" onClick=${close}>✕</button></header>
+    <div role="status"><h2>${headOf(item)}</h2></div>
+    ${why && html`<p class="why quiet">${why}</p>`}
+    ${cut ? html`<div class="actions" key="open"><button type="button" class="primary" onClick=${open}>Open</button></div>`
+      : html`<${BODIES[kind] ?? Request} item=${short || item} session=${session} receiver=${receiver} name=${name} orchestrates=${orchestrates} app=${app} stamp=${stamp} failed=${!!returned}
+          hold=${(words, run, draft) => holdPress({ id: matter, words, to: receiver?.name ?? name, session: item.session, draft, run })} />`}</div></section>`;
+}
+
 /**
  * The decisions `items`, in their order: the first is open until the user opens another, and stays open when new ones come before it.
  * `sessions` gives each its session by key. `see` opens a decision's session, or its project's panel, for a list of several
  * sessions. Keep it mounted with no items too, so that a card that arrives settles. `stamp` changes with each reading of
  * the graph. `takeovers` gives a handover's project by key, only where the list can have one. `below`: the session's
- * message box stands under the list and takes its next message. `told`: what the session is for stands above the list. `children` stand under the cards and settle with them.
+ * message box stands under the list and takes its next message. `told`: what the session is for stands above the list. `first`: the matter that opens first, and `opens` hears which decision is open. `children` stand under the cards and settle with them.
  */
-export function Deck({ items, sessions, takeovers, app, stamp, see, below, told, children }) {
+export function Deck({ items, sessions, takeovers, app, stamp, see, below, told, first = null, opens, children }) {
   const cards = items.flatMap((item) => {
     const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : sessions.get(item.session);
     return found && (item.kind !== 'handover' || takeover) ? [{ item, found, takeover: takeover?.takeover }] : [];
   });
-  const { back, returned } = useHeld(), [, draw] = useState(0), current = useRef(null), seen = useRef(returned);
+  const { back, returned } = useHeld(), [, draw] = useState(0), current = useRef(first), seen = useRef(returned);
   // What an Undo or a failed send gave back opens again.
   if (returned !== seen.current && cards.some(({ item }) => matterOf(item) === returned.id)) { seen.current = returned; current.current = returned.id; }
   const open = cards.find(({ item }) => matterOf(item) === current.current) ?? cards.find(({ item }) => !item.answering) ?? cards[0];
   current.current = open ? matterOf(open.item) : null;
+  useLayoutEffect(() => { opens?.(open?.item); }, [open?.item.id]);
   const pick = (item) => { current.current = matterOf(item); draw((count) => count + 1); };
   const box = useSettling();
   // A keyboard that opens leaves the cards less room: the field it writes in stays in sight.

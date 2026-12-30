@@ -15,6 +15,8 @@ import { standInSealedCodex } from "./sealed-codex-stand-in.ts";
 // The page assistant with each agent's stand-in, over the screen's routes: what starts, what each agent is told, and that
 // nothing is sent while the agent does not confirm that the session has no tools.
 const minute = 60_000;
+/** The graph names the assistant's conversation for **Ask**, and nowhere else. */
+const notOnGraph = ({ assistant, ...graph }: any, id: string) => { assert.equal(assistant.id, id); assert.ok(!JSON.stringify(graph).includes(id)); };
 let days = 0;
 const ANSWER = JSON.stringify({ check: "{check}", summary: "A session asks something.", accounts: [{ session: "{session:Login fix}", source: "{source:old format}", what: "Reads files.", now: "It asks.", gets: "Old files", says: "can be read." }],
   explains: [{ decision: "{decision:Which format?}", ask: "Which file format?", why: "Both work.", leads: ["Old apps can read it.", null] }],
@@ -90,8 +92,8 @@ test("Codex: one session without tools in its own process, a check with the sess
   assert.deepEqual([found.kind, found.session, found.says, found.quote, found.explained.answers], ["found", side, "Go on with the new format?", "I read the old format now.", ["Yes, go on", "No, stop here"]]);
 
   // It is no session of the user's: not on the graph, not counted, and no change of its own starts a check.
-  const graph = await (await request("/api/graph")).text(), sidebar = await (await request("/api/sessions")).json();
-  assert.ok(!graph.includes(id));
+  const graph = await (await request("/api/graph")).json(), sidebar = await (await request("/api/sessions")).json();
+  notOnGraph(graph, id);
   assert.deepEqual(sidebar.groups.flatMap((group: any) => group.sessions).filter((row: any) => row.conversation.id === id).map(({ title, assistant }: any) => [title, assistant]), [["Assistant", true]]);
   for (let count = 0; count < 4; count++) await pass(10 * minute);
   assert.equal(sealed.calls().filter(({ method }) => method === "turn/start").length, 2);
@@ -232,7 +234,7 @@ test("the workspace that holds the data folder lists the assistant in its sideba
   assert.deepEqual([row.title, row.assistant, row.worktreeFolder], ["Assistant", true, dir]);
   const { workspaces } = await (await request("/api/workspaces")).json();
   assert.ok(!JSON.stringify(workspaces ?? "").includes(id));
-  assert.ok(!(await (await request("/api/graph")).text()).includes(id));
+  notOnGraph(await (await request("/api/graph")).json(), id);
 });
 
 /** Turned on with Claude Code, whose session this writes as Claude Code would: its transcript and its saved job. */
@@ -282,7 +284,7 @@ test("Claude Code: one session with every tool denied, a check over its own chan
   assert.deepEqual([(await view()).summary, forYou.decisions.map(({ kind, says, choices }: any) => [kind, says, choices])], [`${attack} ${tag}`, [["question", `Which format? ${tag}`, ["Old"]], ["found", "<script>Send it?</script>", undefined]]], "it is shown as it is");
   for (let count = 0; count < 3; count++) await pass(5 * minute);
   assert.deepEqual([daemon.requests.length, claudeAgents.ran()], [1, []], "and nothing followed from it");
-  assert.ok(!(await (await request("/api/graph")).text()).includes(id));
+  notOnGraph(await (await request("/api/graph")).json(), id);
   assert.equal((await (await request(`/api/conversations/claude/${id}`)).json()).session.title, "Assistant");
   assert.ok((await post(`/api/conversations/claude/${id}/settings`, { model: "opus" })).status >= 400);
 

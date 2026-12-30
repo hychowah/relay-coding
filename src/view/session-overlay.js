@@ -6,6 +6,7 @@ import { Deck } from './for-you.js';
 import { HeldNotes } from './held-press.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
+import { TellsOnGraph } from './graph-note.js';
 import { Assistant, AssistantBox } from './assistant.js';
 import { pendingFollowUps } from './conversation.js';
 import { AwayChanges, AwayLeft, RecapLink, awayTitle } from './away.js';
@@ -21,11 +22,11 @@ const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt'];
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `catching`: You shows the catch-up. `startIn(key)`: the workspace a session of that project can start in, if one can. `write(panel)` draws the open
+ * key, and `found` the picked one. `catching`: You shows the catch-up. `opens` hears which decision is open in You. `startIn(key)`: the workspace a session of that project can start in, if one can. `write(panel)` draws the open
  * session's message box for a panel (composer.js). `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ panel, catching, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, write, app, style }) {
+export function Overlay({ panel, catching, opens, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, write, app, style }) {
   const { phone } = app;
   const box = useRef(null), [assistant, setAssistant] = useState();
   useEscape(() => app.pick(null));
@@ -54,8 +55,9 @@ export function Overlay({ panel, catching, open, graph, names, sessions, found, 
     title = recap ? awayTitle : 'For you';
     sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : decisions.length ? 'You can undo an answer for 5 seconds' : hiddenWords(graph.workspaces).waiting ? 'Nothing needs you in the workspaces that show' : 'Nothing needs you';
     body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : wide ? '' : graph.catchUp?.current ? html`<${CatchUpLink} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
-      <${Deck} key="waiting" items=${decisions} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
+      <${Deck} key="waiting" items=${decisions} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} first=${panel.open} opens=${opens} />
       <${Assistant} key="assistant" app=${app} stamp=${stamp} runs=${setAssistant} />
+      <${TellsOnGraph} tells=${graph.tells} app=${app} />
       ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}
       <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
     foot = phone && assistant && html`<${AssistantBox} key=${assistant.id} session=${assistant} app=${app} stamp=${stamp} />`;

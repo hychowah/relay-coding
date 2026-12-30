@@ -201,6 +201,15 @@ time and the others stand under it, a line each. What other work waits for comes
 Each matter is there once: a session that asks a question and repeats it in its reply has one card, and when its reply
 asks something else too, the card says so. The numbers on **You** and on **Graph** count this list.
 
+**A new decision comes up on the graph** by itself while you look at it: a small card above the projects at rest, with the question,
+what it is about when the **Assistant** said so, and the answers. An answer there works as it does in **For you**, with the same 5
+seconds. One that needs more than a press, or does not fit the card whole (an approval with a long request, say), has only **Open**. Close the card and it stays away; the decision is still in the list. Several come one
+after the other. Otherwise a bar in that place says how many are for you and which is first; on a phone the line beside **You** does. **Ask**
+beside it opens the assistant's chat while the assistant is on. Turn the card off with **Show new decisions on the graph** at the end of
+**You**.
+
+While a decision is open in **For you**, the sessions it is about stay bright on the graph and the rest is dimmed.
+
 **You have 5 seconds to undo.** When you press an answer, the next decision opens at once and a line says what is going to
 which session. Nothing is sent before the 5 seconds are over, and **Undo** opens the decision again. Each answer has its own
 5 seconds. If you hide, close or reload the page before they are over, the answer is not sent, and the decision is still

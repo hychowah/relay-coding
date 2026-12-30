@@ -473,7 +473,7 @@ export class SettledQuestions {
   }
 }
 
-/** What the user put off or dismissed in For you (for-you.ts), by a decision's id, where no other record keeps it. A file
+/** What the user put off or dismissed in For you (for-you.ts), by a decision's id, where no other record keeps it, and whether a new one shows on the graph. A file
     that cannot be read, or holds something else, counts as none: what was put off or dismissed shows again. */
 export class ForYouChoices {
   private static readonly KEPT = 500;
@@ -481,23 +481,28 @@ export class ForYouChoices {
   /** When each was put off. */
   later: ReadonlyMap<string, number> = new Map();
   dismissed: ReadonlySet<string> = new Set();
+  /** Whether a new decision shows on the graph by itself. */
+  tells = true;
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.file = join(dataDir, "for-you.json");
     try {
-      const { later, dismissed } = JSON.parse(readFileSync(this.file, "utf8"));
+      const { later, dismissed, tells } = JSON.parse(readFileSync(this.file, "utf8"));
       if (!Array.isArray(dismissed) || !dismissed.every((id) => typeof id === "string") || !Object.values(later).every(Number.isFinite)) return;
       this.later = new Map(Object.entries(later as Record<string, number>));
       this.dismissed = new Set(dismissed);
+      this.tells = tells !== false;
     } catch { /* No file, or one that cannot be read. */ }
   }
 
-  /** Throws, with nothing changed, when it cannot be saved; so does `dismiss`. `listed`: what is in the list now, because what left it needs no place there. */
+  /** Throws, with nothing changed, when it cannot be saved; so do the others. `listed`: what is in the list now, because what left it needs no place there. */
   putOff(id: string, listed: string[]) { this.save(new Map([...[...this.later].filter(([other]) => other !== id && listed.includes(other)), [id, Date.now()]]), this.dismissed); }
   dismiss(id: string) { this.save(this.later, new Set([...this.dismissed, id].slice(-ForYouChoices.KEPT))); }
-  private save(later: ReadonlyMap<string, number>, dismissed: ReadonlySet<string>) {
-    save(this.file, { later: Object.fromEntries(later), dismissed: [...dismissed] });
+  tell(tells: boolean) { this.save(this.later, this.dismissed, tells); }
+  private save(later: ReadonlyMap<string, number>, dismissed: ReadonlySet<string>, tells = this.tells) {
+    save(this.file, { later: Object.fromEntries(later), dismissed: [...dismissed], tells });
+    this.tells = tells;
     this.later = later;
     this.dismissed = dismissed;
   }

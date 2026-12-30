@@ -227,6 +227,12 @@ test("a file of choices that cannot be read counts as none", (t) => {
     const { later, dismissed } = new ForYouChoices(w.dir);
     assert.deepEqual([later.size, dismissed.size], [0, 0], text);
   }
+  // Whether new ones show is on until the user turns it off, which a later choice keeps.
+  const choices = new ForYouChoices(w.dir);
+  assert.equal(choices.tells, true);
+  choices.tell(false);
+  choices.dismiss("x:y");
+  assert.equal(new ForYouChoices(w.dir).tells, false);
 });
 
 test("the question at the end of a reply is its last sentence, and never empty", () => {

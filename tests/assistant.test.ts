@@ -543,7 +543,7 @@ test("nothing written by one that knew of a hidden project shows or is sent, and
   assert.equal((await a.found()).length, 1);
   a.world.hides.add(borealis.key);
   a.world.sessions = [one];
-  assert.deepEqual(await a.it.notes(), { current: true, projects: {}, accounts: {}, explained: {}, found: [] });
+  assert.deepEqual(await a.it.notes(), { current: true, session: (await a.it.view()).session, projects: {}, accounts: {}, explained: {}, found: [] });
   await a.pass(6 * minute);
   const last = a.world.checks.at(-1)!;
   assert.deepEqual([last.session, a.world.checks.length], ["s2", 3], "without another word of the session");

@@ -673,7 +673,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
     places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
   // The user's one list of what needs them (for-you.ts), with the graph the screen draws.
-  const forYou = createForYou({ graph: graph.read, read: ({ agent, id }) => agents[agent].read(id), mailbox, decisions: questions, store: new ForYouChoices(dataDir),
+  const choices = new ForYouChoices(dataDir), forYou = createForYou({ graph: graph.read, read: ({ agent, id }) => agents[agent].read(id), mailbox, decisions: questions, store: choices,
     notWaiting: ({ agent, id }, asked) => { dismissed.set(agent, id, asked); void orchestrators.check(); },
     dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"),
     notes: () => assistant.notes(), settle: (matters) => assistant.settle(matters) });
@@ -726,6 +726,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     moved: "Who can get this answer has changed. Look at the card again, then answer.",
     settled: "You already answered or dismissed this.", gone: "This no longer waits for you.",
     answering: "Your answer to this is on its way.", unreadable: "The coding mailbox could not be read just now. Try again." }[how] }, how === "unreadable" ? 502 : 409);
+  app.post("/api/for-you/tell", async (c) => {
+    const { on } = await body(c);
+    if (typeof on !== "boolean") return c.json({ error: "Choose whether new decisions show on the graph." }, 400);
+    try { choices.tell(on); } catch { return c.json({ error: "The setting could not be saved." }, 500); }
+    return c.json({ ok: true });
+  });
   // For you: the user puts a decision off, to the end of the list, or takes it off. Neither sends anything.
   app.post("/api/for-you/:action{later|dismiss}", async (c) => {
     const { id } = await body(c);

@@ -208,13 +208,13 @@
 .overlay-head > p { width: 100%; margin: 0; }
 /* What Finish asks first, under the heading. */
 .finish-sure { flex: none; padding: 0 24px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text); }
-.finished-notes { position: absolute; z-index: 4; left: 50%; bottom: calc(var(--foot) + 28px); translate: -50% 0; width: min(100% - 24px, 440px); display: flex; flex-direction: column; gap: 8px; }
+/* It stands in .graph-dock (graph-note.css). */
+.finished-notes { display: flex; flex-direction: column; gap: 8px; }
 .finished-note { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgb(0 0 0 / .3); }
 .finished-note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .finished-note button { flex: none; min-height: 38px; padding: 0 12px; }
 .finished-note .undo { font-weight: 600; color: var(--accent); }
-.graph.phone .finished-notes { bottom: calc(var(--foot) + 104px); }
 .graph.phone .finish-sure { padding-inline: 18px; }
 .graph.phone .finished-note button, .graph.phone .finish-sure button { min-height: 44px; }
 
@@ -305,8 +305,6 @@
 /* A press that waits, under the panel's cards so that it moves none of them, or over the graph and Workspace. */
 .held-notes { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 12px; }
 .held-notes.floating { position: fixed; z-index: 6; left: 50%; bottom: 24px; translate: -50% 0; width: min(100% - 24px, 440px); padding: 0; }
-.graph .held-notes.floating { position: absolute; bottom: calc(var(--foot) + 28px); }
-.graph.phone .held-notes.floating { bottom: calc(var(--foot) + 104px); }
 .held-note { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
 .held-note p { flex: 1; min-width: 0; margin: 0; padding-block: 3px; }
 .held-note:not(.failed) :is(strong, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -400,7 +398,7 @@
   .in-panel.folded { text-align: right; }
   .in-panel.message-all { max-height: 50%; }
   .in-panel .pending-question strong { display: none; } /* its card above has the question */
-  .graph.phone .finished-notes { z-index: 11; } /* over a Chat that covers the screen */
+  .graph.phone .graph-dock:has(.finished-notes) { z-index: 11; } /* over a Chat that covers the screen */
   .in-panel button { min-height: 44px; }
   /* A line of its own, so the name of the session shows. */
   .waiting-card .actions button { padding-block: 11px; }

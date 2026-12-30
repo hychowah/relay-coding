@@ -15,6 +15,7 @@ import { featureOf } from './shared-feature.js';
 import { hiddenWords } from './shown-workspaces.js';
 import { FinishedNotes } from './finish.js';
 import { HeldNotes, leftOf, useHeld } from './held-press.js';
+import { Ask, GraphNote, useNews, waitingWords } from './graph-note.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
 const READ_LIMIT = 60_000; // a read that never settles must not hold up the next one
@@ -76,6 +77,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     const timer = setInterval(() => { if (!document.hidden) load.current(); }, REFRESH);
     return () => { release(); clearInterval(timer); };
   }, []);
+  const news = useNews(read, panel), [opened, setOpened] = useState();
   const space = useRef(null), [size, setSize] = useState(null), [hidden, setHidden] = useState(document.hidden);
   useLayoutEffect(() => {
     const measure = () => { const { clientWidth: width, clientHeight: height } = space.current; if (width) setSize((now) => now?.width === width && now?.height === height ? now : { width, height }); };
@@ -126,7 +128,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
   const catching = !!chosen.current?.catchUp && !!graph?.catchUp;
   // Beside every panel but Chat and the catch-up the graph on a computer stays in use.
   const covered = !!children || !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat') || catching);
-  const drawing = { graph, size, names, sessions, picked, panel, app, rests };
+  const drawing = { graph, size, names, sessions, picked, panel, app, rests, opened: panel?.kind === 'you' && opened };
   return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}" style=${{ '--foot': `${rests.length ? ROW[phone ? 'phone' : 'computer'] : 0}px` }}>
     ${(error || graph?.notice || graph?.warning) && html`<div class="graph-notes">
       ${error && html`<p class="error" role="status">${error} <button type="button" onClick=${load.current}>Try again</button></p>`}
@@ -137,12 +139,13 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${empty && html`<${Empty} ...${graph} phone=${phone} quiet=${() => app.pick({ kind: 'you' })} />`}
       ${ready && (phone ? html`<${Lanes} ...${drawing} />` : html`<${Desk} ...${drawing} />`)}
     </div>
-    ${phone && graph && size && html`<${You} graph=${graph} sessions=${sessions} app=${app} phone inert=${!!panel || !!children} />`}
-    ${panel && graph && html`<${Overlay} panel=${panel} catching=${catching} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
+    ${phone && graph && size && html`<${You} graph=${graph} app=${app} phone inert=${!!panel || !!children} />`}
+    ${panel && graph && html`<${Overlay} panel=${panel} catching=${catching} opens=${setOpened} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
-    ${!panel && html`<${HeldNotes} floating />`}
-    <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
+    <div class="graph-dock"><${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
+      ${!panel && html`<${HeldNotes} />`}
+      ${!panel && !children && graph && html`<${GraphNote} graph=${graph} news=${news} sessions=${sessions} app=${app} stamp=${stamp} />`}</div>
   </div>`;
 }
 
@@ -184,7 +187,7 @@ function Desk(props) {
   }, [graph]);
   const { lines, ends, beside, asks } = drawingOf(props, at, queue);
   const asking = asks.map((key) => ({ key, name: sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name }));
-  const clear = !panel ? [] : panel.kind === 'you' ? [YOU] : panel.kind === 'project' ? [panel.key] : panel.kind === 'pair' ? ends : [picked, ...ends].filter(Boolean);
+  const clear = !panel ? [] : panel.kind === 'you' ? [YOU, ...ends] : panel.kind === 'project' ? [panel.key] : panel.kind === 'pair' ? ends : [picked, ...ends].filter(Boolean);
   return html`<${GraphMap} at=${at} lines=${lines} size=${size} asking=${asking} aside=${panel ? PANEL : 0} clear=${clear}
       foot=${rests.length ? ROW.computer : 0} sure=${surely(graph)} onBackground=${() => { if (panel) app.pick(null); }}>
     <${Places} ...${props} at=${at} queue=${queue} asked=${asked} ends=${ends} beside=${beside} />
@@ -233,9 +236,9 @@ function messageLines(graph, at) {
   }).filter(({ left }) => left > 0);
 }
 
-/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, and `beside` what a line joins to it. */
-function drawingOf({ graph, names, sessions, picked, panel, app }, at, queue) {
-  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
+/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, or what the decision that is open in You is about, and `beside` what a line joins to it. */
+function drawingOf({ graph, names, sessions, picked, panel, app, opened }, at, queue) {
+  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? opened ? [...new Set([opened.session, ...opened.about ?? []])] : waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
   const touches = (a, b) => ['pair', 'feature'].includes(panel?.kind) ? ends.includes(a) && ends.includes(b) : ends.includes(a) || ends.includes(b);
   const lines = graph.projects.flatMap((project) => project.sessions.map(({ key }) => ({ key: `thread|${key}`, from: key, to: project.key, thread: true })));
   for (const key of queue) if (at.has(homeOf(key))) lines.push({ key: `thread|${homeOf(key)}`, from: homeOf(key), to: at.get(key).project, thread: true });
@@ -313,8 +316,8 @@ function Ring({ project, text, dim, style, labelTop, pick, upright }) {
 }
 
 // The user's own place: how many decisions are for them. On a phone it stands under the canvas.
-function You({ graph, sessions, app, phone, inert }) {
-  const { count = 0, decisions } = graph.forYou;
+function You({ graph, app, phone, inert }) {
+  const { count = 0 } = graph.forYou;
   // With the mailbox unread, what is here is not all, so no number and no all clear.
   const unknown = graph.forYou.count === undefined, elsewhere = !!hiddenWords(graph.workspaces).waiting; // in a hidden workspace, so no all clear either
   const label = unknown ? 'You, not known just now' : `You, ${count ? `${count} for you` : 'nothing for you'}`;
@@ -322,7 +325,8 @@ function You({ graph, sessions, app, phone, inert }) {
   const more = useRises(count);
   if (!phone) return html`<button ...${props} class="you ${count ? 'asks' : ''}"><span class="you-disc ${more ? 'more' : ''}" key=${more}><strong>You</strong>
     <span>${unknown ? 'not known' : count ? `${count} for you` : elsewhere ? 'none here' : 'all clear'}</span></span></button>`;
-  const names = [...new Set(decisions.map(({ session }) => session))].map((key) => sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name).filter(Boolean).join(', ');
-  return html`<button ...${props} class="you-bar ${count ? 'asks' : ''}" inert=${inert}><span class="you-dot">You</span>
-    <span class="you-text"><strong>${unknown ? 'What needs you is not known' : count ? `${count} for you` : 'Nothing needs you'}</strong><small>${names || (unknown ? 'The mailbox could not be read' : elsewhere ? 'Not counting the hidden workspaces' : 'You are all caught up')}</small></span></button>`;
+  const { title, first } = waitingWords(graph);
+  return html`<div class="you-row" inert=${inert}><button ...${props} class="you-bar ${count ? 'asks' : ''}"><span class="you-dot">You</span>
+    <span class="you-text"><strong>${title}</strong><small>${first}</small></span></button>
+    ${graph.assistant && html`<${Ask} session=${graph.assistant} app=${app} />`}</div>`;
 }

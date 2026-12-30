@@ -127,6 +127,10 @@ for (const [device, options] of [['a computer', { viewport }], ['a phone', PHONE
     await overlay(page).getByRole(device === 'a phone' ? 'button' : 'textbox', { name: 'Message', exact: true }).waitFor();
     await overlay(page).getByRole('button', { name: 'Close' }).click();
     assert.equal(await page.locator('.graph .node', { hasText: 'Assistant' }).count(), 0);
+    // So does the one on the graph.
+    await page.getByRole('button', { name: device === 'a phone' ? 'Ask the assistant' : 'Ask', exact: true }).click();
+    await overlay(page).getByRole('heading', { name: 'Assistant' }).waitFor();
+    await overlay(page).getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: YOU }).click();
     await part.getByRole('button', { name: 'Check now' }).click();
     await part.getByText(/Nothing changed since its last check\.|Checking since/).first().waitFor();

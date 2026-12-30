@@ -27,4 +27,12 @@
 .facts > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+/* On a narrow computer screen the lines get what room there is. */
+@media (min-width: 761px) and (max-width: 1080px) {
+  .overlay-place.wide { left: 16px; }
+  .overlay-place.wide .overlay { padding-left: calc(100% - 350px); }
+  .catch-up { right: 350px; padding: 18px 16px 20px; }
+  .graph .catch-up li button { gap: 8px; }
+  .catch-up li small { width: 88px; padding-left: 13px; }
+}
 @media (max-width: 760px) { .graph .catch-page li button { padding-block: 10px; } }

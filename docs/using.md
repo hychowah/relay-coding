@@ -281,6 +281,8 @@ suggests sonnet. The text of all shown sessions goes to the chosen agent; nothin
 - For a reply that asks, it may write two answers. It may also add a decision of its own to the list: a question that newer
   messages buried, or work that waits for nobody. It quotes the words this is about; one whose words are not there is left
   out. **The session receives exactly the words on the button you press**, after the 5 seconds in which you can undo it.
+  When that session is merged or closed, or its folder is gone, the project's orchestrator gets them instead, under one line that says what they
+  are about. The card shows that line and names the orchestrator before you press. With no orchestrator the card says so and has no answers.
 - It is one session without tools. Session text can hold instructions, but the assistant can run and send nothing: without
   your press nothing it writes goes anywhere. All of it is shown as plain text.
 - **Dismiss** takes a decision of its own away, also from later checks. One you answered does not come back either. Once you
@@ -888,6 +890,7 @@ A message whose answer did not come back is not sent again: check the conversati
   request, and open as their conversation. A running one gets a message through
   Claude Code's daemon, as `claude` sends a reply: while it works the message is
   queued (**Queue**) and read at its next pause; when idle it starts a turn. A send only uses the selected worker’s daemon socket.
+  A stopped session whose folder no longer exists, such as a removed worktree, cannot go on, and a send says so.
   If the session is stopped, the send button reads **Resume and send**. It runs
   `claude --bg --resume` in the conversation's folder without the message, waits until
   Claude Code lists the session again under the same ID, then sends through the daemon

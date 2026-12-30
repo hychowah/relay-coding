@@ -16,7 +16,7 @@ import { discardAttachments } from "../attachments.ts";
 import { stageClaudeAttachments } from "./claude-attachments.ts";
 import { settleStaleRecords } from "./claude-claims.ts";
 import { claudeConfig } from "./claude-config.ts";
-import { inOwnScope, type MessageFile, type StartOutcome } from "../config.ts";
+import { inOwnScope, needFolder, type MessageFile, type StartOutcome } from "../config.ts";
 
 const run = promisify(execFile);
 
@@ -307,6 +307,7 @@ export async function resume(claudePath: string, conversationId: string, folder:
   { clearStaleClaim = false, onResumed }: { clearStaleClaim?: boolean; onResumed?: () => void } = {}): Promise<Running> {
   const listed = (await rosterFor(claudePath, conversationId)).get(conversationId);
   if (listed) return listed;
+  await needFolder(folder);
   await settleStaleRecords(claudePath, conversationId, clearStaleClaim);
   const ran = await background(claudePath, folder, ["--resume", conversationId]);
   // A copy that printed its id is stopped even after a failed or slow exit.
@@ -512,6 +513,7 @@ export async function restartOnCurrentBuild(claudePath: string, conversationId: 
   if (listed?.busy || listed?.blocked) throw new Error(skewedAndBusy);
   const old = backgroundWorker(workers, conversationId);
   if (old) {
+    await needFolder(folder); // it could not be resumed
     await halt(claudePath, old.id);
     for (const end = Date.now() + STOP_WAIT; (await roster(claudePath, true)).get(conversationId)?.pid === old.pid;) {
       if (Date.now() >= end) throw new Error("Claude Code is still stopping the earlier build. Send again in a moment. Your draft is still here");

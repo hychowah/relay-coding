@@ -1,4 +1,5 @@
 import { fork } from "node:child_process";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,7 +44,9 @@ export function savedFolder(id: string) {
     if (row.status !== "CASCADE_RUN_STATUS_IDLE" || row.not_fully_idle !== 0) throw new Error("Antigravity still has work running in this conversation.");
     const uri = JSON.parse(String(row.workspace_uris)).find((entry: unknown) => typeof entry === "string" && entry.startsWith("file:"));
     if (!uri) throw new Error("The saved conversation has no local workspace.");
-    return fileURLToPath(uri);
+    const folder = fileURLToPath(uri);
+    if (!existsSync(folder)) throw new Error("The folder this session ran in no longer exists, so it cannot go on.");
+    return folder;
   } finally { db.close(); }
 }
 

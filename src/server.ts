@@ -722,7 +722,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const found = mailbox.between(sides);
     return "unavailable" in found ? c.json({ error: found.unavailable }, 502) : c.json(found);
   });
-  const notAnswered = (c: Context, how: Refusal) => c.json({ error: {
+  const notAnswered = (c: Context, how: Refusal | "moved") => c.json({ error: {
+    moved: "Who can get this answer has changed. Look at the card again, then answer.",
     settled: "You already answered or dismissed this.", gone: "This no longer waits for you.",
     answering: "Your answer to this is on its way.", unreadable: "The coding mailbox could not be read just now. Try again." }[how] }, how === "unreadable" ? 502 : 409);
   // For you: the user puts a decision off, to the end of the list, or takes it off. Neither sends anything.

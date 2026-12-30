@@ -94,7 +94,7 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ATTACHMENT_LIMITS, isMedia, discardAttachments, stageAttachments, type Staged } from "../attachments.ts";
 import { cardOf, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";
-import { agentEnvironment, CONVERSATION_ID, userEnvironment, type MessageFile, type StartOutcome } from "../config.ts";
+import { agentEnvironment, CONVERSATION_ID, needFolder, userEnvironment, type MessageFile, type StartOutcome } from "../config.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, RpcUnconfirmed, type Link, type Peer, type RequestId } from "../json-rpc.ts";
 import type { AntigravityRuns } from "../store.ts";
 import { watchTranscript } from "../transcripts.ts";
@@ -442,6 +442,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     }
     if (!proc) {
       const { folder, workspaceMode } = await place();
+      await needFolder(folder);
       const { mode } = next(id, workspaceMode);
       const started = proc = await launch(folder, mode);
       bind(started, id);

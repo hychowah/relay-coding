@@ -515,6 +515,19 @@ test("Claude Code's resume and stop run in a systemd scope of their own while th
   assert.deepEqual([claudeAgents.ran(), scopes()], [[{ cwd: dir, args: ["--bg", "--resume", id] }], []]);
 });
 
+test("a stopped session whose folder is gone says so to a resume and a send, and nothing runs or stops", async (t) => {
+  const { dir, post } = await setup(t);
+  const id = randomUUID(), path = `/api/conversations/claude/${id}`;
+  transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, cwd: join(dir, "removed-worktree") })));
+  writeFileSync(claudeAgents.list, "[]");
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  claudeAgents.ran();
+  const gone = "the folder this session ran in no longer exists, so it cannot go on.";
+  assert.deepEqual(await (await post(`${path}/resume`, {})).json(), { error: `The conversation was not resumed: ${gone}` });
+  assert.deepEqual(await (await post(`${path}/messages`, { text: "Go on.", resume: true, requestId: randomUUID() })).json(), { error: `The message was not sent: ${gone}` });
+  assert.deepEqual(claudeAgents.ran(), []);
+});
+
 test("Resume says why Claude Code's list failed, and starts nothing", async (t) => {
   const { dir, post } = await setup(t);
   const id = randomUUID(), path = `/api/conversations/claude/${id}`, fails = `${claudeAgents.list}.fails`;

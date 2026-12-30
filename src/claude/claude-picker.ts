@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { needFolder } from "../config.ts";
 
 /** One session-only choice for a running Claude Code background session: a model alias (or "default") or an effort level. */
 export type ClaudeSetting = { model: string } | { effort: string };
@@ -21,8 +22,9 @@ const UNCONFIRMED = "Claude Code did not confirm the change. Check the conversat
  * Claude Code drew its own screen, showing only one line (its refusal), is quoted by that line (at most 300 characters). The caller has checked the worker
  * (idle, background, not at a prompt) and the value; one change per worker at a time.
  */
-export function changeSessionSetting(claudePath: string, worker: { id: string }, folder: string, setting: ClaudeSetting): Promise<void> {
+export async function changeSessionSetting(claudePath: string, worker: { id: string }, folder: string, setting: ClaudeSetting): Promise<void> {
   const [kind, value] = "model" in setting ? ["model", setting.model] : ["effort", setting.effort];
+  await needFolder(folder);
   const host = spawn(process.execPath, [HOST, claudePath, worker.id, kind, value],
     { cwd: folder, env: { ...process.env, TERM: "xterm-256color" } });
   host.stdin.on("error", () => {}); // The host has ended; its exit says why.

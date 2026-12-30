@@ -145,6 +145,13 @@ test("a send uses the running process, resumes one that ended in the recorded mo
   assert.deepEqual(agy.sent("session/resume"), [{ sessionId: id, cwd: folder, mcpServers: [] }]);
   assert.deepEqual(agy.sent("session/set_mode").at(-1), { sessionId: id, modeId: "plan" });
 
+  // Without the conversation's folder no process starts, and it says why.
+  await agy.exit();
+  await until(() => runs.get(id)?.processSince === undefined, "the run mark to clear");
+  const runsNow = agy.spawns.length;
+  await assert.rejects(acp.send(id, { text: "Gone", requestId: "r-gone" }, async () => async () => ({ folder: join(folder, "removed") })), /the folder this session ran in no longer exists/);
+  assert.equal(agy.spawns.length, runsNow);
+
   // The recorded Always proceed is the flag again on a resume.
   const proceeding = (await acp.start(folder, "Four", { mode: "always-proceed" }) as { conversationId: string }).conversationId;
   await agy.exit();

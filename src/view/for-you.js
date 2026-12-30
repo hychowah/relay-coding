@@ -64,11 +64,12 @@ const SENT = { sent: 'Sent.', queued: 'Queued for the session’s next turn.' };
 const Outcome = ({ error, sent }) => error ? html`<p class="error" role="status">${error}</p>` : sent ? html`<p class="quiet" role="status">${SENT[sent]}</p>` : '';
 const Receives = ({ label = 'The session receives:', text }) => html`<div class="receives"><span>${label}</span><pre>${text}</pre></div>`;
 /** The answers one press gives, each with a line on it where there is one. `explained`: what the assistant said they lead to, in their order, and which one it suggests.
-    Other answers are another form, so a press meant for the ones before does nothing (useSettling). */
-const Answers = ({ answers, explained, disabled, press }) => html`<div class="answers" key=${answers.map(({ label }) => label).join('\n')}>${answers.map(({ label, about }, index) => { const leads = about || explained?.leads[index]; return html`<button type="button" key=${label} disabled=${disabled} onClick=${() => press(label)}>
+    `to`: who gets them, where that can change. Other answers, or another receiver, are another form, so a press meant for the ones before does nothing (useSettling). */
+const Answers = ({ answers, explained, to = '', disabled, press }) => html`<div class="answers" key=${[to, ...answers.map(({ label }) => label)].join('\n')}>${answers.map(({ label, about }, index) => { const leads = about || explained?.leads[index]; return html`<button type="button" key=${label} disabled=${disabled} onClick=${() => press(label)}>
   <strong>${label}${explained?.suggested === index && html` <em class="suggested">Suggested</em>`}</strong>${leads && html`<small>${leads}</small>`}</button>`; })}</div>`;
+const short = (name) => name.length > 80 ? `${name.slice(0, 79)}…` : name;
 /** Under answers whose words the assistant wrote. */
-const Exactly = ({ to }) => html`<p class="receives">${to.length > 80 ? `${to.slice(0, 79)}…` : to} receives exactly the words you choose, as a message from you.</p>`;
+const Exactly = ({ to }) => html`<p class="receives">${short(to)} receives exactly the words you choose, as a message from you.</p>`;
 /** The heading of a decision. What an approval asks is never put in the assistant's words. */
 const headOf = ({ kind, says, text, explained }) => explained && kind !== 'approval' ? explained.ask : kind === 'question' ? text : says;
 /** The field for the user's own words. `other`: it stands under the answers of one press. `useAnswer` gives `answer`. */
@@ -105,12 +106,16 @@ const Project = ({ item: { ask, answering }, session, app, hold }) => html`<p cl
   <${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${app.reloadBar} hold=${hold} settled=${() => forget(ask.id)} />`;
 
 // What the assistant found. Its answers are messages to the session whose words it found, sent exactly as the buttons say.
-function Found({ item, session, name, app, hold, failed, writing }) {
-  const answer = useAnswer(item.id, { hold, post: (payload) => postMessage(session, { ...payload, decision: item.id }), done: app.reloadBar }), { answers } = item.explained;
+// When that session cannot go on, its project's orchestrator gets them, under a line that says what they are about.
+function Found({ item, session, receiver, name, app, hold, failed, writing }) {
+  const to = item.to && receiver, above = to && item.to.above;
+  const answer = useAnswer(item.id, { hold, ...(to ? { message: (text) => `${above}\n\n${text.trim()}` } : {}), post: (payload) => postMessage(to?.session ?? session, { ...payload, decision: item.id }), done: app.reloadBar }), { answers } = item.explained;
   if (item.answering || answer.sent) return html`<p class="quiet" role="status">It has your message.</p>`;
-  return html`<${Answers} explained=${item.explained} answers=${answers.map((label) => ({ label }))} disabled=${answer.sending} press=${(label) => answer.send(label)} />
-    <${Exactly} to=${name} />
-    ${(writing || (answer.text && !answers.includes(answer.text))) && html`<${OwnWords} answer=${answer} other />`}
+  if (item.lost || (item.to && !to)) return html`<p class="quiet">This session can no longer get messages, and this app finds no orchestrator of its project to ask instead. You can dismiss this.</p>
+    <${Outcome} error=${failed ? '' : answer.error} />`;
+  return html`<${Answers} to=${item.to?.key} explained=${item.explained} answers=${answers.map((label) => ({ label }))} disabled=${answer.sending} press=${(label) => answer.send(label)} />
+    ${to ? html`<p class="receives">“${short(name)}” cannot go on, so ${short(to.name)} gets the words you choose, under this line: “${above}”</p>` : html`<${Exactly} to=${name} />`}
+    ${(writing || (answer.text && !answers.includes(answer.text))) && html`<${OwnWords} answer=${answer} other receives=${!!to} />`}
     <${Outcome} error=${failed ? '' : answer.error} />`;
 }
 
@@ -216,7 +221,7 @@ function Decision({ item, place, where, see, session, app, told, ...own }) {
   // One opened before it was explained keeps the session's own words in sight.
   const [more, setMore] = useState(!item.explained), [writing, setWriting] = useState(false), [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
   const { back } = useHeld(), matter = matterOf(item), returned = back.get(matter);
-  const hold = (words, run, draft) => holdPress({ id: matter, words, to: own.name, session: item.session, draft, run });
+  const hold = (words, run, draft) => holdPress({ id: matter, words, to: own.receiver?.name ?? own.name, session: item.session, draft, run });
   const put = async (action) => {
     setBusy(true);
     recordActivity(`decision.${action}`, { phase: 'started', target: 'graph' });
@@ -227,7 +232,7 @@ function Decision({ item, place, where, see, session, app, told, ...own }) {
     setFailure(ok ? '' : body.error || 'The choice could not be saved.');
     setBusy(false);
   };
-  const says = headOf(item), other = (item.kind === 'question' && item.choices.length > 0) || (item.kind === 'reply' && !!item.explained?.answers) || item.kind === 'stopped' || item.kind === 'found';
+  const says = headOf(item), other = (item.kind === 'question' && item.choices.length > 0) || (item.kind === 'reply' && !!item.explained?.answers) || item.kind === 'stopped' || (item.kind === 'found' && !item.lost);
   const { explained, what } = item, approval = item.kind === 'approval';
   return html`<article class="waiting-card decision" aria-label=${approval || !explained ? item.says : explained.ask}>
     <header><span class="from" title=${where}>${where ?? ''}</span>${see && item.kind !== 'handover' && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>
@@ -269,7 +274,7 @@ export function Deck({ items, sessions, takeovers, app, stamp, see, below, told,
     addEventListener('resize', keep);
     return () => removeEventListener('resize', keep);
   }, []);
-  const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below} told=${told}
+  const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} receiver=${open.item.to && sessions.get(open.item.to.key)} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below} told=${told}
     place=${cards.length > 1 ? `${cards.indexOf(open) + 1} of ${cards.length}` : ''} where=${see && whereOf(open.found)} see=${see && (() => see(open.item.session))} moveOn=${cards.length > 1 ? () => pick((cards.find((card) => card !== open && !card.item.answering) ?? cards.find((card) => card !== open)).item) : undefined} />`;
   return html`<div class="waiting-list" ref=${box}>${opened}
     ${cards.length > 1 && html`<ul class="decision-lines">${cards.filter((card) => card !== open).map(({ item, found }) => html`<li key=${item.id}><button type="button" onClick=${() => pick(item)}>

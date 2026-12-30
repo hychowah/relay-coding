@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { TerminalLaunch } from "./terminal.ts";
@@ -85,6 +86,13 @@ export function parseTargets(value: unknown, devices: readonly Pick<Device, "id"
     (`~/.local/bin`) added to PATH, which a service can leave off it. agy's goes through `userEnvironment` too. */
 export const agentEnvironment = () =>
   ({ ...process.env, PATH: [process.env.PATH ?? "/usr/bin:/bin", join(homedir(), ".local", "bin")].join(delimiter) });
+
+/** Whether a folder on this computer is gone, such as a worktree that was removed after its merge. One that cannot be looked at now is not. */
+export const folderGone = (folder: string) => stat(folder).then((found) => !found.isDirectory(), (error) => error?.code === "ENOENT" || error?.code === "ENOTDIR");
+/** Before a command runs in a conversation's folder: without the folder, Node says that it did not find the command. */
+export async function needFolder(folder: string) {
+  if (await folderGone(folder)) throw new Error("the folder this session ran in no longer exists, so it cannot go on");
+}
 
 /**
  * The file and arguments that run a command which may start an agent's daemon (Claude Code's `claude --bg`, Codex's

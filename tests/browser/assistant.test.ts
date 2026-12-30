@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { claudeAgents } from '../fixture.ts';
 import { PHONE, decide, graphScene, overlay, wentOut } from './graph-scene.ts';
 
@@ -34,6 +35,43 @@ async function turnOn(s: Awaited<ReturnType<typeof scene>>) {
   await s.page.getByRole('button', { name: YOU, includeHidden: true }).waitFor();
 }
 const YOU = /^You, /;
+
+test('an answer to what a merged session wrote goes to the orchestrator, under a line that says what it is about', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t, { viewport }), { page } = s, words = 'I can fix the slow test separately', title = 'Fix the time zone';
+  s.session(title, `${s.dir}/repo-fix-x`, 40, undefined, `Merged. ${words}.`);
+  s.sealed.set({ reply: answer({ decisions: [{ source: `{source:${words}}`, quote: words, ask: 'Fix the slow test too?', why: 'It fails now and then.', answers: [{ text: 'Yes, as its own change' }, { text: 'No, leave it' }] }] }) });
+  await turnOn(s);
+  const card = await decide(page, 'Fix the slow test too?'), above = `About “${words}”, which the session “${title}” wrote. That session cannot go on, so my answer is for you:`;
+  await card.getByText(`“${title}” cannot go on, so Repo orchestrator gets the words you choose, under this line: “${above}”`).waitFor();
+  // Another receiver is another form, and for a moment the list takes no click.
+  const read = page.waitForResponse('**/api/graph'), other = (graph: any) => { for (const one of graph.forYou.decisions) if (one.kind === 'found') delete one.to; return graph; };
+  await page.route('**/api/graph', async (route) => route.fulfill({ json: other(await (await s.request('/api/graph')).json()) }), { times: 1 });
+  await page.evaluate(() => document.querySelector('.answers')!.setAttribute('data-before', ''));
+  askUser(s.db, s.sides.atlas, { question: 'Which coast first?', choices: ['North', 'South'] });
+  await read;
+  await card.getByText(`${title} receives exactly the words you choose`).waitFor();
+  assert.equal(await card.locator('.answers[data-before]').count(), 0);
+  await card.getByText(`“${title}” cannot go on`).waitFor({ timeout: 20_000 });
+  await card.getByRole('button', { name: 'Yes, as its own change' }).click();
+  await page.locator('.held-note').getByText('Going to Repo orchestrator').waitFor();
+  await wentOut(page);
+  assert.deepEqual(s.daemon.requests.map(({ text, short }) => [text, short]), [[`${above}\n\nYes, as its own change`, s.sides.lead.split(':')[1]!.slice(0, 8)]]);
+  assert.deepEqual(s.failures, []);
+});
+
+test('with nobody to get the answer the card says so and has no answer to press', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t, { viewport }), { page } = s, words = 'I can draw the islands too';
+  s.session('Draw the coast lines', `${s.dir}/removed-worktree`, 4, undefined, `The coast is drawn. ${words}.`);
+  s.sealed.set({ reply: answer({ decisions: [{ source: `{source:${words}}`, quote: words, ask: 'Draw the islands too?', why: 'They are missing.', answers: [{ text: 'Yes, draw them' }, { text: 'No' }] }] }) });
+  await turnOn(s);
+  const card = await decide(page, 'Draw the islands too?');
+  await card.getByText('This session can no longer get messages, and this app finds no orchestrator of its project to ask instead. You can dismiss this.').waitFor();
+  assert.deepEqual(await card.locator('.answers button').count() + await card.getByRole('button', { name: 'Other answer' }).count(), 0);
+  await card.getByRole('button', { name: 'Dismiss' }).click();
+  await card.waitFor({ state: 'detached' });
+  assert.deepEqual(s.daemon.requests, []);
+  assert.deepEqual(s.failures, []);
+});
 
 for (const [device, options] of [['a computer', { viewport }], ['a phone', PHONE]] as const)
   test(`the user turns the assistant on, and its words explain what waits, on ${device}`, { timeout: 60_000 }, async (t) => {

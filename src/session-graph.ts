@@ -154,7 +154,7 @@ function named({ project, ...ask }: AskView, own: string, rows: FullRow[], nameO
   return { ...ask, from: nameOf(own), ...(project !== undefined ? { project: { key: roleSide(project), name: nameOf(project) } } : {}), ...(row ? { orchestrator: recipientOf(row) } : {}) };
 }
 
-/** When the user first gave a session new work after its latest merge, if they did. */
+/** When new work first came after a session's latest merge, if it did. */
 const resumedOf = (record: ChangeRecord | undefined) => record?.resumedAt !== undefined && record.resumedAt > (record.at ?? 0) ? record.resumedAt : undefined;
 
 const CHANGE_KINDS = ["brief", "hand-back", "findings", "merged"];
@@ -176,14 +176,15 @@ export function recordsOf(mailbox: MailboxState, kept: (session: Side) => Change
     // Between two orchestrators, or two sessions, no change moves on.
     if ((sent === undefined) === (got === undefined)) continue;
     const before = recordOf(session), next = { ...before, project: sent ?? got! };
-    // By time, because the messages from before a kept merge are gone through again.
+    // Between a merge and the new work after it nothing counts. By time, because the messages are gone through again over
+    // what they made before, also once the mailbox dropped the merge and not yet what crossed it.
     const resumedAt = resumedOf(before), briefed = kind === "brief" && sent !== undefined;
-    const newWork = before.stage === "merged" && at > (before.at ?? 0) && (briefed || (resumedAt !== undefined && at > resumedAt));
-    if (before.stage !== "merged" || kind === "merged" || newWork) {
+    if (briefed && before.at !== undefined && at > before.at) next.resumedAt = resumedAt ?? at;
+    if (kind === "merged" || before.at === undefined || at >= (resumedOf(next) ?? Infinity)) {
       if (kind === "merged" && sent !== undefined) Object.assign(next, { stage: "merged", at });
       else if (kind === "findings" && sent !== undefined) next.stage = "fixing-findings";
       else if (kind === "hand-back" && got !== undefined) next.stage = "handed-back";
-      else next.stage = newWork && briefed ? "building" : next.stage ?? "building";
+      else next.stage = briefed && before.stage === "merged" ? "building" : next.stage ?? "building";
     }
     records.set(session, next);
   }
@@ -453,7 +454,8 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       if (last?.writtenAt === row.lastWriteAt) return;
       // One that cannot be read now is looked at again at the next reading.
       const answer = await row.firstPrompt?.(merge, last?.end ?? 0, (text) => !fromSession(text)).catch(() => undefined);
-      if (answer) looked.set(session, { merge, end: answer.end, writtenAt: row.lastWriteAt });
+      // What was found is known once it is kept, so until then it is looked for again.
+      if (answer && answer.at === undefined) looked.set(session, { merge, end: answer.end, writtenAt: row.lastWriteAt });
       if (answer?.at !== undefined) found.set(session, { ...record, resumedAt: answer.at });
     }));
     return found;

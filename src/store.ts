@@ -218,7 +218,7 @@ export class AppStarts extends ConversationValues {
 export type Stage = "building" | "handed-back" | "in-review" | "fixing-findings" | "merged";
 /** What the mailbox's messages said of a session, kept because the mailbox drops them after 30 days: its project and
     how far its change was, when it was last merged (`at`), and whether it was an orchestrator (`led`). `resumedAt`: when
-    the user first wrote to it after a merge, as its transcript says; it counts while it is later than `at`. A
+    new work first came after a merge, the user's own prompt or a brief; it counts while it is later than `at`. A
     file that cannot be read counts as empty: the messages of the last 30 days say most of it again. */
 export interface ChangeRecord { project?: string; stage?: Exclude<Stage, "in-review">; at?: number; resumedAt?: number; led?: true }
 export class ChangeRecords {

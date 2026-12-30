@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { LoggedMessage, MailboxState, Report } from "../src/mailbox-log.ts";
 import { createProjectAsks, type AskRecord } from "../src/project-asks.ts";
-import { graphOf, happenedIn, recordsOf, type GraphFacts, type GraphSession } from "../src/session-graph.ts";
+import { createSessionGraph, graphOf, happenedIn, recordsOf, type GraphFacts, type GraphSession } from "../src/session-graph.ts";
 import { placesOf } from "../src/workspaces/places.ts";
 import { atlas, separateGit } from "./repositories.ts";
 import type { FullRow } from "../src/session-list.ts";
@@ -179,6 +179,41 @@ test("finished sessions leave by age, and a project with its last one", () => {
   assert.equal(w.graph().projects.length, 1);
   const later = w.graph({ now: now + 2 * hour }).projects;
   assert.deepEqual(later, [], "its orchestrator at rest does not keep it");
+});
+
+test("messages the mailbox drops one by one do not change what came after a merge", () => {
+  const w = world(), one = w.session();
+  w.orchestrator();
+  w.say(role, one, "merged", { at: now - 3 * day });
+  w.say(one, role, "hand-back", { at: now - 3 * day + minute });
+  w.say(role, one, "brief", { at: now - 2 * day });
+  for (let left = 3; left >= 0; left--) {
+    for (const [side, record] of recordsOf(w.log, (own) => w.kept.get(own))) w.kept.set(side, record);
+    assert.equal(w.find(one)?.stage, "building", `${left} left`);
+    w.log.messages.shift();
+  }
+});
+
+test("new work that was found stays found when readings overlap or its save fails", async () => {
+  const w = world(), at = Date.now(), merge = at - 21 * hour, quick = w.session({ lastWriteAt: at - hour }), slow = w.session({ lastWriteAt: at - hour });
+  w.orchestrator();
+  for (const side of [quick, slow]) w.say(role, side, "merged", { at: merge });
+  let release = () => {}, keepFails = true;
+  const held = new Promise<void>((done) => { release = done; });
+  const row = (side: string) => w.rows.find(({ id }) => side.endsWith(id))!;
+  row(quick).firstPrompt = async () => ({ at: at - 2 * hour, end: 10 });
+  row(slow).firstPrompt = async () => { await held; return { end: 10 }; };
+  const graph = createSessionGraph({ listing: async () => ({ rows: w.rows }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" },
+    records: { get: (side) => w.kept.get(side), keep: (records) => { if (keepFails) throw new Error("disk full"); for (const [side, record] of records) w.kept.set(side, record); } },
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
+  const shown = async () => (await graph.read()).projects.flatMap(({ sessions }) => sessions.map(({ key }) => key));
+  const first = [shown(), shown()];
+  await new Promise(setImmediate);
+  release();
+  assert.deepEqual(await Promise.all(first), [[quick], [quick]]);
+  keepFails = false;
+  assert.deepEqual([await shown(), await shown()], [[quick], [quick]]);
+  assert.ok(w.kept.get(quick)!.resumedAt);
 });
 
 /** One session in each state at rest, the last message of each `age` ago, in a project that a working session keeps. */

@@ -2,7 +2,8 @@
 // they are and what needs the user (assistant-notes.ts keeps that). This file decides when it runs and keeps the one record of it; it knows no agent and starts,
 // tells and stops it only through `sessions`. It is off until the user turns it on. A start and a check are each saved
 // before they are made. One whose outcome is not known is never made again: a start waits for the user's press, and
-// what a lost check carried goes with the next one. Its answer is text: only the user's press sends words of it.
+// what a lost check carried goes with the next one. A question of the user's (assistant-talk.ts) goes the same way, before a
+// check that is due, and a lost one is the user's to ask again. Its answer is text: only the user's press sends words of it.
 import { randomUUID } from "node:crypto";
 import type { Side } from "./mailbox-log.ts";
 import { phraseOf, type StartOutcome } from "./config.ts";
@@ -10,6 +11,7 @@ import type { Look } from "./assistant-facts.ts";
 import { answered, calledOff, dueIn, NO_NOTES, sent as noted, shownOf, toldIn, without, type Notes, type ShownNotes } from "./assistant-notes.ts";
 import { readAnswer, reportFor, sameWords, type Carried, type Quoted } from "./assistant-report.ts";
 import { START_TEXT } from "./assistant-writing.ts";
+import { questionFor, readTalk, shownTurn, TURNS_KEPT, type ShownTurn, type Turn } from "./assistant-talk.ts";
 import type { AssistantStore } from "./store.ts";
 
 export const ASSISTANT_AGENTS = ["claude", "codex"] as const; // those whose sessions were seen to run without tools
@@ -20,12 +22,12 @@ export const MINUTES = { usual: 5, most: 1440 };
 export const USUAL: AssistantSettings = { agent: "claude", model: "sonnet", minutes: MINUTES.usual };
 /** Its session, with the choices it was started with. */
 export interface AssistantSession { agent: AssistantAgent; id: string; startedAt: number; model?: string; effort?: string;
-  checks?: number; // that were sent, or may have been
-  replied?: true; // to a check, so another session may follow it without the user
-  told?: Side[]; // every project a check of its spoke of: they stay in its context
+  checks?: number; // that were sent, or may have been, with the user's questions
+  replied?: true; // to a check or a question, so another session may follow it without the user
+  told?: Side[]; // every project a check or question of its spoke of: they stay in its context
 }
-/** A check that was sent, or may have been. */
-interface Check { id: string; at: number; carried: Carried }
+/** A check that was sent, or may have been. `question`: it is the user's question with this id. */
+interface Check { id: string; at: number; carried: Carried; question?: true }
 /** `unstopped`: a session of its own may still run, because a stop failed. `passing`: one check brought nothing, and the next goes on. */
 interface Problem { text: string; at: number; trustDirectory?: string; unstopped?: true; passing?: true }
 export interface AssistantRecord {
@@ -41,6 +43,7 @@ export interface AssistantRecord {
   notes: Notes;
   dismissed?: Quoted[]; // what the user dismissed or answered, by the words it was about
   problem?: Problem;
+  turns?: Turn[]; // what the user asked, the newest last
 }
 
 const ARRIVES = 2 * 60_000; // ms in which a check that may have arrived shows in the session, and its reply begins
@@ -75,17 +78,22 @@ export interface AssistantView {
   checked?: number; // the last good answer
   summary?: string;
   problem?: Problem;
+  talk: ShownTurn[];
   unfit?: { version?: string; other?: Pick<AssistantSettings, "agent" | "model"> }; // with a problem, when its agent cannot run now; `other` can, with its usual model
 }
 
 /** `look` says what the sessions stand at, `changed` tells the screens to read again. */
 export function createAssistant({ store, look, hidden, hiddenMark, sessions, changed = () => {} }: { store: Pick<AssistantStore, "read" | "save" | "unreadable">;
   look: () => Promise<Look | undefined>; /** The keys of the projects the user hides now. Throws a phrase when that cannot be told: then nothing is sent or shown. */ hidden: () => Promise<ReadonlySet<Side>>; /** Another value whenever the user hid or showed one. */ hiddenMark: () => unknown; sessions: AssistantSessions; changed?: () => void }) {
+  const sending = new Set<string>(); // the questions whose message is on its way to a session
   let lookedAt = 0, working: Promise<unknown> = Promise.resolve(), busy = 0, starting = false, halted = false, pressed = false, pauses = 0, failures = 0; // pressed: the user wants a check now; halted: paused, which could not be saved; failures: starts that ended without a session, but for a pause
   const isOn = () => !!store.read().on && !halted && !store.unreadable;
   const settingsOf = (record = store.read()): AssistantSettings => record.settings ?? USUAL;
   /** Changes the record; an undefined field goes. Throws, with nothing changed, when it cannot be saved. */
   function keep(change: Partial<AssistantRecord>) { store.save({ ...store.read(), ...change }); changed(); }
+  /** The questions with this one changed. */
+  const turnsWith = (id: string, change: Partial<Turn>) => (store.read().turns ?? []).map((turn) => turn.id === id ? { ...turn, ...change } : turn);
+  const waiting = () => store.read().turns?.find(({ waits }) => waits);
   const problem = (text: string, more: Partial<Problem> = {}): Problem => ({ text, at: Date.now(), ...more });
   const hiddenNow = () => hidden().catch(() => undefined);
   /** One thing at a time. */
@@ -144,8 +152,13 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     const { session: latest = session } = store.read();
     if (found.text === undefined) {
       if (Date.now() - check.at < ARRIVES) return;
+      if (check.question) return keep({ check: undefined, turns: turnsWith(check.id, { failed: found.arrived ? "The assistant ended its turn without an answer" : "It is not known whether the question reached the assistant, so it is not sent again" }) });
       return keep({ check: undefined, problem: problem(found.arrived ? "The assistant ended its turn without an answer"
         : "It is not known whether the last check reached the assistant, so it is not sent again", { passing: true }) });
+    }
+    if (check.question) {
+      const talk = readTalk(found.text, check.id, check.carried);
+      return keep({ check: undefined, session: { ...latest, replied: true }, turns: turnsWith(check.id, "bad" in talk ? { failed: `The assistant’s answer was left out: ${talk.bad}` } : { answer: talk, told: latest.told ?? [] }) });
     }
     const answer = readAnswer(found.text, check.id, check.carried);
     if ("bad" in answer) return keep({ check: undefined, session: { ...latest, replied: true }, problem: problem(`The assistant’s last answer was left out: ${answer.bad}`, { passing: true }) });
@@ -161,23 +174,23 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     const { check, session } = store.read();
     if (check && session) return settle(session, check);
     if (store.read().starting !== undefined || store.read().waits) return; // only the user's press tries again
-    const { last } = store.read(), now = Date.now();
-    if (!pressed && now - Math.max(last ?? 0, lookedAt) < settingsOf().minutes * 60_000) return;
+    const { last } = store.read(), now = Date.now(), asked = waiting(), before = pauses;
+    if (!asked && !pressed && now - Math.max(last ?? 0, lookedAt) < settingsOf().minutes * 60_000) return;
     const stands = session && await sessions.look(session);
     if (stands?.turn) return; // its first turn, or the user asked it something
     if (session && !stands && now - session.startedAt < ARRIVES) return; // its record may take a moment
     const hides = await hiddenNow(); // while that cannot be told, the panel says so
     const seen = hides && await look();
     if (!seen || !isOn()) return;
-    lookedAt = now;
+    if (!asked) lookedAt = now;
     // What was written by one that was told of a project the user hides now counts for nothing, so its sessions are told anew.
     const { notes: all, dismissed = [] } = store.read(), notes = without(all, hides), hiding = (keys: Side[] = []) => keys.some((key) => hides.has(key));
     const { fresh, owed } = dueIn(notes, seen.now), due = [...fresh, ...owed];
-    if (!(pressed ? due : fresh).length) { pressed = false; return true; }
+    if (!asked && !(pressed ? due : fresh).length) { pressed = false; return true; }
     // A choice of the user's never repeats by itself; the other reasons might, one session after another (`retire`).
     const chosen = session && (hiding(session.told) || !suits(session, settingsOf()));
     const over = !session || chosen ? undefined : !stands ? "The assistant’s session is gone" : (stands.contextUsed ?? 0) >= FULL ? "The assistant’s session was half full"
-      : (session.checks ?? 0) >= MOST_CHECKS ? `The assistant’s session had ${MOST_CHECKS} checks` : undefined;
+      : !asked && (session.checks ?? 0) >= MOST_CHECKS ? `The assistant’s session had ${MOST_CHECKS} checks` : undefined;
     if (!session || chosen || over) {
       if (session && !(over ? await retire(session, over) : await stop(session))) return;
       if (!isOn()) return;
@@ -185,23 +198,28 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
       if ((await start()).kind === "started") lookedAt = 0;
       return;
     }
-    const id = randomUUID(), standing = { ...notes, found: notes.found.filter((one) => !dismissed.some((quoted) => sameWords(quoted, one))) };
-    const { facts, projects } = await seen.facts(due, standing), { text, carried } = reportFor(facts, id);
-    const told = [...new Set([...(session.told ?? []), ...projects, ...toldIn(standing)])];
+    const id = asked?.id ?? randomUUID(), standing = { ...notes, found: notes.found.filter((one) => !dismissed.some((quoted) => sameWords(quoted, one))) };
+    if (asked?.about && !seen.now.has(asked.about)) return keep({ turns: turnsWith(id, { waits: undefined, failed: "That session is not on the graph now" }) });
+    const earlier = asked ? (store.read().turns ?? []).filter((turn) => turn.answer && !hiding(turn.told)) : [];
+    const { facts, projects } = asked ? await seen.facts(...toAsk(asked, seen.now, standing)) : await seen.facts(due, standing), { text, carried } = asked ? questionFor(facts, asked, earlier) : reportFor(facts, id);
+    const told = [...new Set([...(session.told ?? []), ...projects, ...toldIn(standing), ...earlier.flatMap((turn) => turn.told)])];
     // The user may have hidden one while the texts were read.
-    const mark = hiddenMark(), before = pauses, hidesNow = await hiddenNow();
+    const mark = hiddenMark(), hidesNow = await hiddenNow();
     if (!hidesNow || told.some((key) => hidesNow.has(key))) return;
     // Between here and the message nothing is waited for, so a pause has either stopped it or stops the session after it.
-    if (!isOn()) return;
-    pressed = false;
-    keep({ check: { id, at: now, carried }, last: now, notes: noted(standing, carried, seen.now, now), session: { ...session, told, checks: (session.checks ?? 0) + 1 } });
+    if (!isOn() || pauses !== before) return;
+    const asking = { session: { ...session, told, checks: (session.checks ?? 0) + 1 } };
+    if (asked) keep({ check: { id, at: now, carried, question: true }, turns: turnsWith(id, { waits: undefined, told }), ...asking });
+    else { pressed = false; keep({ check: { id, at: now, carried }, last: now, notes: noted(standing, carried, seen.now, now), ...asking }); }
     // Hiding a project while the message is on its way calls it off, and so does a pause, also once it is on again.
     const wanted = () => isOn() && pauses === before && hiddenMark() === mark;
     const sent = await sessions.tell(session, text, wanted).catch((error) => ({ kind: "unconfirmed" as const, reason: phraseOf(error) }));
     // Nothing was sent, so what it carried is still to be told. It is tried again after the usual time.
     if (sent.kind === "refused" && store.read().check?.id === id) {
-      const why = `The assistant’s check was not sent: ${sent.reason}`;
-      keep({ check: undefined, last, notes: all, session, problem: wanted() ? problem(why) : undefined });
+      const why = `The assistant’s ${asked ? "question" : "check"} was not sent: ${sent.reason}`;
+      // One that only a hidden project called off goes anew, without that project.
+      if (asked) keep({ check: undefined, session, turns: turnsWith(id, wanted() ? { failed: why } : { waits: true, told: asked.told }) });
+      else keep({ check: undefined, last, notes: all, session, problem: wanted() ? problem(why) : undefined });
       if ("lost" in sent && sent.lost) {
         await retire(session, why);
         // A copy of it that Claude Code made may run.
@@ -209,6 +227,12 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
       }
     }
     await stopIfOff();
+  }
+
+  /** The sessions a question is told of, those with a decision first, and the notes for it. Of the one it is about, also what an earlier check read. */
+  function toAsk({ about }: Turn, now: Look["now"], notes: Notes): [Side[], Notes] {
+    if (about) return [[about], { ...notes, sessions: { ...notes.sessions, ...(notes.sessions[about] ? { [about]: { ...notes.sessions[about], at: undefined } } : {}) } }];
+    return [[...now.keys()].sort((a, b) => Number(now.get(b)!.decisions.length > 0) - Number(now.get(a)!.decisions.length > 0)), notes];
   }
 
   return {
@@ -219,18 +243,19 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     async view(): Promise<AssistantView> {
       let hides: ReadonlySet<Side> | undefined, blocked: Problem | undefined;
       try { hides = await hidden(); } catch (error) { blocked = problem(phraseOf(error)); }
-      const record = store.read(), { session, check, problem: said } = record, shown = said?.unstopped ? said : blocked ?? said, settings = settingsOf(record), { summary } = hides ? without(record.notes, hides) : NO_NOTES;
+      const record = store.read(), { session, check, problem: said, turns = [] } = record, shown = said?.unstopped ? said : blocked ?? said, settings = settingsOf(record), { summary } = hides ? without(record.notes, hides) : NO_NOTES;
       const unfit = isOn() && shown ? await sessions.unfit(settings.agent) : undefined, others = unfit ? ASSISTANT_AGENTS.filter((agent) => agent !== settings.agent) : [];
       let other: AssistantAgent | undefined;
       for (const agent of others) if (!other && !await sessions.unfit(agent)) other = agent;
-      return { on: isOn(), settings, ...(session ? { session: { agent: session.agent, id: session.id } } : {}), ...(check ? { checking: check.at } : {}),
+      return { on: isOn(), settings, ...(session ? { session: { agent: session.agent, id: session.id } } : {}), ...(check && !check.question ? { checking: check.at } : {}),
         ...(record.starting !== undefined ? { starting: starting ? "now" as const : "unknown" as const } : {}), ...(record.answered ? { checked: record.answered } : {}), ...(summary ? { summary: summary.text } : {}),
+        talk: hides ? turns.filter(({ told }) => !told.some((key) => hides.has(key))).map((turn) => shownTurn(turn, check?.id, sending)) : [],
         ...(shown ? { problem: shown } : {}), ...(unfit ? { unfit: { ...unfit, ...(other ? { other: { agent: other, ...(other === USUAL.agent ? { model: USUAL.model } : {}) } } : {}) } } : {}) };
     },
     /** What For you shows of what it said: nothing written by one that knew of a project the user hides now. */
     async notes(): Promise<ShownNotes> {
-      const hides = await hiddenNow(), { notes, dismissed = [], problem, session } = store.read();
-      return { ...(isOn() && session ? { session: { agent: session.agent, id: session.id } } : {}), ...(isOn() && (!problem || problem.passing) ? { current: true as const } : {}), ...shownOf(hides ? without(notes, hides) : NO_NOTES, dismissed) };
+      const hides = await hiddenNow(), { notes, dismissed = [], problem } = store.read();
+      return { ...(isOn() ? { on: true as const } : {}), ...(isOn() && (!problem || problem.passing) ? { current: true as const } : {}), ...shownOf(hides ? without(notes, hides) : NO_NOTES, dismissed) };
     },
     /** The user's choices. They hold from the next check. */
     set(settings: AssistantSettings) {
@@ -261,11 +286,11 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     /** The user's pause: nothing more is sent, and what runs stops now, also when it cannot be saved, which it then
         throws. What a check under way carried goes with the next, which comes once it is on again, change or not. */
     async pause() {
-      const { check, last, notes } = store.read();
+      const { check: under, last, notes, turns } = store.read(), check = under?.question ? undefined : under;
       halted = true;
       pressed = false;
       pauses++;
-      try { keep({ on: false, check: undefined, last: check ? undefined : last, problem: undefined, ...(check ? { notes: calledOff(notes, check.carried) } : {}) }); }
+      try { keep({ on: false, check: undefined, last: check ? undefined : last, problem: undefined, ...(turns ? { turns: turns.map((turn) => turn.waits || turn.id === under?.id ? { ...turn, waits: undefined, failed: "You paused the assistant before it answered" } : turn) } : {}), ...(check ? { notes: calledOff(notes, check.carried) } : {}) }); }
       finally { await stopAll(); }
     },
     /** The user dismissed or answered what these words are about: it does not come back, also not with a later check. Throws when that cannot be saved. */
@@ -275,10 +300,44 @@ export function createAssistant({ store, look, hidden, hiddenMark, sessions, cha
     /** The user wants a check now, whatever the time and also of what an earlier one brought no answer on. `nothing`: no session has
         anything new. `soon`: something is still in the way, such as its first turn; the timer sends the check after it. */
     async checkNow(): Promise<"nothing" | "running" | "soon" | void> {
-      if (store.read().check) return "running";
+      const { check } = store.read();
+      if (check && !check.question) return "running";
       pressed = true;
       if (await inTurn(advance)) return "nothing";
       if (pressed) return "soon";
+    },
+    /** Whether a question waits for its answer. */
+    get asking() { return isOn() && (!!waiting() || !!store.read().check?.question); },
+    /** The user asks something, about one session or all. It goes once a check under way has ended: one question at a time. Throws when it cannot be saved. */
+    ask(question: string, about?: { key: Side; project: Side }): "off" | "busy" | void {
+      if (!isOn()) return "off";
+      if (this.asking) return "busy";
+      keep({ turns: [...store.read().turns ?? [], { id: randomUUID(), at: Date.now(), question, waits: true as const, told: about ? [about.project] : [], ...(about ? { about: about.key } : {}) }].slice(-TURNS_KEPT) });
+    },
+    /** Lets the message an answer offered go to its session, once from all pages: saved before `send`, which answers what
+        became of it; undefined when nothing went. Answers `gone` when there is none to send any more, or it is another session's. */
+    async sendMessage<T>(id: string, { agent, id: to }: { agent: string; id: string }, send: () => Promise<{ how?: "sent" | "unknown"; sent: T }>): Promise<{ sent: T } | { refused: "gone" }> {
+      const hides = await hiddenNow(), turn = store.read().turns?.find((one) => one.id === id), message = turn?.answer?.message;
+      if (!message || !hides || turn.sent || turn.told.some((key) => hides.has(key)) || message.conversation.agent !== agent || message.conversation.id !== to) return { refused: "gone" };
+      keep({ turns: turnsWith(id, { sent: "sending" }) });
+      sending.add(id);
+      let how: "sent" | "unknown" | undefined = "unknown";
+      try {
+        const { sent, how: ended } = await send();
+        how = ended;
+        return { sent };
+      } finally {
+        sending.delete(id);
+        // Unsaved, it counts as one whose outcome is not known.
+        try { keep({ turns: turnsWith(id, { sent: how }) }); } catch { changed(); }
+      }
+    },
+    /** The user does not want that message. */
+    dropMessage(id: string): boolean {
+      const turn = store.read().turns?.find((one) => one.id === id);
+      if (!turn?.answer?.message || turn.sent) return false;
+      keep({ turns: turnsWith(id, { sent: "dropped" }) });
+      return true;
     },
     /** What the server's timer calls. While something is still under way, it does nothing. */
     async check() {

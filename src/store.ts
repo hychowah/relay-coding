@@ -372,10 +372,11 @@ export class AssistantStore {
     this.file = join(dataDir, "assistant.json");
     if (!existsSync(this.file)) return;
     try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, notes, last, dismissed } = saved;
+      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, notes, last, dismissed, turns } = saved;
       const named = (value: any) => value === undefined || (typeof value?.agent === "string" && typeof value.id === "string"), table = (value: any) => !!value && typeof value === "object" && !Array.isArray(value);
       if ((on !== undefined && typeof on !== "boolean") || (settings !== undefined && (typeof settings?.agent !== "string" || !Number.isSafeInteger(settings.minutes))) || !named(session)
-        || (check !== undefined && typeof check?.id !== "string") || (dismissed !== undefined && !Array.isArray(dismissed)) || (session?.told !== undefined && !Array.isArray(session.told))) throw new Error("Not the assistant's record.");
+        || (check !== undefined && typeof check?.id !== "string") || (dismissed !== undefined && !Array.isArray(dismissed)) || (session?.told !== undefined && !Array.isArray(session.told))
+        || (turns !== undefined && !(Array.isArray(turns) && turns.every((turn) => typeof turn?.id === "string" && Array.isArray(turn.told))))) throw new Error("Not the assistant's record.");
       if (notes === undefined) { this.record = fromFindings(saved); return; }
       if (![notes?.projects, notes?.sessions, notes?.explained].every(table) || !Array.isArray(notes.found) || (last !== undefined && !Number.isFinite(last))
         || (check !== undefined && !["sessions", "projects", "decisions", "sources"].every((part) => Array.isArray(check.carried?.[part])))) throw new Error("Not the assistant's record.");

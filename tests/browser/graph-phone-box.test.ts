@@ -211,31 +211,6 @@ test('on a phone both sessions of a feature get a message from the box, once eac
   assert.deepEqual(s.failures, []);
 });
 
-test('on a phone the assistant is asked from You, and its chat opens for the answer', { timeout: 60_000 }, async (t) => {
-  t.mock.method(console, 'info', () => {});
-  const s = await graphScene(t, PHONE, true), { page } = s, part = overlay(page).locator('.assistant'), sent: any[] = [];
-  s.sealed.set({ reply: JSON.stringify({ check: '{check}', summary: 'One session asks.' }) });
-  await page.route('**/messages', (route) => { sent.push([new URL(route.request().url()).pathname, route.request().postDataJSON().text]); return route.fulfill({ json: { ok: true, status: 'sent' } }); });
-  await s.openGraph();
-  await page.getByRole('button', { name: /^You/ }).tap();
-  await part.getByRole('button', { name: 'Codex' }).tap();
-  assert.equal(await box(page).count(), 0, 'nobody to ask yet');
-  await part.getByRole('button', { name: 'Turn on' }).tap();
-  await part.getByText('Its first check comes within a minute.').waitFor();
-  await s.check();
-  await s.check();
-  await box(page).getByText('Assistant, reads only').waitFor();
-  const { session } = await (await s.request('/api/assistant')).json();
-  assert.equal(await message(page).getAttribute('placeholder'), 'Ask what is going on');
-  assert.deepEqual([await box(page).getByRole('button', { name: 'Attach' }).count(), await box(page).getByRole('button', { name: 'Ask a project' }).count()], [0, 0]);
-  await message(page).fill('What is going on?');
-  await box(page).getByRole('button', { name: 'Send', exact: true }).tap();
-  await overlay(page).getByRole('heading', { name: 'Assistant' }).waitFor();
-  await tab(page, 'Chat').waitFor();
-  assert.deepEqual(sent, [[`/api/conversations/codex/${session.id}/messages`, 'What is going on?']]);
-  assert.deepEqual(s.failures, []);
-});
-
 for (const [size, options] of [['a computer', { viewport: { width: 1440, height: 900 } }], ['a phone', PHONE]] as const)
   test(`on ${size} the panel says once when the summary was written, and has the box ${size === 'a phone' ? 'on every session' : 'only in Chat'}`, { timeout: 60_000 }, async (t) => {
     const s = await scene(t, options), { page } = s, phone = size === 'a phone';

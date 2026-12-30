@@ -12,7 +12,7 @@ const session = (id: string, texts: ReportText[] = [], more: Partial<ReportSessi
 const report = (sessions: ReportSession[], more: object = {}) => reportFor({ sessions, projects: {}, ...more }, CHECK);
 const dataOf = (text: string) => text.split("\nDATA\n")[1]!.split("\n").map((line) => JSON.parse(line));
 const reply = (parts: object) => JSON.stringify({ check: CHECK, ...parts });
-const pick: ReportDecision = { id: "q1", kind: "question", text: "Which format?", answers: ["Old", "New"] }, run: ReportDecision = { id: "a1", kind: "approval", text: "Run\nrm -r build", answers: ["Approve", "Deny"] }, asks: ReportDecision = { id: "r1", kind: "reply", text: "Shall I go on?", answers: [], own: true };
+const pick: ReportDecision = { id: "q1", at: 4, kind: "question", text: "Which format?", answers: ["Old", "New"] }, run: ReportDecision = { id: "a1", at: 4, kind: "approval", text: "Run\nrm -r build", answers: ["Approve", "Deny"] }, asks: ReportDecision = { id: "r1", at: 4, kind: "reply", text: "Shall I go on?", answers: [], own: true };
 
 test("a check tells each session with its project, newest text, decisions and older texts, and says what the assistant wrote before", () => {
   const account = { what: "Reads files.", now: "It reads.", gets: "Old files", says: "can be read." };
@@ -141,12 +141,15 @@ test("what a check costs with 20 sessions", (t) => {
 
 test("a mailbox that cannot be read is not an empty one, and a session's texts are those since its own last check, with its latest reply always", async () => {
   const conversation = { agent: "claude" as const, id: "one" }, report = { at: 40, now: "Reading", done: [], next: [], decided: [] };
-  const known = async () => ({ decisions: [], graph: { projects: [{ key: atlas.key, name: atlas.name, sessions: [{ key: "claude:one", conversation, title: "One", state: "idle", replyRevision: 1, report }] }] } }) as any;
+  const known = async () => ({ decisions: [], graph: { projects: [{ key: atlas.key, name: atlas.name, sessions: [{ key: "claude:one", conversation, title: "One", state: "idle", replyRevision: 1, report }] }, { key: "orchestrator:/srv/far", name: "Far", sessions: [{ key: "claude:far", conversation: { agent: "claude", id: "far" }, title: "Far", state: "idle", replyRevision: 1 }] }] } }) as any;
   const blocks = [{ kind: "agent", id: "a", at: 10, text: "First." }, { kind: "agent", id: "b", at: 20, text: "Second." }, { kind: "user", id: "c", at: 60, text: "Go on." }];
   const look = (found: object) => createAssistantFacts({ known, read: async () => ({ page: { blocks } }) as any, mailbox: { newest: () => found } as any })();
   await assert.rejects(look({ unavailable: "locked" }));
   assert.equal((await look({ unavailable: "none", missing: true }))!.now.get("claude:one")!.message, 0);
   const messages = [{ id: "m1", from: "claude:one", at: 30, text: "Before." }, { id: "m2", from: "claude:one", at: 55, text: "After." }];
+  // A question about one session may cite what another project's wrote to it, so that project counts as spoken of.
+  const from = await (await look({ messages: [{ id: "m3", from: "claude:far", to: "claude:one", at: 60, text: "Go on." }] }))!.facts(["claude:one"], NO_NOTES);
+  assert.deepEqual(from.projects.sort(), ["orchestrator:/srv/a", "orchestrator:/srv/far"]);
   const told = async (notes: Notes) => (await (await look({ messages }))!.facts(["claude:one"], notes)).facts.sessions[0]!.texts.map(({ id }) => id).sort();
   assert.deepEqual(await told(NO_NOTES), ["message:m1", "message:m2", "reply:claude:one:a", "reply:claude:one:b", "reply:claude:one:c", "status:claude:one"]);
   assert.deepEqual(await told({ ...NO_NOTES, sessions: { "claude:one": { basis: "", message: 0, decisions: [], at: 50 } } }), ["message:m2", "reply:claude:one:b", "reply:claude:one:c", "status:claude:one"]);

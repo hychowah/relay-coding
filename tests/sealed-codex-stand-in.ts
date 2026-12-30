@@ -9,9 +9,9 @@ import { join } from "node:path";
  * whatever the arguments say. `servers`: the user's MCP servers, off when an argument names them, but for those in
  * `stubborn`. `tools`: servers that give a loaded conversation a tool. `config`: over config/read's answer. `project`: the
  * settings of a `.codex` folder above. `reply`: what each check is answered with, {check} being its id and {decision:words},
- * {source:words} or {session:words} the label of the first such line of its data with those words; none leaves the turn open. `hold`: config/read waits while a test leaves it on.
+ * {source:words} or {session:words} the label of the first such line of its data with those words; none leaves the turn open. `talk`: the same for a question of the user's. `hold`: config/read waits while a test leaves it on.
  */
-export interface SealedSettings { version?: string; on?: string[]; servers?: string[]; stubborn?: string[]; tools?: string[]; config?: object; project?: object; reply?: string; hold?: boolean }
+export interface SealedSettings { version?: string; on?: string[]; servers?: string[]; stubborn?: string[]; tools?: string[]; config?: object; project?: object; reply?: string; talk?: string; hold?: boolean }
 
 export function standInSealedCodex(dir: string) {
   const folder = join(dir, "sealed-codex"), command = join(folder, "codex"), file = join(folder, "settings.json"), log = join(folder, "calls.jsonl");
@@ -50,7 +50,7 @@ const handlers = {
   "thread/loaded/list": () => ({ data: [...threads.keys()], nextCursor: null }),
   "thread/turns/list": () => ({ data: [] }),
   "turn/start": ({ threadId: id, input }) => {
-    const thread = threads.get(id), turn = randomUUID(), text = input.map((part) => part.text ?? "").join(""), { reply } = settings();
+    const thread = threads.get(id), turn = randomUUID(), text = input.map((part) => part.text ?? "").join(""), { reply: checked, talk } = settings(), reply = text.startsWith("Question ") ? talk : checked;
     fs.mkdirSync(sessions, { recursive: true });
     if (!thread.started) record(id, "session_meta", { id, cwd: thread.cwd, timestamp: new Date().toISOString(), source: "vscode", originator });
     thread.started = true;
@@ -59,7 +59,7 @@ const handlers = {
     record(id, "response_item", { type: "message", role: "user", content: [{ type: "input_text", text }] });
     item(id, turn, "UserMessage", text);
     send({ method: "thread/status/changed", params: { threadId: id, status: { type: "active", activeFlags: [] } } });
-    const check = /^Check (\\S+)/.exec(text)?.[1];
+    const check = /^(?:Check|Question) (\\S+)/.exec(text)?.[1];
     if (check && reply === undefined) return { turn: { id: turn } };
     item(id, turn, "AgentMessage", check ? labelled(text, reply.replaceAll("{check}", check)) : "ready");
     record(id, "event_msg", { type: "task_complete", turn_id: turn });

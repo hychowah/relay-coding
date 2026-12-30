@@ -44,7 +44,7 @@ export function createAssistantFacts({ known, mailbox, read }: { known: () => Pr
           const { session: { conversation, title, state, stage, report, waitsFor }, project } = rows.get(key)!, note = notes.sessions[key], since = note?.at ?? 0;
           speaks.add(project.key);
           const texts: ReportText[] = messages.filter(({ from, to, at }) => (from === key || to === key) && at > since)
-            .map(({ id, from, to, at, text }) => ({ id: `message:${id}`, kind: "message", session: from, ...(to ? { to: nameOf(to) } : {}), at, text }));
+            .map(({ id, from, to, at, text }) => { nameOf(from); return { id: `message:${id}`, kind: "message", session: from, ...(to ? { to: nameOf(to) } : {}), at, text }; });
           if (report) {
             const { at, purpose, now, done, next, decided } = report, part = (name: string, items: string[]) => items.length ? [`${name}: ${items.join("; ")}`] : [];
             const text = [...part("Purpose", purpose ? [purpose] : []), ...part("Done", done), ...part("Now", now ? [now] : []), ...part("Next", next), ...part("The user decided", decided)].join("\n");
@@ -58,7 +58,7 @@ export function createAssistantFacts({ known, mailbox, read }: { known: () => Pr
           const other = waitsFor && rows.has(waitsFor) ? notes.sessions[waitsFor]?.account : undefined;
           return { key, conversation, title: title || "Untitled session", project, state, ...(stage ? { stage } : {}), ...(waitsFor && rows.has(waitsFor) ? { waitsFor: other ? (nameOf(waitsFor), `${other.gets} ${other.says}`) : nameOf(waitsFor) } : {}),
             ...(note?.account ? { said: note.account } : {}), found: notes.found.filter((one) => one.session === key),
-            decisions: of(key).map(({ id, kind, text, answers, own }) => ({ id, kind, text, answers, ...(own ? { own } : {}), ...(notes.explained[id] ? { explained: true as const } : {}) })), texts };
+            decisions: of(key).map(({ id, at, kind, text, answers, own }) => ({ id, at, kind, text, answers, ...(own ? { own } : {}), ...(notes.explained[id] ? { explained: true as const } : {}) })), texts };
         }));
         return { facts: { sessions, projects: Object.fromEntries(Object.entries(notes.projects).map(([key, { what }]) => [key, what])), ...(notes.summary ? { summary: notes.summary.text } : {}) }, projects: [...speaks] };
       },

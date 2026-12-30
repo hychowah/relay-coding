@@ -46,9 +46,9 @@ export type Decision = What & {
 /** `count` is how many need the user now. Absent while the mailbox cannot be read, when nobody can say. */
 export interface ForYou { decisions: Decision[]; count?: number }
 /** The graph as the screen gets it. `waiting` of a hidden workspace: how much waits for the user there.
-    `catchUp` is there while the assistant has a word on a session, and `assistant` is its conversation while it is on.
+    `catchUp` is there while the assistant has a word on a session, and `asks` while the user can ask it something.
     `tells`: a new decision shows on the graph by itself. */
-export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"> & { workspaces: (GraphWorkspace & { waiting?: number })[]; forYou: ForYou; catchUp?: CatchUp; assistant?: Conversation; tells: boolean };
+export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"> & { workspaces: (GraphWorkspace & { waiting?: number })[]; forYou: ForYou; catchUp?: CatchUp; asks?: true; tells: boolean };
 
 /** What one asking session's snapshot says; none when it could not be read. */
 export type Asking = ReturnType<typeof asksIn>;
@@ -152,11 +152,11 @@ const countOf = (decisions: Decision[]) => decisions.filter(({ answering }) => !
 
 /** What the assistant is told of a decision (assistant-facts.ts): the whole of what is asked and the answers its card has,
     in the card's order. `own`: the card has none, and the assistant may write two. A handover shows its own messages instead. */
-export interface KnownDecision { id: string; session: Side; kind: Decision["kind"]; text: string; answers: string[]; own?: true }
+export interface KnownDecision { id: string; session: Side; at: number; kind: Decision["kind"]; text: string; answers: string[]; own?: true }
 export interface Known { graph: Omit<ScreenGraph, "forYou">; decisions: KnownDecision[] }
 function knownOf(decision: Decision, asking: Asking | undefined): KnownDecision {
-  const { id, session, kind, says } = decision, ask = "requestId" in decision ? asking?.asks.find((one) => one.id === decision.requestId) : undefined;
-  const known = (text: string, answers: string[] = []): KnownDecision => ({ id, session, kind, text, answers });
+  const { id, session, at, kind, says } = decision, ask = "requestId" in decision ? asking?.asks.find((one) => one.id === decision.requestId) : undefined;
+  const known = (text: string, answers: string[] = []): KnownDecision => ({ id, session, at, kind, text, answers });
   switch (decision.kind) {
     case "question": return known(decision.text, decision.choices);
     case "project": return known(`It needs a change in another project: ${decision.ask.why}`);
@@ -204,7 +204,7 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     const facts = { graph: shown, gone, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
     const { decisions: listed, covers } = forYouOf({ ...facts, waiting, notes: said });
     const catchUp = catchUpOf(shown, listed, said);
-    const answer: ScreenGraph = { ...shown, ...(catchUp ? { catchUp } : {}), ...(said.session ? { assistant: said.session } : {}), tells: store.tells, forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
+    const answer: ScreenGraph = { ...shown, ...(catchUp ? { catchUp } : {}), ...(said.on ? { asks: said.on } : {}), tells: store.tells, forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
       workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [], notes: NONE }).decisions); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
     return { answer, asking, conversations, covers };
   }

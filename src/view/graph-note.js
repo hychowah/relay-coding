@@ -30,8 +30,8 @@ export function useNews(read, panel) {
   return { item: item && !held.some(({ id }) => id === matterOf(item)) ? item : undefined, clear: () => setNews([]), close: () => setNews((news) => news.filter((id) => id !== item.id)) };
 }
 
-/** Opens the assistant's chat. */
-export const Ask = ({ session, app }) => html`<button type="button" class="ask" aria-label=${app.phone ? 'Ask the assistant' : undefined} onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session)}>${app.phone ? html`<${BarIcon} name="ask" />` : 'Ask'}</button>`;
+/** Leads to what the user can ask the assistant (talk.js). */
+export const Ask = ({ app }) => html`<button type="button" class="ask" aria-label=${app.phone ? 'Ask the assistant' : undefined} onClick=${() => app.pick({ kind: 'you', ask: true })}>${app.phone ? html`<${BarIcon} name="ask" />` : 'Ask'}</button>`;
 
 /** How many are for the user, or that nobody can say, and the first of them. */
 export function waitingWords({ forYou: { count, decisions }, workspaces }) {
@@ -46,10 +46,10 @@ export function GraphNote({ graph, news: { item, clear, close }, sessions, app, 
   const see = (open) => { clear(); app.pick({ kind: 'you', ...(open ? { open } : {}) }); };
   if (found || project) return html`<${Brief} key=${item.id} item=${item} session=${found?.session} receiver=${item.to && sessions.get(item.to.key)} name=${found?.name ?? project.name} from=${found?.project ?? project.name} orchestrates=${found?.orchestrates} app=${app} stamp=${stamp}
     all=${decisions.length > 1 && `See all ${decisions.length}`} see=${() => see()} open=${() => see(matterOf(item))} close=${close} />`;
-  if (app.phone || (!decisions.length && !graph.assistant)) return '';
+  if (app.phone || (!decisions.length && !graph.asks)) return '';
   const { title, first } = waitingWords(graph);
   return html`<div class="note-bar"><button type="button" class="ghost ${count ? 'asks' : ''}" onClick=${() => see()}><strong>${title}</strong><span>${first}</span></button>
-    ${graph.assistant && html`<${Ask} session=${graph.assistant} app=${app} />`}</div>`;
+    ${graph.asks && html`<${Ask} app=${app} />`}</div>`;
 }
 
 /** The setting, under the assistant's: it covers also what this app knows while the assistant is off. */

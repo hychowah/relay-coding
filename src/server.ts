@@ -37,9 +37,10 @@ import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
-import { isSide, mailboxLog, roleSide } from "./mailbox-log.ts";
+import { isSide, mailboxLog, roleSide, type Side } from "./mailbox-log.ts";
 import { ASSISTANT_AGENTS, createAssistant, MINUTES } from "./assistant.ts";
 import { createAssistantFacts } from "./assistant-facts.ts";
+import { QUESTION } from "./assistant-talk.ts";
 import { createDecisions, type Refusal } from "./decisions.ts";
 import { createForYou } from "./for-you.ts";
 import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
@@ -1082,6 +1083,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (decision === undefined) return answer(await send(requestId));
     // The user's answer to a decision in For you: a message as any other, which goes only while the decision still stands.
     if (!isDecision(decision) || input.answerTo !== undefined) return c.json({ error: "Not a decision." }, 400);
+    // Or the message the page assistant wrote for this session, as the user left it.
+    if (decision.startsWith("asked:")) {
+      const offered = await assistant.sendMessage(decision.slice("asked:".length), { agent, id }, async () => { const sent = await send(requestId); return { sent, ...(sent.kind === "refused" ? {} : { how: sent.kind === "unconfirmed" ? "unknown" as const : "sent" as const }) }; });
+      return "refused" in offered ? c.json({ error: "This message was sent or discarded already, or its session changed." }, 409) : answer(offered.sent);
+    }
     const answered = await forYou.answer(decision, { agent, id }, requestId, (delivered) => send(requestId, delivered));
     return "refused" in answered ? notAnswered(c, answered.refused) : answer(answered.sent);
   });
@@ -1504,10 +1510,21 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return { arrived: true, ...(text !== undefined ? { text } : {}) };
     },
   } });
+  // The user looks at a question's answer as it comes, so for a few minutes it is looked for more often than the timer does.
+  let following = false;
+  async function followQuestion() {
+    if (following) return;
+    following = true;
+    for (const until = Date.now() + 4 * 60_000; assistant.asking && Date.now() < until;) {
+      await assistant.check();
+      await new Promise<void>((done) => { setTimeout(done, 2_000).unref(); });
+    }
+    following = false;
+  }
   app.get("/api/assistant", async (c) => {
     return c.json({ ...await assistant.view(), agents: ASSISTANT_AGENTS, ...(assistant.unavailable ? { unavailable: assistant.unavailable } : {}) });
   });
-  app.post("/api/assistant/:action{on|pause|settings|check}", async (c) => {
+  app.post("/api/assistant/:action{on|pause|settings|check|ask|discard}", async (c) => {
     const input = await body(c), action = c.req.param("action");
     if (assistant.unavailable) return c.json({ error: assistant.unavailable }, 409);
     try {
@@ -1525,6 +1542,17 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           const how = await assistant.checkNow();
           return how === "running" ? c.json({ error: "A check runs already." }, 409) : c.json({ ok: true, ...(how ? { how } : {}) });
         }
+        case "ask": {
+          const question = typed(input.question)?.trim(), { about } = input;
+          if (!question || question.length > QUESTION) return c.json({ error: `Ask in 1 to ${QUESTION} characters.` }, 400);
+          const project = about === undefined ? undefined : (await forYou.known()).graph.projects.find(({ orchestrator, sessions }) => [orchestrator, ...sessions].some((one) => one?.key === about));
+          if (about !== undefined && !project) return c.json({ error: "That session is not on the graph now." }, 409);
+          const not = assistant.ask(question, project && { key: about as Side, project: project.key });
+          if (not) return c.json({ error: not === "off" ? "The assistant is paused." : "It answers one question at a time." }, 409);
+          followQuestion();
+          return c.json({ ok: true });
+        }
+        case "discard": return typeof input.id === "string" && assistant.dropMessage(input.id) ? c.json({ ok: true }) : c.json({ error: "This message was sent or discarded already." }, 409);
         default: {
           const { minutes } = input, agent = ASSISTANT_AGENTS.find((known) => known === input.agent);
           if (!agent) return c.json({ error: "The assistant runs on Claude Code or Codex." }, 400);

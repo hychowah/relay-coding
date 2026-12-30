@@ -182,7 +182,7 @@ On a phone the panel has a message box at its bottom, which stays in sight while
   of the session, or a reply that asks, is answered in the box. A question asked through the mailbox, several questions asked at once
   and a follow-up question are answered in their cards, and the box is then folded behind **Message** or **Reply**.
 - A shared feature has the box for all its sessions.
-- **You** has one for the assistant while it is on and has a session. Its answer comes in its chat, which opens when your question is sent.
+- **You** has one to ask the assistant while it is on, on a computer too.
 
 There **Chat** covers the whole screen, the line under the title says when the summary was written, and a card that asks
 another project keeps its messages under **What the app sends**.
@@ -205,7 +205,7 @@ asks something else too, the card says so. The numbers on **You** and on **Graph
 what it is about when the **Assistant** said so, and the answers. An answer there works as it does in **For you**, with the same 5
 seconds. One that needs more than a press, or does not fit the card whole (an approval with a long request, say), has only **Open**. Close the card and it stays away; the decision is still in the list. Several come one
 after the other. Otherwise a bar in that place says how many are for you and which is first; on a phone the line beside **You** does. **Ask**
-beside it opens the assistant's chat while the assistant is on. Turn the card off with **Show new decisions on the graph** at the end of
+beside it opens **Ask the assistant** while the assistant is on. Turn the card off with **Show new decisions on the graph** at the end of
 **You**.
 
 While a decision is open in **For you**, the sessions it is about stay bright on the graph and the rest is dimmed.
@@ -300,9 +300,17 @@ suggests sonnet. The text of all shown sessions goes to the chosen agent; nothin
   another decision. The others keep their words and cost nothing. The first look comes as soon as you turn it on, and
   **Check now** looks at once. One look sends at most 60 KB of text, about 23,000 tokens; what
   does not fit goes with the next. A look at one changed session takes about 2,600 tokens. Its chat keeps the looks before it, and those count again.
-- **Ask** (**Open chat** on a phone) opens its chat, where you can ask it about what it read. The checks are there too, as they were sent.
+- **Ask the assistant**: write a question in the box under **You**, press **Ask** on the graph, or, for one session alone, **Ask the assistant** in
+  that session's panel. The answer is one sentence and at most three numbered points, each with its session and the time of
+  what it rests on. The same numbers stand on those sessions on the graph, and the rest is dimmed. On a phone, **Show on the graph** steps through them.
+- A question goes at once. When a check is under way it waits for that check, and the panel says so. It answers one question at a
+  time. One about all sessions takes about 14,000 tokens with 20 sessions, one about a single session about 6,000.
+- Asked to, it writes a message for one session. You can change it, and it goes only when you press **Send**, after 5 seconds in
+  which you can undo it. **Discard** leaves it unsent.
+- The app keeps the last 50 questions and answers itself, so they stay when another session of the assistant takes over; **Earlier answers** under
+  **Assistant** opens them. The checks never show there. One about a workspace you hide goes out of sight with it. A question that may not have arrived is not sent again: ask it anew.
 - **Pause** stops it at once, and what it last said stays with its time. When a session could not be stopped, the panel says so and
-  **Stop again** tries once more. After four looks, at half of its context, or for another agent, model or effort, a
+  **Stop again** tries once more. After four looks or questions, at half of its context, or for another agent, model or effort, a
   new session takes over at the next look and gets what the last one wrote. After you hide a workspace it was told of, a
   new one takes over too. What it wrote while it knew of that workspace no longer shows, and it reads the other sessions anew. A session that has to end before it answered a look is stopped, and the next
   one waits for **Try again**.

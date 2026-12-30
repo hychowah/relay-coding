@@ -342,7 +342,7 @@ test("the same words found in two texts of a session are one decision, and Dismi
 test("the assistant is told of a question its text and choices, and of none of its files", async (t) => {
   const w = world(t), session = w.session(), id = w.question(session, 20, "Which layout?");
   Object.assign(w.waiting[0]!, { files: [{ id: "f1", title: "Layout A" }], choices: ["A", "B"] });
-  assert.deepEqual((await w.forYou.known()).decisions, [{ id, session, kind: "question", text: "Which layout?", answers: ["A", "B"] }]);
+  assert.deepEqual((await w.forYou.known()).decisions, [{ id, session, at: w.waiting[0]!.at, kind: "question", text: "Which layout?", answers: ["A", "B"] }]);
 });
 
 test("an explanation stands only at its own decision, and never at a hidden workspace's", async (t) => {
@@ -360,7 +360,7 @@ test("an explanation stands only at its own decision, and never at a hidden work
   assert.deepEqual([decision!.explained, decision!.what], [undefined, "Clears the old build."]);
   // What the assistant is told of it: the whole request, and the answers its card has.
   const known = await w.forYou.known();
-  assert.deepEqual(known.decisions, [{ id: `${session}:p2`, session, kind: "approval", text: "Bash\nrm -r /", answers: ["Approve", "Deny"] }]);
+  assert.deepEqual(known.decisions, [{ id: `${session}:p2`, session, at: known.decisions[0]!.at, kind: "approval", text: "Bash\nrm -r /", answers: ["Approve", "Deny"] }]);
 });
 
 test("an answer to what a session wrote whose work is over, or whose folder is gone, goes to its project's orchestrator, and to nobody without one", async (t) => {

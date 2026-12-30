@@ -1,7 +1,6 @@
 // What the page assistant said that still stands: an account of each session, a few words on each project, a summary, an
 // explanation of each open decision and the decisions it found. Pure rules over the one record that assistant.ts saves:
 // which sessions a check is due for, what a check and its answer change, and what may show while a project is hidden.
-import type { Agent } from "./config.ts";
 import type { Side } from "./mailbox-log.ts";
 import { sameWords, type Account, type Answer, type Carried, type Explained, type Found, type Quoted } from "./assistant-report.ts";
 
@@ -81,8 +80,8 @@ export function answered(notes: Notes, { summary, projects, accounts, explained,
 
 /** What the screen gets of the notes (for-you.ts, catch-up.ts): the account of each session, each explanation by its
     decision's id, and what the assistant found. `current`: it is on and
-    can run, so its accounts are kept up to date. `session`: its conversation while it is on. */
-export interface ShownNotes { current?: true; session?: { agent: Agent; id: string }; summary?: string; projects: Record<Side, string>; accounts: Record<Side, Account>; explained: Record<string, Explained>; found: Notes["found"] }
+    can run, so its accounts are kept up to date. `on`: the user can ask it. */
+export interface ShownNotes { current?: true; on?: true; summary?: string; projects: Record<Side, string>; accounts: Record<Side, Account>; explained: Record<string, Explained>; found: Notes["found"] }
 export const shownOf = (notes: Notes, dismissed: Quoted[]): ShownNotes => ({
   ...(notes.summary ? { summary: notes.summary.text } : {}),
   projects: Object.fromEntries(Object.entries(notes.projects).map(([key, { what }]) => [key, what])),

@@ -111,8 +111,7 @@ export function FollowUp({ approval, session, app, dismissed, hold, failed }) {
 /**
  * `panel`: the box stands at the bottom of a phone's panel over the graph, where the cards above it draw what waits, so it
  * draws no grouped questions. There `aside` says that a card has an answer field of its own: a box not in use then waits
- * folded, so that one field shows for a question. `reader`, the page assistant's name in the box, is for its session, which takes only
- * words. `sent` runs once a send from this box is confirmed.
+ * folded, so that one field shows for a question.
  */
 export function Composer({ session, blocks, app, busy, stop, initial, initialFiles, panel }) {
   const path = pathOf(session), key = `${path}:composer`;
@@ -198,7 +197,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
   const canSend = !!files.length || !!text.trim();
   // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with.
-  const canAsk = !session.device && !files.length && !panel?.reader, [asking, setAsking] = useState(false);
+  const canAsk = !session.device && !files.length, [asking, setAsking] = useState(false);
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
     if (resuming || sending) return;
@@ -252,7 +251,6 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);
     app.reloadBar();
     app.refresh();
-    panel?.sent?.();
   };
   const onKeyDown = (event) => {
     if (mentions.onKeyDown(event)) return;
@@ -291,14 +289,14 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${attachments.tray}
       ${replyTo ? html`<${QuestionChoices} question=${question} selected=${promptChanged ? undefined : text} choose=${edit} />` : ''}
       <textarea ref=${message} rows=${panel ? 1 : 2} value=${text} readOnly=${sending && !!files.length}
-        onPaste=${panel?.reader ? undefined : attachments.onPaste} onFocus=${() => panel && setOpen(true)} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
+        onPaste=${attachments.onPaste} onFocus=${() => panel && setOpen(true)} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
         onKeyUp=${mentions.track} onClick=${mentions.track} onBlur=${mentions.onBlur} ...${mentions.textareaProps}
         placeholder=${files.length ? 'Add a caption (optional)…' : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
         aria-label="Message"></textarea>
       ${mentions.block}
       <div class="composer-row">
-        ${panel?.reader ? html`<span class="quiet">${panel.reader}</span>` : html`<${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
-        ${attachments.attach('ghost')}`}
+        <${SettingsMenu} session=${session} app=${app} onStaleClaim=${(reason) => offerClear('resume', reason)} />
+        ${attachments.attach('ghost')}
         ${canAsk && html`<button type="button" class="ghost" aria-expanded=${asking} onClick=${() => setAsking(!asking)}>Ask a project</button>`}
         <span class="spacer"></span>
         ${busy ? html`<button type="button" class="icon stop" title="Stop (Esc)" onClick=${stop}>■</button>` : ''}

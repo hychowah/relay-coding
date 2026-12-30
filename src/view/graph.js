@@ -15,6 +15,7 @@ import { featureOf } from './shared-feature.js';
 import { hiddenWords } from './shown-workspaces.js';
 import { FinishedNotes } from './finish.js';
 import { HeldNotes, leftOf, useHeld } from './held-press.js';
+import { TalkSteps, marksOf, useTalk } from './talk.js';
 import { Ask, GraphNote, useNews, waitingWords } from './graph-note.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
@@ -77,7 +78,8 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     const timer = setInterval(() => { if (!document.hidden) load.current(); }, REFRESH);
     return () => { release(); clearInterval(timer); };
   }, []);
-  const news = useNews(read, panel), [opened, setOpened] = useState();
+  const news = useNews(read, panel), [opened, setOpened] = useState(), [answered, setAnswered] = useState(); // the id of the question whose answer the graph shows
+  const asking = panel?.kind === 'you' && !!panel.ask, talk = useTalk(asking, stamp)
   const space = useRef(null), [size, setSize] = useState(null), [hidden, setHidden] = useState(document.hidden);
   useLayoutEffect(() => {
     const measure = () => { const { clientWidth: width, clientHeight: height } = space.current; if (width) setSize((now) => now?.width === width && now?.height === height ? now : { width, height }); };
@@ -127,8 +129,9 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
   if (!panel?.away) chosen.current = null; else if (graph) chosen.current ??= { catchUp: !!graph.catchUp?.current };
   const catching = !!chosen.current?.catchUp && !!graph?.catchUp;
   // Beside every panel but Chat and the catch-up the graph on a computer stays in use.
-  const covered = !!children || !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat') || catching);
-  const drawing = { graph, size, names, sessions, picked, panel, app, rests, opened: panel?.kind === 'you' && opened };
+  const points = asking ? talk.state?.talk.find(({ id }) => id === answered)?.answer?.points : undefined, step = phone && points?.[panel.shows] ? panel.shows : undefined;
+  const covered = !!children || !!panel && step === undefined && (phone || (panel.kind === 'session' && panel.tab === 'chat') || catching);
+  const drawing = { graph, size, names, sessions, picked, panel, app, rests, opened: panel?.kind === 'you' && !panel.ask && opened, points, step };
   return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}" style=${{ '--foot': `${rests.length ? ROW[phone ? 'phone' : 'computer'] : 0}px` }}>
     ${(error || graph?.notice || graph?.warning) && html`<div class="graph-notes">
       ${error && html`<p class="error" role="status">${error} <button type="button" onClick=${load.current}>Try again</button></p>`}
@@ -140,7 +143,8 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${ready && (phone ? html`<${Lanes} ...${drawing} />` : html`<${Desk} ...${drawing} />`)}
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} app=${app} phone inert=${!!panel || !!children} />`}
-    ${panel && graph && html`<${Overlay} panel=${panel} catching=${catching} opens=${setOpened} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
+    ${step !== undefined && html`<${TalkSteps} points=${points} at=${step} app=${app} />`}
+    ${panel && graph && step === undefined && html`<${Overlay} panel=${panel} catching=${catching} opens=${setOpened} talk=${talk} answered=${answered} shows=${setAnswered} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
     <div class="graph-dock"><${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
@@ -236,9 +240,10 @@ function messageLines(graph, at) {
   }).filter(({ left }) => left > 0);
 }
 
-/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, or what the decision that is open in You is about, and `beside` what a line joins to it. */
-function drawingOf({ graph, names, sessions, picked, panel, app, opened }, at, queue) {
-  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? opened ? [...new Set([opened.session, ...opened.about ?? []])] : waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
+/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, or what the decision that is open in You or the answer there is about, and `beside` what a line joins to it. */
+function drawingOf({ graph, names, sessions, picked, panel, app, opened, points, step }, at, queue) {
+  const about = points?.filter((_, index) => step === undefined || index === step).flatMap(({ about }) => about);
+  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? about?.length ? [...new Set(about)] : opened ? [...new Set([opened.session, ...opened.about ?? []])] : waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
   const touches = (a, b) => ['pair', 'feature'].includes(panel?.kind) ? ends.includes(a) && ends.includes(b) : ends.includes(a) || ends.includes(b);
   const lines = graph.projects.flatMap((project) => project.sessions.map(({ key }) => ({ key: `thread|${key}`, from: key, to: project.key, thread: true })));
   for (const key of queue) if (at.has(homeOf(key))) lines.push({ key: `thread|${homeOf(key)}`, from: homeOf(key), to: at.get(key).project, thread: true });
@@ -281,7 +286,8 @@ function Line({ id, thread, colour, moves, strength, dim, label, pick }) {
 }
 
 /** You, the queue, then project by project from the top: also the keyboard's order. */
-function Places({ graph, at, names, queue, asked, ends, beside, panel, app, upright }) {
+function Places({ graph, at, names, queue, asked, ends, beside, panel, app, points = [], upright }) {
+  const marks = marksOf(points);
   const undelivered = new Set(graph.lines.filter(({ newest }) => newest.delivery === 'failed').map(({ newest }) => newest.from));
   const reviews = new Set(graph.lines.flatMap(({ due }) => due ? [due.to] : [])), order = (list) => upright ? list : [...list].sort((a, b) => at.get(a.key).y - at.get(b.key).y);
   const open = (session) => app.pick({ kind: 'session', tab: 'summary' }, session.conversation), all = new Map(), owners = new Map();
@@ -289,30 +295,32 @@ function Places({ graph, at, names, queue, asked, ends, beside, panel, app, upri
   const lane = (key) => upright ? { '--label': `${at.get(key).label}px` } : undefined;
   const node = (session, asking) => {
     const { key } = session, other = session.state === 'waiting' && session.waitsFor && at.has(session.waitsFor) && crosses({ at }, key, session.waitsFor);
-    return html`<${Session} key=${key} session=${session} style=${lane(key)} other=${other} undelivered=${undelivered.has(key)} dim=${dims(panel, ends, beside, key)} pick=${() => open(session)}
+    return html`<${Session} key=${key} mark=${marks.get(key)} session=${session} style=${lane(key)} other=${other} undelivered=${undelivered.has(key)} dim=${dims(panel, ends, beside, key)} pick=${() => open(session)}
       text=${asking && asked.has(key) ? `${owners.get(key)}, asked ${since(asked.get(key))}` : saying(session, names, undelivered.has(key))} upright=${upright} />`;
   };
   // One list, so that a session on its way to the queue stays the same element.
   return [!upright && html`<${You} key=${YOU} graph=${graph} app=${app} />`, ...queue.map((key) => node(all.get(key), true)),
     ...order(graph.projects).flatMap((project) => [
-      html`<${Ring} key=${project.key} project=${project} style=${lane(project.key)} labelTop=${at.get(project.key).labelTop} text=${hubSaying(project, reviews.has(project.key))} dim=${dims(panel, ends, beside, project.key)}
+      html`<${Ring} key=${project.key} mark=${marks.get(project.key)} project=${project} style=${lane(project.key)} labelTop=${at.get(project.key).labelTop} text=${hubSaying(project, reviews.has(project.key))} dim=${dims(panel, ends, beside, project.key)}
         pick=${() => project.orchestrator ? open(project.orchestrator) : app.pick({ kind: 'project', key: project.key, name: project.name })} upright=${upright} />`,
       ...order(project.sessions).map(({ key }) => queue.includes(key) ? html`<span key=${homeOf(key)} class="home" data-place=${homeOf(key)} aria-hidden="true"></span>` : node(all.get(key))),
     ])];
 }
 
-function Session({ session, text, other, undelivered, dim, style, pick, upright }) {
+/** The numbers of an answer's points that are about this place. */
+const Mark = ({ of }) => of ? html`<span class="mark">${of.join(' ')}</span>` : '';
+function Session({ session, mark, text, other, undelivered, dim, style, pick, upright }) {
   const { key, state, stage, onDevice } = session, title = session.title || 'Untitled session';
   return html`<button type="button" class="node ${state} ${other ? 'other' : ''} ${undelivered ? 'undelivered' : ''} ${dim ? 'dim' : ''}" style=${style} data-place=${key} onClick=${pick}>
-    <span class="node-dot"></span><span class="node-label"><strong title=${title}>${title}</strong><small title=${text}>${text}${onDevice ? ' · other device' : ''}</small>
+    <span class="node-dot"><${Mark} of=${mark} /></span><span class="node-label"><strong title=${title}>${title}</strong><small title=${text}>${text}${onDevice ? ' · other device' : ''}</small>
       ${!upright && stage && html`<${StageBar} stage=${stage} state=${state} bare />`}</span></button>`;
 }
 
-function Ring({ project, text, dim, style, labelTop, pick, upright }) {
+function Ring({ project, mark, text, dim, style, labelTop, pick, upright }) {
   const { key, name, orchestrator, takeover } = project, state = takeover?.needsUser ? 'asking' : orchestrator?.state ?? 'none';
   const took = useRises(project.sessions.filter(({ state }) => state === 'merged').length); // a merge arrives at its project
   return html`<button type="button" class="hub ${state} ${dim ? 'dim' : ''}" style=${style} data-place=${key} onClick=${pick}>
-    <span class="hub-dot ${took && !upright ? 'took' : ''}" key=${took}></span><span class="hub-label" style=${upright ? { top: `${labelTop}px` } : undefined}><strong title=${name}>${name}</strong><small title=${text}>${text}</small></span></button>`;
+    <span class="hub-dot ${took && !upright ? 'took' : ''}" key=${took}><${Mark} of=${mark} /></span><span class="hub-label" style=${upright ? { top: `${labelTop}px` } : undefined}><strong title=${name}>${name}</strong><small title=${text}>${text}</small></span></button>`;
 }
 
 // The user's own place: how many decisions are for them. On a phone it stands under the canvas.
@@ -328,5 +336,5 @@ function You({ graph, app, phone, inert }) {
   const { title, first } = waitingWords(graph);
   return html`<div class="you-row" inert=${inert}><button ...${props} class="you-bar ${count ? 'asks' : ''}"><span class="you-dot">You</span>
     <span class="you-text"><strong>${title}</strong><small>${first}</small></span></button>
-    ${graph.assistant && html`<${Ask} session=${graph.assistant} app=${app} />`}</div>`;
+    ${graph.asks && html`<${Ask} app=${app} />`}</div>`;
 }

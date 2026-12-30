@@ -7,7 +7,8 @@ import { HeldNotes } from './held-press.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
 import { TellsOnGraph } from './graph-note.js';
-import { Assistant, AssistantBox } from './assistant.js';
+import { Assistant } from './assistant.js';
+import { AskBox, Talk } from './talk.js';
 import { pendingFollowUps } from './conversation.js';
 import { AwayChanges, AwayLeft, RecapLink, awayTitle } from './away.js';
 import { CatchUp, CatchUpLink, Facts, sinceWords } from './catch-up.js';
@@ -22,17 +23,17 @@ const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt'];
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `catching`: You shows the catch-up. `opens` hears which decision is open in You. `startIn(key)`: the workspace a session of that project can start in, if one can. `write(panel)` draws the open
+ * key, and `found` the picked one. `catching`: You shows the catch-up. `opens` hears which decision is open in You, `talk` is the conversation with the assistant (`useTalk`), `answered` the id of the question whose answer the graph shows there and `shows` changes that. `startIn(key)`: the workspace a session of that project can start in, if one can. `write(panel)` draws the open
  * session's message box for a panel (composer.js). `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ panel, catching, opens, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, write, app, style }) {
+export function Overlay({ panel, catching, opens, talk, answered, shows, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, write, app, style }) {
   const { phone } = app;
-  const box = useRef(null), [assistant, setAssistant] = useState();
+  const box = useRef(null), asking = panel.kind === 'you' && !!panel.ask;
   useEscape(() => app.pick(null));
   const { decisions } = graph.forYou;
   const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? open.id : panel.key ?? panel.kind;
-  useLayoutEffect(() => { box.current.focus({ preventScroll: true }); }, [id, !!panel.away]);
+  useLayoutEffect(() => { box.current.focus({ preventScroll: true }); }, [id, !!panel.away, asking]);
   const chatting = panel.kind === 'session' && panel.tab === 'chat';
   const own = found ? decisions.filter((item) => item.session === found.session.key) : [];
   const finish = useFinish({ id, found: panel.kind === 'session' ? found : undefined, own, status: snapshot?.session.status, app });
@@ -42,7 +43,7 @@ export function Overlay({ panel, catching, opens, open, graph, names, sessions, 
     : app.pick({ kind: 'project', key, name: takeovers.get(key)?.name });
   // What this panel's own cards show, which say themselves why an answer came back.
   const paged = catching && phone, wide = catching && !phone; // a page of its own on a phone, beside the decisions on a computer
-  const carded = paged ? [] : panel.kind === 'you' ? decisions : panel.kind !== 'session' ? [] : chatting ? own.filter(({ kind }) => !IN_CHAT.includes(kind)) : own;
+  const carded = paged || asking ? [] : panel.kind === 'you' ? decisions : panel.kind !== 'session' ? [] : chatting ? own.filter(({ kind }) => !IN_CHAT.includes(kind)) : own;
   let title, sub, body, foot;
   if (paged) {
     const { count = decisions.length } = graph.forYou;
@@ -50,17 +51,22 @@ export function Overlay({ panel, catching, opens, open, graph, names, sessions, 
     sub = graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : sinceWords(graph);
     body = html`<div class="overlay-body catch-page" key="catch-page"><${CatchUp} graph=${graph} app=${app} /></div>`;
     foot = html`<div class="catch-go"><button type="button" class="primary" onClick=${() => app.pick({ kind: 'you' })}>${count ? `Go through ${count} decision${count === 1 ? '' : 's'}` : graph.incomplete ? 'Open For you' : 'Nothing needs you. Open For you'}</button></div>`;
+  } else if (asking) {
+    title = 'Ask the assistant';
+    sub = 'It only reads, and sends nothing by itself';
+    body = html`<${Talk} key="talk" talk=${talk} shown=${answered} show=${shows} sessions=${sessions} count=${graph.forYou.count} app=${app} />`;
+    foot = graph.asks && html`<${AskBox} key="ask" focus about=${panel.about} busy=${talk.busy} load=${talk.load} sessions=${sessions} app=${app} />`;
   } else if (panel.kind === 'you') {
     const recap = !catching && panel.away && graph.away;
     title = recap ? awayTitle : 'For you';
     sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : decisions.length ? 'You can undo an answer for 5 seconds' : hiddenWords(graph.workspaces).waiting ? 'Nothing needs you in the workspaces that show' : 'Nothing needs you';
     body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : wide ? '' : graph.catchUp?.current ? html`<${CatchUpLink} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
       <${Deck} key="waiting" items=${decisions} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} first=${panel.open} opens=${opens} />
-      <${Assistant} key="assistant" app=${app} stamp=${stamp} runs=${setAssistant} />
+      <${Assistant} key="assistant" app=${app} stamp=${stamp} />
       <${TellsOnGraph} tells=${graph.tells} app=${app} />
       ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}
       <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
-    foot = phone && assistant && html`<${AssistantBox} key=${assistant.id} session=${assistant} app=${app} stamp=${stamp} />`;
+    foot = graph.asks && html`<${AskBox} key="ask" sessions=${sessions} app=${app} />`;
   } else if (panel.kind === 'project') {
     const project = graph.projects.find(({ key }) => key === panel.key), waits = project?.messagesWaiting;
     title = project?.name ?? panel.name;
@@ -94,6 +100,7 @@ export function Overlay({ panel, catching, opens, open, graph, names, sessions, 
   // Under the title on a phone. On a computer under the whole head, and after its buttons, as it reads.
   const about = html`<p class="overlay-about"><span>${sub}</span>
     ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}
+    ${graph.asks && panel.kind === 'session' && found && sessions.has(found.session.key) && html`<button type="button" class="link" onClick=${() => app.pick({ kind: 'you', ask: true, about: found.session.key })}>Ask the assistant</button>`}
     ${place && html`<button type="button" class="link" onClick=${() => app.newInGraph(place)}>New session</button>`}
     ${finish.link}</p>`;
   return html`<div class="overlay-veil ${chatting || wide ? 'dim' : ''}" aria-hidden="true" onClick=${() => app.pick(null)}></div>

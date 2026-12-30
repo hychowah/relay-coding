@@ -8,7 +8,8 @@ for every file that touches this behaviour, not only the files in this folder.
   alone. Only the user's start, send, stop, answer or setting on the screen
   connects to it, and only that starts the daemon (`codex app-server daemon
   start`, in a systemd scope of its own where the user's systemd runs); this app never stops, restarts, updates
-  or configures it. Its model list and account usage come from a short-lived
+  or configures it. The one other connection is `src/codex/codex-delivery.ts`, for the coding mailbox, by the
+  rules in [the mailbox's guide](../../packages/coding-mailbox/AGENTS.md). Its model list and account usage come from a short-lived
   `codex app-server` of this app's own, over standard input and output, which is
   never asked anything else. A send loads a conversation no Codex program has
   loaded in an explicit policy (the root guide's permission mode rule) and joins a loaded one with its own

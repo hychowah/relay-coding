@@ -34,8 +34,9 @@ rules of its own.
 
 ## Read before you change
 
-Each part below has a guide with rules that must hold. Codex does not load them
-when it starts here, so open and read the whole guide before you plan, change or
+Each part below has a guide with rules that must hold. Neither Codex nor Claude
+Code loads them all when it starts here (Claude Code adds one only when it reads a
+file in that folder), so open and read the whole guide before you plan, change or
 review anything that touches its part, wherever the code is (`src/server.ts`,
 `src/orchestrator.ts`, `src/view/` and the tests included). A change that touches
 several parts needs each of their guides.
@@ -43,10 +44,10 @@ several parts needs each of their guides.
 | What you touch | Read first |
 |---|---|
 | Claude Code: starting, sending, resuming or stopping, the model and effort picker, **Keep running when idle**, permission requests, process records, the daemon control key | [src/claude/AGENTS.md](src/claude/AGENTS.md) |
-| Codex: the shared app-server, sends, approvals, questions, title requests, the page assistant's private app-server, conversations on a device | [src/codex/AGENTS.md](src/codex/AGENTS.md) |
+| Codex: the shared app-server, its model list and account usage, sends, approvals, questions, title requests, the page assistant's private app-server, conversations on a device | [src/codex/AGENTS.md](src/codex/AGENTS.md) |
 | Antigravity: agy's files, `agy acp`, models, usage, modes, queued messages, permission requests | [src/antigravity/AGENTS.md](src/antigravity/AGENTS.md) |
 | Another device: `devices.json`, SSH, the executor, files and code browsing there | [src/remote/AGENTS.md](src/remote/AGENTS.md) |
-| The coding mailbox, and any code that reads its log | [packages/coding-mailbox/AGENTS.md](packages/coding-mailbox/AGENTS.md) |
+| The coding mailbox, any code that reads its log, and the two modules it delivers through (`src/claude/claude-delivery.ts` and `src/codex/codex-delivery.ts`) | [packages/coding-mailbox/AGENTS.md](packages/coding-mailbox/AGENTS.md) |
 
 Put a new rule for one part in that part's guide, and a rule for the whole app
 here. Keep this file, together with any one of those guides, under 32 KiB: Codex

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseWorkspace, parent, permissionRequest, runPermissionHook, shells } from '../fixture.ts';
-import { ORIGIN, PHONE, closed, graphScene, message, overlay, tab } from './graph-scene.ts';
+import { ORIGIN, PHONE, closed, decide, graphScene, message, overlay, tab, wentOut } from './graph-scene.ts';
 
 test('a session opens from the graph as Summary, then Chat; Escape closes it and gives the keyboard back; an unsent message survives', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s;
@@ -55,27 +55,31 @@ test('an answer goes to the session once with its question named, and leaves the
   const s = await graphScene(t), { page } = s;
   await s.openGraph();
   const you = page.getByRole('button', { name: /^You, / });
-  assert.equal(await you.getAttribute('aria-label'), 'You, 1 waiting, 1 stopped');
+  assert.equal(await you.getAttribute('aria-label'), 'You, 2 for you');
   await you.click();
-  const card = overlay(page).locator('.waiting-card').filter({ hasText: 'Should a file without' });
-  await card.getByRole('button', { name: 'No, refuse it' }).click();
+  const card = await decide(page, 'Should a file without');
+  await card.getByRole('button', { name: 'Other answer' }).click();
+  await card.getByRole('textbox').fill('No, refuse it');
   const receives = await card.locator('.receives pre').innerText();
   assert.match(receives, new RegExp(`Should a file without a version.*${s.question}.*\\n\\nNo, refuse it$`, 's'));
   // An unsent answer survives closing the list.
   await page.keyboard.press('Escape');
   await closed(page);
   await you.click();
+  await decide(page, 'Should a file without');
   assert.equal(await card.getByRole('textbox', { name: 'Your answer' }).inputValue(), 'No, refuse it');
   assert.equal(s.daemon.requests.length, 0);
   await card.getByRole('button', { name: 'Send answer' }).click();
   await card.waitFor({ state: 'detached' });
+  assert.equal(s.daemon.requests.length, 0, 'the next decision shows at once, and nothing went yet');
+  await wentOut(page);
   assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), [receives]);
   assert.equal(await overlay(page).locator('.waiting-card').count(), 1);
 
   // The stopped session: its card says what Continue sends; Remind me tomorrow takes it off the list and sends nothing.
   await overlay(page).getByText('Move the callers').waitFor();
   await overlay(page).getByRole('button', { name: 'Remind me tomorrow' }).click();
-  await overlay(page).getByText('Nothing is waiting').waitFor();
+  await overlay(page).getByText('Nothing needs you').waitFor();
   await page.keyboard.press('Escape');
   await s.node('Clean up the date helpers').getByText('Stopped, back tomorrow').waitFor();
   assert.equal(s.daemon.requests.length, 1);
@@ -87,10 +91,12 @@ test('Dismiss takes a question off the list with no message, and a failed answer
   await s.openGraph();
   await s.node('Read the new export format').click();
   const card = overlay(page).locator('.waiting-card');
+  await card.getByRole('button', { name: 'Other answer' }).click();
   await card.getByRole('textbox').fill('Refuse it, with a clear error.');
   await page.route('**/messages', (route) => route.fulfill({ status: 502, json: { error: 'The session did not take it.' } }), { times: 1 });
   await card.getByRole('button', { name: 'Send answer' }).click();
-  await card.getByText('The session did not take it.').waitFor();
+  await card.waitFor({ state: 'detached' });
+  await card.getByText('The session did not take it.').waitFor({ timeout: 20_000 });
   await card.getByText('The question stays open.').waitFor();
   assert.equal(await card.getByRole('textbox').inputValue(), 'Refuse it, with a clear error.');
   // Chat shows the same card with the same words, above the message box.
@@ -101,52 +107,60 @@ test('Dismiss takes a question off the list with no message, and a failed answer
   assert.deepEqual([s.failures, s.daemon.requests], [[], []]);
 });
 
-test('a reply that asks is answered on its card, or stops counting with Not waiting, and Continue sends the words it shows', { timeout: 60_000 }, async (t) => {
+test('a reply that asks is answered on its card, or leaves with Dismiss, and Continue sends the words it shows', { timeout: 60_000 }, async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6_000 }); // past what the app keeps of Claude Code's list
   const s = await graphScene(t), { page } = s;
   for (const title of ['Pick a colour', 'Pick a font']) s.session(title, '/srv/example/atlas', 5, 'asks', 'Which one do you want?');
   await s.openGraph();
-  const card = (title: string) => overlay(page).locator('.waiting-card').filter({ hasText: `from ${title}` });
-  await page.getByRole('button', { name: 'You, 3 waiting, 1 stopped' }).click();
-  await card('Pick a font').getByText('Which one do you want?').waitFor();
-  await card('Pick a font').getByRole('button', { name: 'Not waiting' }).click();
-  await card('Pick a font').waitFor({ state: 'detached' });
-  await card('Pick a colour').getByRole('textbox').fill('The green one.');
-  await card('Pick a colour').getByRole('button', { name: 'Send answer' }).click();
-  await card('Pick a colour').getByText('Sent.').waitFor();
-  const stopped = card('Clean up the date helpers'), words = await stopped.locator('.receives pre').innerText();
+  await page.getByRole('button', { name: 'You, 4 for you' }).click();
+  const font = await decide(page, 'Pick a font');
+  await font.getByText('Which one do you want?').first().waitFor();
+  await font.getByRole('button', { name: 'Dismiss' }).click();
+  await font.waitFor({ state: 'detached' });
+  const colour = await decide(page, 'Pick a colour');
+  await colour.getByRole('textbox').fill('The green one.');
+  await colour.getByRole('button', { name: 'Send answer' }).click();
+  await wentOut(page);
+  const stopped = await decide(page, 'Clean up the date helpers'), words = await stopped.locator('.receives pre').innerText();
   await stopped.getByRole('button', { name: 'Continue' }).click();
-  for (let tries = 0; tries < 100 && s.daemon.requests.length < 2; tries++) await page.waitForTimeout(50); // it is resumed first
+  for (let tries = 0; tries < 300 && s.daemon.requests.length < 2; tries++) await page.waitForTimeout(50); // it is resumed first
   assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), ['The green one.', words]);
   assert.match(words, /^Please continue/);
   assert.deepEqual(s.failures, []);
 });
 
-test('a failed Continue keeps its reason and repeats its request after the list was closed; Mark as finished takes the session off the graph, and Undo brings it back', { timeout: 60_000 }, async (t) => {
+test('a failed Continue comes back with its reason and repeats its request only on another press; Mark as finished goes once its seconds are over', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, sent: any[] = [];
   await page.route('**/messages', (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 502, json: { error: 'Not confirmed. Check the conversation.' } }); });
   await s.openGraph();
-  const you = page.getByRole('button', { name: /^You, / }), card = overlay(page).locator('.waiting-card').filter({ hasText: 'Stopped before' });
+  const you = page.getByRole('button', { name: /^You, / }), card = overlay(page).locator('.waiting-card').filter({ hasText: 'Clean up the date helpers' });
   await you.click();
+  await decide(page, 'Clean up the date helpers');
   await card.getByRole('button', { name: 'Continue' }).click();
-  await card.getByText('Not confirmed.').waitFor();
+  await card.waitFor({ state: 'detached' });
+  await card.getByText('Not confirmed.').waitFor({ timeout: 20_000 });
   await page.keyboard.press('Escape');
   await closed(page);
   await you.click();
+  await decide(page, 'Clean up the date helpers');
   await card.getByText('Not confirmed.').waitFor();
+  assert.equal(sent.length, 1);
   await card.getByRole('button', { name: 'Continue' }).click();
-  for (let tries = 0; tries < 100 && sent.length < 2; tries++) await page.waitForTimeout(20);
+  for (let tries = 0; tries < 400 && sent.length < 2; tries++) await page.waitForTimeout(20);
   assert.equal(sent.length, 2);
   assert.equal(sent[1].requestId, sent[0].requestId);
   await card.getByRole('button', { name: 'Continue' }).waitFor();
-  assert.deepEqual(await card.locator('.actions button').allInnerTexts(), ['Continue', 'Remind me tomorrow', 'Mark as finished']);
+  assert.deepEqual(await card.locator('.answers strong').allInnerTexts(), ['Continue', 'Mark as finished']);
   await card.getByRole('button', { name: 'Mark as finished' }).click();
   await card.waitFor({ state: 'detached' });
-  assert.equal(await page.getByText('Clean up the date helpers is finished').count(), 0, 'not under a panel');
   await page.keyboard.press('Escape');
-  await s.node('Clean up the date helpers').waitFor({ state: 'detached' });
-  await page.getByRole('status').filter({ hasText: 'Clean up the date helpers is finished' }).getByRole('button', { name: 'Undo' }).click();
-  await s.node('Clean up the date helpers').getByText('Stopped').waitFor();
+  // The press shows over the graph too, and Undo there brings the decision back.
+  await page.locator('.held-note').getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'You, 2 for you' }).click();
+  await decide(page, 'Clean up the date helpers');
+  await card.getByRole('button', { name: 'Mark as finished' }).click();
+  await page.keyboard.press('Escape');
+  await s.node('Clean up the date helpers').waitFor({ state: 'detached', timeout: 20_000 });
   assert.deepEqual([s.failures, s.daemon.requests], [[], []]);
 });
 
@@ -162,15 +176,19 @@ test('a permission request is approved on its card, and grouped answers last whi
     snapshot.session.prompt = { group: { id: 'group-1', questions: [{ id: 'one', text: 'Which first name?', options: [] }, { id: 'two', text: 'Which last name?', options: [] }] } };
     await route.fulfill({ json: snapshot });
   });
+  await page.route('**/api/graph', async (route) => {
+    const graph = await (await s.request('/api/graph')).json();
+    for (const item of graph.forYou.decisions) if (item.session.endsWith(groups)) Object.assign(item, { kind: 'form', requestId: 'group-1' });
+    await route.fulfill({ json: graph });
+  });
   await s.openGraph();
   await s.node('Copy the notes').click();
   const card = overlay(page).locator('.waiting-card');
   await card.getByText('Claude Code asks to use Bash.').waitFor();
   assert.match(await card.locator('pre').innerText(), /cp notes copy/);
   await card.getByRole('button', { name: 'Approve', exact: true }).click();
+  await card.waitFor({ state: 'detached' });
   assert.equal(JSON.parse((await hook.done).stdout).hookSpecificOutput.decision.behavior, 'allow');
-  await card.getByRole('button', { name: 'Approve', exact: true }).waitFor({ state: 'detached' });
-  assert.equal(await card.getByText('It waits at a prompt').count(), 0);
   await page.keyboard.press('Escape');
   await closed(page);
   await s.node('Name the parts').click();
@@ -185,17 +203,16 @@ test('a permission request is approved on its card, and grouped answers last whi
 test('an answer taken back out of the queue may be written again, and a failed Stop says so in Chat', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, answer = await (await s.request('/api/graph')).json();
   let answering = false;
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, waiting: answer.waiting.map((item: any) => item.kind === 'question' && answering ? { ...item, answering } : item) } }));
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { ...answer.forYou, decisions: answer.forYou.decisions.map((item: any) => item.kind === 'question' && answering ? { ...item, answering } : item) } } }));
   await page.route('**/messages', (route) => { answering = true; return route.fulfill({ status: 202, json: { status: 'queued' } }); });
   await page.route('**/stop', (route) => route.fulfill({ status: 502, json: { error: 'The run could not be stopped.' } }));
   await s.openGraph();
   await s.node('Read the new export format').click();
   const card = overlay(page).locator('.waiting-card');
   await card.getByRole('button', { name: 'No, refuse it' }).click();
-  await card.getByRole('button', { name: 'Send answer' }).click();
-  await card.getByText('Your answer waits in this session’s queue').waitFor();
+  await card.getByText('Your answer waits in this session’s queue').waitFor({ timeout: 20_000 });
   answering = false;
-  await card.getByRole('textbox').waitFor({ timeout: 20_000 }); // the next reading, within 15 s
+  await card.getByRole('button', { name: 'No, refuse it' }).waitFor({ timeout: 20_000 }); // the next reading, within 15 s
   await page.keyboard.press('Escape');
   await closed(page);
   await s.node('Speed up the import').click();
@@ -299,7 +316,7 @@ test('on a phone the graph stands upright, You is under it, and a panel is a she
   await s.openGraph();
   const inside = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await inside();
-  await page.getByRole('button', { name: 'You, 1 waiting, 1 stopped' }).tap();
+  await page.getByRole('button', { name: 'You, 2 for you' }).tap();
   await overlay(page).getByText('Should a file without a version count').waitFor();
   // The slide from the right is the docked panel's; here it would reach past the screen. Nothing else here is the map's.
   assert.equal(await overlay(page).evaluate((sheet) => getComputedStyle(sheet).animationName), 'graph-open');
@@ -308,9 +325,11 @@ test('on a phone the graph stands upright, You is under it, and a panel is a she
   const { y, height } = (await overlay(page).boundingBox())!;
   assert.ok(Math.abs(y + height - 844) <= 2, `the sheet ends at ${y + height}`);
   await inside();
-  await overlay(page).getByRole('button', { name: 'See session' }).first().tap();
+  await decide(page, 'Should a file without');
+  await overlay(page).getByRole('button', { name: 'See session' }).tap();
   await tab(page, 'Chat').tap();
   const card = overlay(page).locator('.chat-cards');
+  await card.getByRole('button', { name: 'Other answer' }).tap();
   await card.getByRole('button', { name: 'Send answer' }).scrollIntoViewIfNeeded();
   const send = (await card.getByRole('button', { name: 'Send answer' }).boundingBox())!, unfold = (await page.locator('.composer-unfold').boundingBox())!;
   assert.ok(send.y + send.height <= unfold.y || send.x + send.width <= unfold.x, 'the message button stands clear of the answer');
@@ -361,17 +380,16 @@ test('a slow count holds up no sidebar, an answer on its way takes no second one
   release();
   await page.getByRole('button', { name: /^Graph\s*2$/ }).waitFor();
 
-  const answer = await (await s.request('/api/graph')).json(), question = answer.waiting.find(({ kind }: any) => kind === 'question');
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, waiting: [{ ...question, answering: true }], counts: { asking: 0, halted: 0 } } }), { times: 1 });
+  const answer = await (await s.request('/api/graph')).json(), question = answer.forYou.decisions.find(({ kind }: any) => kind === 'question');
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { decisions: [{ ...question, answering: true }], count: 0 } } }), { times: 1 });
   await graph.click();
-  await page.getByRole('button', { name: 'You, nothing waiting, nothing stopped' }).click();
-  await overlay(page).getByText('Answer on its way').waitFor();
+  await page.getByRole('button', { name: 'You, nothing for you' }).click();
   await overlay(page).getByText('Your answer waits in this session’s queue').waitFor();
   assert.equal(await overlay(page).getByRole('textbox').count(), 0);
   await page.keyboard.press('Escape');
   await closed(page);
   await s.show('Workspace');
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, counts: undefined, lines: [], waiting: [], incomplete: true, notice: 'The coding mailbox could not be read just now.' } }), { times: 1 });
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { decisions: [] }, lines: [], incomplete: true, notice: 'The coding mailbox could not be read just now.' } }), { times: 1 });
   await graph.click();
   await page.getByRole('button', { name: 'You, not known just now' }).waitFor();
   await page.getByText('The coding mailbox could not be read just now. Sessions show without lines.').waitFor();

@@ -39,7 +39,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     assert.match(await list(page).locator('label', { hasText: 'Repo' }).innerText(), /2 waiting/);
     assert.equal(await s.node('Read the new export format').count(), 0);
     assert.equal(await page.locator('.link.crossing').count(), 0);
-    assert.deepEqual(await (await s.request('/api/graph/waiting')).json(), { count: 0 });
+    assert.deepEqual(await (await s.request('/api/graph/waiting')).json(), { decisions: [], count: 0 });
 
     await page.keyboard.press('Escape');
     await list(page).waitFor({ state: 'detached' });
@@ -48,7 +48,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await label.getByText(options ? '2' : '2 waiting', { exact: true }).waitFor();
     // Back at once.
     await page.getByRole('button', { name: /^You/ }).click();
-    await overlay(page).getByText('Nothing is waiting in the workspaces that show').waitFor();
+    await overlay(page).getByText('Nothing needs you in the workspaces that show').waitFor();
     await overlay(page).getByRole('button', { name: 'Close' }).click();
     await press(label);
     await press(box(page, 'Repo'));
@@ -144,7 +144,7 @@ test('Escape works after a press between the rows, and a save that fails once th
 
 test('two workspaces of one name show their folders, and an empty graph says how many are hidden', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t, PHONE), { page } = s;
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { projects: [], lines: [], waiting: [], hideAfterHours: 24, incomplete: true,
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { projects: [], lines: [], forYou: { decisions: [] }, hideAfterHours: 24, incomplete: true,
     quiet: [],
     workspaces: ['one', 'two'].map((name) => ({ key: `orchestrator:/srv/example/${name}/app`, project: `/srv/example/${name}/app`, name: 'app', ...(name === 'one' ? { hidden: true, waiting: 1 } : {}) })) } }));
   await s.open();

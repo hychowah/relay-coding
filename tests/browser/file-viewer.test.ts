@@ -324,6 +324,7 @@ for (const [name, options] of Object.entries({ computer: { viewport: { width: 14
     await s.openGraph();
     await s.node("Read the new export format").click();
     const card = page.locator(".waiting-card", { hasText: "Should a file without a version" }), viewer = page.locator(".file-viewer");
+    await card.getByRole("button", { name: "Other answer" }).click();
     await card.getByRole("textbox", { name: "Your answer" }).fill("Refuse it, because");
     await card.locator(".shown-file", { hasText: "Both formats" }).click();
     await viewer.getByRole("heading", { name: "Two formats" }).waitFor();

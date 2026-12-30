@@ -5,12 +5,12 @@ import { test, type TestContext } from 'node:test';
 import type { BrowserContextOptions, Page } from 'playwright';
 import { postStatus } from '../../packages/coding-mailbox/src/message-log.ts';
 import { claudeAgents } from '../fixture.ts';
-import { graphScene, message, overlay, PHONE, tab } from './graph-scene.ts';
+import { decide, graphScene, message, overlay, PHONE, tab, wentOut } from './graph-scene.ts';
 
 const TITLE = 'Speed up the import', why = 'The import cannot stream while Ledger writes one file.';
 const MAILBOX = "Message a mentioned session with the coding mailbox's send_to_session (provider:sessionId as given).";
 const REFUSED = { ok: false, error: 'not now', code: 'EBUSY' };
-const you = (page: Page) => page.getByRole('button', { name: /^You, |waiting for you/ });
+const you = (page: Page) => page.getByRole('button', { name: /^You, / });
 
 /** The scene with a session of Repo that needs `project`, and what the stand-in daemon was given. */
 async function needing(t: TestContext, project = 'ledger', options?: BrowserContextOptions) {
@@ -18,9 +18,11 @@ async function needing(t: TestContext, project = 'ledger', options?: BrowserCont
   const s = await graphScene(t, options), { works, other } = s.sides, id = (side: string) => side.split(':')[1]!;
   const need = (needsProject?: { project: string; why: string }) => postStatus(s.db, works, { purpose: 'The import takes minutes.', now: 'Measuring the import', ...(needsProject ? { needsProject } : {}) });
   need({ project, why });
-  const card = overlay(s.page).locator('.waiting-card').filter({ hasText: `from ${TITLE}` });
+  const card = overlay(s.page).locator('.waiting-card').filter({ hasText: TITLE });
   return { ...s, need, card, press: (name: string) => card.getByRole('button', { name, exact: true }).click(),
-    openYou: async () => { await s.openGraph(); await you(s.page).click(); },
+    /** Presses what sends, and waits until it went. */
+    sends: async (name: string) => { await card.getByRole('button', { name, exact: true }).click(); await wentOut(s.page); },
+    openYou: async () => { await s.openGraph(); await you(s.page).click(); await decide(s.page, TITLE); },
     sent: () => s.daemon.requests.map(({ text, short }) => [short, text]),
     posts: () => { const posts: string[] = []; s.page.on('request', (request) => { if (request.method() === 'POST' && !/events|activity/.test(request.url())) posts.push(new URL(request.url()).pathname); }); return posts; },
     ask: [id(other).slice(0, 8), `I approve one change session in ledger for this request from a session in Repo:
@@ -66,9 +68,9 @@ test('Ask tells the orchestrator and then the session, word for word as the card
   await page.reload();
   await page.locator('.graph-canvas').waitFor();
   await you(page).click();
-  await card.waitFor();
+  await decide(page, TITLE);
   assert.deepEqual([posts, s.sent()], [[], []]);
-  await s.press('Ask ledger');
+  await s.sends('Ask ledger');
   await card.waitFor({ state: 'detached' });
   assert.deepEqual(s.sent(), [s.ask, s.tell]);
   await page.reload();
@@ -82,13 +84,14 @@ test('Ask tells the orchestrator and then the session, word for word as the card
 test('Keep it sends the session its one message, and the card also leaves with the need', { timeout: 60_000 }, async (t) => {
   const s = await needing(t);
   await s.openYou();
-  await s.press('Keep it in Repo');
+  await s.sends('Keep it in Repo');
   await s.card.waitFor({ state: 'detached' });
   assert.deepEqual(s.sent(), [s.keep]);
   s.need({ project: 'ledger', why: 'Another reason.' });
   await s.page.reload();
   await s.page.locator('.graph-canvas').waitFor();
   await you(s.page).click();
+  await decide(s.page, TITLE);
   await s.card.getByText('Another reason.').first().waitFor();
   s.need();
   await s.page.reload();
@@ -102,22 +105,25 @@ test('when the first message fails the second is not sent, and when only the sec
   const s = await needing(t), { page, card } = s;
   s.daemon.answer(REFUSED);
   await s.openYou();
-  await s.press('Ask ledger');
+  await s.sends('Ask ledger');
+  await decide(page, TITLE);
   await card.getByText(`ledger’s orchestrator was not asked, and ${TITLE} was not told.`).waitFor();
   assert.deepEqual(s.sent(), [s.ask]);
   s.daemon.answer({ ok: true, op: 'reply' }, REFUSED);
   await page.waitForTimeout(1_100); // the buttons that came take no click for a second
-  await s.press('Ask ledger');
+  await s.sends('Ask ledger');
+  await decide(page, TITLE);
   await card.getByText(`ledger’s orchestrator has your request, but ${TITLE} was not told.`).waitFor();
   assert.deepEqual(s.sent(), [s.ask, s.ask, s.tell]);
   await page.reload();
   await page.locator('.graph-canvas').waitFor();
   await you(page).click();
+  await decide(page, TITLE);
   await card.getByText('but Speed up the import was not told.').waitFor();
   assert.equal(await card.getByRole('button', { name: 'Ask ledger' }).count(), 0);
   s.daemon.answer({ ok: true, op: 'reply' });
   await page.waitForTimeout(1_100);
-  await s.press('Send it again');
+  await s.sends('Send it again');
   await card.waitFor({ state: 'detached' });
   assert.deepEqual([s.sent(), s.failures], [[s.ask, s.ask, s.tell, s.tell], []]);
 });
@@ -126,19 +132,21 @@ test('a message of unknown outcome is said to be so, and goes no second time by 
   const s = await needing(t), { page, card } = s;
   s.daemon.answer(null);
   await s.openYou();
-  await s.press('Ask ledger');
+  await s.sends('Ask ledger');
+  await decide(page, TITLE);
   await card.getByText('Nobody can say whether the message to ledger’s orchestrator arrived.').waitFor();
   assert.equal(await card.getByRole('button', { name: 'Ask ledger' }).count(), 0);
   await page.reload();
   await page.locator('.graph-canvas').waitFor();
   await you(page).click();
+  await decide(page, TITLE);
   s.daemon.answer({ ok: true, op: 'reply' });
   await page.waitForTimeout(1_100);
   await s.press('It arrived');
   await card.getByText('Speed up the import does not know yet.').waitFor();
   assert.deepEqual(s.sent(), [s.ask]);
   await page.waitForTimeout(1_100);
-  await s.press('Tell this session');
+  await s.sends('Tell this session');
   await card.waitFor({ state: 'detached' });
   assert.deepEqual([s.sent(), s.failures], [[s.ask, s.tell], []]);
 });
@@ -150,9 +158,10 @@ test('two screens that press at once ask once', { timeout: 60_000 }, async (t) =
   await second.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: /^Graph/ }).click();
   await second.locator('.graph-canvas').waitFor();
   await you(second).click();
-  const there = overlay(second).locator('.waiting-card').filter({ hasText: `from ${TITLE}` }).getByRole('button', { name: 'Ask ledger' });
+  const there = (await decide(second, TITLE)).getByRole('button', { name: 'Ask ledger' });
   await there.waitFor();
   await Promise.all([s.press('Ask ledger'), there.click()]);
+  await Promise.all([s.page, second].map(wentOut));
   await s.card.waitFor({ state: 'detached' });
   await second.unrouteAll({ behavior: 'ignoreErrors' });
   await second.close();
@@ -168,8 +177,8 @@ test('a sleeping orchestrator is woken by the message', { timeout: 60_000 }, asy
   await s.card.waitFor();
   const words = await s.card.locator('.receives pre').allInnerTexts();
   claudeAgents.ran();
-  await s.press('Ask harbor');
-  await Promise.race([s.card.waitFor({ state: 'detached' }), s.card.locator('.error').waitFor()]);
+  await s.sends('Ask harbor');
+  await s.card.waitFor({ state: 'detached' });
   assert.deepEqual([await s.card.locator('.error').allInnerTexts(), s.sent().map(([, text]) => text)], [[], words.slice(0, 2)]);
   assert.deepEqual(claudeAgents.ran().map(({ args }) => args.includes('--resume') && args.includes(lead)), [true]);
 });
@@ -245,8 +254,8 @@ test('on a phone the card fits the screen and asks', { timeout: 60_000 }, async 
   await s.openYou();
   const box = (await s.card.boundingBox())!;
   assert.ok(box.x >= 0 && box.x + box.width <= 390);
-  for (const button of await s.card.locator('.actions button').all()) assert.ok((await button.boundingBox())!.height >= 40);
-  await s.press('Ask ledger');
+  for (const button of await s.card.locator('.actions button:visible').all()) assert.ok((await button.boundingBox())!.height >= 40);
+  await s.sends('Ask ledger');
   await s.card.waitFor({ state: 'detached' });
   assert.deepEqual([s.sent(), s.failures], [[s.ask, s.tell], []]);
 });
@@ -314,6 +323,7 @@ test('what was typed leaves the message box once the orchestrator has it, also w
   assert.equal(await message(page).inputValue(), 'Publish the index.');
   await page.keyboard.press('Escape');
   await you(page).click();
+  await decide(page, TITLE);
   await s.card.getByRole('button', { name: 'It arrived' }).waitFor();
   await page.waitForTimeout(1_100); // the buttons that came take no click for a second
   await s.press('It arrived');

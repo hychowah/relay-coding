@@ -64,7 +64,7 @@ async function world(t: TestContext) {
     const counted = bar.activity.some(({ waiting }: any) => waiting.includes(key));
     const says = [row ?? finished, session].map(({ asking, asked }: any) => [!!asking, asked]);
     assert.deepEqual(says[0], says[1], "the page says what the row says");
-    assert.deepEqual([counted, drawn?.state === "asking", graph.waiting.some(({ session }: any) => session === key)], Array(3).fill(!!session.asking), "the counts and the graph agree");
+    assert.deepEqual([counted, drawn?.state === "asking", graph.forYou.decisions.some(({ session }: any) => session === key)], Array(3).fill(!!session.asking), "the counts and the graph agree");
     return { asked: session.asked as string | undefined, asking: !!session.asking, status: session.status, finished: !!finished, inGraph: !!drawn, lastUsedAt: (row ?? finished).lastUsedAt, replyRevision: session.replyRevision };
   };
   return { ...app, repo, store, roster, write, look, json, now: () => now, tick: (ms: number) => t.mock.timers.setTime(now += ms),
@@ -121,7 +121,7 @@ test("a question counts beyond the listed rows, and in the graph", async (t) => 
   assert.equal(bar.groups.flatMap(({ sessions }: any) => sessions).some((row: any) => Object.values(ids).includes(row.conversation.id)), false);
   assert.deepEqual([...bar.activity[0].waiting].sort(), keys);
   const graph = await w.json("/api/graph");
-  assert.deepEqual([graph.waiting.map(({ session }: any) => session).sort(), graph.counts.asking], [keys, 3]);
+  assert.deepEqual([graph.forYou.decisions.map(({ session }: any) => session).sort(), graph.forYou.count], [keys, 3]);
 });
 
 test("Claude Code's own word that a reply asks outlives its process and a restart, for that reply only", async (t) => {
@@ -260,7 +260,7 @@ test("a question also open in the mailbox shows once, and a marked one leaves th
   const db = openLog(join(w.dir, "mailbox"));
   t.after(() => db.close());
   askUser(db, `claude:${id}`, { question: "Shall I take the first?", choices: [] });
-  assert.deepEqual((await w.json("/api/graph")).waiting.map(({ kind }: any) => kind), ["question"]);
+  assert.deepEqual((await w.json("/api/graph")).forYou.decisions.map(({ kind }: any) => kind), ["question"]);
   db.exec("DELETE FROM user_questions");
   const seen = await w.look("claude", id);
   await w.act("claude", id, "not-waiting", { asked: seen.asked });
@@ -273,9 +273,9 @@ test("a question at rest counts in a hidden workspace too, and stops counting on
   const { repo, write, post, json, act } = await world(t), id = randomUUID();
   write("claude", id, ASKS);
   assert.equal((await post("/api/graph/hidden", { project: repo, hidden: true })).status, 200);
-  const hidden = async () => { const { projects, waiting, counts, workspaces } = await json("/api/graph"); return [projects, waiting, counts, workspaces.find(({ project }: any) => project === repo).waiting]; };
-  assert.deepEqual(await hidden(), [[], [], { asking: 0, halted: 0 }, 1]);
+  const hidden = async () => { const { projects, forYou, workspaces } = await json("/api/graph"); return [projects, forYou, workspaces.find(({ project }: any) => project === repo).waiting]; };
+  assert.deepEqual(await hidden(), [[], { decisions: [], count: 0 }, 1]);
   const { asked } = (await json(`/api/conversations/claude/${id}`)).session;
   await act("claude", id, "not-waiting", { asked });
-  assert.deepEqual(await hidden(), [[], [], { asking: 0, halted: 0 }, undefined]);
+  assert.deepEqual(await hidden(), [[], { decisions: [], count: 0 }, undefined]);
 });

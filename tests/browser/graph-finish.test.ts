@@ -34,7 +34,7 @@ for (const [size, options] of [['a computer', { viewport: { width: 1440, height:
     await note(page).getByRole('button', { name: 'Undo', disabled: false }).click();
     await s.node(ASKS).waitFor();
     await note(page).waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'You, 1 waiting, 1 stopped' }).waitFor();
+    await page.getByRole('button', { name: 'You, 2 for you' }).waitFor();
     assert.deepEqual(sent.map(({ finished, questions }) => [finished, questions]), [[true, [s.question]], [false, [s.question]]]);
     assert.deepEqual(s.failures, []);
   });
@@ -118,7 +118,7 @@ test('a session that needs another project says what comes first', { timeout: 60
   const s = await graphScene(t), { page } = s;
   await page.route('**/api/graph', async (route) => {
     const graph = await (await s.request('/api/graph')).json(), session = s.sides.waits;
-    graph.waiting.push({ kind: 'project', session, at: Date.now(), ask: { id: 'x', rev: 0, step: 'ask', how: 'open', named: 'ledger', why: 'Totals', at: Date.now(), offers: ['keep', 'dismiss'], from: 'Repo' } });
+    graph.forYou.decisions.push({ kind: 'project', id: 'x:0', says: 'Totals', session, at: Date.now(), ask: { id: 'x', rev: 0, step: 'ask', how: 'open', named: 'ledger', why: 'Totals', at: Date.now(), offers: ['keep', 'dismiss'], from: 'Repo' } });
     await route.fulfill({ json: graph });
   });
   await s.openGraph();

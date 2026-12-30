@@ -182,23 +182,28 @@ export function Conversation({ snapshot, app }) {
 // one answered stays on screen above that newer one. Each request's buttons wait a moment before they answer, so a
 // click meant for the request before it, such as a double click's second, does not approve one nobody has read.
 export const PERMISSION_READ_TIME = 1_000; // ms
-export function PermissionRequest({ request, session, app }) {
+const ANSWERS = { approve: 'Approve', always: 'Always allow', deny: 'Deny' };
+/** `hold(words, run)`, here and on a step, makes the answer wait in which the user can undo it (held-press.js). */
+export function PermissionRequest({ request, session, app, hold }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [ready, setReady] = useState('');
   useEffect(() => {
     const timer = setTimeout(() => setReady(request.requestId), PERMISSION_READ_TIME);
     return () => clearTimeout(timer);
   }, [request.requestId]);
   const disabled = busy || ready !== request.requestId;
-  const answer = async (decision) => {
+  const answer = (decision) => hold ? hold(ANSWERS[decision], () => give(decision)) : give(decision);
+  const give = async (decision) => {
     setBusy(true);
     recordActivity('approval.answer', { phase: 'started', target: decision });
     const { ok, body, unanswered } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(request.requestId)}`, { decision });
     if (ok) recordActivity('approval.answer', { phase: 'succeeded', target: decision });
     else recordActivity('approval.answer', { phase: 'failed', target: decision, code: unanswered ? 'network-error' : 'approval-failed' });
-    setError(ok ? '' : `${body.error} Check the request shown before answering.`);
+    const reason = ok ? '' : `${body.error} Check the request shown before answering.`;
+    if (!hold) setError(reason);
     await app.refresh();
     app.reloadBar();
     setBusy(false);
+    return reason;
   };
   return html`<section class="permission-request" aria-label="Permission request">
     <p>${session.agentName} asks to use <code>${request.tool}</code>.</p>
@@ -294,7 +299,7 @@ function Block({ block, previous, session, app, arriving }) {
 
 const ICON = { completed: '✓', running: '•', pending: '◦', error: '✕' };
 
-export function Step({ step, session, app }) {
+export function Step({ step, session, app, hold }) {
   const lines = (step.diffs ?? []).reduce((sum, diff) => sum + diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0);
   const [chosen, setOpen] = useState(!!step.proposal || (lines > 0 && lines <= 30));
   // A pending approval of a file change shows its changes, which are what it asks, however it was left.
@@ -314,22 +319,25 @@ export function Step({ step, session, app }) {
       ${step.output ? html`<pre class="output">${step.output}</pre>` : ''}
       ${step.steps ? html`<div class="children">${step.steps.map((child, index, all) => html`<${Block} key=${child.id} block=${child} previous=${all[index - 1]} session=${session} app=${app} />`)}</div>` : ''}
     </div>`}</${Fold}>` : ''}
-    ${step.approval?.state === 'pending' ? html`<${Approval} step=${step} session=${session} app=${app} />` : ''}
+    ${step.approval?.state === 'pending' ? html`<${Approval} step=${step} session=${session} app=${app} hold=${hold} />` : ''}
   </div>`;
 }
 
-function Approval({ step, session, app }) {
+function Approval({ step, session, app, hold }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   if (step.approval.followUp) return html`<div class="approval"><span>Reply or dismiss it at the end of the conversation.</span></div>`;
-  const answer = async (decision) => {
+  const answer = (decision) => hold ? hold(ANSWERS[decision], () => give(decision)) : give(decision);
+  const give = async (decision) => {
     setBusy(true);
     recordActivity('approval.answer', { phase: 'started', target: decision });
     const { ok, body, unanswered } = await api(`${pathOf(session)}/approvals/${encodeURIComponent(step.approval.requestId)}`, { decision });
     if (ok) recordActivity('approval.answer', { phase: 'succeeded', target: decision });
     else recordActivity('approval.answer', { phase: 'failed', target: decision, code: unanswered ? 'network-error' : 'approval-failed' });
     setBusy(false);
-    setError(ok ? '' : body.error);
-    app.refresh();
+    if (!hold) setError(ok ? '' : body.error);
+    const read = app.refresh();
+    if (hold) await read; // the reading shows what is left before the answer stops standing for it
+    return ok ? '' : body.error;
   };
   // The request shows in full, or it cannot be approved here.
   if (step.approval.unreadable) return html`<div class="approval"><span>${session.agentName} asks to ${step.title.toLowerCase()}. ${step.approval.unreadable}

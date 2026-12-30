@@ -96,7 +96,7 @@ after your number, whichever comes first, counted from the merge or from when yo
 after its merge, or its orchestrator sends it a new brief, that is new work: it no longer says Merged, and at rest it
 stays for your number of hours after its last message, like any other. A goodbye after the merge or an answer to another
 session is no new work. A session that works, asks you something or shows as stopped always stays, so
-the number on **Graph** does not change. A question you marked as not waiting keeps no session here. An orchestrator
+the number on **Graph** does not change. A question you dismissed keeps no session here. An orchestrator
 keeps its ring for as long as its project shows. A project leaves with the last session, unless its orchestrator still has something to do;
 one with an orchestrator then goes to the row of projects at rest. When nothing is left and nothing rests, the graph says so, and **See the quiet projects** opens **You**,
 where the projects that can get an orchestrator are listed.
@@ -196,12 +196,23 @@ When a send is not confirmed, check that chat first: **Send again** then sends t
 to an Antigravity session that may still receive the first one. One that is **Queued** is not offered again, so look in its
 chat if that queue stopped.
 
-Choose **You** for everything that waits, in all projects the graph shows:
+Choose **You** for **For you**: everything that needs you, in all projects the graph shows. One decision is open at a
+time and the others stand under it, a line each. What other work waits for comes first, then what has waited longest.
+Each matter is there once: a session that asks a question and repeats it in its reply has one card, and when its reply
+asks something else too, the card says so. The numbers on **You** and on **Graph** count this list.
 
-- **Question**: a session asked through the mailbox. Choose or write an answer; the card shows the whole message before
-  you send it. **Dismiss** takes the question off your list and sends nothing. A question whose answer waits in
-  Antigravity's queue says so, and no longer counts as waiting for you unless that queue stops. If a send fails or is not confirmed, the question stays open: check Chat, then
-  dismiss the question or send again.
+**You have 5 seconds to undo.** When you press an answer, the next decision opens at once and a line says what is going to
+which session. Nothing is sent before the 5 seconds are over, and **Undo** opens the decision again. Each answer has its own
+5 seconds. If you hide, close or reload the page before they are over, the answer is not sent, and the decision is still
+there. If the session asks something else by then, or you answered on another screen, nothing is sent and a line says
+why. In Chat and Workspace, your message and the buttons act at once, as ever.
+
+**Other answer** gives a field for your own words. **Later** puts the decision at the end of the list. **Dismiss** takes it
+off your list for good and sends nothing; a new question of that session comes as a new decision. The kinds are:
+
+- **A question**: a session asked through the mailbox. Press an answer or write one; the card shows the line that goes
+  above it. A question whose answer waits in Antigravity's queue says so, and does not count unless that queue stops. If
+  a send fails or is not confirmed, the decision comes back with the reason: check Chat, then dismiss it or send again.
 - **Needs another project**: a session wrote in its status that another project must change too. The card shows every
   message before you send it, on a phone under **What the app sends**. **Ask \<project>** tells that project's orchestrator, in your name, that you approve one change session for
   this request, and nothing else, and then tells the session whom to talk to. A sleeping orchestrator wakes. If the first
@@ -211,10 +222,11 @@ Choose **You** for everything that waits, in all projects the graph shows:
   **Keep it in \<project>** tells the session to stay in its own project. **Dismiss** sends nothing. The card leaves when
   both sessions are told, or when the session takes the need out of its status before you asked. A project without an
   orchestrator has **Start orchestrator** instead, and a name the app cannot match to one project cannot be asked.
-- **Needs your answer**: a prompt, an approval or a reply that asks, with the same controls as in the conversation.
-- **Handover needs you** or **New orchestrator needs you**: a handover or start (below) that goes no further without you.
-  **See session** opens the panel with its buttons.
-- **Stopped before it finished**: a session with work left that has been quiet for 15 minutes, asks nothing and waits for
+- **An approval, a prompt or a reply that asks**, with the same controls as in the conversation. An approval shows the whole
+  request. Two requests of one session are two decisions.
+- **A handover** or **a new orchestrator needs you**: a handover or start (below) that goes no further without you.
+  **See what it needs** opens the panel with its buttons.
+- **Go on with a session that stopped?** A session with work left that has been quiet for 15 minutes, asks nothing and waits for
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
   sidebar does. An orchestrator has **Close** instead: it stops counting. The session itself does not change.
@@ -232,7 +244,7 @@ cannot be read, nobody can say who has an orchestrator, so the list is left out.
 
 **While you were away** opens by itself when you come back after a quarter of an hour or more without the app on any of
 your screens, if something happened. It names the session you were at and what it was doing when you left, shows the
-cards that still wait for you, and then says what each session did meanwhile: asked you something, was merged, stopped
+list **For you** as it stands now, and then says what each session did meanwhile: asked you something, was merged, stopped
 with work left, could not deliver a message, got review findings, was handed back, started or had other new activity. Each session is
 there once, with the most important of these, and choosing its name opens it. It is a record of that time, so it does not change as the sessions
 go on; only the cards do. It lists 12 sessions and counts the rest. A hidden workspace adds nothing to it.

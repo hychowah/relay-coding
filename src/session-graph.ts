@@ -4,7 +4,7 @@
 import { agentNames, type Agent } from "./config.ts";
 import { fromSession, roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
 import { needsUser, type FullRow } from "./session-list.ts";
-import type { MailboxQuestions, Standing } from "./mailbox-questions.ts";
+import type { Decisions, Standing } from "./decisions.ts";
 import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.ts";
 import type { TakeoverView } from "./orchestrator.ts";
 import type { Absence, LastSession } from "./visits.ts";
@@ -64,7 +64,6 @@ export interface GraphWorkspace {
   name: string; // as on its ring
   targets?: string[]; // the ids of the workspaces that list it, where a session can start
   hidden?: true;
-  waiting?: number; // how much waits for the user in a hidden one; at least that much while the graph is `incomplete`
 }
 
 /** A project that is neither on the graph nor hidden, and has an orchestrator or can get one here. `led`: a session holds
@@ -86,14 +85,14 @@ export interface GraphHalf { key: Side; project?: string; away?: "hidden" | "lef
 /** A change that sessions of several projects build together, as their statuses say. `key` is made of who they are. */
 export interface GraphFeature { key: string; name: string; halves: GraphHalf[]; first?: Side | "disagree" } // `first`: the key of the half that merges first
 
-/** Something for the user to deal with, about the session with key `session`. */
+/** Something for the user to deal with, about the session with key `session`. for-you.ts makes the user's list of these. */
 export type GraphWaiting =
   | { kind: "question"; session: Side; at: number; id: string; text: string; choices: string[]; files?: ShownFile[]; laterMessages: number;
       answering?: true } // the user's answer is on its way, or waits in this app's Antigravity queue
   | { kind: "project"; session: Side; at: number; ask: GraphAsk; answering?: true } // the session needs another project; `answering`: a message of it is on its way
-  | { kind: "request"; session: Side; at: number } // a prompt, approval or asking reply: its snapshot says what
-  | { kind: "handover"; session: Side; at: number } // the takeover of the project with this key goes no further without them
-  | { kind: "halted"; session: Side; at: number };
+  | { kind: "request"; session: Side; at: number; conversation: { agent: Agent; id: string } } // a prompt, approval or asking reply, also one that a question in the mailbox may say too: its snapshot says what
+  | { kind: "handover"; session: Side; at: number; id: string; rev: number; first?: true } // `first`: an orchestrator starts where none was; the takeover of the project with this key goes no further without them
+  | { kind: "halted"; session: Side; at: number; title: string; replyRevision: number };
 
 /** A session that a message can go to, also one in a hidden workspace. */
 export interface Recipient { conversation: { agent: Agent; id: string }; title: string; status: FullRow["status"] }
@@ -119,12 +118,11 @@ export interface Graph {
   projects: GraphProject[];
   lines: GraphLine[];
   features: GraphFeature[]; // those with a session that shows
-  waiting: GraphWaiting[]; // questions, requests and handovers, oldest first, then halted sessions, and what is only listed (`answering`)
-  /** How much of `waiting` the user still has to deal with. Absent while `incomplete`, when nobody can say. */
-  counts?: { asking: number; halted: number };
+  waiting: GraphWaiting[]; // in the projects that show, also what is only listed (`answering`)
+  waitingHidden: Map<Side, GraphWaiting[]>; // the same in each hidden project, by its key; at least that much while `incomplete`
   hideAfterHours: number; // the user's setting: a session at rest for longer is not here
   quiet: QuietProject[]; // in the order of `projects`, those at rest and those that can get an orchestrator; empty while `incomplete`, when nobody can say who holds a role
-  workspaces: GraphWorkspace[]; // in the order of `projects`, with the quiet ones; nothing of a hidden one is anywhere else here, but in `waitsForName` and a half's `name`
+  workspaces: GraphWorkspace[]; // in the order of `projects`, with the quiet ones; nothing of a hidden one is anywhere else here, but in `waitsForName`, a half's `name` and `waitingHidden`, which never leaves the server (for-you.ts counts it)
   away?: Away; // the user's latest absence, without what is hidden now
   notice?: string; // why there are no lines
   /** The mailbox could not be read now, so `waiting` lacks its questions and the halted sessions. */
@@ -402,43 +400,36 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
     return [{ key: members.join("|"), name, halves, ...(first ? { first: first === "disagree" ? first : halves[members.indexOf(first)]!.key } : {}) }];
   });
 
-  /** What waits for the user in these sessions and in the takeovers of the projects `within` names, and how much of it counts. */
-  function waitingIn(entries: typeof shown, within: (project: string) => boolean) {
-    const forUser = entries.flatMap(({ drawn, project, row, asked, needs, request, own }): GraphWaiting[] => {
+  /** What waits for the user in these sessions and in the takeovers of the projects `within` names. */
+  function waitingIn(entries: typeof shown, within: (project: string) => boolean): GraphWaiting[] {
+    return [...entries.flatMap(({ drawn, project, row, asked, needs, own }): GraphWaiting[] => {
       const session = drawn.key;
       return [...asked.map(({ id, at, text, choices, files }) => ({ kind: "question" as const, session, at, id, text, choices, ...(files ? { files } : {}), laterMessages: own.filter((message) => message.at > at).length,
           ...(stands(id) === "answering" ? { answering: true as const } : {}) })),
         ...needs.map((ask) => ({ kind: "project" as const, session, at: ask.at, ask: named(ask, project, rows, nameOf), ...(ask.offers.length ? {} : { answering: true as const }) })),
-        ...(request ? [{ kind: "request" as const, session, at: row.lastWriteAt }] : [])];
-    });
-    const byTime = (a: GraphWaiting, b: GraphWaiting) => a.at - b.at;
-    for (const [project, { needsUser, at }] of takeovers) if (needsUser && within(project)) forUser.push({ kind: "handover", session: roleSide(project), at });
-    const waiting = [...forUser.sort(byTime),
-      ...entries.filter(({ drawn }) => drawn.state === "halted").map(({ drawn }): GraphWaiting => ({ kind: "halted", session: drawn.key, at: drawn.since })).sort(byTime)];
-    const halted = waiting.filter(({ kind }) => kind === "halted").length;
-    const asking = waiting.filter((item) => item.kind !== "halted" && !("answering" in item)).length;
-    return { waiting, counts: { asking, halted } };
+        ...(needsUser(row) ? [{ kind: "request" as const, session, at: row.lastWriteAt, conversation: drawn.conversation }] : []),
+        ...(drawn.state === "halted" ? [{ kind: "halted" as const, session, at: drawn.since, title: drawn.title, replyRevision: drawn.replyRevision }] : [])];
+    }), ...[...takeovers].flatMap(([project, { needsUser, at, id, rev, from }]): GraphWaiting[] => needsUser && within(project) ? [{ kind: "handover", session: roleSide(project), at, id, rev, ...(from ? {} : { first: true as const }) }] : [])];
   }
-  const { waiting, counts } = waitingIn(shown, (project) => !hidden.has(project));
+  const waiting = waitingIn(shown, (project) => !hidden.has(project));
+  const waitingHidden = new Map([...hidden].map((project) => [roleSide(project), waitingIn(drawable.filter((entry) => entry.project === project), (own) => own === project)]));
   const known = new Map(places.projects.map((project) => [project.path, project]));
   const workspaces = inOrder([...menu.keys(), ...present, ...quiet, ...hidden]).map((project): GraphWorkspace => {
     const { folder, targets } = known.get(project) ?? {}, entry = { key: roleSide(project), project: folder ?? project, name: nameOf(project), ...(targets ? { targets } : {}) };
-    if (!hidden.has(project)) return entry;
-    const { asking, halted } = waitingIn(drawable.filter((entry) => entry.project === project), (own) => own === project).counts;
-    return { ...entry, hidden: true, ...(asking + halted ? { waiting: asking + halted } : {}) };
+    return hidden.has(project) ? { ...entry, hidden: true } : entry;
   });
   const quietOf = (project: string): QuietProject => {
     const lead = all.find((entry) => entry.project === project && entry.orchestrates);
     return { key: roleSide(project), name: nameOf(project), ...(mailbox?.orchestrators.get(project) ? { led: true } : {}), ...(lead ? { orchestrator: lead.drawn, restedAt: lead.restedAt } : {}) };
   };
-  return { projects, lines: [...lines.values()], features, waiting, hideAfterHours, quiet: quiet.map(quietOf), workspaces, ...(incomplete ? {} : { counts }) };
+  return { projects, lines: [...lines.values()], features, waiting, waitingHidden, hideAfterHours, quiet: quiet.map(quietOf), workspaces };
 }
 
 /** The graph over this computer's sessions, mailbox and saved choices. `places` answers the projects as last listed. */
 export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, asks, hideAfter, hidden, places, takeovers, absence }: {
   listing: (wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) => Promise<{ rows: FullRow[]; warning?: string }>;
   mailbox: Pick<MailboxLog, "read">; records: Pick<ChangeRecords, "get" | "keep">;
-  choices: Pick<GraphChoices, "get">; questions: Pick<MailboxQuestions, "stands">; asks: Pick<ProjectAskRules, "of" | "covers" | "sessions" | "possible">; hideAfter: Pick<GraphHideAfter, "hours">; hidden: Pick<GraphHidden, "projects">; places: () => Promise<Places>;
+  choices: Pick<GraphChoices, "get">; questions: Pick<Decisions, "stands">; asks: Pick<ProjectAskRules, "of" | "covers" | "sessions" | "possible">; hideAfter: Pick<GraphHideAfter, "hours">; hidden: Pick<GraphHidden, "projects">; places: () => Promise<Places>;
   takeovers: () => Promise<Map<string, TakeoverView>>; absence: () => (Absence & { happened: Happened }) | undefined;
 }) {
   // How far each merged session's transcript was looked through for new work, and when it was last written then, so that

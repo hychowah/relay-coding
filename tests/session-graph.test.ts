@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { LoggedMessage, MailboxState, Report } from "../src/mailbox-log.ts";
 import { createProjectAsks, type AskRecord } from "../src/project-asks.ts";
-import { createSessionGraph, graphOf, happenedIn, recordsOf, type GraphFacts, type GraphSession } from "../src/session-graph.ts";
+import { createSessionGraph, graphOf, happenedIn, recordsOf, type Graph, type GraphFacts, type GraphSession, type GraphWaiting } from "../src/session-graph.ts";
 import { placesOf } from "../src/workspaces/places.ts";
 import { atlas, separateGit } from "./repositories.ts";
 import type { FullRow } from "../src/session-list.ts";
@@ -45,6 +45,11 @@ function world() {
       return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
     } };
 }
+
+/** How much waits in the projects that show, and in hidden ones. */
+const tally = (waiting: GraphWaiting[]) => ({ asking: waiting.filter((item) => item.kind !== "halted" && !("answering" in item)).length, halted: waiting.filter(({ kind }) => kind === "halted").length });
+const countsOf = ({ waiting }: Pick<Graph, "waiting">) => tally(waiting);
+const hiddenCount = ({ waitingHidden }: Pick<Graph, "waitingHidden">, key: string) => { const { asking, halted } = tally(waitingHidden.get(key) ?? []); return asking + halted; };
 
 test("a change's stage follows the messages between it and its orchestrator", () => {
   const w = world(), lead = w.orchestrator(), one = w.session(), peer = w.session();
@@ -263,7 +268,7 @@ test("what works, asks or stopped before it finished always stays", () => {
   const reply = w.session({ lastWriteAt, asking: true, asked: "q" } as any), question = w.session({ lastWriteAt, folder: project }), halted = w.session({ lastWriteAt });
   const answered = w.ask(question);
   assert.deepEqual([working, prompt, blocked, reply, question, halted].map((side) => find(side)), ["working", "asking", "asking", "asking", "asking", "halted"]);
-  assert.deepEqual(w.graph({ hideAfterHours: 1 }).counts, w.graph({ hideAfterHours: 720 }).counts, "the number on Graph does not depend on the setting");
+  assert.deepEqual(countsOf(w.graph({ hideAfterHours: 1 })), countsOf(w.graph({ hideAfterHours: 720 })), "the number on Graph does not depend on the setting");
   assert.equal(find(question, { stands: () => "answering" }), "idle", "its answer is still on its way");
   w.settled.add(answered);
   assert.equal(find(question), undefined);
@@ -399,14 +404,14 @@ test("a session the sidebar finished leaves the graph and its counts, unless a q
   w.say(role, merged, "merged", { at: now - hour });
   w.choices.set(closed, { choice: "closed", at: now - hour, replyRevision: 10 });
   assert.deepEqual(w.graph().projects[0]!.sessions.map(({ key }) => key), [one]);
-  assert.deepEqual([w.graph().counts, w.graph().lines], [{ asking: 0, halted: 1 }, []]);
+  assert.deepEqual([countsOf(w.graph()), w.graph().lines], [{ asking: 0, halted: 1 }, []]);
   const question = w.ask(done);
   assert.equal(w.find(done)?.state, "asking");
-  assert.deepEqual(w.graph().counts, { asking: 1, halted: 1 });
+  assert.deepEqual(countsOf(w.graph()), { asking: 1, halted: 1 });
   assert.notEqual(w.find(done, { stands: () => "answering" }), undefined, "its answer is still on its way");
   w.settled.add(question);
   assert.equal(w.find(done), undefined);
-  assert.deepEqual(w.graph().counts, { asking: 0, halted: 1 });
+  assert.deepEqual(countsOf(w.graph()), { asking: 0, halted: 1 });
 });
 
 test("a finished session or orchestrator keeps no project, and the orchestrator its ring while another does", () => {
@@ -416,22 +421,21 @@ test("a finished session or orchestrator keeps no project, and the orchestrator 
   assert.deepEqual([w.graph().projects, w.graph().waiting], [[], []]);
   const other = w.session();
   assert.deepEqual([w.find(role)?.state, w.find(other)?.state, w.find(one)], ["asleep", "halted", undefined]);
-  assert.deepEqual(w.graph().counts, { asking: 0, halted: 1 }, "a reply the finished orchestrator owes does not count");
+  assert.deepEqual(countsOf(w.graph()), { asking: 0, halted: 1 }, "a reply the finished orchestrator owes does not count");
   w.rows[1]!.finished = false;
   w.rows[2]!.finished = true;
   assert.deepEqual([w.graph().projects.length, w.find(role)?.state], [1, "halted"], "one that is not finished and owes a reply keeps it");
 });
 
-test("what waits for the user is listed once each, questions before halted sessions", () => {
-  const w = world(), halted = w.session(), both = w.session({ asking: true, asked: "q" } as any), prompt = w.session({ status: "waiting" }), only = w.session({ asking: true, asked: "r", lastWriteAt: now - 30 * minute } as any);
+test("everything that may wait for the user is there: a question, a session that asks beside it, a stop", () => {
+  const w = world(), halted = w.session(), both = w.session({ asking: true, asked: "q" } as any), prompt = w.session({ status: "waiting" });
   w.orchestrator();
-  const asked = w.ask(both, now - 2 * hour), beside = w.ask(prompt, now - minute), done = w.ask(halted);
+  const asked = w.ask(both, now - 2 * hour), beside = w.ask(prompt), done = w.ask(halted);
   w.settled.add(done);
   w.say(both, role, "note", { at: now - hour });
-  const { waiting } = w.graph();
-  assert.deepEqual(waiting.map((item) => [item.kind, item.session, "id" in item ? item.id : undefined]),
-    [["question", both, asked], ["request", prompt, undefined], ["request", only, undefined], ["question", prompt, beside], ["halted", halted, undefined]]);
-  assert.equal((waiting[0] as any).laterMessages, 1);
+  const { waiting } = w.graph(), of = (side: string) => waiting.filter(({ session }) => session === side).map((item) => [item.kind, "id" in item ? item.id : undefined]);
+  assert.deepEqual([of(both), of(prompt), of(halted)], [[["question", asked], ["request", undefined]], [["question", beside], ["request", undefined]], [["halted", undefined]]]);
+  assert.equal((waiting.find((item) => item.session === both) as any).laterMessages, 1);
 });
 
 test("a line keeps its light while any message of the pair waits, and ends at the role", () => {
@@ -514,10 +518,10 @@ test("while the mailbox cannot be read no session counts as halted, and an answe
   w.ask(one);
   assert.equal("answering" in w.graph().waiting[0]!, false);
   assert.equal(w.find(one)?.state, "asking");
-  assert.deepEqual([w.graph().counts, w.graph({ mailbox: undefined, incomplete: true }).counts], [{ asking: 1, halted: 0 }, undefined]);
+  assert.deepEqual([countsOf(w.graph()), countsOf(w.graph({ mailbox: undefined, incomplete: true }))], [{ asking: 1, halted: 0 }, { asking: 0, halted: 0 }]);
   const under = { stands: () => "answering" as const };
   assert.equal((w.graph(under).waiting[0] as any).answering, true);
-  assert.deepEqual(w.graph(under).counts, { asking: 0, halted: 0 });
+  assert.deepEqual(countsOf(w.graph(under)), { asking: 0, halted: 0 });
   assert.equal(w.graph(under).waiting.length, 1, "it does not count as stopped either");
   assert.equal(["asking", "halted"].includes(w.find(one, under)!.state), false);
 });
@@ -539,8 +543,8 @@ test("a takeover keeps its project on the graph, and counts as waiting only when
   const view = { id: "t", rev: 0, step: "asked" as const, by: "user" as const, at: 5, late: false, reviewing: false, oldBusy: null, offers: [], needsUser: false };
   const read = (needsUser: boolean) => graphOf({ rows: [], hideAfterHours: 24, hidden: new Set(), places: { projects: [{ path: "/srv/example/quiet", folder: "/srv/example/quiet", name: "Quiet", targets: ["quiet"] }], placeOf: (project) => ({ project, listed: true, linked: false }) }, now: 10,
     recordOf: () => undefined, choiceOf: () => undefined, stands: () => "open", takeovers: new Map([["/srv/example/quiet", { ...view, needsUser }]]) });
-  assert.deepEqual([read(false).projects.map(({ name, takeover }) => [name, takeover?.step]), read(false).waiting, read(false).counts], [[["Quiet", "asked"]], [], { asking: 0, halted: 0 }]);
-  assert.deepEqual([read(true).waiting, read(true).counts], [[{ kind: "handover", session: "orchestrator:/srv/example/quiet", at: 5 }], { asking: 1, halted: 0 }]);
+  assert.deepEqual([read(false).projects.map(({ name, takeover }) => [name, takeover?.step]), read(false).waiting], [[["Quiet", "asked"]], []]);
+  assert.deepEqual(read(true).waiting, [{ kind: "handover", session: "orchestrator:/srv/example/quiet", at: 5, id: "t", rev: 0, first: true }]);
 });
 
 test("a hidden workspace leaves the graph whole, and only its entry says what waits there", () => {
@@ -554,22 +558,23 @@ test("a hidden workspace leaves the graph whole, and only its entry says what wa
 
   const all = graph();
   assert.deepEqual(all.workspaces, [{ key: role, project, name: "Relay", targets: ["relay"] }, { key: otherRole, project: other, name: "atlas" }], "all show until the user hides one");
-  assert.deepEqual([all.projects.length, all.lines.length, all.counts], [2, 2, { asking: 3, halted: 1 }]);
+  assert.deepEqual([all.projects.length, all.lines.length, countsOf(all)], [2, 2, { asking: 3, halted: 1 }]);
   assert.equal(w.find(there)?.waitsForName, undefined, "the graph names it itself");
 
   const without = graph(project);
-  assert.deepEqual(without.workspaces, [{ key: role, project, name: "Relay", targets: ["relay"], hidden: true, waiting: 4 }, { key: otherRole, project: other, name: "atlas" }]);
-  assert.deepEqual([without.projects.map(({ key }) => key), without.lines, without.waiting, without.counts], [[otherRole], [], [], { asking: 0, halted: 0 }]);
+  assert.deepEqual(without.workspaces, [{ key: role, project, name: "Relay", targets: ["relay"], hidden: true }, { key: otherRole, project: other, name: "atlas" }]);
+  assert.deepEqual([without.projects.map(({ key }) => key), without.lines, without.waiting, countsOf(without)], [[otherRole], [], [], { asking: 0, halted: 0 }]);
+  assert.equal(hiddenCount(without, role), 4);
   const { waitsFor, waitsForName, state } = without.projects[0]!.sessions[0]!;
   assert.deepEqual([state, waitsFor, waitsForName], ["waiting", role, "Relay orchestrator"]);
-  assert.equal([lead, asks, halted, prompt].some((side) => JSON.stringify(without).includes(side)), false);
+  assert.equal([lead, asks, halted, prompt].some((side) => JSON.stringify(without).includes(side)), false, "its sessions are only in what for-you.ts counts");
 
   const none = graph(project, other);
-  assert.deepEqual([none.projects, none.workspaces.map(({ hidden, waiting }) => [hidden, waiting])], [[], [[true, 4], [true, undefined]]]);
-  assert.deepEqual(graph(other).counts, all.counts, "what another workspace waits for counts as before");
+  assert.deepEqual([none.projects, none.workspaces.map(({ key, hidden }) => [hidden, hiddenCount(none, key)])], [[], [[true, 4], [true, 0]]]);
+  assert.deepEqual(countsOf(graph(other)), countsOf(all), "what another workspace waits for counts as before");
   // An answer on its way waits for nobody, and what the mailbox alone knows is missing while it cannot be read.
-  assert.equal(w.graph({ hidden: new Set([project]), stands: () => "answering" }).workspaces[0]!.waiting, 2);
-  assert.equal(w.graph({ hidden: new Set([project]), mailbox: undefined, incomplete: true }).workspaces[0]!.waiting, 1);
+  assert.equal(hiddenCount(w.graph({ hidden: new Set([project]), stands: () => "answering" }), role), 2);
+  assert.equal(hiddenCount(w.graph({ hidden: new Set([project]), mailbox: undefined, incomplete: true }), role), 1);
 });
 
 test("a session that waits for another session in a hidden workspace names that session", () => {
@@ -598,16 +603,16 @@ test("a need for another project waits for the user, keeps its session, and coun
   const one = session({ lastWriteAt: now - 40 * day, finished: true, title: "Read it" }), lead = session({ folder: ledger, title: "Ledger lead" });
   report(one, { at: now - 40 * day, needsProject });
   log.orchestrators.set(ledger, lead);
-  const asks = asksOver(log), { waiting, counts, projects } = graph({ asks });
+  const asks = asksOver(log), found = graph({ asks }), { waiting, projects } = found;
   assert.deepEqual(waiting.map((item) => [item.kind, item.session, item.at]), [["project", one, now - 40 * day]]);
-  assert.deepEqual(counts, { asking: 1, halted: 0 });
+  assert.deepEqual(countsOf(found), { asking: 1, halted: 0 });
   const { ask } = waiting[0] as Extract<typeof waiting[0], { kind: "project" }>;
   assert.deepEqual([ask.from, ask.project, ask.orchestrator?.title, ask.offers], ["Relay", { key: `orchestrator:${ledger}`, name: "ledger" }, "Ledger lead", ["ask", "keep", "dismiss"]]);
   const drawn = projects.flatMap(({ sessions }) => sessions).find(({ key }) => key === one)!;
   assert.deepEqual([drawn.state, "needsProject" in drawn.report!], ["asking", false]);
 
   const hidden = graph({ asks, hidden: new Set([project]) });
-  assert.deepEqual([hidden.waiting, hidden.counts, hidden.workspaces.find((entry) => entry.hidden)?.waiting], [[], { asking: 0, halted: 0 }, 1]);
+  assert.deepEqual([hidden.waiting, hiddenCount(hidden, role)], [[], 1]);
   const aside = graph({ asks, hidden: new Set([ledger]) }).waiting[0] as typeof waiting[0] & { ask: typeof ask };
   assert.equal(aside.ask.orchestrator?.title, "Ledger lead", "an orchestrator in a hidden workspace can still be asked");
 
@@ -624,8 +629,8 @@ test("a message of an ask that is on its way is listed, does not count and stops
   const record: AskRecord = { id: "a", session: one, named: "ledger", project: ledger, why: needsProject.why, step: "ask", how: "sending", rev: 1, requestId: "r", at: now - minute, to: "claude:" + randomUUID() };
   const sending = asksOver(log, [record]), told = asksOver(log, [{ ...record, step: "tell", how: "open" }]);
   assert.deepEqual(graph({ asks: sending }).waiting.map((item) => "answering" in item), [true]);
-  assert.deepEqual([graph({ asks: sending }).counts, it.find(one, { asks: sending })?.state], [{ asking: 0, halted: 0 }, "idle"]);
-  assert.deepEqual([graph({ asks: told }).counts, it.find(one, { asks: told })?.state], [{ asking: 1, halted: 0 }, "asking"]);
+  assert.deepEqual([countsOf(graph({ asks: sending })), it.find(one, { asks: sending })?.state], [{ asking: 0, halted: 0 }, "idle"]);
+  assert.deepEqual([countsOf(graph({ asks: told })), it.find(one, { asks: told })?.state], [{ asking: 1, halted: 0 }, "asking"]);
 });
 
 test("a question that is the need itself shows once, and any other question stays", () => {

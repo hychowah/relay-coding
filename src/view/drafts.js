@@ -39,7 +39,7 @@ export const { unstored: unstoredDrafts, restore: restoreDrafts } = records;
 /**
  * A composer starts showing the conversation at `path`. `status` is its page's status, which only a new record takes:
  * the page cannot tell when Claude Code's list failed, so later changes come from `noteStatus`. `settled(outcome,
- * error, text, delivered, about)` is called when a send from this conversation settles while this composer shows it.
+ * error, text, delivered, about, files)` is called when a send from this conversation settles while this composer shows it.
  * `dropped(text)` is called when that text left the draft (dropText) while this composer shows it.
  * Answers the draft as {exists, text, draftQuestion, files, error, sending}. A send this tab did not see settle (from before a reload or
  * in another tab) may have been delivered, so it becomes that error.
@@ -152,7 +152,7 @@ export function settleSend(path, outcome, sent) {
   }
   const entry = shown.get(path);
   if (!entry) return false;
-  entry.settled(outcome, unread ? body.error : error, sent.text, sent.message ?? sent.text, about);
+  entry.settled(outcome, unread ? body.error : error, sent.text, sent.message ?? sent.text, about, sent.files);
   return true;
 }
 

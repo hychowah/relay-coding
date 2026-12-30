@@ -149,12 +149,12 @@ test("a question in the graph lists the files it came with, in order, and the pa
   const id = askUser(db, session, { question: "Which layout?", choices: [] }), plain = askUser(db, session, { question: "Which name?", choices: [] });
   const first = show(session, "a", { title: "Layout A", question: id, at }), second = show(session, "", { title: "Layout B", question: id, at: at + 1, gone: "removed" });
   show(session, "c", { title: "Not with a question" });
-  const graph = async () => (await request("/api/graph")).json(), asked = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question");
+  const graph = async () => (await request("/api/graph")).json(), asked = async () => (await graph()).forYou.decisions.filter(({ kind }: any) => kind === "question");
   const items = await asked();
   assert.deepEqual(items.find((item: any) => item.id === id).files.map(({ id, title, type, gone }: any) => [id, title, type, gone]), [[first, "Layout A", "html", undefined], [second, "Layout B", "html", "removed"]]);
   assert.equal(items.find((item: any) => item.id === plain).files, undefined);
 
-  const look = await createAssistantFacts({ graph, mailbox: mailboxLog(join(dir, "mailbox")), read: async () => undefined })();
+  const look = await createAssistantFacts({ graph: async () => { const shown = await graph(); return { ...shown, waiting: shown.forYou.decisions }; }, mailbox: mailboxLog(join(dir, "mailbox")), read: async () => undefined })();
   const facts = JSON.stringify(await look!.facts(0));
   assert.match(facts, /Which layout/);
   assert.doesNotMatch(facts, /Layout A|Layout B|page\.html/);

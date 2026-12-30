@@ -1,8 +1,9 @@
-// The panel over the graph: what waits for the user with the quiet projects, one session as its summary
+// The panel over the graph: what needs the user with the quiet projects, one session as its summary
 // or its chat, a project without an orchestrator, a feature that sessions share, or the messages between two sessions. It draws the graph's answer and
 // the open session's snapshot, and changes neither.
-import { html, lastActive, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
-import { WaitingList } from './waiting.js';
+import { html, lastActive, pathOf, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
+import { Deck } from './for-you.js';
+import { HeldNotes } from './held-press.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
 import { Assistant, AssistantBox } from './assistant.js';
@@ -14,6 +15,9 @@ import { useFinish } from './finish.js';
 import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shared-feature.js';
 
 
+/** The kinds of decision that a conversation has its own controls for. */
+const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt'];
+
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
  * key, and `found` the picked one. `startIn(key)`: the workspace a session of that project can start in, if one can. `write(panel)` draws the open
@@ -24,22 +28,25 @@ export function Overlay({ panel, open, graph, names, sessions, found, startIn, s
   const { phone } = app;
   const box = useRef(null), [assistant, setAssistant] = useState();
   useEscape(() => app.pick(null));
+  const { decisions } = graph.forYou;
   const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? open.id : panel.key ?? panel.kind;
   useLayoutEffect(() => { box.current.focus({ preventScroll: true }); }, [id]);
   const chatting = panel.kind === 'session' && panel.tab === 'chat';
-  const own = found ? graph.waiting.filter((item) => item.session === found.session.key) : [];
+  const own = found ? decisions.filter((item) => item.session === found.session.key) : [];
   const finish = useFinish({ id, found: panel.kind === 'session' ? found : undefined, own, status: snapshot?.session.status, app });
   const lead = panel.kind === 'project' ? panel.key : panel.kind === 'session' && found?.orchestrates ? found.session.key : undefined, place = lead && startIn(lead);
   const takeovers = new Map(graph.projects.filter(({ takeover }) => takeover).map((project) => [project.key, project]));
   const see = (key) => sessions.has(key) ? app.pick({ kind: 'session', tab: 'summary' }, sessions.get(key).session.conversation)
     : app.pick({ kind: 'project', key, name: takeovers.get(key)?.name });
+  // What this panel's own cards show, which say themselves why an answer came back.
+  const carded = panel.kind === 'you' ? decisions : panel.kind !== 'session' ? [] : chatting ? own.filter(({ kind }) => !IN_CHAT.includes(kind)) : own;
   let title, sub, body, foot;
   if (panel.kind === 'you') {
     const recap = panel.away && graph.away;
-    title = recap ? awayTitle : 'Waiting for you';
-    sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : graph.waiting.length ? 'Answers go straight to each session' : hiddenWords(graph.workspaces).waiting ? 'Nothing is waiting in the workspaces that show' : 'Nothing is waiting';
+    title = recap ? awayTitle : 'For you';
+    sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : decisions.length ? 'You can undo an answer for 5 seconds' : hiddenWords(graph.workspaces).waiting ? 'Nothing needs you in the workspaces that show' : 'Nothing needs you';
     body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
-      <${WaitingList} key="waiting" items=${graph.waiting} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
+      <${Deck} key="waiting" items=${decisions} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} />
       <${Assistant} key="assistant" app=${app} stamp=${stamp} runs=${setAssistant} />
       ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}
       <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
@@ -49,7 +56,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, startIn, s
     title = project?.name ?? panel.name;
     sub = !project ? 'Not on the graph now' : project.takeover || project.orchestrator ? 'Orchestrator' : 'No orchestrator';
     body = html`<div class="overlay-body">${waits && html`<p>${waits === 1 ? 'One message waits' : `${waits} messages wait`} for its next orchestrator.</p>`}
-      <${WaitingList} items=${[]} sessions=${sessions} app=${app}><${OrchestratorSection} key=${panel.key} project=${panel.key} app=${app} stamp=${stamp} /></${WaitingList}></div>`;
+      <${Deck} items=${[]} sessions=${sessions} app=${app}><${OrchestratorSection} key=${panel.key} project=${panel.key} app=${app} stamp=${stamp} /></${Deck}></div>`;
   } else if (panel.kind === 'feature') {
     const feature = featureOf(graph.features, panel.key), projects = [...new Set(feature?.halves.flatMap(({ project }) => project ?? []))];
     title = feature?.name ?? panel.name;
@@ -71,7 +78,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, startIn, s
     if (boxed) foot = write({ aside: own.some(({ kind, answering }) => kind === 'question' && !answering) || !!snapshot?.session.prompt?.group || pendingFollowUps(snapshot?.blocks ?? []).length > 0,
       placeholder: asks ? 'Or answer in your own words' : 'Message this session' });
     body = chatting ? html`<div class="overlay-chat chat-panel">${chat(html`<div class="chat-cards">
-        <${WaitingList} items=${own.filter((item) => item.kind !== 'request')} sessions=${sessions} app=${app} stamp=${stamp} /></div>`)}</div>`
+        <${Deck} items=${carded} sessions=${sessions} app=${app} stamp=${stamp} /></div>`)}</div>`
       : html`<${Summary} graph=${graph} found=${found} names=${names} snapshot=${snapshot} own=${own} sessions=${sessions} stamp=${stamp} below=${boxed} app=${app} />`;
   }
   // Under the title on a phone. On a computer under the whole head, and after its buttons, as it reads.
@@ -91,6 +98,7 @@ export function Overlay({ panel, open, graph, names, sessions, found, startIn, s
         </header>
         ${finish.question}
         ${body}
+        <${HeldNotes} listed=${carded} boxed=${chatting && found ? pathOf(found.session) : undefined} />
         ${foot}
       </section>
     </div>`;
@@ -111,10 +119,10 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, a
   // The card above shows the agent's latest words whole when they ask. A reply that is only an error or a notice is not
   // among them, so it stays here.
   const newest = snapshot?.blocks?.findLast((block) => block.kind === 'agent' || (block.kind === 'note' && ['error', 'event'].includes(block.type)));
-  const replyAbove = !!session.asked && newest?.kind !== 'note' && graph.waiting.some((item) => item.kind === 'request' && item.session === session.key);
+  const replyAbove = !!session.asked && newest?.kind !== 'note' && own.some(({ kind }) => kind === 'reply');
   return html`<div class="overlay-body">
     ${report?.purpose ? html`<p class="purpose">${report.purpose}</p>` : ''}
-    <${WaitingList} items=${own} sessions=${sessions} app=${app} stamp=${stamp} below=${below}>
+    <${Deck} items=${own} sessions=${sessions} app=${app} stamp=${stamp} below=${below}>
     ${featuresWith(graph.features, session.key).map((feature) => html`<button type="button" class="half shared" key=${feature.key} onClick=${() => app.pick({ kind: 'feature', key: feature.key, name: feature.name, from: session.key })}>
       <strong>Part of a shared feature: ${feature.name}</strong><span>Works with ${listOf(feature.halves.filter(({ key }) => key !== session.key).map((half) => half.project ? `${halfName(half, sessions)} in ${half.project}` : halfName(half, sessions)))}.</span></button>`)}
     ${(stage || report || !replyAbove) && html`<section><h3>Progress</h3>
@@ -125,7 +133,7 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, a
         : !replyAbove && html`<p>${session.lastReply || 'It has written no summary and no reply yet.'}</p>`}
     </section>`}
     ${project && html`<${OrchestratorSection} key=${project} project=${project} within=${`${session.conversation.agent}:${session.conversation.id}`} context=${orchestrates ? snapshot?.session.contextUsed : undefined} app=${app} stamp=${stamp} />`}
-    </${WaitingList}>
+    </${Deck}>
     ${report?.decided.length ? html`<section><h3>You decided</h3>${report.decided.map((text) => html`<p>${text}</p>`)}</section>` : ''}
     ${lines.length > 0 && html`<section><h3>Latest with other sessions</h3>${lines.map(({ a, b, newest }) => html`<button type="button" class="latest" key=${`${a}|${b}`}
       onClick=${() => app.pick({ kind: 'pair', a, b })}><span>${KIND_LABELS[newest.kind]} ${newest.from === session.key ? `to ${names.get(newest.to)}` : `from ${names.get(newest.from)}`}</span>

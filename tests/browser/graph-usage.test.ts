@@ -46,11 +46,11 @@ test('the header says what each account has left, by color, and opens the figure
   await button(page).click();
   await page.locator('.you').click();
   await panel(page).waitFor({ state: 'detached' });
-  await page.getByRole('dialog', { name: 'Waiting for you' }).waitFor();
+  await page.getByRole('dialog', { name: 'For you', exact: true }).waitFor();
   await button(page).click();
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('dialog', { name: 'Waiting for you' }).count(), 1);
+  assert.equal(await page.getByRole('dialog', { name: 'For you', exact: true }).count(), 1);
   assert.equal(asked.count, 1, 'opening it reads nothing');
   assert.deepEqual(s.failures, []);
 });

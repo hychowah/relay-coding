@@ -19,11 +19,11 @@ const WAS = { asking: 'It was waiting for your answer.', working: 'It was workin
 const Title = ({ of: { conversation, title }, app }) => html`<button type="button" class="link" onClick=${() => app.pick({ kind: 'session', tab: 'summary' }, conversation)}>${title}</button>`;
 
 /** What stands above the waiting cards: the session the user was at, and the cards' heading. */
-export function AwayLeft({ graph: { away: { left }, waiting, incomplete }, app }) {
+export function AwayLeft({ graph: { away: { left }, forYou, incomplete }, app }) {
   return html`${left && html`<section class="away-left"><h3>Where you left off</h3>
       <p>You were at <${Title} of=${left} app=${app} /> in ${left.projectName}. ${WAS[left.was] ?? ''}</p></section>`}
-    <section class="away-waiting"><h3>Still waiting for you</h3>
-      ${incomplete ? html`<p class="quiet">The mailbox could not be read just now, so this may not be all.</p>` : !waiting.length && html`<p class="quiet">Nothing is waiting for you.</p>`}</section>`;
+    <section class="away-waiting"><h3>Still for you</h3>
+      ${incomplete ? html`<p class="quiet">The mailbox could not be read just now, so this may not be all.</p>` : !forYou.decisions.length && html`<p class="quiet">Nothing needs you.</p>`}</section>`;
 }
 
 /** What stands under the cards. */

@@ -59,7 +59,7 @@ try {
   // A session needs another project, beside a question and a session that stopped.
   const phone = await screen({ viewport: { width: 390, height: 920 }, isMobile: true, hasTouch: true });
   await graph(phone);
-  await phone.getByRole('button', { name: /^You, |waiting for you/ }).first().click();
+  await phone.getByRole('button', { name: /^You, / }).first().click();
   await shot(phone, 'waiting.png');
 
   await scene.askedTrailApi();

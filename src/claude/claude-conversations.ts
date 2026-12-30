@@ -126,7 +126,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       return withSendLog(id, (receipt) => deliver(claudePath, id, { text, answerTo,
         resume, clearStaleClaim, wanted, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt }));
     }).then<SendOutcome, SendOutcome>(
-      (delivery) => { onWork?.(id); return { kind: "accepted", delivery }; },
+      (delivery) => { if (answerTo) claudeCode.forgetList(); onWork?.(id); return { kind: "accepted", delivery }; },
       (error) => {
         if (error instanceof claudeCode.UnconfirmedSend) return { kind: "unconfirmed", reason: error.message };
         if (sends.get(key) === sending) sends.delete(key);

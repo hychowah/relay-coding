@@ -464,6 +464,36 @@ export class SettledQuestions {
   }
 }
 
+/** What the user put off or dismissed in For you (for-you.ts), by a decision's id, where no other record keeps it. A file
+    that cannot be read, or holds something else, counts as none: what was put off or dismissed shows again. */
+export class ForYouChoices {
+  private static readonly KEPT = 500;
+  private readonly file: string;
+  /** When each was put off. */
+  later: ReadonlyMap<string, number> = new Map();
+  dismissed: ReadonlySet<string> = new Set();
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "for-you.json");
+    try {
+      const { later, dismissed } = JSON.parse(readFileSync(this.file, "utf8"));
+      if (!Array.isArray(dismissed) || !dismissed.every((id) => typeof id === "string") || !Object.values(later).every(Number.isFinite)) return;
+      this.later = new Map(Object.entries(later as Record<string, number>));
+      this.dismissed = new Set(dismissed);
+    } catch { /* No file, or one that cannot be read. */ }
+  }
+
+  /** Throws, with nothing changed, when it cannot be saved; so does `dismiss`. `listed`: what is in the list now, because what left it needs no place there. */
+  putOff(id: string, listed: string[]) { this.save(new Map([...[...this.later].filter(([other]) => other !== id && listed.includes(other)), [id, Date.now()]]), this.dismissed); }
+  dismiss(id: string) { this.save(this.later, new Set([...this.dismissed, id].slice(-ForYouChoices.KEPT))); }
+  private save(later: ReadonlyMap<string, number>, dismissed: ReadonlySet<string>) {
+    save(this.file, { later: Object.fromEntries(later), dismissed: [...dismissed] });
+    this.later = later;
+    this.dismissed = dismissed;
+  }
+}
+
 /** The asks of another project (project-asks.ts), by id. A finished one stays, so that the same need never asks again. A
     message of one may be out, so a file that is there but cannot be read, or holds something else, is not taken for empty:
     nothing is then saved, and so nothing sent. */

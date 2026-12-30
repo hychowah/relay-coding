@@ -4,14 +4,14 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createMailboxQuestions } from "../src/mailbox-questions.ts";
+import { createDecisions } from "../src/decisions.ts";
 import { SettledQuestions } from "../src/store.ts";
 
 test("a delivered answer settles its question though it cannot be saved, and a dismissal that cannot be saved says so", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "questions-")), warned = t.mock.method(console, "warn", () => {});
   t.after(() => rmSync(dir, { recursive: true }));
   const one = { agent: "claude" as const, id: randomUUID() }, settled = new SettledQuestions(dir);
-  const questions = createMailboxQuestions({ settled, queued: () => false,
+  const questions = createDecisions({ settled, queued: () => false,
     mailbox: { question: (id) => ({ id, session: `claude:${one.id}`, at: 1, text: "Which?", choices: [] }) } });
   mkdirSync(join(dir, "settled-questions.json")); // no file can take its place
   assert.throws(() => questions.dismiss("a"));
@@ -30,7 +30,7 @@ test("a question a finish set aside comes back with its Undo, but not once its a
   const dir = mkdtempSync(join(tmpdir(), "questions-"));
   t.after(() => rmSync(dir, { recursive: true }));
   const one = { agent: "claude" as const, id: randomUUID() };
-  const questions = createMailboxQuestions({ settled: new SettledQuestions(dir), queued: () => false,
+  const questions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
     mailbox: { question: (id) => ({ id, session: `claude:${one.id}`, at: 1, text: "Which?", choices: [] }) } });
   let late = () => {};
   await questions.answer("a", one, "r1", async (delivered) => { late = delivered; }); // not confirmed

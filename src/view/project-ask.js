@@ -71,34 +71,43 @@ function standing(ask, name) {
 
 /**
  * One ask of `session`. `asked` hears, once a press shows it, that the orchestrator has the request; `reload` reads
- * where it stands again after each press. An ask that is over leaves with the next reading.
+ * where it stands again after each press. An ask that is over leaves with the next reading. `hold(words, run)` makes a
+ * message wait in which the user can undo it (held-press.js), and `settled` hears that they said how one ended; a card
+ * that has them has a Dismiss of its own too.
  */
-export function ProjectAsk({ ask, session, app, reload, asked }) {
+export function ProjectAsk({ ask, session, app, reload, asked, hold, settled }) {
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   useEffect(() => setError(''), [ask.rev, ask.why]);
   const name = session.title || 'this session', project = other(ask), { offers, orchestrator } = ask;
   const had = () => { took(ask, session); asked?.(); };
+  /** Answers why nothing was done. What the server keeps says how a message ended; without that, nothing was sent, or the answer was lost. */
+  const run = async (work) => {
+    const { ok, body, unanswered } = await work();
+    await reload();
+    if (body.ask) return ok || !hold ? '' : 'It did not go through. Below is where your request stands.';
+    return ok ? '' : body.askedBefore ? `You asked ${project} in these words ${time(body.askedBefore)}. Nothing was sent. You can ask in other words.`
+      : unanswered ? 'The app did not answer. If this still offers to send, nothing was sent.' : body.error || 'The app did not take it.';
+  };
   const press = async (action, work) => {
     setBusy(action);
     setError('');
-    const { ok, body, unanswered } = await work();
-    await reload();
+    const failed = await run(work);
     if (!here.current) return;
-    // What the server keeps says how a message ended. Without that, nothing was sent, or the answer was lost.
-    if (!ok && !body.ask) setError(body.askedBefore ? `You asked ${project} in these words ${time(body.askedBefore)}. Nothing was sent. You can ask in other words.`
-      : unanswered ? 'The app did not answer. If this still offers to send, nothing was sent.' : body.error || 'The app did not take it.');
+    setError(failed);
     setBusy('');
   };
+  const send = (action, label, work) => hold ? hold(label, () => run(work)) : press(action, work);
   const settle = (action) => press(action, async () => {
     recordActivity('project.ask', { phase: 'started', target: action });
     const outcome = await api(`${pathOf(session)}/asks`, { id: ask.id, rev: ask.rev, action });
     recordActivity('project.ask', outcome.ok ? { phase: 'succeeded', target: action } : { phase: 'failed', target: action, code: outcome.unanswered ? 'network-error' : 'request-failed' });
+    if (outcome.ok) settled?.();
     if (outcome.ok && (ask.step === 'tell' || (ask.step === 'ask' && action === 'arrived'))) had();
     return outcome;
   });
   const words = standing(ask, name), can = (offer) => offers.includes(offer);
-  const button = (offer, label, work, primary) => can(offer) && html`<button type="button" key=${offer} class=${primary ? 'primary' : ''} disabled=${!!busy} onClick=${work}>${busy === offer ? 'Sending…' : label}</button>`;
+  const button = (offer, label, work, primary) => can(offer) && html`<button type="button" key=${offer} class=${primary ? 'primary' : ''} disabled=${!!busy} onClick=${() => work(label)}>${busy === offer ? 'Sending…' : label}</button>`;
   const receives = (label, step) => html`<div class="receives"><span>${label}</span><pre>${TEXTS[step](ask, session)}</pre></div>`;
   const doubtful = ask.how === 'unconfirmed' && (ask.step === 'ask' ? ask.holder && addressOf(ask.holder) : session.conversation);
   const texts = offers.some((offer) => TEXTS[offer]) && html`<div class="ask-texts">${can('ask') && html`${receives(`Ask ${project} sends its orchestrator:`, 'ask')}${receives('Then this session:', 'tell')}`}
@@ -112,14 +121,14 @@ export function ProjectAsk({ ask, session, app, reload, asked }) {
     ${ask.reason && html`<p class=${ask.how === 'refused' ? 'error' : 'quiet'}>${ask.reason}.</p>`}
     ${error && html`<p class="error" role="status">${error}</p>`}
     ${offers.length > 0 && html`<div class="actions" key="actions">
-      ${button('ask', `Ask ${project}`, () => press('ask', () => askBoth(ask, session, had)), true)}
+      ${button('ask', `Ask ${project}`, (label) => send('ask', label, () => askBoth(ask, session, had)), true)}
       ${ask.problem === 'no-orchestrator' && ask.project && html`<button type="button" class="primary" disabled=${!!busy} title="Opens its settings. Nothing starts yet." onClick=${() => app.pick({ kind: 'project', key: ask.project.key, name: ask.project.name })}>Start orchestrator</button>`}
-      ${button('tell', ask.how === 'refused' ? 'Send it again' : 'Tell this session', () => press('tell', () => { const going = post(ask, session, 'tell'); had(); return going; }), true)}
-      ${button('keep', `Keep it in ${ask.from}`, () => press('keep', () => post(ask, session, 'keep')))}
+      ${button('tell', ask.how === 'refused' ? 'Send it again' : 'Tell this session', (label) => send('tell', label, () => { const going = post(ask, session, 'tell'); had(); return going; }), true)}
+      ${button('keep', `Keep it in ${ask.from}`, (label) => send('keep', label, () => post(ask, session, 'keep')))}
       ${doubtful && html`<button type="button" disabled=${!!busy} onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, doubtful)}>Open its chat</button>`}
       ${button('arrived', 'It arrived', () => settle('arrived'))}
       ${button('missed', 'It did not arrive', () => settle('missed'))}
-      ${button('dismiss', 'Dismiss', () => settle('dismiss'))}</div>`}</div>
+      ${!hold && button('dismiss', 'Dismiss', () => settle('dismiss'))}</div>`}</div>
     ${app.phone && texts && html`${can('ask') && html`<p class="quiet">Ask ${project} lets this session talk to that orchestrator, and lets the orchestrator start one session for it.</p>`}
       <details class="ask-sends"><summary>What the app sends</summary>${texts}</details>`}`;
 }

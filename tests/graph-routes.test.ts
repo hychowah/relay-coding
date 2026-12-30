@@ -38,7 +38,7 @@ test("the graph lists sessions the sidebar's cut leaves out, with their last rep
   say(lead.side, old.side, "brief");
   postStatus(db, old.side, { purpose: "Fix x", next: ["Test it"] });
   askUser(db, old.side, { question: "Which?", choices: ["A"] });
-  const { projects, lines, waiting, notice } = await graph(), project = projects.find(({ name }: any) => name === "Repo");
+  const { projects, lines, forYou: { decisions: waiting }, notice } = await graph(), project = projects.find(({ name }: any) => name === "Repo");
   assert.equal(notice, undefined);
   const [session] = project.sessions;
   assert.deepEqual([project.key, project.orchestrator.conversation.id, project.orchestrator.state, project.sessions.length], [`orchestrator:${repo}`, lead.id, "asleep", 1]);
@@ -46,7 +46,7 @@ test("the graph lists sessions the sidebar's cut leaves out, with their last rep
   assert.ok(session.replyRevision > 0);
   assert.deepEqual(lines.map(({ a, b }: any) => [a, b].sort()), [[`claude:${old.id}`, `orchestrator:${repo}`]]);
   assert.deepEqual(waiting.map(({ kind, text }: any) => [kind, text]), [["question", "Which?"]]);
-  assert.deepEqual(await (await request("/api/graph/waiting")).json(), { count: 1 });
+  assert.equal((await (await request("/api/graph/waiting")).json()).count, 1);
 
   const pair = await request("/api/graph/messages?" + new URLSearchParams([["side", old.side], ["side", `orchestrator:${repo}`]]));
   assert.deepEqual((await pair.json()).messages.map(({ kind, text }: any) => [kind, text]), [["brief", "brief"]]);
@@ -58,17 +58,17 @@ test("the graph lists sessions the sidebar's cut leaves out, with their last rep
   const copy = join(dir, "claude", "projects", "-elsewhere");
   mkdirSync(copy, { recursive: true });
   writeFileSync(join(copy, `${old.id}.jsonl`), claudeLines.map((line) => JSON.stringify({ ...line, cwd: linked }) + "\n").join(""));
-  assert.equal((await graph()).waiting.length, 1);
+  assert.equal((await graph()).forYou.decisions.length, 1);
 
   // A mailbox another program holds: nobody is called stopped, there is no count, and an answer or dismissal may be tried again.
   const question = askUser(db, old.side, { question: "And now?", choices: [] });
   db.exec("BEGIN EXCLUSIVE");
   const held = await graph();
-  assert.deepEqual([held.incomplete, held.waiting], [true, []]);
+  assert.deepEqual([held.incomplete, held.forYou], [true, { decisions: [] }]);
   assert.match(held.notice, /could not be read/);
-  assert.deepEqual(await (await request("/api/graph/waiting")).json(), {});
-  assert.equal((await post(`/api/graph/questions/${question}/dismiss`, {})).status, 502);
-  const answer = await post(`${old.path}/messages`, { text: "A", requestId: randomUUID(), mailboxQuestion: question });
+  assert.equal((await (await request("/api/graph/waiting")).json()).count, undefined);
+  assert.equal((await post("/api/for-you/dismiss", { id: question })).status, 502);
+  const answer = await post(`${old.path}/messages`, { text: "A", requestId: randomUUID(), decision: question });
   assert.deepEqual([answer.status, /Try again/.test((await answer.json()).error)], [502, true]);
   db.exec("ROLLBACK");
   assert.equal((await graph()).incomplete, undefined);
@@ -112,7 +112,7 @@ test("the user's hours decide what the graph shows, from the last message, and a
   assert.equal((await post(path, { hours: 5 })).status, 200);
   assert.deepEqual(await shown(), [5, ids(fresh, stopped)]);
   assert.deepEqual((await graph()).projects.map(({ name }: any) => name), ["Repo"], "the workspace without a session left goes with it");
-  assert.deepEqual(await (await request("/api/graph/waiting")).json(), { count: 1 });
+  assert.equal((await (await request("/api/graph/waiting")).json()).count, 1);
   restart();
   assert.equal((await shown())[0], 5);
   assert.equal((await post(path, { hours: 101 })).status, 200);
@@ -202,27 +202,27 @@ test("a session under Finished in the sidebar is not in the graph, at once and u
   await finish(true);
   const question = askUser(db, one.side, { question: "Which?", choices: [] });
   assert.deepEqual([await shown(), await count()], [both, 2]);
-  assert.equal((await post(`/api/graph/questions/${question}/dismiss`, {})).status, 200);
+  assert.equal((await post("/api/for-you/dismiss", { id: question })).status, 200);
   assert.deepEqual(await shown(), [other.id]);
 
   // Finished without an answer, in one step, and taken back with its question.
   await finish(false);
   const open = askUser(db, one.side, { question: "Which one?", choices: [] }), strange = askUser(db, other.side, { question: "Whose?", choices: [] });
-  const waits = async () => (await graph()).waiting.flatMap(({ kind, id }: any) => kind === "question" ? [id] : []);
+  const waits = async () => (await graph()).forYou.decisions.flatMap(({ kind, id }: any) => kind === "question" ? [id] : []).sort();
   const session = async () => (await graph()).projects.flatMap(({ sessions }: any) => sessions).find(({ conversation }: any) => conversation.id === one.id);
   const { lastUsedAt } = await session();
   assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt: lastUsedAt - 1, questions: [open] })).status, 409);
   for (const questions of ["x", ["x"], [5]]) assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt, questions })).status, 400);
-  assert.deepEqual(await waits(), [open, strange], "a refusal sets nothing aside");
+  assert.deepEqual(await waits(), [open, strange].sort(), "a refusal sets nothing aside");
   assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt, questions: [open, strange, question] })).status, 200);
   assert.deepEqual([await shown(), await waits()], [[other.id], [strange]], "only its own question goes with it");
   assert.equal((await post(`${one.path}/finish`, { finished: false, lastUsedAt, questions: [open, question] })).status, 200);
-  assert.deepEqual([await shown(), await waits()], [both, [open, strange]], "one the user dismissed before stays dismissed");
+  assert.deepEqual([await shown(), await waits()], [both, [open, strange].sort()], "one the user dismissed before stays dismissed");
   // Taken back after the session wrote, which ended the finish by itself: its question comes back all the same.
   assert.equal((await post(`${one.path}/finish`, { finished: true, lastUsedAt, questions: [open] })).status, 200);
   assert.equal((await post(`${one.path}/finish`, { finished: false, lastUsedAt: lastUsedAt - 1, questions: [open] })).status, 409);
-  assert.deepEqual(await waits(), [open, strange]);
-  for (const id of [open, strange]) assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {})).status, 200);
+  assert.deepEqual(await waits(), [open, strange].sort());
+  for (const id of [open, strange]) assert.equal((await post("/api/for-you/dismiss", { id: id })).status, 200);
   await finish(true);
   // It works: the finish by hand holds once its turn ends without a message.
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: one.id.slice(0, 8), kind: "background", sessionId: one.id, pid: process.pid, status: "busy", state: "working" }]));
@@ -231,7 +231,7 @@ test("a session under Finished in the sidebar is not in the graph, at once and u
   // It waits at a prompt.
   writeFileSync(claudeAgents.list, JSON.stringify([{ id: one.id.slice(0, 8), kind: "background", sessionId: one.id, pid: process.pid, status: "waiting", state: "blocked" }]));
   t.mock.timers.tick(5_000);
-  assert.deepEqual([await shown(), (await graph()).waiting[0].kind], [both, "request"]);
+  assert.deepEqual([await shown(), (await graph()).forYou.decisions[0].kind], [both, "prompt"]);
   running(one.id);
   t.mock.timers.tick(5_000);
   assert.deepEqual(await shown(), [other.id]);
@@ -266,10 +266,10 @@ test("an answer settles its question only once the session has it", async (t) =>
   writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
   running(one.id);
   const question = askUser(db, one.side, { question: "Which?", choices: [] });
-  const answer = (fields: object = {}, path = one.path) => post(`${path}/messages`, { text: "About “Which?”: A", requestId: randomUUID(), mailboxQuestion: question, ...fields });
-  const open = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question").length;
-  for (const mailboxQuestion of ["x", 5, null]) assert.equal((await answer({ mailboxQuestion })).status, 400);
-  assert.equal((await answer({ mailboxQuestion: randomUUID() })).status, 409);
+  const answer = (fields: object = {}, path = one.path) => post(`${path}/messages`, { text: "About “Which?”: A", requestId: randomUUID(), decision: question, ...fields });
+  const open = async () => (await graph()).forYou.decisions.filter(({ kind }: any) => kind === "question").length;
+  for (const decision of ["", 5, null]) assert.equal((await answer({ decision })).status, 400);
+  assert.equal((await answer({ decision: randomUUID() })).status, 409);
   assert.equal((await answer({}, other.path)).status, 409, "another session's question");
   assert.equal(daemon.requests.length, 0);
   daemon.answer({ ok: false, error: "no" });
@@ -285,7 +285,27 @@ test("an answer settles its question only once the session has it", async (t) =>
   restart();
   assert.equal(await open(), 0);
   const again = await answer();
-  assert.deepEqual([again.status, (await again.json()).error], [409, "You already answered or dismissed this question."]);
+  assert.deepEqual([again.status, (await again.json()).error], [409, "You already answered or dismissed this."]);
+});
+
+test("two pages that answer one reply send one message, and Later keeps its place at the end over a restart", async (t) => {
+  const { claude, linked, graph, post, dir, running, restart } = await graphed(t);
+  const daemon = await standInDaemon(t, join(dir, "claude")), one = claude(linked, 3 * hour), other = claude(linked, 2 * hour);
+  mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
+  writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  running(one.id);
+  const list = async () => (await graph()).forYou.decisions, [first, second] = await list();
+  assert.deepEqual([first.session, second.session], [one.side, other.side]);
+  assert.equal((await post("/api/for-you/later", { id: first.id })).status, 200);
+  restart();
+  assert.deepEqual((await list()).map(({ id, later }: any) => [id, later]), [[second.id, undefined], [first.id, true]]);
+  const press = (fields: object = {}, path = one.path) => post(`${path}/messages`, { text: "Go on.", requestId: randomUUID(), decision: first.id, ...fields });
+  assert.equal((await press({}, other.path)).status, 409, "another session's decision");
+  assert.equal((await press({ decision: `${one.side}:stopped:1` })).status, 409, "a stop that is no longer the case");
+  assert.equal(daemon.requests.length, 0);
+  daemon.answer({ ok: true, op: "reply" });
+  assert.deepEqual((await Promise.all([press(), press()])).map(({ status }) => status).sort(), [200, 409]);
+  assert.equal(daemon.requests.length, 1);
 });
 
 test("Codex and Antigravity take an answer too, and a dismissed question goes without a message", async (t) => {
@@ -295,17 +315,17 @@ test("Codex and Antigravity take an answer too, and a dismissed question goes wi
   store.conversation(agyId, { title: "Third", workspace: linked });
   store.steps(agyId, agyLines(), Date.now());
   for (const [agent, id] of [["codex", codexId], ["antigravity", agyId]] as const) {
-    const mailboxQuestion = askUser(db, `${agent}:${id}`, { question: "Which?", choices: [] });
-    const response = await post(`/api/conversations/${agent}/${id}/messages`, { text: "A", requestId: randomUUID(), mailboxQuestion });
+    const decision = askUser(db, `${agent}:${id}`, { question: "Which?", choices: [] });
+    const response = await post(`/api/conversations/${agent}/${id}/messages`, { text: "A", requestId: randomUUID(), decision });
     assert.equal(response.status, 200, await response.text());
   }
-  assert.deepEqual((await graph()).waiting.filter(({ kind }: any) => kind === "question"), []);
+  assert.deepEqual((await graph()).forYou.decisions.filter(({ kind }: any) => kind === "question"), []);
   const turns = codex.calls.length, prompts = agy.spawns.length;
   const id = askUser(db, `codex:${codexId}`, { question: "And this?", choices: [] });
-  assert.equal((await post("/api/graph/questions/x/dismiss", {})).status, 400);
-  assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {}, { "Sec-Fetch-Site": "cross-site" })).status, 403);
-  assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {})).status, 200);
-  assert.equal((await post(`/api/graph/questions/${id}/dismiss`, {})).status, 409);
+  assert.equal((await post("/api/for-you/dismiss", { id: 1 })).status, 400);
+  assert.equal((await post("/api/for-you/dismiss", { id: id }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await post("/api/for-you/dismiss", { id: id })).status, 200);
+  assert.equal((await post("/api/for-you/dismiss", { id: id })).status, 409);
   assert.deepEqual([codex.calls.length, agy.spawns.length], [turns, prompts]);
 });
 
@@ -317,23 +337,23 @@ test("an answer that waits in Antigravity's queue keeps its question until agy h
   const send = (body: object) => post(`/api/conversations/antigravity/${id}/messages`, { requestId: randomUUID(), ...body });
   agy.answers["session/prompt"] = (params) => { store.typed(id, params.prompt[0].text); return HOLD; };
   assert.equal((await send({ text: "Begin." })).status, 200);
-  const mailboxQuestion = askUser(db, `antigravity:${id}`, { question: "Which?", choices: [] }), requestId = randomUUID();
-  const open = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question").length;
-  assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
+  const decision = askUser(db, `antigravity:${id}`, { question: "Which?", choices: [] }), requestId = randomUUID();
+  const open = async () => (await graph()).forYou.decisions.filter(({ kind }: any) => kind === "question").length;
+  assert.deepEqual(await (await send({ text: "A", decision, requestId })).json(), { status: "queued" });
   assert.equal(await open(), 1);
-  assert.equal((await graph()).waiting.find(({ kind }: any) => kind === "question").answering, true);
-  assert.deepEqual(await (await request("/api/graph/waiting")).json(), { count: 0 });
-  assert.equal((await send({ text: "B", mailboxQuestion })).status, 409);
-  assert.deepEqual(await (await send({ text: "A", mailboxQuestion, requestId })).json(), { status: "queued" });
+  assert.equal((await graph()).forYou.decisions.find(({ kind }: any) => kind === "question").answering, true);
+  assert.equal((await (await request("/api/graph/waiting")).json()).count, 0);
+  assert.equal((await send({ text: "B", decision })).status, 409);
+  assert.deepEqual(await (await send({ text: "A", decision, requestId })).json(), { status: "queued" });
   // Taken out of the queue, the question may be answered again.
   assert.equal((await post(`/api/conversations/antigravity/${id}/withdraw`, { requestId })).status, 200);
-  assert.deepEqual(await (await send({ text: "C", mailboxQuestion })).json(), { status: "queued" });
+  assert.deepEqual(await (await send({ text: "C", decision })).json(), { status: "queued" });
   agy.finish();
   for (const deadline = performance.now() + 5_000; await open();) {
     assert.ok(performance.now() < deadline, "the delivered answer did not settle its question");
     await new Promise((done) => setTimeout(done, 20));
   }
-  assert.equal((await send({ text: "D", mailboxQuestion })).status, 409);
+  assert.equal((await send({ text: "D", decision })).status, 409);
 });
 
 test("an answer agy confirms only after the wait settles its question, and one it never confirms leaves it open", async (t) => {
@@ -341,9 +361,9 @@ test("an answer agy confirms only after the wait settles its question, and one i
   const id = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   store.conversation(id, { title: "Third", workspace: linked });
   store.steps(id, agyLines(), Date.now());
-  const answer = (mailboxQuestion: string, text: string) => post(`/api/conversations/antigravity/${id}/messages`, { requestId: randomUUID(), text, mailboxQuestion });
+  const answer = (decision: string, text: string) => post(`/api/conversations/antigravity/${id}/messages`, { requestId: randomUUID(), text, decision });
   const ask = () => askUser(db, `antigravity:${id}`, { question: "Which?", choices: [] });
-  const open = async () => (await graph()).waiting.filter(({ kind }: any) => kind === "question").map(({ id, answering }: any) => [id, answering]);
+  const open = async () => (await graph()).forYou.decisions.filter(({ kind }: any) => kind === "question").map(({ id, answering }: any) => [id, answering]);
   const until = async (done: () => Promise<boolean>) => { for (const deadline = performance.now() + 5_000; !await done();) { assert.ok(performance.now() < deadline); await new Promise((next) => setTimeout(next, 20)); } };
   agy.answers["session/prompt"] = () => HOLD; // nothing typed, so nothing confirms it in time
   const late = ask();
@@ -366,7 +386,7 @@ test("an answer in a queue that stopped leaves its question open, and one confir
   const id = randomUUID(), store = antigravityStore(join(dir, "antigravity")), path = `/api/conversations/antigravity/${id}`;
   store.conversation(id, { title: "Third", workspace: linked });
   store.steps(id, agyLines(), Date.now());
-  const send = async (text: string, mailboxQuestion?: string) => (await post(`${path}/messages`, { requestId: randomUUID(), text, mailboxQuestion })).json();
+  const send = async (text: string, decision?: string) => (await post(`${path}/messages`, { requestId: randomUUID(), text, decision })).json();
   const count = async () => (await (await request("/api/graph/waiting")).json()).count;
   const until = async (done: () => Promise<boolean>) => { for (const deadline = performance.now() + 5_000; !await done();) { assert.ok(performance.now() < deadline); await new Promise((next) => setTimeout(next, 20)); } };
   const session = async () => (await graph()).projects.flatMap(({ sessions }: any) => sessions).find(({ conversation }: any) => conversation.id === id);
@@ -381,10 +401,10 @@ test("an answer in a queue that stopped leaves its question open, and one confir
   await until(async () => await count() === 1);
   assert.match((await (await request(path)).json()).session.messageQueue.error, /uncertain/);
   assert.equal((await session()).state, "asking");
-  assert.equal("answering" in (await graph()).waiting[0], false);
+  assert.equal("answering" in (await graph()).forYou.decisions[0], false);
   agy.finish(); // agy took it after all
   await until(async () => await count() === 0);
-  assert.deepEqual((await graph()).waiting, []);
+  assert.deepEqual((await graph()).forYou.decisions, []);
 });
 
 test("a record of the changes that cannot be read stops nothing", async (t) => {
@@ -422,10 +442,10 @@ test("the user asks another project's orchestrator and then tells the session, e
   daemon.answer({ ok: true, op: "reply" });
   db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES ('/srv/example/ledger', ?, 1)").run(lead.side);
   postStatus(db, one.side, { needsProject: { project: "ledger", why: "Its schema must change." } });
-  const item = async () => (await graph()).waiting.find(({ kind }: any) => kind === "project"), first = (await item()).ask;
+  const item = async () => (await graph()).forYou.decisions.find(({ kind }: any) => kind === "project"), first = (await item()).ask;
   assert.deepEqual([first.project.name, first.orchestrator.conversation.id, first.from], ["ledger", lead.id, "Repo"]);
   const press = (path: string, step: string, rev: number, more: object = {}) => post(`${path}/messages`, { text: `The ${step}`, requestId: randomUUID(), projectAsk: { id: first.id, rev, step, session: one.side }, ...more });
-  for (const wrong of [{ projectAsk: 5 }, { projectAsk: { id: "x", rev: 0, step: "ask" } }, { projectAsk: { id: first.id, rev: 0, step: "arrived" } }, { mailboxQuestion: randomUUID() }, { projectAsk: { id: randomUUID(), rev: 0, step: "ask", session: one.side, own: { project: repo, why: "x".repeat(2_001) } } }])
+  for (const wrong of [{ projectAsk: 5 }, { projectAsk: { id: "x", rev: 0, step: "ask" } }, { projectAsk: { id: first.id, rev: 0, step: "arrived" } }, { decision: randomUUID() }, { projectAsk: { id: randomUUID(), rev: 0, step: "ask", session: one.side, own: { project: repo, why: "x".repeat(2_001) } } }])
     assert.equal((await press(lead.path, "ask", 0, wrong)).status, 400);
   assert.equal((await press(one.path, "ask", 0)).status, 409);
   assert.equal((await press(one.path, "tell", 0)).status, 409);
@@ -585,8 +605,8 @@ test("what a merged session found and told its orchestrator waits for nothing, a
   say(lead.side, one.side, "merged");
   for (let count = 0; count < 3; count++) say(one.side, lead.side, "findings");
   t.mock.timers.tick(hour / 2);
-  const { projects, lines, waiting } = await graph();
-  assert.deepEqual([projects[0].orchestrator.state, projects[0].sessions[0].state, lines.map(({ newest, due }: any) => [newest.kind, due]), waiting], ["asleep", "merged", [["findings", undefined]], []]);
+  const { projects, lines, forYou } = await graph();
+  assert.deepEqual([projects[0].orchestrator.state, projects[0].sessions[0].state, lines.map(({ newest, due }: any) => [newest.kind, due]), forYou.decisions], ["asleep", "merged", [["findings", undefined]], []]);
   t.mock.timers.tick(4 * hour);
   const later = await graph();
   assert.deepEqual([later.projects, later.quiet.map(({ name, led }: any) => [name, led])], [[], [["Repo", true]]]);

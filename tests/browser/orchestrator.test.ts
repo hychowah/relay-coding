@@ -149,7 +149,7 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   // A reading without the mailbox knows no quiet projects, and what is typed here stays.
   await button('Change').click();
   await section.getByRole('textbox', { name: 'Start message' }).fill('Lead it.');
-  await page.route('**/api/graph', async (route) => route.fulfill({ json: { ...await (await s.request('/api/graph')).json(), incomplete: true, quiet: [], counts: undefined } }), { times: 1 });
+  await page.route('**/api/graph', async (route) => route.fulfill({ json: { ...await (await s.request('/api/graph')).json(), incomplete: true, quiet: [], forYou: { decisions: [] } } }), { times: 1 });
   await page.waitForResponse('**/api/graph', { timeout: 20_000 }); // the graph's next reading
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   assert.equal(await section.getByRole('textbox', { name: 'Start message' }).inputValue(), 'Lead it.');
@@ -349,19 +349,19 @@ test('a handover waits for the answer to a sleeping orchestrator, whose question
   db.prepare('DELETE FROM session_statuses WHERE session = ?').run(sides.lead);
   await s.openGraph();
   await hub.click();
-  await overlay(page).locator('.waiting-card').getByText('Shall I merge the first?').waitFor();
+  await overlay(page).locator('.waiting-card').getByRole('heading', { name: 'Shall I merge the first?' }).waitFor();
   await button('Hand over to a new session').waitFor();
-  assert.equal(await question.count(), 1);
+  assert.equal(await question.count(), 2, 'its heading, and the reply it is from');
   await s.settled();
   await button('Hand over to a new session').click();
   await section.getByText('It waits for your answer first. Then the app asks for the handover.').waitFor();
-  assert.deepEqual([await question.count(), await button('Ask now').count(), s.daemon.requests.length], [1, 1, 0]);
+  assert.deepEqual([await question.count(), await button('Ask now').count(), s.daemon.requests.length], [2, 1, 0]);
 
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.hub')].some((hub) => hub.textContent!.includes('Asks you'))), true);
 
-  // Marked as not waiting, it holds the handover no longer.
+  // Dismissed, it holds the handover no longer.
   await s.settled();
-  await overlay(page).getByRole('button', { name: 'Not waiting' }).click();
+  await overlay(page).getByRole('button', { name: 'Dismiss' }).click();
   await overlay(page).locator('.waiting-card').waitFor({ state: 'detached' });
   for (let tries = 0; tries < 100 && !s.daemon.requests.length; tries++) await page.waitForTimeout(50);
   assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), [TEXTS.request]);
@@ -378,11 +378,7 @@ test('the section takes no click for a second when the answered card above it le
   await card.getByRole('textbox').fill('Yes.');
   await button('Hand over to a new session').waitFor();
   await card.getByRole('button', { name: 'Send answer' }).click();
-  await card.getByText('Sent.').waitFor();
-  await page.clock.fastForward(2_000);
-  await s.settled();
-  s.wrote(sides.lead, 'Repo orchestrator', .62, 'I merge it.');
-  await page.clock.fastForward(16_000);
+  await page.locator('.held-note').waitFor();
   await page.waitForFunction(() => !document.querySelector('.waiting-card') && document.querySelector<HTMLElement>('.waiting-list')!.style.pointerEvents === 'none', undefined, { timeout: 5_000 });
   await page.clock.fastForward(2_000);
   await s.settled();
@@ -406,9 +402,9 @@ test('on a phone a late handover needs the user, and Start fresh names a mode th
   await page.locator('.graph-canvas').waitFor();
   await hub.getByText('Handover needs you').waitFor();
   await page.locator('.you-bar').tap();
-  const card = overlay(page).locator('.waiting-card', { hasText: 'Handover needs you' });
+  const card = overlay(page).locator('.waiting-card', { hasText: 'A handover needs you' });
   await card.getByText('No handover after 10 minutes.').waitFor();
-  await card.getByRole('button', { name: 'See session' }).tap();
+  await card.getByRole('button', { name: 'See what it needs' }).tap();
   const fresh = section.getByRole('button', { name: /^Start fresh in / });
   await fresh.waitFor();
   for (const item of await section.locator('.actions button, .trust button').all()) assert.ok((await item.boundingBox())!.height >= 40);

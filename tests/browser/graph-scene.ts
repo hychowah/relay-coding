@@ -16,6 +16,16 @@ export const overlay = (page: Page) => page.getByRole('dialog');
 export const tab = (page: Page, name: string) => page.getByRole('group', { name: 'Session view' }).getByRole('button', { name });
 /** The header's button for the hidden workspaces, and on a phone also for the hours. */
 export const settings = (page: Page) => page.locator('.shown-workspaces-label');
+/** The open decision with `text` in it, opened from its line if another is open. Every list of the panel has one open. */
+export async function decide(page: Page, text: string) {
+  const card = overlay(page).locator('.waiting-card').filter({ hasText: text }), row = overlay(page).locator('.decision-lines button').filter({ hasText: text });
+  await card.or(row).first().waitFor();
+  if (!await card.count()) await row.first().click();
+  await card.waitFor();
+  return card;
+}
+/** Waits until what the user pressed is no longer held, so it was sent and answered. */
+export const wentOut = (page: Page) => page.locator('.held-note:not(.failed)').first().waitFor({ state: 'detached', timeout: 20_000 });
 export const closed = (page: Page) => overlay(page).waitFor({ state: 'detached' });
 export const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 

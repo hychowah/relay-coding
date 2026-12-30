@@ -1,4 +1,4 @@
-/* The graph of all running projects (graph.js), the panel over it (session-overlay.js) with its cards (waiting.js, project-ask.js) and views (shared-feature.js, messages.js, change-progress.js), and
+/* The graph of all running projects (graph.js), the panel over it (session-overlay.js) with its cards (for-you.js, project-ask.js) and views (shared-feature.js, messages.js, change-progress.js), and
    the switch between the two views (view-switch.js). */
 :root {
   --waiting: light-dark(#94650a, #f0c674);
@@ -279,18 +279,51 @@
 .chat-cards .waiting-list { gap: 8px; }
 .waiting-list:empty { display: none; }
 .waiting-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; border-radius: 12px; background: var(--raised); min-width: 0; }
+/* For you: one decision open, its question as the heading, the others a line each. */
+.decision { gap: 12px; padding: 14px 18px 12px; border-radius: 16px; }
+.decision > header { align-items: baseline; gap: 12px; }
+.decision > header span:last-child { flex: none; }
+.decision h4 { margin: 0; font-size: 19px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+.decision h4.long { font-size: 15px; font-weight: 500; }
+.decision .also span { white-space: pre-wrap; color: var(--text); }
+.decision .also { color: var(--muted); }
+.decision > footer { display: flex; align-items: center; margin: -2px -10px 0; font-size: 13px; }
+.decision > footer .spacer { flex: 1; }
+.decision > footer button { min-height: 38px; padding: 0 10px; color: var(--muted); white-space: nowrap; }
+.decision > footer button[aria-pressed="true"] { color: var(--text); }
+.answers { display: flex; flex-direction: column; gap: 8px; }
+.answers button { background: var(--surface); display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 44px; justify-content: center; padding: 9px 14px; border-radius: 12px; text-align: left; overflow-wrap: anywhere; }
+.answers strong { font-size: 15px; font-weight: 600; }
+.answers small { font-size: 13px; color: var(--muted); }
+.decision-lines { margin: -8px 0 0; padding: 0; list-style: none; }
+.decision-lines button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; width: 100%; min-height: 44px; padding: 6px 4px; border: 0; background: transparent; text-align: left; align-content: center; }
+.decision-lines button::after { content: "›"; grid-area: 1 / 2 / span 2; align-self: center; color: var(--muted); font-size: 18px; }
+.decision-lines span, .decision-lines small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.decision-lines small { font-size: 13px; color: var(--muted); grid-column: 1; }
+.decision-lines small:empty { display: none; }
+@media (hover: hover) { .decision-lines button:hover { background: var(--raised); border-radius: 10px; } }
+/* A press that waits, under the panel's cards so that it moves none of them, or over the graph and Workspace. */
+.held-notes { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 12px; }
+.held-notes.floating { position: fixed; z-index: 6; left: 50%; bottom: 24px; translate: -50% 0; width: min(100% - 24px, 440px); padding: 0; }
+.graph .held-notes.floating { position: absolute; bottom: calc(var(--foot) + 28px); }
+.graph.phone .held-notes.floating { bottom: calc(var(--foot) + 104px); }
+.held-note { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.held-note p { flex: 1; min-width: 0; margin: 0; padding-block: 3px; }
+.held-note:not(.failed) :is(strong, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held-note.failed p { overflow-wrap: anywhere; padding-block: 6px; }
+.held-note strong { font-weight: 500; }
+.held-note span { font-size: 13px; color: var(--muted); }
+.held-note button { flex: none; min-height: 44px; padding: 0 12px; }
+.held-note .undo { font-weight: 600; color: var(--accent); }
 .waiting-card p, .waiting-card ul { margin: 0; overflow-wrap: anywhere; }
 .waiting-card > header { display: flex; gap: 6px; font-size: 13px; color: var(--muted); }
-.waiting-card > header strong { flex: none; color: var(--waiting); font-weight: 600; }
 .waiting-card .from { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .waiting-card .when { margin-top: -6px; font-size: 13px; color: var(--muted); }
 .waiting-card .asked { font-size: 15px; white-space: pre-wrap; }
 .waiting-card .asks { max-height: 300px; overflow-y: auto; }
 .waiting-card ul { padding-left: 20px; }
 .waiting-card textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.waiting-card .choices, .waiting-card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.waiting-card .choices button { text-align: left; }
-.waiting-card .choices button[aria-pressed="true"] { border-color: var(--waiting); color: var(--waiting); }
+.waiting-card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .receives { font-size: 13px; color: var(--muted); }
 .receives pre { margin: 4px 0 0; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 /* An approval is read whole before it is given, so its messages are never cut, and what came
@@ -370,10 +403,7 @@
   .graph.phone .finished-notes { z-index: 11; } /* over a Chat that covers the screen */
   .in-panel button { min-height: 44px; }
   /* A line of its own, so the name of the session shows. */
-  .waiting-card > header { flex-wrap: wrap; row-gap: 2px; }
-  .waiting-card > header strong { flex: 1; }
-  .waiting-card .from { order: 1; flex: 1 0 100%; }
-  .waiting-card .actions button, .waiting-card .choices button { padding-block: 11px; }
+  .waiting-card .actions button { padding-block: 11px; }
   .ask-choices button, .message-all button { padding-block: 11px; }
   .ask-project { max-height: 32dvh; }
   .orchestrator .actions button, .orchestrator .trust button, .quiet-projects button { padding-block: 11px; }

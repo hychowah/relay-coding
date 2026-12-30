@@ -22,8 +22,8 @@ async function mapScene(t: TestContext, options?: BrowserContextOptions) {
   return { ...s, answer, place, settled,
     session: (title: string) => answer.projects.flatMap(({ sessions }: any) => sessions).find((session: any) => session.title === title),
     change: async (edit: () => void) => { edit(); await Promise.all([page.waitForResponse('**/api/graph'), changed = true]); },
-    asks(title: string) { const session = this.session(title); session.state = 'asking'; answer.waiting.unshift({ kind: 'request', session: session.key, at: Date.now() - 5 * 60_000 }); answer.counts.asking++; },
-    answered(title: string) { const session = this.session(title); session.state = 'working'; answer.waiting = answer.waiting.filter((item: any) => item.session !== session.key); answer.counts.asking--; } };
+    asks(title: string) { const session = this.session(title); session.state = 'asking'; answer.forYou.decisions.unshift({ kind: 'reply', id: title, asked: 'a', says: 'Which?', session: session.key, at: Date.now() - 5 * 60_000 }); answer.forYou.count++; },
+    answered(title: string) { const session = this.session(title); session.state = 'working'; answer.forYou.decisions = answer.forYou.decisions.filter((item: any) => item.session !== session.key); answer.forYou.count--; } };
 }
 /** Waits until nothing on the map has moved for a while. */
 const rest = (page: Page) => page.evaluate(() => new Promise<void>((done) => {
@@ -238,12 +238,12 @@ test('without the mailbox the queue stays as it stood, and names go and stages c
   await s.change(() => s.asks(WORKS));
   await page.locator('.node[data-queued]').nth(1).waitFor();
   assert.deepEqual(await queued(), [WORKS, ASKS]);
-  const role = repo.orchestrator, all = s.answer.waiting;
+  const role = repo.orchestrator, all = s.answer.forYou;
   // Nobody knows who has a role, so an orchestrator with a prompt comes as a session, and a mailbox question is missing.
-  await s.change(() => { s.answer.incomplete = true; s.answer.waiting = []; s.session(WORKS).state = 'idle'; repo.orchestrator = null; repo.sessions.push({ ...role, key: `claude:${role.conversation.id}`, title: 'The lead', state: 'asking' }); });
+  await s.change(() => { s.answer.incomplete = true; s.answer.forYou = { decisions: [] }; s.session(WORKS).state = 'idle'; repo.orchestrator = null; repo.sessions.push({ ...role, key: `claude:${role.conversation.id}`, title: 'The lead', state: 'asking' }); });
   await s.node('The lead').waitFor();
   assert.deepEqual(await queued(), [WORKS, ASKS]);
-  await s.change(() => { delete s.answer.incomplete; s.answer.waiting = all; s.session(WORKS).state = 'asking'; repo.orchestrator = role; repo.sessions.pop(); });
+  await s.change(() => { delete s.answer.incomplete; s.answer.forYou = all; s.session(WORKS).state = 'asking'; repo.orchestrator = role; repo.sessions.pop(); });
   await s.node('The lead').waitFor({ state: 'detached' });
   const node = s.node('Draw the coast lines'), shows = async (part: string) => node.locator(part).evaluate((element) => element.checkVisibility({ opacityProperty: true }));
   assert.deepEqual([await shows('strong'), await shows('small')], [true, true]);

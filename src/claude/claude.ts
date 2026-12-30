@@ -101,6 +101,9 @@ function listing(claudePath: string, fresh = false): Promise<Listing> {
   return last.answer;
 }
 
+/** After an answer that lets a session go on, so that the next reader does not get the list that still has it waiting. */
+export function forgetList() { last = undefined; }
+
 const LIST_TIMEOUT = 10_000; // ms
 
 /**

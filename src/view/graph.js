@@ -14,6 +14,7 @@ import { KIND_LABELS } from './messages.js';
 import { featureOf } from './shared-feature.js';
 import { hiddenWords } from './shown-workspaces.js';
 import { FinishedNotes } from './finish.js';
+import { HeldNotes, leftOf, useHeld } from './held-press.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
 const READ_LIMIT = 60_000; // a read that never settles must not hold up the next one
@@ -59,7 +60,7 @@ function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
  * and `chat(cards)`, which draws it. `finished` holds the bars about what the user finished here, and `leaving` the paths of sessions that
  * go before a reading says so. `startIn` and `write` are the overlay's. `onRead` hears each reading, for the settings in the header. `children` is a panel of main.js's own over the graph. All are main.js's. */
 export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, write, startIn, onRead, children }) {
-  const [read, setGraph] = useState(null), graph = useMemo(() => read && without(read, leaving), [read, leaving]), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
+  const [read, setGraph] = useState(null), { held } = useHeld(), graph = useMemo(() => read && without(read, leaving, held), [read, leaving, held]), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
   const load = useRef(null);
   load.current ??= oneAtATime(async () => {
     const { ok, body } = await api('/api/graph', undefined, AbortSignal.timeout(READ_LIMIT));
@@ -135,17 +136,15 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     ${panel && graph && html`<${Overlay} panel=${panel} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
+    ${!panel && html`<${HeldNotes} floating />`}
     <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
   </div>`;
 }
 
-/** The graph without these sessions, as the next reading will most likely be. */
-function without(graph, paths) {
+/** The graph without these sessions and with the presses the user just made, as the next reading will most likely be. */
+function without(graph, paths, held) {
   const keys = new Set(graph.projects.flatMap(({ sessions }) => sessions.filter((session) => paths.has(pathOf(session))).map(({ key }) => key)));
-  if (!keys.size) return graph;
-  const gone = graph.waiting.filter(({ session }) => keys.has(session)), halted = gone.filter(({ kind }) => kind === 'halted').length, asking = gone.filter(({ kind, answering }) => kind !== 'halted' && !answering).length;
-  return { ...graph, projects: graph.projects.map((project) => ({ ...project, sessions: project.sessions.filter(({ key }) => !keys.has(key)) })), waiting: graph.waiting.filter(({ session }) => !keys.has(session)),
-    ...(graph.counts ? { counts: { asking: graph.counts.asking - asking, halted: graph.counts.halted - halted } } : {}) };
+  return { ...graph, projects: keys.size ? graph.projects.map((project) => ({ ...project, sessions: project.sessions.filter(({ key }) => !keys.has(key)) })) : graph.projects, forYou: leftOf(graph.forYou, held, keys) };
 }
 
 // Why the graph is empty, and which setting in the header changes that.
@@ -156,7 +155,7 @@ function Empty({ workspaces, hideAfterHours: hours, phone, quiet }) {
 }
 
 /** The keys of what waits for the user, as each session's state says, and with `asking` the projects whose handover
- * does; the numbers are the graph's `counts`. */
+ * does; the number is For you's. */
 const waitingKeys = (graph, sessions, ...states) => [...new Set([...[...sessions].filter(([, { session }]) => states.includes(session.state)).map(([key]) => key),
   ...states.includes('asking') ? graph.projects.filter(({ takeover }) => takeover?.needsUser).map(({ key }) => key) : []])];
 
@@ -164,7 +163,7 @@ const waitingKeys = (graph, sessions, ...states) => [...new Set([...[...sessions
  * knows of an answer or of an orchestrator's role, so those that stood there stay and `before.led` says who has a role. */
 function queueOf(graph, sessions, before) {
   const asked = new Map(), led = graph.incomplete && before ? before.led : new Set([...graph.projects, ...graph.quiet ?? []].flatMap(({ orchestrator }) => orchestrator ? [orchestrator.conversation.id] : []));
-  for (const { kind, session, at, answering } of graph.waiting) if (kind !== 'halted' && !answering && !asked.has(session)) asked.set(session, at);
+  for (const { kind, session, at, answering } of graph.forYou.decisions) if (kind !== 'stopped' && !answering && !asked.has(session)) asked.set(session, at);
   const waits = waitingKeys(graph, sessions, 'asking').sort((a, b) => (asked.get(a) ?? Infinity) - (asked.get(b) ?? Infinity));
   const keys = new Set([...graph.incomplete && before ? before.queue : [], ...waits]);
   return { queue: [...keys].filter((key) => sessions.has(key) && !sessions.get(key).orchestrates && !led.has(sessions.get(key).session.conversation.id)), asked, led };
@@ -308,17 +307,17 @@ function Ring({ project, text, dim, style, labelTop, pick, upright }) {
     <span class="hub-dot ${took && !upright ? 'took' : ''}" key=${took}></span><span class="hub-label" style=${upright ? { top: `${labelTop}px` } : undefined}><strong title=${name}>${name}</strong><small title=${text}>${text}</small></span></button>`;
 }
 
-// The user's own place: how much waits, and how many sessions stopped. On a phone it stands under the canvas.
+// The user's own place: how many decisions are for them. On a phone it stands under the canvas.
 function You({ graph, sessions, app, phone, inert }) {
-  const { asking: asks, halted: stopped } = graph.counts ?? { asking: 0, halted: 0 };
+  const { count = 0, decisions } = graph.forYou;
   // With the mailbox unread, what is here is not all, so no number and no all clear.
-  const unknown = !graph.counts, elsewhere = !!hiddenWords(graph.workspaces).waiting; // in a hidden workspace, so no all clear either
-  const label = unknown ? 'You, not known just now' : `You, ${asks || 'nothing'} waiting, ${stopped || 'nothing'} stopped`;
+  const unknown = graph.forYou.count === undefined, elsewhere = !!hiddenWords(graph.workspaces).waiting; // in a hidden workspace, so no all clear either
+  const label = unknown ? 'You, not known just now' : `You, ${count ? `${count} for you` : 'nothing for you'}`;
   const props = { type: 'button', 'aria-label': label, 'data-place': YOU, onClick: () => app.pick({ kind: 'you' }) };
-  const more = useRises(asks);
-  if (!phone) return html`<button ...${props} class="you ${asks ? 'asks' : ''}"><span class="you-disc ${more ? 'more' : ''}" key=${more}><strong>You</strong>
-    <span>${unknown ? 'not known' : asks ? `${asks} waiting` : stopped ? '' : elsewhere ? 'none here' : 'all clear'}</span>${stopped > 0 && html`<small>${stopped} stopped</small>`}</span></button>`;
-  const who = waitingKeys(graph, sessions, 'asking', 'halted').map((key) => sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key).name).join(', ');
-  return html`<button ...${props} class="you-bar ${asks ? 'asks' : ''}" inert=${inert}><span class="you-dot">You</span>
-    <span class="you-text"><strong>${unknown ? 'What waits is not known' : [asks && `${asks} waiting for you`, stopped && `${stopped} stopped`].filter(Boolean).join(', ') || 'Nothing is waiting'}</strong><small>${who || (unknown ? 'The mailbox could not be read' : elsewhere ? 'Not counting the hidden workspaces' : 'You are all caught up')}</small></span></button>`;
+  const more = useRises(count);
+  if (!phone) return html`<button ...${props} class="you ${count ? 'asks' : ''}"><span class="you-disc ${more ? 'more' : ''}" key=${more}><strong>You</strong>
+    <span>${unknown ? 'not known' : count ? `${count} for you` : elsewhere ? 'none here' : 'all clear'}</span></span></button>`;
+  const names = [...new Set(decisions.map(({ session }) => session))].map((key) => sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name).filter(Boolean).join(', ');
+  return html`<button ...${props} class="you-bar ${count ? 'asks' : ''}" inert=${inert}><span class="you-dot">You</span>
+    <span class="you-text"><strong>${unknown ? 'What needs you is not known' : count ? `${count} for you` : 'Nothing needs you'}</strong><small>${names || (unknown ? 'The mailbox could not be read' : elsewhere ? 'Not counting the hidden workspaces' : 'You are all caught up')}</small></span></button>`;
 }

@@ -86,7 +86,7 @@ test('a graph the setting leaves empty says so and names the setting', { timeout
   await page.route('**/api/graph', async (route) => {
     // The scene's sessions work or ask, so they would stay: only the setting is the server's here.
     const { hideAfterHours, workspaces } = await (await s.request('/api/graph')).json();
-    await route.fulfill({ json: { projects: [], lines: [], waiting: [], hideAfterHours, workspaces, counts: { asking: 0, halted: 0 } } });
+    await route.fulfill({ json: { projects: [], lines: [], forYou: { decisions: [], count: 0 }, hideAfterHours, workspaces } });
   });
   await s.open();
   await s.show('Graph');

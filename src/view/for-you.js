@@ -1,0 +1,243 @@
+// For you in the panel over the graph: what needs the user, one decision open and the others as a line each (the server's
+// src/for-you.ts lists them). A decision is answered with the controls its session has for it, and what the user presses
+// waits a few seconds in which they can undo it (held-press.js). Shared by You, Summary and Chat. An unsent answer is a
+// draft (answers.js): the conversation's own where it is the session's next message, else the card's.
+import { api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { recordActivity } from './bridge.js';
+import { FollowUp, GroupReply } from './composer.js';
+import { postMessage } from './composer-send.js';
+import { ProjectAsk } from './project-ask.js';
+import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
+import { useAnswer } from './answers.js';
+import { showStatus } from './drafts.js';
+import { forget, holdPress, matterOf, useHeld } from './held-press.js';
+import { namesSessions } from './mentions.js';
+import { saysOf } from './takeover-words.js';
+import { ReplyText } from './reply.js';
+import { FileCard } from './shown-files.js';
+
+/** The one message Continue sends. */
+const CONTINUE = 'Please continue from where you stopped. Finish the work that is left, or reply to the session that waits for you.';
+
+/** What stands above the answer to a session's question: it names the question, because the session may have moved on. */
+function aboveAnswer({ id, text }) {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return `Answer to your question “${line.length > 120 ? `${line.slice(0, 119)}…` : line}” (question ID ${id}):`;
+}
+
+// How long the cards take no click after a form among them left or came: the next one moves under a pointer that was
+// meant for the one that was there. As long as a new permission request waits.
+const SETTLE = PERMISSION_READ_TIME;
+// What a card's buttons stand in: its own row, an approval's, a grouped or follow-up answer's form, or a folder's trust.
+const FORMS = '.actions, .answers, .approval, .composer, .trust';
+// What gives a card its height: it moves the forms below when it comes or goes, also once its own form has gone.
+const PARTS = `.waiting-card, .answers, .asks, .shown-file, ${FORMS}`;
+/**
+ * The ref of the list. It watches the forms themselves, because a card may lose its own and stay. A form added after the
+ * others moves none, except in the orchestrator's section, which has more below it and whose buttons come late. Give a form that something may appear above a key: typing must not make it a new one.
+ */
+function useSettling() {
+  const box = useRef(null);
+  useLayoutEffect(() => {
+    const list = box.current, forms = () => [...list.querySelectorAll(FORMS)], parts = () => [...list.querySelectorAll(PARTS)];
+    let before = forms(), stood = parts(), timer;
+    const observer = new MutationObserver(() => {
+      const now = forms(), stand = parts(), last = now.findLast((form) => before.includes(form));
+      const above = (all) => all.slice(0, all.indexOf(last)), pushed = !!last && (above(stood).length !== above(stand).length || above(stood).some((part, index) => part !== stand[index]));
+      const moved = pushed || (before.length ? before.some((form, index) => form !== now[index]) || now.some((form) => form.closest('.orchestrator') && !before.includes(form)) : now.length > 0);
+      before = now;
+      stood = stand;
+      if (!moved) return;
+      // Straight on the element, so no click falls between this drawing and the next. The keyboard stays where it is.
+      list.style.pointerEvents = 'none';
+      clearTimeout(timer);
+      timer = setTimeout(() => { list.style.pointerEvents = ''; }, SETTLE);
+    });
+    observer.observe(list, { childList: true, subtree: true });
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, []);
+  return box;
+}
+
+const SENT = { sent: 'Sent.', queued: 'Queued for the session’s next turn.' };
+const Outcome = ({ error, sent }) => error ? html`<p class="error" role="status">${error}</p>` : sent ? html`<p class="quiet" role="status">${SENT[sent]}</p>` : '';
+const Receives = ({ label = 'The session receives:', text }) => html`<div class="receives"><span>${label}</span><pre>${text}</pre></div>`;
+/** The answers one press gives, each with a line on it where there is one. */
+const Answers = ({ answers, disabled, press }) => html`<div class="answers">${answers.map(({ label, about }) => html`<button type="button" key=${label} disabled=${disabled} onClick=${() => press(label)}>
+  <strong>${label}</strong>${about && html`<small>${about}</small>`}</button>`)}</div>`;
+/** The field for the user's own words. `other`: it stands under the answers of one press. `useAnswer` gives `answer`. */
+function OwnWords({ answer, other, receives, disabled, note, skip }) {
+  return html`<textarea rows="2" aria-label="Your answer" placeholder=${other ? 'Write another answer…' : 'Write your answer…'} value=${answer.text} disabled=${answer.sending} onInput=${(event) => answer.edit(event.target.value)} />
+    ${receives && answer.whole && html`<${Receives} text=${answer.whole} />`}${note}
+    <div class="actions" key="actions">${skip}<button type="button" class="primary" disabled=${disabled || answer.sending || !answer.text.trim()} onClick=${() => answer.send()}>${answer.sending ? 'Sending…' : 'Send answer'}</button></div>`;
+}
+
+// Each kind of decision has its body here. `hold(words, run)` makes a press wait, `failed` says that the card already tells why the last
+// one failed, and `writing` that the user chose Other answer.
+
+function Question({ item, session, app, hold, failed, writing }) {
+  const above = aboveAnswer(item), [read, setRead] = useState(0); // the graph's readings after a send from here
+  const answer = useAnswer(`question:${item.id}`, { hold, message: (text) => `${above}\n\n${text.trim()}`, done: async () => { await app.reloadBar(); setRead((count) => count + 1); },
+    post: (payload) => postMessage(session, { ...payload, decision: item.id }) });
+  // Still listed with no answer on its way, as after one was taken out of the queue or the queue stopped: open again.
+  const waited = useRef(false);
+  useEffect(() => { if ((waited.current || read) && !item.answering) answer.reopen(); waited.current = !!item.answering; }, [item.answering, read]);
+  const later = item.laterMessages, { choices } = item, error = failed ? '' : answer.error;
+  return html`<p class="when">Asked ${time(item.at)}${later ? `, before ${later} newer message${later === 1 ? '' : 's'}` : ''}</p>
+    ${item.also && html`<p class="also">It also wrote: <span>${item.also}</span></p>`}
+    ${item.files?.map((file) => html`<${FileCard} key=${file.id} file=${file} from=${session.title} />`)}
+    ${item.answering ? html`<p class="quiet" role="status">Your answer waits in this session’s queue, or is being sent. To change it, remove it from the queue in Chat.</p>`
+      : answer.sent ? html`<${Outcome} sent=${answer.sent} />` : html`
+        ${choices.length > 0 && html`<${Answers} answers=${choices.map((label) => ({ label }))} disabled=${answer.sending} press=${(label) => answer.send(label)} />`}
+        ${(!choices.length || writing || answer.text) ? html`<${OwnWords} answer=${answer} other=${choices.length > 0} receives />` : html`<p class="receives">The session receives your answer under this line: “${above}”</p>`}`}
+    <${Outcome} error=${error} />
+    ${(error || failed) && !item.answering && html`<p class="quiet">The question stays open. If Chat shows your answer, dismiss the question; otherwise send again.</p>`}`;
+}
+
+// The session needs another project. Its buttons send the messages the card shows (project-ask.js).
+const Project = ({ item: { ask, answering }, session, app, hold }) => html`<p class="when">${answering ? 'Your request is on its way.' : `${ask.rev ? 'You answered' : 'In its status, written'} ${time(ask.at)}`}</p>
+  <${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${app.reloadBar} hold=${hold} settled=${() => forget(ask.id)} />`;
+
+function Stopped({ item, session, orchestrates, app, hold, failed, writing }) {
+  // Kept per stop: a retry repeats its request, and the next stop's Continue is a new message.
+  const go = useAnswer(`continue:${session.key}:${item.replyRevision}`, { hold, post: (payload) => postMessage(session, { ...payload, decision: item.id }), done: app.reloadBar });
+  const next = session.report?.next ?? [], choose = async (choice) => {
+    const { ok, body } = await api(`${pathOf(session)}/graph`, { choice, replyRevision: item.replyRevision });
+    await app.reloadBar();
+    return ok ? '' : body.error || 'The choice could not be saved.';
+  };
+  const end = orchestrates ? 'Close' : 'Mark as finished', press = (label) => label === 'Continue' ? go.send(CONTINUE, 'Continue') : hold(label, () => orchestrates ? choose('closed') : app.finishSession(session, true));
+  return html`<p class="when">Last active ${since(item.at)}, with no question and nothing to wait for</p>
+    ${next.length ? html`<p>Still to do:</p><ul>${next.map((step) => html`<li>${step}</li>`)}</ul>` : session.lastReply ? html`<p class="asked">${session.lastReply}</p>` : ''}
+    ${item.answering || go.sent ? html`<p class="quiet" role="status">It has your message.</p>` : html`<${Receives} label="Continue sends:" text=${CONTINUE} />
+      <${Answers} disabled=${go.sending} press=${press} answers=${[{ label: 'Continue' }, { label: end, about: orchestrates ? 'It leaves the graph. The session and its worktree stay as they are.' : 'It moves to Finished. The session and its worktree stay as they are.' }]} />
+      ${(writing || (go.text && go.text !== CONTINUE)) && html`<${OwnWords} answer=${go} other />`}
+      <div><button type="button" class="link" title="Hide it from this list until tomorrow" onClick=${async () => go.fail(await choose('later'))}>Remind me tomorrow</button></div>`}
+    <${Outcome} error=${failed ? '' : go.error} />`;
+}
+
+// A reply to the session's own words: one question of Claude Code's, whose options are answers here, or a reply that
+// asks. In the user's words it is the conversation's next message, so it is the conversation's own draft, as in Chat and in Workspace.
+function Reply({ item, session, app, question, below, hold, failed }) {
+  const path = pathOf(session), post = (payload) => postMessage(session, question ? { ...payload, answerTo: question.id } : { ...payload, decision: item.id });
+  // An option is not the draft: words the user left in the message box stay there.
+  const option = useAnswer(`option:${item.id}`, { hold, post, done: app.refresh, question: question?.id });
+  const options = question?.options.length > 0 && html`<${Answers} disabled=${option.sending || !!option.sent} press=${(label) => option.send(label)} answers=${question.options.map(({ label, description }) => ({ label, about: description }))} />`;
+  return html`${options}${option.sent ? html`<${Outcome} sent=${option.sent} />` : html`<${Outcome} error=${failed ? '' : option.error} />
+    ${below ? html`<p class="quiet">Answer ${options ? 'in your own words ' : ''}in the message box below.</p>` : html`<${ReplyHere} path=${path} session=${session} app=${app} question=${question} post=${post} other=${!!options} hold=${hold} failed=${failed} />`}`}`;
+}
+function ReplyHere({ path, session, app, question, post, other, hold, failed }) {
+  const answer = useAnswer(path, { hold, post, question: question?.id, about: question?.id ?? session.asked, status: session.status, done: app.refresh });
+  if (answer.sent) return html`<${Outcome} sent=${answer.sent} />`;
+  // Only the message box shows files and the references of named sessions, and sends exactly what it shows.
+  if (answer.files.length || namesSessions(path, answer.text)) return html`<p>Your unsent message to this session has ${answer.files.length ? 'files' : 'mentions of other sessions'}. Finish it in Chat.</p>
+    <div class="actions" key="actions"><button type="button" class="primary" onClick=${() => app.pick({ kind: 'session', tab: 'chat' }, session.conversation)}>Open Chat</button></div>
+    <${Outcome} error=${answer.error} />`;
+  // Words left in the message box before this was asked answer it only once the user says so.
+  const earlier = !!question && !!answer.text && answer.draftQuestion !== question.id;
+  return html`<${OwnWords} answer=${answer} other=${other} disabled=${earlier} note=${earlier && html`<p class="quiet">This is your unsent message from before the question. Edit it to answer.</p>`} />
+    <${Outcome} error=${failed ? '' : answer.error} />`;
+}
+
+// A request or a reply that asks, from the conversation's own snapshot, with the controls the conversation itself has: what
+// is asked shows whole, or can only be denied.
+function Request({ item, session, app, stamp, below, hold, failed }) {
+  const [snapshot, setSnapshot] = useState(null), [error, setError] = useState('');
+  const shown = useRef(true), offered = useRef(false);
+  const load = async () => {
+    const { ok, body } = await api(pathOf(session));
+    if (!shown.current) return;
+    // Before the drawing, which may close the form that shows the draft.
+    if (ok && body.session) { showStatus(pathOf(session), body.session.status); setSnapshot(body); }
+    setError(ok && body.session ? '' : body.error || 'What it asks could not be read.');
+  };
+  useEffect(() => { shown.current = true; load(); return () => { shown.current = false; }; }, [stamp]);
+  const own = { ...app, refresh: () => Promise.all([load(), app.reloadBar()]) }, asks = snapshot?.session, blocks = snapshot?.blocks ?? [];
+  if (!asks) return html`<p class=${error ? 'error' : 'quiet'} role="status">${error || 'Reading what it asks…'}</p>`;
+  const { permissionRequest, prompt, cannotSend } = asks, given = { session: asks, app: own, hold }, step = [...pendingApprovals(blocks), ...pendingFollowUps(blocks)].find(({ approval }) => approval.requestId === item.requestId);
+  let body;
+  if (item.kind === 'approval') body = permissionRequest?.requestId === item.requestId ? html`<${PermissionRequest} request=${permissionRequest} ...${given} />` : step && html`<${Step} step=${step} ...${given} />`;
+  else if (item.kind === 'follow-up') body = step && html`<${FollowUp} approval=${step.approval} failed=${failed} ...${given} />`;
+  else if (item.kind === 'prompt') body = html`<p>${prompt?.reason || cannotSend || 'It waits at a prompt. Open the session to answer it.'}</p>`;
+  else if (cannotSend) body = html`<p class="quiet">${cannotSend}</p>`;
+  else if (item.kind === 'form') {
+    if (prompt?.group?.id === item.requestId) body = html`<${GroupReply} group=${prompt.group} failed=${failed} ...${given} />`;
+    else if (prompt?.question?.id === item.requestId) body = html`<${Reply} item=${item} question=${prompt.question} below=${below} failed=${failed} ...${given} />`;
+  } else if (asks.asked === item.asked) {
+    const last = blocks.findLast((block) => block.kind === 'agent')?.text;
+    body = html`${last && html`<div class="asks"><${ReplyText} text=${last} session=${asks} /></div>`}<${Reply} item=${item} below=${below} failed=${failed} ...${given} />`;
+  }
+  if (body) offered.current = true;
+  return html`<p class="when">Since ${time(item.at)}</p>
+    ${body || html`<p class="quiet" role="status">${offered.current ? 'Nothing more to answer here just now.' : 'This was just answered, or the session asks something else now.'}</p>`}
+    ${error && html`<p class="error" role="status">${error}</p>`}`;
+}
+
+// A start or handover of an orchestrator that goes no further without the user. Its buttons stand in the panel's own section, with every message.
+const Handover = ({ takeover, see }) => html`<p>${saysOf(takeover)}</p>${takeover.problem && html`<p class="asked">${takeover.problem}</p>`}
+  <div class="actions" key="actions"><button type="button" class="primary" onClick=${see}>See what it needs</button></div>`;
+
+const BODIES = { question: Question, project: Project, stopped: Stopped, handover: Handover };
+const LONG = 140; // characters of a heading that still reads as one
+
+/** The open decision. `where` names the session, and `see` opens it, when the card is not on that session's own panel. */
+function Decision({ item, place, where, see, session, app, ...own }) {
+  const [writing, setWriting] = useState(false), [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
+  const { back } = useHeld(), matter = matterOf(item), returned = back.get(matter);
+  const hold = (words, run, draft) => holdPress({ id: matter, words, to: own.name, session: item.session, draft, run });
+  const put = async (action) => {
+    setBusy(true);
+    recordActivity(`decision.${action}`, { phase: 'started', target: 'graph' });
+    const { ok, body, unanswered } = await api(`/api/for-you/${action}`, { id: item.id });
+    recordActivity(`decision.${action}`, ok ? { phase: 'succeeded', target: 'graph' } : { phase: 'failed', target: 'graph', code: unanswered ? 'network-error' : 'request-failed' });
+    if (ok) { forget(matter); own.moveOn?.(); }
+    await app.reloadBar();
+    setFailure(ok ? '' : body.error || 'The choice could not be saved.');
+    setBusy(false);
+  };
+  const says = item.kind === 'question' ? item.text : item.says, other = (item.kind === 'question' && item.choices.length > 0) || item.kind === 'stopped';
+  return html`<article class="waiting-card decision" aria-label=${item.says}>
+    <header><span class="from" title=${where}>${where ?? ''}</span>${see && item.kind !== 'handover' && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>
+    <h4 class=${says.length > LONG ? 'long' : ''}>${says}</h4>
+    ${returned && html`<p class="error" role="alert">Your answer “${returned.words}”: ${returned.reason}</p>`}
+    <${BODIES[item.kind] ?? Request} item=${item} session=${session} app=${app} hold=${hold} failed=${!!returned} writing=${writing} see=${see} ...${own} />
+    ${failure && html`<p class="error" role="status">${failure}</p>`}
+    ${!item.answering && html`<footer>${other && html`<button type="button" class="ghost" aria-pressed=${writing} onClick=${() => setWriting(!writing)}>Other answer</button>`}<span class="spacer"></span>
+      ${own.moveOn && html`<button type="button" class="ghost" disabled=${busy} title="Put it at the end of the list" onClick=${() => put('later')}>Later</button>`}
+      <button type="button" class="ghost" disabled=${busy} title="Take this off your list for good. The session gets no message." onClick=${() => put('dismiss')}>Dismiss</button></footer>`}
+  </article>`;
+}
+
+/**
+ * The decisions `items`, in their order: the first is open until the user opens another, and stays open when new ones come before it.
+ * `sessions` gives each its session by key. `see` opens a decision's session, or its project's panel, for a list of several
+ * sessions. Keep it mounted with no items too, so that a card that arrives settles. `stamp` changes with each reading of
+ * the graph. `takeovers` gives a handover's project by key, only where the list can have one. `below`: the session's
+ * message box stands under the list and takes its next message. `children` stand under the cards and settle with them.
+ */
+export function Deck({ items, sessions, takeovers, app, stamp, see, below, children }) {
+  const cards = items.flatMap((item) => {
+    const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : sessions.get(item.session);
+    return found && (item.kind !== 'handover' || takeover) ? [{ item, found, takeover: takeover?.takeover }] : [];
+  });
+  const { back, returned } = useHeld(), [, draw] = useState(0), current = useRef(null), seen = useRef(returned);
+  // What an Undo or a failed send gave back opens again.
+  if (returned !== seen.current && cards.some(({ item }) => matterOf(item) === returned.id)) { seen.current = returned; current.current = returned.id; }
+  const open = cards.find(({ item }) => matterOf(item) === current.current) ?? cards.find(({ item }) => !item.answering) ?? cards[0];
+  current.current = open ? matterOf(open.item) : null;
+  const pick = (item) => { current.current = matterOf(item); draw((count) => count + 1); };
+  const box = useSettling();
+  // A keyboard that opens leaves the cards less room: the field it writes in stays in sight.
+  useEffect(() => {
+    const keep = () => { if (box.current?.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' }); };
+    addEventListener('resize', keep);
+    return () => removeEventListener('resize', keep);
+  }, []);
+  const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below}
+    place=${cards.length > 1 ? `${cards.indexOf(open) + 1} of ${cards.length}` : ''} where=${see && whereOf(open.found)} see=${see && (() => see(open.item.session))} moveOn=${cards.length > 1 ? () => pick((cards.find((card) => card !== open && !card.item.answering) ?? cards.find((card) => card !== open)).item) : undefined} />`;
+  return html`<div class="waiting-list" ref=${box}>${opened}
+    ${cards.length > 1 && html`<ul class="decision-lines">${cards.filter((card) => card !== open).map(({ item, found }) => html`<li key=${item.id}><button type="button" onClick=${() => pick(item)}>
+      <span>${item.says}</span><small>${[see && found.name, item.answering ? 'your answer is on its way' : back.has(matterOf(item)) ? 'not sent' : item.later && 'later'].filter(Boolean).join(' · ')}</small></button></li>`)}</ul>`}
+    ${children}</div>`;
+}
+const whereOf = ({ name, project }) => project && project !== name ? `${project} · ${name}` : name;

@@ -4,6 +4,7 @@ import { agentTarget, recordActivity } from './bridge.js';
 import { useHoldReload, useReloadState } from './refresh.js';
 import { closeDraft, editDraft, openDraft, settleSend, showStatus, startSend } from './drafts.js';
 import { useAnswer } from './answers.js';
+import { forgetDraft, useHeld } from './held-press.js';
 import { followUpKind, postMessage } from './composer-send.js';
 import { AskAProject } from './project-ask.js';
 import { useAttachments } from './attachments.js';
@@ -24,7 +25,7 @@ export function QuestionChoices({ question, selected, choose }) {
 
 // Claude's daemon resolves the whole prompt with one string under its first question. Its button sends by a click handler:
 // Relay's sandbox blocks native form submission before it dispatches a submit event.
-export function GroupReply({ group, session, app }) {
+export function GroupReply({ group, session, app, hold, failed }) {
   const combined = (answers) => group.questions.map((q, i) => `${i + 1}. ${q.text}\n${answers[i]}`).join('\n\n');
   // The draft's one text holds an answer per question.
   const answersIn = (text) => {
@@ -39,7 +40,7 @@ export function GroupReply({ group, session, app }) {
     return outcome;
   };
   const answer = useAnswer(`${pathOf(session)}:group:${group.id}`, { post, message: (text) => combined(answersIn(text)),
-    done: () => { app.refresh(); app.reloadBar(); } });
+    done: async () => { const read = app.refresh(); app.reloadBar(); if (hold) await read; }, hold: hold && ((_, run) => hold('Your answers', run)) });
   const answers = answersIn(answer.text), { sending, sent, error } = answer;
   const fields = useRef(null);
   const answered = answers.filter((own) => own.trim()).length;
@@ -70,13 +71,13 @@ export function GroupReply({ group, session, app }) {
     <div class="composer-row"><span class="quiet" role="status">${answered} of ${answers.length} answered</span><span class="spacer"></span>
       ${complete ? html`<button type="button" class="primary" disabled=${sending} onClick=${() => answer.send()}>${sending ? 'Sending…' : 'Send answers'}</button>`
         : html`<button type="button" onClick=${showUnanswered}>Go to question ${nextUnanswered + 1}</button>`}</div>
-    ${error && html`<p class="error" role="status">${error}</p>`}
+    ${error && !failed && html`<p class="error" role="status">${error}</p>`}
   </div>`;
 }
 
 // The snapshot keeps an answered question, and so this card and its notice, until the rollout shows the reply. A
-// dismissed question leaves the next snapshot, so the conversation (`dismissed`) shows that notice.
-export function FollowUp({ approval, session, app, dismissed }) {
+// dismissed question leaves the next snapshot, so the conversation (`dismissed`) shows that notice; without it the form has no Dismiss.
+export function FollowUp({ approval, session, app, dismissed, hold, failed }) {
   const target = agentTarget(session.conversation?.agent);
   const post = async (activity, payload) => {
     recordActivity(activity, { phase: 'started', target });
@@ -85,7 +86,7 @@ export function FollowUp({ approval, session, app, dismissed }) {
     return outcome;
   };
   const refresh = async () => { await app.refresh(); app.reloadBar(); };
-  const answer = useAnswer(`${pathOf(session)}:answer:${approval.requestId}`, { post: ({ text }) => post('question.reply', { text }), done: refresh });
+  const answer = useAnswer(`${pathOf(session)}:answer:${approval.requestId}`, { post: ({ text }) => post('question.reply', { text }), done: refresh, hold });
   const [dismissing, setDismissing] = useState(false), { text, edit, error } = answer, busy = answer.sending || dismissing;
   const dismiss = async () => {
     setDismissing(true);
@@ -101,9 +102,9 @@ export function FollowUp({ approval, session, app, dismissed }) {
     <textarea rows="2" aria-label="Your answer" placeholder="Choose an option or type your answer…" value=${text}
       disabled=${busy} onInput=${(e) => edit(e.target.value)} />
     <div class="composer-row"><span class="spacer"></span>
-      <button type="button" disabled=${busy} onClick=${dismiss}>Dismiss</button>
+      ${dismissed && html`<button type="button" disabled=${busy} onClick=${dismiss}>Dismiss</button>`}
       <button type="button" class="primary" disabled=${busy || !text.trim()} onClick=${() => answer.send()}>Send reply</button></div>
-    ${error && html`<p class="error" role="status">${error}</p>`}
+    ${error && !failed && html`<p class="error" role="status">${error}</p>`}
   </div>`;
 }
 
@@ -123,7 +124,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   const [files, setFiles] = useState(() => initialFiles?.length ? initialFiles : kept?.files ?? []);
   const mounted = useRef(true);
   const [error, setError] = useReloadState(`${key}:error`, () => kept?.error ?? '');
-  const [sending, setSending] = useState(opened.sending);
+  // Out, or held by a card that sends this same draft (held-press.js), so that it goes once.
+  const { held } = useHeld(), [isOut, setSending] = useState(opened.sending), sending = isOut || held.some(({ draft }) => draft === path);
   // On a phone the composer folds behind a small button so the conversation has the screen (view.css); it opens with
   // text the page brought back, and folds again once a send is confirmed. Wider layouts always show it.
   const [open, setOpen] = useReloadState(`${key}:open`, () => !panel && (!!initial || !!initialFiles?.length || !!kept?.text || !!kept?.files?.length)), message = useRef(null);
@@ -220,6 +222,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
     if (!canSend || sending || resuming || (answerTo && promptChanged)) return;
     setSending(true);
     setOffer(null);
+    forgetDraft(path);
     // A retry uses the same request ID until the draft, its mentions or delivery choice changes.
     const delivered = mentions.message;
     const requestId = startSend(path, { text: delivered, draft: text, answerTo });
@@ -234,15 +237,16 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   // `failure`: what to show for a send that failed; the draft keeps it until its text changes or another send starts.
   // `delivered`: the message the send carried, with any mentions' references; the queued notice waits for the
   // conversation to show it.
-  settle.current = ({ ok, body, read }, failure, sent, delivered = sent) => {
+  settle.current = ({ ok, body, read }, failure, sent, delivered = sent, about, sentFiles) => {
     setSending(false);
     // On a failure the error and the typed text stay.
     if (read) return setError(failure);
     if (!ok && body.staleClaim) { offerClear(stopped ? 'send' : 'resume', body.error); return app.refresh(); }
     if (!ok) { setError(failure); return app.refresh(); }
     setError('');
-    setFiles([]);
-    setOpen(false);
+    // A card may have sent the draft's text while files were added here.
+    setFiles((current) => current === sentFiles ? [] : current);
+    if (latest.current.text === sent && latest.current.files === sentFiles) setOpen(false);
     app.sent();
     setQueued(claude && body.status === 'queued' ? (body.attachmentId ? { attachmentId: body.attachmentId } : delivered) : null);
     setDraft((current) => current.text === sent ? { ...current, text: '' } : current);

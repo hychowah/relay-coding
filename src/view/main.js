@@ -20,6 +20,7 @@ import { agentTarget, connectBridge, recordActivity } from './bridge.js';
 import { connectUpdates } from './updates.js';
 import { keepForReload, restored, takeReloadValue, watchVersion } from './refresh.js';
 import { UsageMenu, useUsage } from './usage.js';
+import { HeldNotes } from './held-press.js';
 import { ViewSwitch, rememberView, rememberedView } from './view-switch.js';
 import { HideAfter } from './hide-after.js';
 import { ShownWorkspaces } from './shown-workspaces.js';
@@ -43,7 +44,7 @@ const state = {
   // The bars about what the user finished in the graph (finish.js): the last one, {session, name, questions, saved}, for its
   // Undo, and {name, reason} for each that failed. And the paths of the sessions that leave the graph with a finish it has not read yet.
   finished: [], leaving: new Set(),
-  graphWaiting: undefined, // how much waits in the graph; null when that could not be told
+  graphWaiting: undefined, // the graph's For you; null when it could not be read
   snapshot: null, snapshotError: '', notice: '', text: '',
   barOpen: !narrow.matches, browserRoot: null, alignedPath: '', folderPickerOpen: false,
 };
@@ -212,7 +213,7 @@ const loadBar = () => {
 // apart and after the sidebar's first answer, so a slow or failing graph holds up nothing here.
 const readWaiting = oneAtATime(async () => {
   const { ok, body } = await api('/api/graph/waiting', undefined, AbortSignal.timeout(60_000));
-  update({ graphWaiting: ok ? body.count ?? null : null });
+  update({ graphWaiting: ok ? body : null });
 });
 // Conversations can change without an event, even while a different one is open.
 const refreshRows = () => {
@@ -434,7 +435,11 @@ const app = {
     return loadSnapshot();
   },
   // After the user's own start, send or stop.
-  reloadBar: () => state.view === 'graph' ? readGraph() : loadBar(),
+  reloadBar() {
+    if (state.view === 'graph') return readGraph();
+    if (state.graphWaiting !== undefined) readWaiting();
+    return loadBar();
+  },
   toggleBar() {
     update({ barOpen: !state.barOpen });
     recordActivity('sidebar.toggle', { phase: 'succeeded', target: state.barOpen ? 'open' : 'closed' });
@@ -506,6 +511,7 @@ function App() {
       destinations=${root && space === root.targetId ? (bar?.sessions ?? []).filter((row) => row.worktreeFolder === root.folder) : []}
       opened=${path} snapshotError=${snapshotError} special=${special} app=${app} barOpen=${barOpen}>${main}</${Workbench}></main>
     </div>
+    ${!inGraph && html`<${HeldNotes} boxed=${path} floating />`}
     ${inGraph && html`<${GraphView} chat=${chat} write=${write} usage=${usage} />`}
     ${state.folderPickerOpen && html`<${FolderPicker} app=${app} />`}
     ${stopConfirmation}

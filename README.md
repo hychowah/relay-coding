@@ -31,9 +31,10 @@ about what they do now. The lines show who waits for whom:
 | Red | The newest message was not delivered |
 | Grey | Nothing is due |
 
-**What waits for you** is one list for all projects: questions, approvals, sessions that need another project, and
-sessions that stopped before they finished. Choose **You** to open it. You answer there, and the answer goes straight
-to the session. While you work in one project, the number on **Graph** says how much waits.
+**For you** is one list for all projects: questions, approvals, sessions that need another project, and sessions that
+stopped before they finished. Choose **You** to open it. It shows one decision at a time. You answer there, you have
+5 seconds to undo, and then the answer goes to the session. While you work in one project, the number on **Graph** says
+how much there is for you.
 
 **Choose a session** to read what it is for, which steps are done, what you decided and its latest messages with other
 sessions. Its chat is one click further.
@@ -43,7 +44,7 @@ itself when it gets work. You can hide projects, and choose how long a session a
 
 **On a phone** the same projects stand under each other, with **You** at the bottom.
 
-<img src="docs/images/phone.png" alt="The graph on a phone: four projects under each other with their sessions and what each does now, two projects at rest, and You at the bottom with one question and one stopped session." width="340"> <img src="docs/images/waiting.png" alt="The list Waiting for you on a phone. One session asks how to round half an egg and offers two answers. Another needs the project trail-api to change, with the buttons Ask trail-api, Keep it in trail-map and Dismiss." width="340">
+<img src="docs/images/phone.png" alt="The graph on a phone: four projects under each other with their sessions and what each does now, two projects at rest, and You at the bottom with two decisions for you." width="340"> <img src="docs/images/waiting.png" alt="The list For you on a phone. The open decision asks whether to go on with a session that stopped, says what is left to do, and offers Continue and Mark as finished. Two more stand under it, a line each: a question about half an egg, and a session that needs another project." width="340">
 
 [More about the graph](docs/using.md#workspace-and-graph)
 

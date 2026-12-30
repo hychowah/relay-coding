@@ -101,10 +101,11 @@ test('on a phone a question has one field: its card’s when that names the ques
   });
   await page.route('**/messages', (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, status: 'sent' } }); });
   const answer = await (await s.request('/api/graph')).json();
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, waiting: [...answer.waiting, { kind: 'request', session: side, at: Date.now() }] } }));
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { ...answer.forYou, decisions: [...answer.forYou.decisions, { kind: 'form', id: 'q1', requestId: 'q1', session: side, at: Date.now(), says: 'It asks' }] } } }));
   await s.openGraph();
   // The mailbox's question: the answer in its card says which question it is for.
   await s.node('Read the new export format').tap();
+  await overlay(page).getByRole('button', { name: 'Other answer' }).tap();
   await overlay(page).getByRole('textbox', { name: 'Your answer' }).waitFor();
   await box(page).getByRole('button', { name: 'Message' }).waitFor();
   assert.equal(await overlay(page).getByRole('textbox').count(), 1);
@@ -115,14 +116,14 @@ test('on a phone a question has one field: its card’s when that names the ques
   await overlay(page).getByRole('button', { name: 'Close' }).tap();
   // The session's own question: its next message answers it, with the question's name.
   await s.node('Pick a colour').tap();
-  await overlay(page).getByText('Answer in the message box below.').waitFor();
+  await overlay(page).getByText('Answer in your own words in the message box below.').waitFor();
   assert.deepEqual([await overlay(page).getByRole('textbox').count(), await message(page).getAttribute('placeholder')], [1, 'Or answer in your own words']);
-  await overlay(page).locator('.waiting-card').getByText('Which colour?').waitFor();
+  await overlay(page).locator('.waiting-card').getByText('It asks').waitFor();
   assert.doesNotMatch(await box(page).innerText(), /^0$/m);
   // A message with files answers nothing, and says so.
   await box(page).locator('input[type=file]').setInputFiles({ name: 'blue.txt', mimeType: 'text/plain', buffer: Buffer.from('blue') });
   await box(page).getByText('It does not answer the question.').waitFor();
-  await overlay(page).locator('.waiting-card').getByText('Which colour?').waitFor();
+  await overlay(page).locator('.waiting-card').getByText('It asks').waitFor();
   await box(page).getByRole('button', { name: /^Remove/ }).tap();
   await box(page).getByRole('radio', { name: 'Green' }).check();
   await box(page).getByRole('button', { name: 'Send reply' }).tap();
@@ -152,7 +153,7 @@ test('the lists of the box show whole in a low panel, and a question that comes 
   await box(page).getByRole('button', { name: /Claude Code/ }).tap();
   await message(page).focus();
   askUser(s.db, side, { question: 'Which coast first?', choices: ['North', 'South'] });
-  await overlay(page).locator('.waiting-card').getByText('Which coast first?').waitFor();
+  await overlay(page).locator('.waiting-card').getByRole('heading', { name: 'Which coast first?' }).waitFor();
   await page.keyboard.type(' coast');
   assert.equal(await message(page).inputValue(), 'Look at the north coast');
   assert.deepEqual(s.failures, []);
@@ -186,7 +187,7 @@ test('on a phone the ask card is short, and shows both messages whole before the
   const [ask, tell] = await texts.allInnerTexts();
   assert.equal(await texts.evaluateAll((all) => all.every((one) => one.scrollHeight <= one.clientHeight + 1 && one.scrollWidth <= one.clientWidth + 1)), true, 'nothing is cut');
   await card.getByRole('button', { name: 'Ask ledger' }).tap();
-  for (let tries = 0; tries < 100 && s.daemon.requests.length < 2; tries++) await page.waitForTimeout(50);
+  for (let tries = 0; tries < 200 && s.daemon.requests.length < 2; tries++) await page.waitForTimeout(50);
   assert.deepEqual(s.daemon.requests.map(({ text }) => text), [ask, tell]);
   assert.deepEqual(s.failures, []);
 });

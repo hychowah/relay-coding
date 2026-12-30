@@ -213,7 +213,7 @@ test('a change in the row moves no view that is the user’s, and a project alon
   await stays('the row came back');
   assert.equal(await page.locator('.graph-rest').evaluate((row) => row.clientHeight), 56);
   // Everything at rest: only you and the row, and the first to work rises.
-  await s.change(() => { s.answer.projects = []; s.answer.lines = []; s.answer.waiting = []; s.answer.features = []; });
+  await s.change(() => { s.answer.projects = []; s.answer.lines = []; s.answer.forYou = { decisions: [], count: 0 }; s.answer.features = []; });
   await s.settled();
   assert.deepEqual([await page.locator('.graph .you').count(), await page.locator('.graph-map > .hub, .graph-map > .node').count()], [1, 0]);
   const from = await s.ring('blog');

@@ -28,7 +28,7 @@ export const sessionInput = z.strictObject({
   resume: z.boolean().default(true).describe("Reopen the same saved session if stopped. Set false for live-only delivery."),
   body: messageBody.max(SESSION_BODY_LIMIT),
   inReplyTo: z.uuid().transform(id => id.toLowerCase()).optional().describe("The message ID this answers."),
-  kind: z.enum(MESSAGE_KINDS).optional().describe("What this message is. Send finished work as hand-back, review results as findings, and merged once the work is in. wait says you have the message and will deal with it later, and leaves it open. Without it, a reply counts as answer and anything else as note."),
+  kind: z.enum(MESSAGE_KINDS).optional().describe("What this message is. Send finished work as hand-back, what a session must fix in its work as findings, and merged once the work is in. wait says you have the message and will deal with it later, and leaves it open. Tell an orchestrator what you found with note. Without it, a reply counts as answer and anything else as note."),
 });
 const script = fileURLToPath(import.meta.url);
 

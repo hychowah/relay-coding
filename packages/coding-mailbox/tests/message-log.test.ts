@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { delivered, openLog, record, Undelivered, type Address, type MessageKind } from "../src/message-log.ts";
+import { adoptOpenMessages, delivered, finishedKind, openLog, openMessages, record, Undelivered, type Address, type MessageKind } from "../src/message-log.ts";
 import { claudeAgents } from "../../../tests/claude-stand-in.ts";
 import { mailboxSessions } from "./mailbox-sessions.ts";
 
@@ -148,4 +148,92 @@ test("a merge settles the change however its message ends, and a findings messag
     await send(lead, worker, "merged", new Undelivered(outcome, "Gone"));
     assert.deepEqual(due(), ["question"], outcome);
   }
+});
+
+test("findings wait for a reply only from one that hands work back, so not from an orchestrator", async t => {
+  const root = mkdtempSync(join(tmpdir(), "message-log-")), mail = join(root, "mail"), db = openLog(mail);
+  t.after(() => { db.close(); rmSync(root, { recursive: true }); });
+  const [lead, other, worker, peer] = Array.from({ length: 4 }, (): Address => `claude:${randomUUID()}`);
+  const holds = (project: string, session: Address | null, at = 1) => db.prepare("INSERT OR REPLACE INTO orchestrators (project, session, changed_at) VALUES (?, ?, ?)").run(project, session, at);
+  const send = async (from: Address, to: Address | undefined, kind: MessageKind, role?: string) => {
+    const id = randomUUID();
+    record(db, { id, from, to, role, kind, body: kind }, to ? "sending" : "waiting");
+    if (to) await delivered(db, id, async () => ({}));
+    return id;
+  };
+  const due = (id: string) => db.prepare("SELECT reply_due FROM session_messages WHERE id = ?").get(id)!.reply_due === 1;
+  holds("/srv/a", lead);
+  holds("/srv/b", other);
+
+  const told = await send(worker, lead, "findings"), asked = [await send(worker, lead, "hand-back"), await send(worker, lead, "request"), await send(worker, lead, "question")];
+  assert.deepEqual([due(told), finishedKind(db, told)], [false, "answer"]);
+  assert.deepEqual(openMessages(db, lead).messages.map(({ id }) => id), asked, "an orchestrator still has all else to deal with");
+  assert.ok(due(await send(lead, worker, "findings")), "a worker fixes them and hands back again");
+  assert.ok(due(await send(peer, worker, "findings")), "a review between two sessions");
+
+  // Two orchestrators: only what one handed to the other can have findings to fix.
+  assert.ok(!due(await send(other, lead, "findings")));
+  await send(lead, other, "hand-back");
+  const fix = await send(other, lead, "findings");
+  assert.ok(due(fix));
+  await send(lead, other, "hand-back");
+  assert.ok(!due(fix));
+  holds("/srv/b", peer);
+  const again = await send(peer, lead, "findings");
+  assert.ok(due(again), "also from the next orchestrator there");
+  await send(peer, lead, "merged");
+  assert.deepEqual([due(again), due(await send(peer, lead, "findings"))], [false, false], "until that work is merged");
+  const lost = randomUUID();
+  record(db, { id: lost, from: lead, to: peer, kind: "hand-back", body: "Lost" });
+  await delivered(db, lost, async () => { throw new Undelivered("failed", "Gone"); }).catch(() => {});
+  assert.ok(!due(await send(peer, lead, "findings")), "nor on work that never arrived");
+  holds("/srv/b", other);
+
+  // While nobody holds the role, the next orchestrator still gets the text, once.
+  holds("/srv/c", null);
+  const left = await send(worker, undefined, "findings", "/srv/c");
+  assert.ok(!due(left));
+  holds("/srv/c", peer, Date.now() + 1);
+  assert.deepEqual([1, 2].map(() => openMessages(db, peer).messages.filter(({ id }) => id === left).length), [1, 0]);
+
+  // A mailbox process from before this rule leaves them due: the next opening of the log, which every send does, or look closes them.
+  const older = () => db.prepare("UPDATE session_messages SET reply_due = 1 WHERE id = ?").run(told);
+  older();
+  openLog(mail).close();
+  assert.ok(!due(told));
+  older();
+  assert.ok(!openMessages(db, lead).messages.some(({ id }) => id === told));
+});
+
+test("findings a session still had to fix stay due when it becomes the orchestrator", async t => {
+  const root = mkdtempSync(join(tmpdir(), "message-log-")), mail = join(root, "mail"), db = openLog(mail);
+  t.after(() => { db.close(); rmSync(root, { recursive: true }); });
+  const [lead, worker, peer, next] = Array.from({ length: 4 }, (): Address => `claude:${randomUUID()}`);
+  const holds = (session: Address, at: number) => db.prepare("INSERT OR REPLACE INTO orchestrators (project, session, changed_at) VALUES ('/srv/a', ?, ?)").run(session, at);
+  holds(lead, 1);
+  const ids = [lead, peer].map((from) => { const id = randomUUID(); record(db, { id, from, to: worker, kind: "findings", body: "Fix it" }); return id; });
+  const open = () => db.prepare("SELECT id FROM session_messages WHERE reply_due = 1 ORDER BY seq").all().map(({ id }) => id);
+  holds(worker, Date.now() + 1);
+  adoptOpenMessages(db, worker, "/srv/a");
+  openLog(mail).close();
+  assert.deepEqual(open(), ids);
+  // On work it handed back before its claim there can be more to fix.
+  const review = async (from: Address, to: Address, kind: MessageKind) => { const id = randomUUID(); record(db, { id, from, to, kind, body: kind }); await delivered(db, id, async () => ({})); return id; };
+  await review(next, peer, "hand-back");
+  await review(peer, next, "findings");
+  holds(next, Date.now() + 2);
+  adoptOpenMessages(db, next, "/srv/a");
+  openLog(mail).close();
+  const more = await review(peer, next, "findings");
+  // The peer's to the one before are closed: they were about that session's own work, and nothing tells them now from
+  // what was sent to the orchestrator.
+  assert.deepEqual(open().filter((id) => [...ids, more].some((one) => one === id)), [ids[0], more]);
+
+  // What a worker told the orchestrator before it took the role itself, left due by an older mailbox process.
+  const own = await review(worker, next, "findings");
+  db.prepare("UPDATE session_messages SET reply_due = 1 WHERE id = ?").run(own);
+  holds(worker, Date.now() + 3);
+  adoptOpenMessages(db, worker, "/srv/a");
+  openLog(mail).close();
+  assert.ok(!open().includes(own), "it owes itself nothing");
 });

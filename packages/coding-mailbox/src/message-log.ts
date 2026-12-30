@@ -44,7 +44,7 @@ const SCHEMA = `
     -- decide: a slow delivery may still complete it.
     result TEXT NOT NULL,
     reason TEXT,                    -- why it is 'failed' or 'unknown'
-    reply_due INTEGER NOT NULL,     -- 1 until the recipient has dealt with it, as REPLY_DUE and settle decide
+    reply_due INTEGER NOT NULL,     -- 1 until the recipient has dealt with it, as REPLY_DUE, closeFindings and settle decide
     is_start INTEGER NOT NULL DEFAULT 0 -- 1 for the brief of a session that start_session started
   );
   CREATE INDEX IF NOT EXISTS session_messages_age ON session_messages(sent_at);
@@ -103,7 +103,8 @@ export function openLog(directory: string): DatabaseSync {
     try {
       db.prepare("DELETE FROM session_messages WHERE sent_at < ?").run(Date.now() - KEPT);
       db.prepare("DELETE FROM user_questions WHERE closed_at < ?").run(Date.now() - KEPT);
-    } catch { /* Another process holds the mailbox. The next open deletes them. */ }
+      closeFindings(db);
+    } catch { /* Another process holds the mailbox. The next open does this. */ }
     return db;
   } catch (error) { db.close(); throw error; }
 }
@@ -124,7 +125,7 @@ export function atomically<T>(db: DatabaseSync, work: () => T): T {
 
 export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
 export type MessageKind = typeof MESSAGE_KINDS[number];
-/** The kinds whose recipient owes something back. */
+/** The kinds whose recipient owes something back; findings only as `closeFindings` says. */
 const REPLY_DUE: readonly MessageKind[] = ["request", "brief", "hand-back", "findings", "question"];
 
 export interface Message {
@@ -160,8 +161,30 @@ export function record(db: DatabaseSync, message: Message, result: "sending" | "
         coalesce(:role, (SELECT project FROM orchestrators WHERE session = :to)), :kind, :replyTo, :body, :result, :due, :start)
     `).run({ id: message.id, now: Date.now(), from: message.from, to: message.to ?? null, role: message.role ?? null, kind: message.kind,
       replyTo: message.replyTo ?? null, body: message.body, result, due: REPLY_DUE.includes(message.kind) ? 1 : 0, start: message.start ? 1 : 0 });
+    if (message.kind === "findings") closeFindings(db);
     if (result === "waiting" || message.kind === "merged") settle(db, message.id);
   });
+}
+
+/**
+ * Clears `reply_due` on findings sent to an orchestrator, which count like a note: they are closed by handing the work
+ * back, and an orchestrator does not. Two kinds stay due. Findings on work that it did hand to their sender, such as
+ * another project's orchestrator, until that is merged. And those its session got to fix before it claimed the role,
+ * which made them the role's (`adoptOpenMessages`): the project's orchestrator then sent them, and they pass on with the
+ * role, or another session did, and they stay due while the one that got them holds it.
+ * It goes over all rows, because a mailbox process from before this rule still writes them as due.
+ */
+function closeFindings(db: DatabaseSync) {
+  db.prepare(`
+    UPDATE session_messages AS found SET reply_due = 0
+    WHERE kind = 'findings' AND reply_due = 1 AND recipient_role IS NOT NULL
+      AND (sender_role IS NOT recipient_role OR sender = (SELECT session FROM orchestrators WHERE project = found.recipient_role))
+      AND NOT EXISTS (SELECT 1 FROM orchestrators WHERE project = found.recipient_role AND session = found.recipient AND changed_at > found.sent_at)
+      AND NOT EXISTS (SELECT 1 FROM session_messages AS work WHERE work.kind = 'hand-back' AND work.seq < found.seq AND work.result <> 'failed'
+        AND (work.sender_role = found.recipient_role OR work.sender = found.recipient) AND (work.recipient = found.sender OR work.recipient_role = found.sender_role)
+        AND NOT EXISTS (SELECT 1 FROM session_messages AS done WHERE done.kind = 'merged' AND done.seq > work.seq AND done.seq < found.seq
+          AND (done.sender = work.recipient OR done.sender_role = work.recipient_role) AND (done.recipient = work.sender OR done.recipient_role = work.sender_role)))
+  `).run();
 }
 
 /**
@@ -295,6 +318,7 @@ const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts a
  */
 export function openMessages(db: DatabaseSync, session: Address, after = 0) {
   return atomically(db, () => {
+    closeFindings(db);
     const role = roleOf(db, session) ?? null;
     const columns = "m.seq, m.id, m.sender AS \"from\", m.kind, m.sent_at AS sentAt, m.reply_to AS replyTo, m.body, m.result";
     const handover = role && !after

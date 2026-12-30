@@ -574,3 +574,20 @@ test("a session the user gave new work after its merge stays by its last message
   turn(sent("In.", "merged"), "Bye.");
   assert.deepEqual(await shown(), each("merged", "merged", "Bye."), "the new work is merged too");
 });
+
+test("what a merged session found and told its orchestrator waits for nothing, and does not hold the project on the graph", async (t) => {
+  const { claude, say, db, graph, repo, linked, post } = await graphed(t);
+  const lead = claude(repo, hour), one = claude(linked, hour);
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
+  await post("/api/graph/hide-after", { hours: 4 });
+  say(lead.side, one.side, "brief");
+  say(one.side, lead.side, "hand-back");
+  say(lead.side, one.side, "merged");
+  for (let count = 0; count < 3; count++) say(one.side, lead.side, "findings");
+  t.mock.timers.tick(hour / 2);
+  const { projects, lines, waiting } = await graph();
+  assert.deepEqual([projects[0].orchestrator.state, projects[0].sessions[0].state, lines.map(({ newest, due }: any) => [newest.kind, due]), waiting], ["asleep", "merged", [["findings", undefined]], []]);
+  t.mock.timers.tick(4 * hour);
+  const later = await graph();
+  assert.deepEqual([later.projects, later.quiet.map(({ name, led }: any) => [name, led])], [[], [["Repo", true]]]);
+});

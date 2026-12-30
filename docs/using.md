@@ -241,6 +241,8 @@ off your list for good and sends nothing; a new question of that session comes a
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
   sidebar does. An orchestrator has **Close** instead: it stops counting. The session itself does not change.
+  When the session's folder on this computer was removed, as a worktree is after its merge, the session cannot go on. The
+  card says so and has no **Continue** and no **Other answer**. Its chat stays readable.
 
 **Ask a project** in any session's message box does the same with what you wrote there: choose the project, read both
 messages, then press **Ask \<project>**. Once the orchestrator has the request, the text leaves the message box, unless

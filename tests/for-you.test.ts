@@ -50,7 +50,7 @@ function world(t: TestContext) {
       into.push({ kind: "request", session, at: start + at * minute, conversation: of(session) });
       pages.set(session, { listed: { replyRevision: at, lastEntryAt: start + at * minute, lastReply: reply, activity }, page: { own, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }, { kind: "agent", id: `r${at}`, text: reply }, ...blocks] } });
     },
-    stop(session: string, at: number, title = "A change", into = waiting) { into.push({ kind: "halted", session, at: start + at * minute, title, replyRevision: at }); },
+    stop(session: string, at: number, title = "A change", into = waiting) { into.push({ kind: "halted", session, at: start + at * minute, title, replyRevision: at, get folder() { return folders.get(session) ?? dir; } }); },
     /** The assistant found `quote` in a text of the session, in a check `at`. `userAt`: when the user last wrote there, if its conversation can be read. */
     finds(session: string, quote: string, { at = 50, source = `message:${notes.found.length}`, userAt }: { at?: number; source?: string; userAt?: number } = {}) {
       present.push(session);
@@ -396,4 +396,40 @@ test("an answer to what a session wrote whose work is over, or whose folder is g
   w.folders.set(`claude:${lead.id}`, w.dir);
   assert.deepEqual([sent, await answer(lead), sent], [[lead.id], { sent: "ok" }, [lead.id]]);
   assert.deepEqual((await w.read()).decisions, []);
+});
+
+test("a stopped session whose folder is gone cannot go on, and one whose folder is there or on a device can", async (t) => {
+  const w = world(t), session = w.session(), id = `${session}:stopped:20`, folder = join(w.dir, "worktree");
+  w.stop(session, 20);
+  const card = async () => { const [one] = (await w.read()).decisions; assert.equal(one!.kind, "stopped"); return one as Extract<typeof one, { kind: "stopped" }>; };
+  const told = async () => (await w.forYou.known()).decisions[0]!;
+  const goesOn: Explained = { ask: "Finish the change?", why: "It stopped halfway.", leads: ["It finishes.", null], suggested: 0 }, over: Explained = { ask: "Put it away?", why: "Its folder was removed.", leads: ["It leaves the graph."] };
+  w.notes.explained[id] = goesOn;
+  for (const there of [w.dir, `laptop:${folder}`]) {
+    w.folders.set(session, there);
+    const { gone, says, explained } = await card();
+    assert.deepEqual([gone, says, explained], [undefined, "Go on with “A change”?", goesOn], there);
+  }
+  assert.deepEqual((await told()).answers, ["Continue", "Mark as finished"]);
+
+  // The same matter, so what the user put off or dismissed stays so, but no words that were about going on.
+  w.folders.set(session, folder);
+  const one = await card();
+  assert.deepEqual([one.id, one.gone, one.says, one.explained], [id, true, "“A change” stopped with work left", undefined]);
+  const { text, answers } = await told();
+  assert.deepEqual([text, answers], ["It stopped with work left. It cannot go on, because its folder was removed.", ["Mark as finished"]]);
+  w.notes.explained[id] = over;
+  assert.deepEqual((await card()).explained, over);
+  w.folders.set(session, w.dir);
+  assert.equal((await card()).explained, undefined, "nor the other way round");
+  assert.equal(await w.forYou.dismiss(id), undefined);
+  w.folders.set(session, folder);
+  assert.deepEqual(await w.kinds(), []);
+});
+
+test("an orchestrator whose folder is gone can only be closed", async (t) => {
+  const w = world(t), role = "orchestrator:/srv/one";
+  w.folders.set(role, join(w.dir, "gone"));
+  w.stop(role, 20);
+  assert.deepEqual((await w.forYou.known()).decisions.map(({ answers }) => answers), [["Close"]]);
 });

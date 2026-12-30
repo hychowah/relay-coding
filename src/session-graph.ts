@@ -92,7 +92,7 @@ export type GraphWaiting =
   | { kind: "project"; session: Side; at: number; ask: GraphAsk; answering?: true } // the session needs another project; `answering`: a message of it is on its way
   | { kind: "request"; session: Side; at: number; conversation: { agent: Agent; id: string } } // a prompt, approval or asking reply, also one that a question in the mailbox may say too: its snapshot says what
   | { kind: "handover"; session: Side; at: number; id: string; rev: number; first?: true } // `first`: an orchestrator starts where none was; the takeover of the project with this key goes no further without them
-  | { kind: "halted"; session: Side; at: number; title: string; replyRevision: number };
+  | { kind: "halted"; session: Side; at: number; title: string; replyRevision: number; folder: string }; // `folder`: where it runs, for for-you.ts alone
 
 /** A session that a message can go to, also one in a hidden workspace. */
 export interface Recipient { conversation: { agent: Agent; id: string }; title: string; status: FullRow["status"] }
@@ -408,7 +408,7 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
           ...(stands(id) === "answering" ? { answering: true as const } : {}) })),
         ...needs.map((ask) => ({ kind: "project" as const, session, at: ask.at, ask: named(ask, project, rows, nameOf), ...(ask.offers.length ? {} : { answering: true as const }) })),
         ...(needsUser(row) ? [{ kind: "request" as const, session, at: row.lastWriteAt, conversation: drawn.conversation }] : []),
-        ...(drawn.state === "halted" ? [{ kind: "halted" as const, session, at: drawn.since, title: drawn.title, replyRevision: drawn.replyRevision }] : [])];
+        ...(drawn.state === "halted" ? [{ kind: "halted" as const, session, at: drawn.since, title: drawn.title, replyRevision: drawn.replyRevision, folder: row.folder }] : [])];
     }), ...[...takeovers].flatMap(([project, { needsUser, at, id, rev, from }]): GraphWaiting[] => needsUser && within(project) ? [{ kind: "handover", session: roleSide(project), at, id, rev, ...(from ? {} : { first: true as const }) }] : [])];
   }
   const waiting = waitingIn(shown, (project) => !hidden.has(project));

@@ -149,3 +149,23 @@ test('Later puts a decision at the end, Dismiss takes it away for good, and with
   await page.getByRole('button', { name: 'You, nothing for you' }).waitFor();
   assert.deepEqual([s.daemon.requests, s.failures], [[], []]);
 });
+
+for (const [device, options] of [['a computer', undefined], ['a phone', PHONE]] as const)
+  test(`on ${device} a stopped session whose folder was removed says so, and can only be put away`, { timeout: 60_000 }, async (t) => {
+    const s = await graphScene(t, options), { page } = s, title = 'Sort the old photos';
+    await s.say(s.sides.lead, s.session(title, `${s.dir}/removed`, 95), 'brief', 'Build this change as the plan says.');
+    s.db.prepare('UPDATE session_messages SET sent_at = sent_at - ? WHERE body = ?').run(95 * 60_000, 'Build this change as the plan says.');
+    await s.openGraph();
+    await page.getByRole('button', { name: YOU }).click();
+    // One whose folder is there keeps what it had.
+    const there = await decide(page, STOPPED);
+    for (const name of ['Continue', 'Other answer']) await there.getByRole('button', { name }).waitFor();
+    const card = await decide(page, `“${title}” stopped with work left`);
+    await card.getByText('The folder this session ran in was removed, so it cannot go on.').waitFor();
+    assert.deepEqual((await card.getByRole('button').allInnerTexts()).map((text) => text.split('\n')[0]), ['See session', 'Mark as finished', 'Remind me tomorrow', 'Later', 'Dismiss']);
+    assert.deepEqual([await card.getByText('Continue sends').count(), await card.getByRole('textbox').count()], [0, 0]);
+    await card.getByRole('button', { name: 'Mark as finished' }).click();
+    await wentOut(page);
+    await overlay(page).getByText(title).waitFor({ state: 'detached' });
+    assert.deepEqual([s.daemon.requests, s.failures], [[], []]);
+  });

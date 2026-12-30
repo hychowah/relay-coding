@@ -141,7 +141,7 @@ export async function screenshotScene(t: { after: (fn: () => unknown) => void })
   };
   const listAgents = () => writeFileSync(claudeAgents.list, JSON.stringify(agents));
 
-  const map = join(dir, 'trail-map'), api = '/srv/example/trail-api', recipes = '/srv/example/recipe-box', notes = '/srv/example/field-notes';
+  const map = join(dir, 'trail-map'), api = '/srv/example/trail-api', recipes = join(dir, 'recipe-box'), notes = '/srv/example/field-notes';
   const tree = (project: string, name: string) => `${project}/.claude/worktrees/${name}`;
 
   const mapLead = leads(map, 'trail-map', 2, 'busy', 'I am running the tests of the offline tiles.');
@@ -156,6 +156,7 @@ export async function screenshotScene(t: { after: (fn: () => unknown) => void })
 
   const recipeLead = leads(recipes, 'recipe-box', 6, 'idle', 'Nothing waits for review.');
   const scale = codex('Scale recipes to the guests', { folder: tree(recipes, 'scale'), ago: 12, asked: 'Scale recipes to the guests', reply: 'The amounts change with the number of guests. I asked how to round eggs.' });
+  mkdirSync(tree(recipes, 'metric'), { recursive: true }); // the card of a stopped session offers Continue only while its folder is there
   const units = claude('Show metric units', { folder: tree(recipes, 'metric'), ago: 190, asked: 'Show grams and litres.', reply: 'Weights are done.' });
 
   const notesLead = leads(notes, 'field-notes', 9, 'busy', 'I am reading the change.');

@@ -134,9 +134,9 @@ function Stopped({ item, session, orchestrates, app, hold, failed, writing, more
   const end = orchestrates ? 'Close' : 'Mark as finished', press = (label) => label === 'Continue' ? go.send(CONTINUE, 'Continue') : hold(label, () => orchestrates ? choose('closed') : app.finishSession(session, true));
   return html`<p class="when">Last active ${since(item.at)}, with no question and nothing to wait for</p>
     ${!more ? '' : next.length ? html`<p>Still to do:</p><ul>${next.map((step) => html`<li>${step}</li>`)}</ul>` : session.lastReply ? html`<p class="asked">${session.lastReply}</p>` : ''}
-    ${item.answering || go.sent ? html`<p class="quiet" role="status">It has your message.</p>` : html`<${Receives} label="Continue sends:" text=${CONTINUE} />
-      <${Answers} explained=${item.explained} disabled=${go.sending} press=${press} answers=${[{ label: 'Continue' }, { label: end, about: orchestrates ? 'It leaves the graph. The session and its worktree stay as they are.' : 'It moves to Finished. The session and its worktree stay as they are.' }]} />
-      ${(writing || (go.text && go.text !== CONTINUE)) && html`<${OwnWords} answer=${go} other />`}
+    ${item.answering || go.sent ? html`<p class="quiet" role="status">It has your message.</p>` : html`${item.gone ? html`<p>The folder this session ran in was removed, so it cannot go on. You can still read its chat.</p>` : html`<${Receives} label="Continue sends:" text=${CONTINUE} />`}
+      <${Answers} explained=${item.explained} disabled=${go.sending} press=${press} answers=${[...item.gone ? [] : [{ label: 'Continue' }], { label: end, about: `${orchestrates ? 'It leaves the graph.' : 'It moves to Finished.'} ${item.gone ? 'The session stays as it is.' : 'The session and its worktree stay as they are.'}` }]} />
+      ${!item.gone && (writing || (go.text && go.text !== CONTINUE)) && html`<${OwnWords} answer=${go} other />`}
       <div><button type="button" class="link" title="Hide it from this list until tomorrow" onClick=${async () => go.fail(await choose('later'))}>Remind me tomorrow</button></div>`}
     <${Outcome} error=${failed ? '' : go.error} />`;
 }
@@ -236,7 +236,7 @@ function Decision({ item, place, where, see, session, app, told, ...own }) {
     setFailure(ok ? '' : body.error || 'The choice could not be saved.');
     setBusy(false);
   };
-  const says = headOf(item), other = (item.kind === 'question' && item.choices.length > 0) || (item.kind === 'reply' && !!item.explained?.answers) || item.kind === 'stopped' || (item.kind === 'found' && !item.lost);
+  const says = headOf(item), other = (item.kind === 'question' && item.choices.length > 0) || (item.kind === 'reply' && !!item.explained?.answers) || (item.kind === 'stopped' && !item.gone) || (item.kind === 'found' && !item.lost);
   const { explained, what } = item, approval = item.kind === 'approval';
   return html`<article class="waiting-card decision" aria-label=${approval || !explained ? item.says : explained.ask}>
     <header><span class="from" title=${where}>${where ?? ''}</span>${see && item.kind !== 'handover' && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>

@@ -25,7 +25,8 @@ type What =
   | { kind: "reply"; asked: string }
   | { kind: "project"; ask: GraphAsk }
   | { kind: "handover" }
-  | { kind: "stopped"; replyRevision: number }
+  /** `gone`: its folder is, so it cannot go on, and the user can only put it away. */
+  | { kind: "stopped"; replyRevision: number; gone?: true }
   /** What the assistant found: `quote` is in `text`, which the session wrote. Its answers are the assistant's (`explained`), and `about` has every session it is about. */
   | { kind: "found"; source: string; quote: string; text: string; about: Side[];
       /** Who gets the answer when the session's work is over or its folder is gone: its project's orchestrator, with `above` over the answer, because it may not know the matter. */
@@ -94,6 +95,9 @@ function receiverOf(projects: Graph["projects"], session: Side, quote: string, g
   return { to: { key: lead.key, conversation: lead.conversation, above: `About “${line(quote, "")}”, which the session “${short(line(from!.title, "Untitled session"))}” wrote. That session cannot go on, so my answer is for you:` } };
 }
 
+/** The answers on the card of a session that stopped, in its order. */
+const stoppedAnswers = ({ session, gone }: { session: Side; gone?: true }) => [...(gone ? [] : ["Continue"]), session.startsWith("orchestrator:") ? "Close" : "Mark as finished"];
+
 /** The list those facts make, for some of the graph's `waiting`. */
 export function forYouOf({ waiting, graph, asking, questions, stands, justAnswered, saved, gone, notes }: Facts): Listed {
   const blocking = blockers(graph.projects);
@@ -125,7 +129,10 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
     if (item.kind === "question") add({ kind: "question", id: item.id, session, at, says: line(item.text, "It asks you something"), text: item.text, choices: item.choices, ...(item.files ? { files: item.files } : {}), laterMessages: item.laterMessages, ...(also.has(item.id) ? { also: also.get(item.id)! } : {}) });
     else if (item.kind === "project") add({ kind: "project", id: `${item.ask.id}:${item.ask.rev}`, session, at, says: line(item.ask.why, "It needs another project"), ask: item.ask, ...(item.answering ? { answering: true } : {}) });
     else if (item.kind === "handover") add({ kind: "handover", id: `${item.id}:${item.rev}`, session, at, says: item.first ? "A new orchestrator needs you" : "A handover needs you" });
-    else if (item.kind === "halted") add({ kind: "stopped", id: `${session}:stopped:${item.replyRevision}`, session, at, says: `Go on with “${short(item.title || "Untitled session")}”?`, replyRevision: item.replyRevision });
+    else if (item.kind === "halted") {
+      const title = `“${short(item.title || "Untitled session")}”`, over = gone.has(session);
+      add({ kind: "stopped", id: `${session}:stopped:${item.replyRevision}`, session, at, says: over ? `${title} stopped with work left` : `Go on with ${title}?`, replyRevision: item.replyRevision, ...(over ? { gone: true } : {}) });
+    }
   }
   requests.forEach(add);
   // What the assistant found shows only while it is no matter that is here already, or that the user settled: its text is
@@ -142,7 +149,8 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
   }
   for (const decision of found) if (decision.kind !== "found") {
     const explained = notes.explained[decision.id], what = notes.accounts[decision.session]?.what;
-    if (explained) decision.explained = explained; else if (what) decision.what = what;
+    // One of a stopped session was written for the answers its card had then: whether it can go on may have changed since.
+    if (explained && (decision.kind !== "stopped" || explained.leads.length === stoppedAnswers(decision).length)) decision.explained = explained; else if (what) decision.what = what;
   }
   // What blocks other work, then by how long it waited; what the user put off comes last, in the order they did.
   const later = ({ id }: Decision) => saved.later.get(id) ?? 0;
@@ -160,7 +168,7 @@ function knownOf(decision: Decision, asking: Asking | undefined): KnownDecision 
   switch (decision.kind) {
     case "question": return known(decision.text, decision.choices);
     case "project": return known(`It needs a change in another project: ${decision.ask.why}`);
-    case "stopped": return known("It stopped with work left, and nothing wakes it.", ["Continue", session.startsWith("orchestrator:") ? "Close" : "Mark as finished"]);
+    case "stopped": return known(decision.gone ? "It stopped with work left. It cannot go on, because its folder was removed." : "It stopped with work left, and nothing wakes it.", stoppedAnswers(decision));
     case "approval": return known(ask?.whole ?? says, ["Approve", "Deny"]);
     case "reply": return { ...known(says), own: true };
     default: return known(ask?.whole ?? says, ask?.options);
@@ -198,7 +206,8 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     }));
     // A session that cannot go on gets no answer, and neither does an orchestrator that cannot.
     const gone = new Set<Side>(), check = async (key: Side, folder?: string) => { if (folder && placeOf(folder).device === LOCAL_DEVICE && await folderGone(folder)) gone.add(key); };
-    await Promise.all(said.found.map(({ session }) => check(session, folders.get(session))));
+    const ran = new Map([...said.found.map(({ session }) => [session, folders.get(session)] as const), ...waiting.flatMap((item) => item.kind === "halted" ? [[item.session, item.folder] as const] : [])]);
+    await Promise.all([...ran].map(([session, folder]) => check(session, folder)));
     await Promise.all(shown.projects.flatMap(({ orchestrator, sessions }) => orchestrator && sessions.some((session) => said.found.some((one) => one.session === session.key) && (gone.has(session.key) || overIn(session)))
       ? [read(orchestrator.conversation).then((opened) => check(orchestrator.key, opened?.listed.folder), () => {})] : []));
     const facts = { graph: shown, gone, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };

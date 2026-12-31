@@ -43,6 +43,7 @@ export class SavedRecord<T> {
   private readonly rule: { empty: T; check: (saved: unknown) => T; what?: string };
   private held: T;
   private damaged = false;
+  private absent = false;
 
   constructor(dataDir: string, name: string, rule: { empty: T; check: (saved: unknown) => T; what?: string }) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -57,6 +58,7 @@ export class SavedRecord<T> {
   private look() {
     const found = readRecord(this.file, this.rule.check);
     this.damaged = found === "damaged" && this.rule.what !== undefined;
+    this.absent = found === "missing";
     if (typeof found === "object") this.held = found.value;
   }
 
@@ -67,6 +69,9 @@ export class SavedRecord<T> {
     if (this.damaged) this.look();
     return this.damaged ? this.reason : undefined;
   }
+
+  /** Whether there was no file when this first could be told, and nothing was saved since. */
+  get missing(): boolean { return !this.unreadable && this.absent; }
 
   /** What it holds. Throws UnreadableRecord while the file is damaged. */
   get value(): T {
@@ -85,6 +90,7 @@ export class SavedRecord<T> {
   save(value: T) {
     if (this.damaged) throw new UnreadableRecord(this.reason); // without a look, whose content this would replace
     replaceRecord(this.file, value);
+    this.absent = false;
     this.held = value;
   }
 

@@ -40,8 +40,8 @@ once, without a restart. Removing the file forgets what it held. While these are
 | File | What does not work |
 | --- | --- |
 | `drafts.json` | Opening, starting and discarding Relay's requests, and new ones |
-| `opencode-sends.json`, `opencode-choices.json` | Sends and changes of settings in OpenCode sessions; with the first also starts. Messages of other sessions wait, and go on by themselves after the repair. When you remove `opencode-sends.json` instead, the ones that waited stop until **Go on**, because the first may have arrived already |
-| `opencode-queued.json` | Messages of other sessions to OpenCode sessions |
+| `opencode-sends.json`, `opencode-choices.json` | Sends and changes of settings in OpenCode sessions; with the first also starts. Messages of other sessions wait, and go on by themselves after the repair. When `opencode-sends.json` is gone instead, also after a restart, all that wait stop until **Go on**, because the first of each may have arrived already. So remove it rather than empty it: an empty record says that nothing went out |
+| `opencode-queued.json` | Messages of other sessions to OpenCode sessions, and every send there while `opencode-sends.json` is missing too |
 | `opencode-server.json` | Everything that needs this app's OpenCode server, because that server may still run. Restart the computer, which ends it, then remove the file |
 | `antigravity-runs.json` | Starts, sends and changes of settings in Antigravity |
 | `remote-conversations.json` | Starts and sends of Codex conversations on another device |

@@ -15,7 +15,7 @@ import type { OpencodeQueued } from "../store.ts";
 import { NotNow, type OpencodeDrive, type OpencodeLive, type OpencodeNext } from "./opencode-drive.ts";
 import type { OpencodeModels } from "./opencode-models.ts";
 import { MODE_CHOICES } from "./opencode-modes.ts";
-import { createOpencodeQueue, type OpencodeQueue } from "./opencode-queue.ts";
+import { createOpencodeQueue, mayHaveArrived, type OpencodeQueue } from "./opencode-queue.ts";
 import * as opencode from "./opencode-transcript.ts";
 
 export interface OpencodeConversations extends AgentConversations {
@@ -189,7 +189,7 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
       try {
         if (opencode.session(root, id)) return [];
         const title = opencode.archivedTitle(root, id);
-        return [{ id, at: waiting.stopped.at, archived: title !== undefined, ...(title ? { title: oneLine(title, 200) } : {}), unsure: !!waiting.stopped.look, queued: waiting.queued }];
+        return [{ id, at: waiting.stopped.at, archived: title !== undefined, ...(title ? { title: oneLine(title, 200) } : {}), unsure: mayHaveArrived(waiting.stopped), queued: waiting.queued }];
       } catch { return []; } // nobody can say now whether it is gone
     }),
   };

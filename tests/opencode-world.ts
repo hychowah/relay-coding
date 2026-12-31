@@ -30,7 +30,7 @@ export function world(t: TestContext) {
   const app = (confirm = 5_000, lost = 300_000, answer = 30_000) => {
     const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10, answer } });
     const drive = createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), choices: new OpencodeChoices(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
-    return { ...drive, get unreadable() { return drive.unreadable; }, send: (id: string, message: { text: string; requestId: string }, free = () => {}) => drive.send(id, message, free) };
+    return { ...drive, get unreadable() { return drive.unreadable; }, get forgotten() { return drive.forgotten; }, send: (id: string, message: { text: string; requestId: string }, free = () => {}) => drive.send(id, message, free) };
   };
   const rows = (query: string, ...values: string[]) => { const database = new DatabaseSync(join(root, "opencode.db"), { readOnly: true, timeout: 2_000 }); try { return database.prepare(query).all(...values); } finally { database.close(); } };
   const texts = (id: string) => rows("SELECT p.data FROM part p WHERE p.session_id = ? ORDER BY p.time_created, p.id", id).map(({ data }) => JSON.parse(data as string).text);

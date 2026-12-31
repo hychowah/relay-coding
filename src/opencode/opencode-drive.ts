@@ -66,8 +66,12 @@ export interface OpencodeDrive {
   /** Whether OpenCode is known to have the message of this request: the last one, or one of the 50 before it.
       Asks no server. */
   arrived(id: string, requestId: string): boolean;
-  /** Whether this app has any record of a message to it. Throws while `unreadable`. */
-  recorded(id: string): boolean;
+  /** There is no record of what was sent, so of no message is it known that it did not go out. A damaged one does not count. */
+  readonly forgotten: boolean;
+  /** Runs `check` before this app first writes such a record. When it throws, nothing is sent. */
+  beforeRecord(check: () => void): void;
+  /** Starts an empty record, once the user is asked about all that may have gone out before. Throws when it cannot be saved. */
+  startRecord(): void;
   /** Whether this app's server runs. */
   awake(): boolean;
   /** This app just started, and the server from before has not said yet what runs: `live` does not know either. It ends once
@@ -211,6 +215,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   /** Before the message goes out, a request without an answer means only that the message was not sent. */
   const before = <T>(asked: Promise<T>) => asked.catch((error) => { throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error; });
   const isThere = (id: string, { messageId }: { messageId: string }) => { try { return opencode.arrived(root, id, messageId); } catch { return undefined; } };
+  let beforeRecord = () => {};
   const unreadable = () => sends.unreadable ?? choices.unreadable;
   /** Also by an earlier try that counted as refused and was stored after all. */
   function hasArrived(id: string, requestId: string): boolean {
@@ -286,6 +291,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     const last = sends.get(id), passed = [...last?.passed ?? [], ...last ? [{ requestId: last.requestId, messageId: last.messageId, state: last.state }] : []].slice(-PASSED);
     const arrived = last?.state === "sent" ? last.messageId : last?.arrived;
     const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, at: Date.now(), state: "open", ...(passed.length ? { passed } : {}), ...(arrived ? { arrived } : {}) };
+    if (sends.missing) beforeRecord();
     try { sends.set(id, record); } catch { throw new RpcUnavailable("This app could not save that it sends this message, so it did not send it"); }
     await confirm(id, record, () => api.prompt(folder, id, { messageId: record.messageId, agent, model, tools, text }));
   }
@@ -463,7 +469,9 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
 
     arrived: hasArrived,
 
-    recorded: (id) => !!sends.get(id),
+    get forgotten() { return sends.missing; },
+    beforeRecord(check) { beforeRecord = check; },
+    startRecord() { sends.start(); },
 
     sent(id, message) {
       if (sends.unreadable) return false;

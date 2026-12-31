@@ -515,6 +515,9 @@ export class OpencodeSends {
   }
 
   get unreadable() { return this.record.unreadable; }
+  /** Nothing was ever sent from this data folder, or the file is gone. */
+  get missing() { return this.record.missing; }
+  start() { this.record.save(this.record.value); }
   get(id: string): OpencodeSend | undefined { return this.record.value[id]; }
   /** Whether it is still open for a message sent after `since` (ms) what became of it. */
   open(since: number): boolean { return Object.values(this.record.value).some(({ state, at }) => state === "open" && at > since); }
@@ -556,7 +559,8 @@ export class OpencodeChoices {
 
 /** What waits for one OpenCode conversation, oldest first: messages other sessions sent it through the coding mailbox.
     `from`: the sender, as `provider:id`. `stopped` (`at` in ms): nothing goes out until the user says so, for `reason`;
-    `about`: the message it is about, and with `look` that one may have arrived. */
+    `about`: the message it is about, left out when the queue stays stopped without that one; `look`: that one may have
+    arrived, and is only looked for. */
 export interface OpencodeWaiting { queued: { messageId: string; from: string; text: string }[]; stopped?: { reason: string; at: number; about?: string; look?: true } }
 
 /** Those messages, saved before they go out and removed with their text once it is known what became of them.
@@ -565,9 +569,11 @@ export class OpencodeQueued {
   private readonly record: SavedRecord<Record<string, OpencodeWaiting>>;
 
   constructor(dataDir: string) {
+    const queues = checked<Record<string, OpencodeWaiting>>(tableOf((queue) => listOf((one) => [one?.messageId, one?.from, one?.text].every(isText))(queue?.queued)
+      && orNone((stopped) => isText(stopped?.reason) && isTime(stopped.at) && orNone(isText)(stopped.about))(queue.stopped)));
     this.record = new SavedRecord(dataDir, "opencode-queued.json", { empty: {}, what: "The messages that wait for OpenCode sessions",
-      check: checked(tableOf((queue) => listOf((one) => [one?.messageId, one?.from, one?.text].every(isText))(queue?.queued)
-        && orNone((stopped) => isText(stopped?.reason) && isTime(stopped.at) && orNone(isText)(stopped.about))(queue.stopped))) });
+      // One that holds no message is no queue, also when the user emptied it by hand.
+      check: (saved) => Object.fromEntries(Object.entries(queues(saved)).filter(([, { queued }]) => queued.length)) });
   }
 
   get unreadable() { return this.record.unreadable; }

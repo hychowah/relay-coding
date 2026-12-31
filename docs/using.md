@@ -1219,6 +1219,7 @@ A message whose answer did not come back is not sent again: check the conversati
     until you choose **Go on**, and **Remove** takes one out unsent. When one cannot go on, or you press **Stop**, all of them stop, and new ones are refused until you decide. The session
     then says **Messages wait for you**, and **For you** shows who sent the first one, the reason, **Go on** and **Remove**.
     When nobody can say whether a message arrived, **Go on** only looks for it; only when it did not arrive does another press send it.
+    When this app lost its record of what it sent, all messages that wait stop, and **Go on** sends the first one, which may then arrive twice.
     The sender has already been told that its message was accepted, so it does not hear that it stopped or that you removed it.
     When the session is archived or deleted while messages wait, **For you** says so with a card of its own: who sent each one,
     the reason and **Remove**. When an archived session is back in OpenCode's list, its messages wait there again.

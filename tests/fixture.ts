@@ -109,8 +109,9 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   };
   let app = build();
+  app.opencodeMail.begin();
   // The app again over the same data folder, as after a service restart: this one's device clients stay until the test ends.
-  const restart = () => { app = build(); };
+  const restart = () => { app = build(); app.opencodeMail.begin(); };
   const seen: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
     const response = await app.request(path.startsWith("http") ? path : base + path, init);
@@ -139,7 +140,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   return { app, codex, opencode, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket, restart,
     /** A message the coding mailbox hands over for an OpenCode conversation. */
-    take: (...handed: Parameters<typeof app.takeForOpencode>) => app.takeForOpencode(...handed),
+    take: (...handed: Parameters<typeof app.opencodeMail.take>) => app.opencodeMail.take(...handed),
     /** What the server's timer does for the orchestrators. */
     check: () => app.check() };
 }

@@ -41,7 +41,7 @@ test('an OpenCode session starts in a mode that says what it does, takes message
   await page.getByText('OpenCode takes the next message once this turn ends.').waitFor({ state: 'detached' });
   await box.pressSequentially('Ask @Trail');
   const option = page.getByRole('option').filter({ hasText: 'Trail notes' });
-  await option.getByText('The mailbox cannot reach it yet').waitFor();
+  await option.getByText('It cannot answer through the mailbox yet').waitFor();
   assert.equal(await option.getAttribute('aria-disabled'), 'true');
   await option.click({ force: true });
   assert.equal(await box.inputValue(), 'Ask @Trail');
@@ -243,15 +243,15 @@ test('messages of other sessions wait at the message box, and one that is held a
   await shot('held');
   await s.opencode.put({ status: {} });
   await s.opencode.event(folder, 'session.status');
-  await page.keyboard.press('Escape');
+  await s.open(); // the graph again, read anew before its own timer
   await page.getByRole('button', { name: /^You, / }).click();
   const card = await decide(page, '2 messages wait for you to let them go on, the first from the Repo orchestrator');
-  await shot('card');
+  if (process.env.SHOTS) await card.screenshot({ path: join(process.env.SHOTS, 'mail-card.png') });
   await card.locator('li').filter({ hasText: 'third' }).getByRole('button', { name: 'Remove' }).click();
-  await card.getByText('Stopped (1)').waitFor();
-  await card.getByRole('button', { name: 'Go on', exact: true }).click();
+  await queue.getByText('Stopped (1)').waitFor();
+  await queue.getByRole('button', { name: 'Go on', exact: true }).click();
   const sent = () => s.opencode.requests().filter(({ path }) => path.endsWith('/prompt_async')).map(({ body }) => body.parts[0].text);
   for (let tries = 0; tries < 100 && sent().length < 2; tries++) await page.waitForTimeout(100);
-  await card.waitFor({ state: 'detached' });
+  await queue.waitFor({ state: 'detached' });
   assert.deepEqual([sent(), s.failures], [['Check the first map.', 'Check the <b>second</b> map.'], []]);
 });

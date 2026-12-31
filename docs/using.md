@@ -239,11 +239,11 @@ off your list for good and sends nothing; a new question of that session comes a
   message fails, the second is not sent; if only the second fails, **Send it again** sends that one alone. When nobody can
   say whether a message arrived, look in the chat and choose **It arrived** or **It did not arrive**; nothing is sent again
   before you do. When Antigravity queues the first message, press **Tell this session** once it is delivered.
-- **Messages that wait**: what other sessions wrote to an OpenCode session does not go on without you. The card names who sent the
-  first message and why it stopped. **Go on** and **Remove** act at once.
   **Keep it in \<project>** tells the session to stay in its own project. **Dismiss** sends nothing. The card leaves when
   both sessions are told, or when the session takes the need out of its status before you asked. A project without an
   orchestrator has **Start orchestrator** instead, and a name the app cannot match to one project cannot be asked.
+- **Messages that wait**: what other sessions wrote to an OpenCode session does not go on without you. The card names who sent the
+  first message and why it stopped. **Go on** and **Remove** act at once.
 - **An approval, a prompt or a reply that asks**, with the same controls as in the conversation. An approval shows the whole
   request. Two requests of one session are two decisions.
 - **A handover** or **a new orchestrator needs you**: a handover or start (below) that goes no further without you.
@@ -1202,7 +1202,7 @@ A message whose answer did not come back is not sent again: check the conversati
   - **Messages from other sessions.** Your other agents' sessions can write to an OpenCode session through the coding mailbox
     while this app runs. A message wakes a sleeping session. While the session works or waits for you, the message waits
     above the message box, up to 20 of them, also over a restart of this app. Your own message goes first; **Hold** keeps the others back
-    until you choose **Go on**, and **Remove** takes one out unsent. When one cannot go on, or you press **Stop**, all of them stop. The session
+    until you choose **Go on**, and **Remove** takes one out unsent. When one cannot go on, or you press **Stop**, all of them stop, and new ones are refused until you decide. The session
     then says **Messages wait for you**, and **For you** shows who sent the first one, the reason, **Go on** and **Remove**.
     When nobody can say whether a message arrived, **Go on** only looks for it; only when it did not arrive does another press send it.
     The sender has already been told that its message was accepted, so it does not hear that it stopped or that you removed it.

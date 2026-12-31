@@ -160,7 +160,7 @@ export interface Settings {
   devices: Device[]; // the other machines, from the devices file; none without one
   sshPath: string;
   dataDir: string;
-  mailboxDir: string; // the coding mailbox's folder, only read (mailbox-log.ts)
+  mailboxDir: string; // the coding mailbox's folder: read by mailbox-log.ts, and opencode-delivery.ts has its socket there
   claudePath: string;
   codexPath: string;
   agyPath: string;

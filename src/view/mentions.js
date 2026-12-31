@@ -67,7 +67,7 @@ export const compose = (text, mentions) => mentions.length
 /** The message a send of the draft `text` of the conversation at `path` would carry, as its composer makes it. */
 export const messageOf = (path, text) => compose(text, inText(readKept(path), text));
 
-// OpenCode sessions have no coding mailbox yet: none can be written to by another session, or write to one.
+// OpenCode sessions have no coding mailbox of their own yet: one gets messages, but cannot write to another session.
 const noMailbox = ({ conversation }) => conversation?.agent === 'opencode';
 const sameConversation = (a, b) => a.agent === b.agent && a.id === b.id;
 const keyOf = (row) => `${row.conversation.agent}:${row.conversation.id}`;
@@ -229,7 +229,7 @@ export function useMentions({ path, session, app, text, setText, textarea, disab
             <${AgentMark} agent=${row.conversation.agent} /><span class="title">${row.title}</span>
             <span class="when">${row.lastUsedAt ? ago(row.lastUsedAt) : ''}</span>
             <span class="sub">${ok ? html`${section.place && html`<span>${entry.workspace || row.folder}</span>`}<${StatusBadge} session=${row} />${entry.label && html`<code>${entry.label}</code>`}`
-              : html`<span class="why">${noMailbox(row) ? 'The mailbox cannot reach it yet' : 'On another device: the mailbox cannot reach it'}</span>`}</span>
+              : html`<span class="why">${noMailbox(row) ? 'It cannot answer through the mailbox yet' : 'On another device: the mailbox cannot reach it'}</span>`}</span>
           </li>`;
         })}`)}
     </ul>` : html`<p class="mention-empty" role="status">${pending ? 'Loading sessions…' : failed ? 'The sessions could not be listed.'

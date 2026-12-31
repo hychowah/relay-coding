@@ -21,6 +21,8 @@ export const isOpencodeId = (id: string): boolean => isConversationId("opencode"
 export interface MailboxMessage { messageId: string; from: string; text: string; resume: boolean }
 type Handed = MailboxMessage & { id: string };
 type Told = { delivery: Delivery } | { failed: string };
+/** Another running app takes the mailbox's messages. */
+export class AnotherApp extends Error {}
 /** `sent`: OpenCode has the message. `queued`: this app saved it and sends it once the session can take it. */
 export type Delivery = "sent" | "queued";
 
@@ -84,7 +86,7 @@ function handedIn(line: string): Handed | undefined {
 /**
  * Takes the mailbox's messages at the socket in `mailboxDir`, each checked here, and answers what `take` did; a failure of
  * its own is told as a failure, because `take` saves a message before it does anything else. Throws, with a sentence, when it cannot
- * listen: another running app has the socket, or the folder is not private.
+ * listen: another running app has the socket (`AnotherApp`), or the folder is not private.
  */
 export async function listenForDeliveries(mailboxDir: string, take: (id: string, message: MailboxMessage) => Promise<Delivery>): Promise<{ close(): void }> {
   const path = socketIn(mailboxDir);
@@ -95,7 +97,7 @@ export async function listenForDeliveries(mailboxDir: string, take: (id: string,
     other.once("connect", () => { other.destroy(); done(true); });
     other.once("error", () => done(false));
   });
-  if (taken) throw new Error("Another running coding sessions app takes the coding mailbox's messages to OpenCode sessions");
+  if (taken) throw new AnotherApp("Another running coding sessions app takes the coding mailbox's messages to OpenCode sessions");
   rmSync(path, { force: true }); // left by an earlier run of this app
   const server = createServer((socket) => {
     socket.on("error", () => socket.destroy());

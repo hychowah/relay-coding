@@ -1,6 +1,6 @@
 # OpenCode as the fourth agent
 
-Status: agreed 2026-12-30; phases 1 and 2 merged and live, phase 3 merged, phase 4 next
+Status: agreed 2026-12-30; phases 1 and 2 merged and live, phase 3 merged, phase 4 in progress
 
 ## Outcome
 
@@ -136,9 +136,11 @@ Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip p
 
 ### 4. Mailbox and handover
 
-- Uncertainty to settle first: the mailbox must learn from the provider which session calls it, never from a tool's
-  input. No sign was found in 1.18.32 that OpenCode tells an MCP server this. A small OpenCode plugin may be needed. If
-  neither works safely, OpenCode sessions only receive, and the user decides again.
+- Settled from the source of 1.18.32, not observed: OpenCode does not tell an MCP server which session calls it, and tells a
+  plugin's tools. Decided with the user (2026-12-31): a small plugin that the user adds; a message wakes a sleeping session
+  and waits while it is busy; the mailbox's tools are on in Ask first, without asking.
+- Three slices: another session's message reaches an OpenCode session; an OpenCode session uses the mailbox itself; it
+  holds the orchestrator role.
 - Outcome: an OpenCode session sends and receives mailbox messages, posts its status, asks the user questions, holds
   the orchestrator role and hands it over. Delivery goes only to the app's own OpenCode server, never into a session
   busy in another program.
@@ -212,8 +214,8 @@ restart, and that the database showed `opencode run` at work in the same folder.
 
 ## Open decisions
 
-- In phase 4: how the mailbox learns which session calls it. The server refuses to ask another project in the name of
-  an OpenCode session (`projectAsk`, step `ask`) until it can get the answer.
+- In phase 4: whether starting a new worker still asks in Ask first.
+- Until an OpenCode session has the mailbox, the server refuses to ask another project in its name (`projectAsk`, step `ask`).
 
 ## Next
 

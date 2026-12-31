@@ -26,7 +26,7 @@ import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { createOpencodeConversations } from "./opencode/opencode-conversations.ts";
-import { listenForDeliveries } from "./opencode/opencode-delivery.ts";
+import { AnotherApp, listenForDeliveries } from "./opencode/opencode-delivery.ts";
 import { createOpencodeDrive, type OpencodeDrive } from "./opencode/opencode-drive.ts";
 import { MODE_CHOICES as OPENCODE_MODE_CHOICES, MODES as OPENCODE_MODES, isMode as isOpencodeMode, type OpencodeMode } from "./opencode/opencode-modes.ts";
 import { createOpencodeModels, type OpencodeModels } from "./opencode/opencode-models.ts";
@@ -1345,10 +1345,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "claude": await claudeConversations.stop(id); return;
       case "codex": return codex.stop(id);
       case "antigravity": return antigravity.stop(id);
-      case "opencode":
-        opencodeConversations.queue.hold(id); // else the next message would start a turn at once
+      case "opencode": {
+        let unheld: unknown;
+        try { opencodeConversations.queue.hold(id); } catch (error) { unheld = error; } // else the next message would start a turn at once
         if (await opencode.stop(id) === "idle") throw new Error("nothing that this app started runs in it");
+        if (unheld) throw new Error("it was stopped, but the messages that wait for it could not be held and may start it again");
         return;
+      }
       default: return noCase(agent);
     }
   }
@@ -1727,7 +1730,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // nothing and touch no conversation; one that fails or hangs changes only what is kept.
   // From then on the timer moves the orchestrators' handovers on, runs the page assistant's checks and notes the user's visits, with or without a screen (`check`).
   const check = async () => { await Promise.all([orchestrators.check(), visits.check(), assistant.check()]); };
-  return Object.assign(app, { check, takeForOpencode: opencodeConversations.queue.take,
+  return Object.assign(app, { check, opencodeMail: { take: opencodeConversations.queue.take, begin: opencodeConversations.queue.begin },
     warm() { antigravityModels.kept(); usage.start(); void check(); setInterval(() => { void check(); }, TIMER).unref(); } });
 }
 
@@ -1763,8 +1766,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     usageLog: new UsageLog(settings.dataDir),
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
-  // The mailbox's messages to OpenCode sessions. Without this the app still runs, and the mailbox says that they fail.
-  await listenForDeliveries(resolve(settings.mailboxDir), app.takeForOpencode).catch((error) => console.warn(`Other sessions cannot write to OpenCode sessions now: ${(error as Error).message}.`));
+  // The mailbox's messages to OpenCode sessions. Without this the app still runs, and the mailbox says that they fail. What
+  // waits goes on then too, but not while another app runs, which may have the same data folder and send the same messages.
+  const { take, begin } = app.opencodeMail;
+  await listenForDeliveries(resolve(settings.mailboxDir), take).then(begin, (error) => {
+    console.warn(`Other sessions cannot write to OpenCode sessions now: ${(error as Error).message}.`);
+    if (!(error instanceof AnotherApp)) begin();
+  });
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => { console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`); app.warm(); });
 }

@@ -22,7 +22,7 @@ From another directory, run `claude mcp get coding-mailbox` and `codex mcp get c
 
 ## Send a message to a session
 
-In any of the three agents, ask “Send the review to Claude session `<uuid>`” or “Reply to Codex session `<uuid>`.” All three registrations expose `send_to_session`. Pass the recipient’s provider, full UUID and the text. Existing calls that omit `provider` address Codex.
+In any of the three agents, ask “Send the review to Claude session `<uuid>`” or “Reply to Codex session `<uuid>`.” All three registrations expose `send_to_session`. Pass the recipient’s provider, full session ID and the text. Existing calls that omit `provider` address Codex.
 
 ```json
 {"provider":"claude","sessionId":"<worker UUID>","body":"Please review the empty state."}
@@ -50,7 +50,7 @@ The worker sees “Sent by …” with the provider and session UUID followed by
 
 **Codex.** Use sessions on the same local app-server daemon. The bridge uses the sender ID supplied with the MCP call. The default destination is the Unix control socket under `$CODEX_HOME/app-server-control` (normally `~/.codex/app-server-control`). For a custom daemon, set `CODING_MAILBOX_CODEX_SOCKET` in the MCP launch environment. The mailbox connects only to a socket owned by your user, closed to others, in a folder only you can write, as the Relay app does. A conversation another Codex program has open keeps its own settings. A conversation that runs on another device (started from the Relay app's coding sessions screen) is refused, because this daemon would run it on this computer; send to it from that screen.
 
-**OpenCode.** Use `{"provider":"opencode","sessionId":"ses_…"}`, with the ID exactly as written, because upper and lower case differ. The coding sessions app sends the message, so it must run; it listens on `opencode.sock` in the mailbox folder. `sent` means that OpenCode has the message, and `queued` that the app saved it and sends it once the session can take it. The user can hold or remove a queued message, or it can stop there, and the sender does not hear of it. The shell helper refuses to run inside OpenCode, because it cannot tell which session it is in. Sessions that started before this version cannot address OpenCode: open a fresh one.
+**OpenCode.** Use `{"provider":"opencode","sessionId":"ses_…"}`, with the ID exactly as written, because upper and lower case differ. The coding sessions app sends the message, so it must run; it listens on `opencode.sock` in the mailbox folder. `sent` means that OpenCode has the message, and `queued` that the app saved it and sends it once the session can take it. The user can hold or remove a queued message, or it can stop there, and the sender does not hear of it. A new message is refused while the session's messages are stopped, or when 20 already wait. The shell helper refuses to run inside OpenCode, because it cannot tell which session it is in. Sessions that started before this version cannot address OpenCode: open a fresh one.
 
 ### Antigravity workers
 

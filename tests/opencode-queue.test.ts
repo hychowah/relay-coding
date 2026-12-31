@@ -20,8 +20,9 @@ const says = (type: typeof RpcUnavailable | typeof RpcUnconfirmed, reason: RegEx
 function queues(t: TestContext) {
   const base = world(t), dataDir = join(base.dir, "data"), file = join(dataDir, "opencode-queued.json");
   /** The queue over `drive`, whose conversations go by its own rules. A new one over the same folder is the app after a restart. */
-  const queue = (drive: OpencodeDrive = base.drive, waits: object = {}) => {
+  const queue = (drive: OpencodeDrive = base.drive, waits: object = {}, begin = true) => {
     const made = createOpencodeQueue({ store: new OpencodeQueued(dataDir), drive, send: (id, message, yields) => drive.send(id, message, yields), waits: { again: 20, ...waits } });
+    if (begin) made.begin();
     return { ...made, press: (id: string, text: string) => made.first(id, () => drive.send(id, { text, requestId: randomUUID() }, () => {})) };
   };
   const busy = (id: string) => base.put({ status: { [id]: { type: "busy" } } }), idle = () => base.put({ status: {} });
@@ -211,4 +212,62 @@ test("a hand-over that is cut off after the message was written is not known, an
   const again = await listenForDeliveries(folder, async () => "sent");
   t.after(() => again.close());
   assert.equal(await deliverToOpencode(folder, id, mail("Now")), "sent");
+});
+
+test("the user's message that arrived unnoticed is not sent again, however many messages of other sessions went after it", async (t) => {
+  const { app, queue, opencode, started, texts, prompts } = queues(t), id = await started(), drive = app(50), { take, waiting, first } = queue(drive);
+  const mine = { text: "Mine", requestId: randomUUID() }, press = () => first(id, () => drive.send(id, mine, () => {}));
+  await opencode.put({ prompt: { after: 300 } });
+  await assert.rejects(press(), RpcUnconfirmed);
+  await until(() => texts(id).length === 2);
+  await opencode.put({ prompt: { after: 0 } });
+  for (const text of ["One", "Two", "Three"]) await take(id, mail(text));
+  await until(() => !waiting(id));
+  await press();
+  assert.deepEqual([texts(id), prompts().length], [["First", "Mine", "One", "Two", "Three"], 5]);
+});
+
+test("one that counted as refused and was stored after all is not sent again by Go on, also after the user's own message", async (t) => {
+  const { drive, queue, opencode, started, texts, prompts, busy, idle } = queues(t), id = await started(), { take, waiting, press, goOn } = queue();
+  await busy(id);
+  await until(() => drive.live(id));
+  await take(id, mail("Second"));
+  await opencode.put({ prompt: { fails: "The provider failed", after: 1_200 } });
+  await idle();
+  await until(() => waiting(id)?.stopped);
+  await opencode.put({ prompt: { after: 0 } });
+  await press(id, "User");
+  await until(() => texts(id).includes("Second"));
+  if (waiting(id)) goOn(id);
+  await until(() => !waiting(id));
+  assert.deepEqual([[...texts(id)].sort(), prompts().length], [["First", "Second", "User"], 3]);
+});
+
+test("nothing goes out before the app may begin, because another one may have the same messages", async (t) => {
+  const { queue, app, started, prompts, dataDir, texts } = queues(t), id = await started();
+  new OpencodeQueued(dataDir).set(id, { queued: [mail("Second")] });
+  const { begin, waiting } = queue(app(), {}, false);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual([waiting(id)!.sending, prompts().length], [false, 1]);
+  begin();
+  await until(() => !waiting(id));
+  assert.deepEqual(texts(id), ["First", "Second"]);
+});
+
+test("when the data folder cannot be written, a hold says so, and a refused message is not called unsent", async (t) => {
+  const { drive, queue, opencode, started, busy, idle, dataDir, texts } = queues(t), id = await started(), { take, hold, waiting } = queue(drive, { again: 60_000 });
+  const unwritable = async (work: () => Promise<void>) => { chmodSync(dataDir, 0o500); try { await work(); } finally { chmodSync(dataDir, 0o700); } };
+  await busy(id);
+  await until(() => drive.live(id));
+  await take(id, mail("Second"));
+  await unwritable(async () => { assert.throws(() => hold(id)); });
+  assert.equal(waiting(id)!.stopped, undefined);
+  await idle();
+  await until(() => !waiting(id));
+  // Refused for good, but still in the file.
+  await opencode.put({ prompt: { fails: "Refused" , after: 60_000 } });
+  const refused = take(id, mail("Third"));
+  await until(() => waiting(id)?.sending && opencode.requests().filter(({ path }) => path.endsWith("/prompt_async")).length === 3);
+  await unwritable(() => assert.rejects(refused, RpcUnconfirmed));
+  assert.deepEqual(texts(id), ["First", "Second"]);
 });

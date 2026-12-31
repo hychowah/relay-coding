@@ -647,9 +647,9 @@ export class LastModels {
 
 /** The last message this app sent to an OpenCode conversation: the screen's request, the message's id in OpenCode, and the
     run of the server that got it, and when (ms). `open`: not known yet; `nothing`: OpenCode has nothing of it. `passed`:
-    earlier ones that were never known to arrive, which later messages went past. `arrived`: the message id of the last
-    earlier one that did, and `arrivedFor` its request. */
-export interface OpencodeSend { requestId: string; messageId: string; server: string; at: number; state: "open" | "sent" | "nothing"; passed?: { requestId: string; messageId: string }[]; arrived?: string; arrivedFor?: string }
+    the ones before it, which later messages went past, each as it stood then (without `state`, open). `arrived`: the message id of the last
+    earlier one that did. */
+export interface OpencodeSend { requestId: string; messageId: string; server: string; at: number; state: "open" | "sent" | "nothing"; passed?: { requestId: string; messageId: string; state?: "open" | "sent" | "nothing" }[]; arrived?: string }
 
 /** The last send of each OpenCode conversation, saved before it goes out, so that no restart of this app sends it twice. */
 export class OpencodeSends {
@@ -709,12 +709,12 @@ export class OpencodeChoices {
 /** What waits for one OpenCode conversation, oldest first: messages other sessions sent it through the coding mailbox.
     `from`: the sender, as `provider:id`. `stopped` (`at` in ms): nothing goes out until the user says so, for `reason`;
     `about`: the message it is about, and with `look` that one may have arrived. */
-export interface OpencodeQueue { queued: { messageId: string; from: string; text: string }[]; stopped?: { reason: string; at: number; about?: string; look?: true } }
+export interface OpencodeWaiting { queued: { messageId: string; from: string; text: string }[]; stopped?: { reason: string; at: number; about?: string; look?: true } }
 
 /** Those messages, saved before they go out and removed with their text once it is known what became of them. */
 export class OpencodeQueued {
   private readonly file: string;
-  private queues: Record<string, OpencodeQueue>;
+  private queues: Record<string, OpencodeWaiting>;
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -723,10 +723,10 @@ export class OpencodeQueued {
   }
 
   ids(): string[] { return Object.keys(this.queues); }
-  get(id: string): OpencodeQueue | undefined { return this.queues[id]; }
+  get(id: string): OpencodeWaiting | undefined { return this.queues[id]; }
 
   /** Without a queue, forgets the conversation. */
-  set(id: string, queue?: OpencodeQueue) {
+  set(id: string, queue?: OpencodeWaiting) {
     const { [id]: _, ...others } = this.queues, queues = queue ? { ...others, [id]: queue } : others;
     save(this.file, queues);
     this.queues = queues;

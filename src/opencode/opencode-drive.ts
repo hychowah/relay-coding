@@ -57,8 +57,8 @@ export interface OpencodeDrive {
   reply(id: string, requestId: string, reply: { text: string } | { decline: true }): Promise<"done" | "gone" | { refused: string }>;
   /** Undefined when this app's server holds nothing for it, as for a session that was only opened. */
   live(id: string): OpencodeLive | undefined;
-  /** Whether OpenCode is known to have the message of this request: the last one, the one that arrived before it, or one that a
-      later message went past. Asks no server. */
+  /** Whether OpenCode is known to have the message of this request: the last one, or one of the 50 before it.
+      Asks no server. */
   arrived(id: string, requestId: string): boolean;
   /** Whether this app's server runs. */
   awake(): boolean;
@@ -67,6 +67,8 @@ export interface OpencodeDrive {
   finding(): boolean;
   onChange(id: string, listener: () => void): () => void;
 }
+
+const PASSED = 50; // earlier messages of a conversation whose request is still known, more than can wait in its queue
 
 /** Nothing was sent, and the message can go out later: the session works, waits for the user or for another message. */
 export class NotNow extends RpcUnavailable {}
@@ -196,6 +198,11 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   /** Before the message goes out, a request without an answer means only that the message was not sent. */
   const before = <T>(asked: Promise<T>) => asked.catch((error) => { throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error; });
   const isThere = (id: string, { messageId }: { messageId: string }) => { try { return opencode.arrived(root, id, messageId); } catch { return undefined; } };
+  /** Also by an earlier try that counted as refused and was stored after all. */
+  function hasArrived(id: string, requestId: string): boolean {
+    const last = sends.get(id);
+    return !!last && [last, ...last.passed ?? []].some((one) => one.requestId === requestId && (one.state === "sent" || !!isThere(id, one)));
+  }
   function settle(id: string, record: OpencodeSend, state: "sent" | "nothing") {
     try {
       if (sends.get(id)?.state !== state) sends.set(id, { ...record, state });
@@ -260,9 +267,9 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
 
   /** Sends `text` once and waits until OpenCode stored it. */
   async function write(api: OpencodeApi, { id, folder, agent, model, tools, text, requestId }: { id: string; folder: string; agent: string; model?: opencode.Model; tools?: Record<string, boolean>; text: string; requestId: string }) {
-    const last = sends.get(id), passed = [...last?.passed ?? [], ...last?.state === "open" ? [{ requestId: last.requestId, messageId: last.messageId }] : []];
-    const arrived = last?.state === "sent" ? { arrived: last.messageId, arrivedFor: last.requestId } : { arrived: last?.arrived, arrivedFor: last?.arrivedFor };
-    const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, at: Date.now(), state: "open", ...(passed.length ? { passed } : {}), ...(arrived.arrived ? arrived : {}) };
+    const last = sends.get(id), passed = [...last?.passed ?? [], ...last ? [{ requestId: last.requestId, messageId: last.messageId, state: last.state }] : []].slice(-PASSED);
+    const arrived = last?.state === "sent" ? last.messageId : last?.arrived;
+    const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, at: Date.now(), state: "open", ...(passed.length ? { passed } : {}), ...(arrived ? { arrived } : {}) };
     try { sends.set(id, record); } catch { throw new RpcUnavailable("This app could not save that it sends this message, so it did not send it"); }
     await confirm(id, record, () => api.prompt(folder, id, { messageId: record.messageId, agent, model, tools, text }));
   }
@@ -399,10 +406,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
       return "done";
     },
 
-    arrived(id, requestId) {
-      const last = sends.get(id), one = last?.requestId === requestId ? last : last?.passed?.find((passed) => passed.requestId === requestId);
-      return !!last && (last.arrivedFor === requestId || (one === last && last.state === "sent") || (!!one && !!isThere(id, one)));
-    },
+    arrived: hasArrived,
 
     sent(id, message) {
       const { messageId, arrived, passed = [] } = sends.get(id) ?? {};
@@ -410,12 +414,11 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     },
 
     send: (id, { text, requestId }, free) => alone(id, requestId, async () => {
-      if (sends.get(id)?.arrivedFor === requestId) return;
       const earlier = sends.get(id), repeats = earlier?.requestId === requestId && earlier.state === "open";
       if (earlier?.requestId === requestId && (earlier.state === "sent" || isThere(id, earlier))) { settle(id, earlier, "sent"); return; }
-      // One that a later message went past is never sent again either.
-      const passed = earlier?.passed?.find((one) => one.requestId === requestId);
-      if (passed) { if (isThere(id, passed)) return; throw new RpcUnconfirmed("OpenCode has not stored the message"); }
+      // One that later messages went past is never sent again either, unless it is certain that nothing arrived.
+      if (hasArrived(id, requestId)) return;
+      if (earlier?.passed?.some((one) => one.requestId === requestId && (one.state ?? "open") === "open")) throw new RpcUnconfirmed("OpenCode has not stored the message");
       try {
         const read = () => {
           let session: opencode.Origin | undefined;

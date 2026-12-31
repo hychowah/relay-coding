@@ -200,7 +200,7 @@ const readBar = oneAtATime(async () => {
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
-  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, finished: body.finished, cleanupDays: body.cleanupDays, warning: body.warning } : body, barError: '' });
+  update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, finished: body.finished, cleanupDays: body.cleanupDays, warning: body.warning, unreadable: body.unreadable } : body, barError: '' });
 });
 const loadBar = () => {
   if (barRequest && barRequest.space !== state.space) {

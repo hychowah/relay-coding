@@ -2,7 +2,7 @@
 // file that is missing and on one that is damaged: there, but not readable, not JSON, or not what its owner's check
 // takes. It knows no record's shape; each owner gives its own check.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** Its record's file is damaged, so nothing was saved over it. The message is a phrase that names the file. */
 export class UnreadableRecord extends Error {}
@@ -17,6 +17,19 @@ export function readRecord<T>(file: string, check: (saved: unknown) => T): { val
 export function replaceRecord(file: string, value: unknown) {
   writeFileSync(file + ".tmp", JSON.stringify(value, null, 1), { mode: 0o600 });
   renameSync(file + ".tmp", file);
+}
+
+const watched = new Map<string, { damaged: () => boolean; advice?: string }>();
+/** Lets `damageNote` name this file for as long as `damaged` says so, or give `advice`, a phrase, where repairing or
+    removing the file alone is not safe. */
+export function noteDamage(file: string, damaged: () => boolean, advice?: string) { watched.set(resolve(file), { damaged, advice }); }
+
+/** What the sidebar says of this folder's damaged files whose loss matters, each looked at now; nothing without one. */
+export function damageNote(dataDir: string): string | undefined {
+  const found = [...watched].filter(([file, { damaged }]) => dirname(file) === resolve(dataDir) && damaged());
+  const names = found.flatMap(([file, { advice }]) => advice ? [] : [basename(file)]).sort(), last = names.pop();
+  return [...(last ? [`This app could not read ${names.length ? `${names.join(", ")} and ${last}` : last}. Repair or remove ${names.length ? "them" : "it"} in this app’s data folder.`] : []),
+    ...found.flatMap(([, { advice }]) => advice ? [`${advice}.`] : [])].join(" ") || undefined;
 }
 
 /**
@@ -38,6 +51,7 @@ export class SavedRecord<T> {
     this.rule = rule;
     this.held = rule.empty;
     this.look();
+    if (rule.what) noteDamage(this.file, () => !!this.unreadable);
   }
 
   private look() {

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { openLog } from "../packages/coding-mailbox/src/message-log.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { createOpencodeModels } from "../src/opencode/opencode-models.ts";
-import { SavedRecord, UnreadableRecord } from "../src/saved-record.ts";
+import { damageNote, noteDamage, SavedRecord, UnreadableRecord } from "../src/saved-record.ts";
 import * as stores from "../src/store.ts";
 import { claudeLines, gitTarget, setup, transcript } from "./fixture.ts";
 
@@ -177,6 +177,23 @@ test("the saved list of models that was just read replaces a damaged one", async
   assert.deepEqual([models.kept()!.models.length, JSON.parse(readFileSync(file, "utf8")).models.length], [1, 1]);
 });
 
+test("the sidebar's sentence names each damaged file whose loss matters while it is damaged, and one that is unsafe to remove with its own advice", (t) => {
+  const dir = folder(t), rule = { empty: [], check: numbers }, open = (name: string, what?: string) => new SavedRecord(dir, name, { ...rule, what });
+  for (const name of ["a.json", "b.json", "c.json", "easy.json"]) writeFileSync(join(dir, name), "{");
+  open("b.json", "B");
+  open("easy.json");
+  assert.equal(damageNote(dir), "This app could not read b.json. Repair or remove it in this app’s data folder.");
+  open("a.json", "A");
+  assert.equal(damageNote(dir), "This app could not read a.json and b.json. Repair or remove them in this app’s data folder.");
+  open("c.json", "C");
+  noteDamage(join(dir, "d.json"), () => true, "Leave d.json");
+  assert.equal(damageNote(dir), "This app could not read a.json, b.json and c.json. Repair or remove them in this app’s data folder. Leave d.json.");
+  writeFileSync(join(dir, "a.json"), "[]");
+  rmSync(join(dir, "c.json"));
+  assert.equal(damageNote(dir), "This app could not read b.json. Repair or remove it in this app’s data folder. Leave d.json.");
+  assert.equal(damageNote(join(dir, "elsewhere")), undefined);
+});
+
 /** The names of all of the app's records, for a data folder in which each is damaged. */
 const EVERY = [...RECORDS.map(({ file }) => file), "opencode-server.json"];
 
@@ -197,8 +214,13 @@ test("the app starts and answers with every one of its files damaged, and leaves
   await Promise.race([ended, new Promise<void>((up) => server.stdout.on("data", () => { if (said.includes("listening on")) up(); }))]);
   assert.match(said, /listening on 127\.0\.0\.1/);
   for (const path of ["/api/workspaces", "/api/sessions", "/api/graph", "/api/assistant", "/api/choices/opencode", "/api/choices/antigravity"]) assert.equal((await fetch(`http://127.0.0.1:${port}${path}`)).status, 200, path);
+  const { unreadable } = await (await fetch(`http://127.0.0.1:${port}/api/sessions`)).json();
   const empty = new Set(RECORDS.filter((record) => record.empty).map(({ file }) => file));
   for (const name of EVERY) if (!empty.has(name)) assert.equal(readFileSync(join(data, name), "utf8"), "{", name);
+  for (const name of EVERY) assert.equal(unreadable.includes(name), !empty.has(name), `${name} in the sidebar`);
+  // Only removing this one would let a second server start beside it.
+  assert.match(unreadable, /Restart the computer, which ends it, then remove opencode-server\.json/);
+  assert.doesNotMatch(unreadable.split("Repair or remove")[0], /opencode-server/);
   assert.equal(server.exitCode, null);
 });
 

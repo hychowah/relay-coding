@@ -21,7 +21,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { oneLine } from "../agent-shared.ts";
 import { agentEnvironment, folderGone, inOwnScope, isConversationId, PRIVATE_PREFIX, userEnvironment } from "../config.ts";
-import { readRecord, replaceRecord } from "../saved-record.ts";
+import { noteDamage, readRecord, replaceRecord } from "../saved-record.ts";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../json-rpc.ts";
 
 const run = promisify(execFile);
@@ -167,6 +167,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   const keptFile = join(root, "opencode-server.json"), [keyFile, logFile] = privateFiles(dataDir) as [string, string], workFolder = join(root, "opencode");
   const listeners = new Set<(change: ServerChange) => void>();
   let kept: Kept | undefined, password = "", connected = false, inHand = 0, heard = Date.now(), used = 0, needed = () => false;
+  noteDamage(keptFile, () => !kept && readRecord(keptFile, keptOf) === "damaged", LOST);
 
   const tell = (change: ServerChange) => { for (const listener of listeners) listener(change); };
   const isOurs = async (server: Kept) => await startOf(server.pid) === server.started;

@@ -55,6 +55,7 @@ import { createVisits } from "./visits.ts";
 import { createOneReceiver } from "./one-receiver.ts";
 import { WHY_NOT, createSessionGraph, type Instead } from "./session-graph.ts";
 import { asksIn } from "./session-asks.ts";
+import { damageNote } from "./saved-record.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { groupOf, hiddenIn, placeIn } from "./workspaces/places.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
@@ -531,6 +532,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     catch (error) { return unsaved(c, "The cleanup setting could not be saved.", error); }
     return c.json({ ok: true });
   });
+  // Apart from `warning`, which says that what the listing shows is not certain.
+  const unreadableFiles = () => { const unreadable = damageNote(dataDir); return unreadable ? { unreadable } : {}; };
   app.get("/api/workspaces/:targetId", async (c) => {
     const target = workspaces.find(c.req.param("targetId"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
@@ -552,7 +555,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) });
         return { sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
           ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder,
-          ...(warning ? { warning } : {}) };
+          ...(warning ? { warning } : {}), ...unreadableFiles() };
       };
       // A sidebar status refresh needs the session rows only, without counting git changes.
       if (rowsOnly) return c.json(await sessionRows());
@@ -688,7 +691,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           ...(place ? { targetId: place.target.id, ...(place.branch ? { branch: place.branch } : {}) } : {}) });
       }
       return c.json({ groups: [...groups.values()], ...(finished.length ? { finished: finished.map(listed) } : {}),
-        ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder, ...(warning ? { warning } : {}) });
+        ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder, ...(warning ? { warning } : {}), ...unreadableFiles() });
     }
     catch (error) { return c.json(failed("The sessions could not be listed", error), 502); }
   });

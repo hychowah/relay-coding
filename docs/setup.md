@@ -34,7 +34,7 @@ A JSON file in the data folder that is damaged never keeps the app from starting
 convenience, it counts as missing and the next save replaces it: `codex-titles.json`, `claude-asked.json`,
 `last-models.json`, `opencode-models.json`, `antigravity-kept.json`, `graph-changes.json`, `graph-choices.json`,
 `graph-hide-after.json`, `visits.json`, `for-you.json` and `dismissed-follow-ups.json`. The app never saves over any
-other one, `opencode-server.json` included. What needs it is refused with a message that names the file, until you repair or remove it; that counts at
+other one, `opencode-server.json` included. What needs it is refused with a message that names the file, and the sidebar names it too, until you repair or remove it; that counts at
 once, without a restart. Removing the file forgets what it held. While these are damaged:
 
 | File | What does not work |

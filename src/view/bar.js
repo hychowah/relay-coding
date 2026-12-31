@@ -96,6 +96,7 @@ export function Bar({ app, state, current, browser, section, onSectionChange, us
     </div>
     </div></div>
     ${barError || bar?.warning ? html`<p class="bar-note" role="status">${barError || bar.warning}</p>` : ''}
+    ${bar?.unreadable && html`<p class="bar-note" role="status">${bar.unreadable}</p>`}
     <${WeeklyUsage} usage=${usage} />
   </aside>`;
 }

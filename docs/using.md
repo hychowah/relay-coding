@@ -748,6 +748,9 @@ A message whose answer did not come back is not sent again: check the conversati
 - **Loading a session.** Switching sessions cancels the previous read. If the
   session takes longer than 15 seconds, you can keep waiting or choose **Retry loading session**
   to start a fresh read. Retry is also available after a failed read. It never resends a message.
+- **Damaged files.** When the app found one of its own data files damaged as it started, and refuses something
+  because of it, the foot of the sidebar names the file and says what to do, for as long as it is damaged. It goes away by itself after the repair, at most 15 seconds
+  later. What the app refuses meanwhile is in [setup](setup.md).
 - **Live updates.** A screen that is shown keeps one update stream open, and a screen in a background tab keeps
   none; it reads what it shows again when it returns. A browser opens at most six connections to this app for all
   its tabs, and each shown screen and each open terminal holds one, so keep at most five of them open at once, or

@@ -72,7 +72,8 @@ const HELD = "OpenCode is waiting for an answer in this conversation. Answer it 
 const UNRESOLVED = "It is not known yet whether the last message arrived. Look at the conversation before sending another";
 const NOT_NOW = "It is not known yet whether the last message arrived, and it may change these settings. Choose again once that is known";
 const NO_BUILD = "Ask first needs OpenCode's build agent, and the OpenCode settings for this folder turn it off. Nothing was sent";
-const gone = (model: string) => `OpenCode does not offer ${model} here now. Choose another model here, or go on in OpenCode's terminal. Nothing was sent`;
+// Where the user chooses another model or effort.
+const AT_BOX = "in the settings at this session's message box", IN_FORM = "in this form";
 const DROPPED = "Another program changed the model, effort or mode of this session after you chose here, so your choice was dropped. Look at the settings, then send again. Nothing was sent";
 const RULES_LOST = "This session has rules of its own that would be lost. Start a new session for another mode";
 const NOT_YET = "OpenCode has not said yet what it asks for. If this stays, deny it.";
@@ -222,11 +223,11 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   /** Refuses a model OpenCode does not offer in the folder, or an effort the user chose that it does not have. OpenCode
       would store a message for a model that is gone, and then fail without an answer on the page. A list that cannot be
       read stops nothing. */
-  async function needOffer(api: OpencodeApi, folder: string, { model, effort }: { model?: string; effort?: string }) {
+  async function needOffer(api: OpencodeApi, folder: string, { model, effort }: { model?: string; effort?: string }, where: string) {
     const offered = model && await api.models(folder).catch(() => undefined), found = offered && offered.find(({ id }) => id === model);
     if (!offered) return;
-    if (!found) throw new RpcUnavailable(gone(modelOf({ model })!.id));
-    if (effort && !found.efforts.includes(effort)) throw new RpcUnavailable(`OpenCode does not offer the effort ${effort} for ${found.label} here now. Choose another. Nothing was sent`);
+    if (!found) throw new RpcUnavailable(`OpenCode does not offer ${modelOf({ model })!.id} here now. Choose another under Model ${where}, or use OpenCode's terminal. Nothing was sent`);
+    if (effort && !found.efforts.includes(effort)) throw new RpcUnavailable(`OpenCode does not offer the effort ${effort} for ${found.label} here now. Choose another ${where}. Nothing was sent`);
   }
 
   /** The rules of Ask first as the user's settings are now, and `own`, what the session had before. Without the build agent
@@ -345,7 +346,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
         // OpenCode names only real paths, so a link would stand for a second folder that nothing is ever heard of.
         const real = await realpath(folder);
         return await server.use(real, async (api): Promise<StartOutcome> => {
-          if (model) await needOffer(api, real, model);
+          if (model) await needOffer(api, real, model, IN_FORM);
           const { agent } = MODES[mode], rules = mode === "ask-first" ? await askFirst(api, real) : undefined;
           let made: { id: string; folder: string };
           try { made = await api.create(real, { agent, ...(rules ? { permission: rules, metadata: ASK_FIRST_METADATA } : {}) }); }
@@ -374,7 +375,8 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
         if (next.state === "dropped") { if (!choice.dropped) choices.set(id, { ...choice, dropped: true }); }
         else if (!next.state) choices.set(id);
       } catch { /* Worked out again at the next look. */ }
-      return next;
+      // While a message goes out, this app itself changes the session step by step.
+      return next?.state === "dropped" && choice && !choice.dropped && sending.has(id) ? { ...choice.want, state: "waiting" } : next;
     },
 
     choose(id, change) {
@@ -422,7 +424,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
           };
           // An effort the session itself has is not looked up: OpenCode ignores one the model lacks.
           const first = goesOut(), { model, effort } = first.next, has = settingsOf(first.session);
-          await needOffer(api, folder, { model, effort: model === has.model && effort === has.effort ? undefined : effort });
+          await needOffer(api, folder, { model, effort: model === has.model && effort === has.effort ? undefined : effort }, AT_BOX);
           const now = await before(api.state(folder));
           if ([...now.approvals, ...now.questions].some(({ session }) => top(session) === id)) throw new RpcUnavailable(HELD);
           if (now.running.some((session) => top(session) === id)) throw new RpcUnavailable(BUSY);
@@ -436,13 +438,18 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
             // OpenCode only adds rules, after the ones it has. The new list still replaces the old one, because it is
             // whole and begins with "ask" for everything: a deny the user took back is gone, a new one holds.
             const rules = await askFirst(api, folder, ownRules(session.rules));
-            if (held !== mode || !sameRules(session.rules.slice(-rules.length), rules)) await before(api.addRules(folder, id, rules, { ...session.metadata, ...ASK_FIRST_METADATA }));
             // The rest of the choice still waits when the message does not arrive.
-            const choice = choices.get(id);
-            if (choice && next.state === "waiting") try {
-              const over = { ...choice.over, mode };
-              choices.set(id, same(over, choice.want) ? undefined : { ...choice, over });
-            } catch { /* It counts as dropped then. */ }
+            const entered = () => {
+              const choice = choices.get(id);
+              if (choice && next.state === "waiting") try {
+                const over = { ...choice.over, mode };
+                choices.set(id, same(over, choice.want) ? undefined : { ...choice, over });
+              } catch { /* It counts as dropped then. */ }
+            };
+            if (held !== mode || !sameRules(session.rules.slice(-rules.length), rules)) try {
+              await before(api.addRules(folder, id, rules, { ...session.metadata, ...ASK_FIRST_METADATA }));
+            } catch (error) { if (modeOf(read()) === mode) entered(); throw error; } // only the answer was lost
+            entered();
           }
           await write(api, { id, folder, model: modelOf(next), agent: mode === "own-rules" && held === mode ? session.agent ?? MODES[mode].agent : MODES[mode].agent, tools, text, requestId });
         });

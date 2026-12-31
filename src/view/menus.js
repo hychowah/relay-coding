@@ -6,9 +6,9 @@ import { marked } from './workspace-menu.js';
 import { searchWorkspaces } from './workspace-search.js';
 
 // A touch screen's keyboard would cover the list, so there the search field waits for a tap.
-const touch = matchMedia('(pointer: coarse)').matches;
+export const touch = matchMedia('(pointer: coarse)').matches;
 const EDGE = 8, GAP = 6; // px kept to the window's edge and to the button
-const Chevron = () => html`<svg class="menu-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5L6 8l3.5-3.5" /></svg>`;
+export const Chevron = () => html`<svg class="menu-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5L6 8l3.5-3.5" /></svg>`;
 
 /** What both menus do: opening, the highlighted row, the keys and giving the keyboard back. `options`: how many rows, `choose(index)`. */
 function useMenu({ first, count, choose }) {
@@ -37,7 +37,7 @@ function useMenu({ first, count, choose }) {
 }
 
 /** The open menu, under its button or over it, wherever it has room. */
-function Popup({ box, up = false, className, children }) {
+export function Popup({ box, up = false, className, children }) {
   const popup = useRef(null);
   useLayoutEffect(() => {
     const element = popup.current, place = () => {

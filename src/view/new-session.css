@@ -1,4 +1,5 @@
-/* New session over the graph (graph-new.js) and the app's own menus in it (menus.js). */
+/* New session over the graph (graph-new.js), the app's own menus in it (menus.js), and OpenCode's list of models wherever it
+   shows (model-list.js), the composer's settings menu included. */
 .graph .new-place { left: 0; right: 0; bottom: 20px; margin: 0 auto; width: min(100% - 24px, 560px); max-width: none; align-items: center; }
 .new-body { gap: 20px; }
 .overlay-body.new-body > section { gap: 10px; }
@@ -43,12 +44,42 @@
 .menu-name mark { background: none; color: var(--accent); font-weight: 600; }
 .menu-mark { flex: none; width: 14px; text-align: center; color: var(--accent); }
 
+/* OpenCode's models: in the composer's settings menu, and in a popup of the forms. */
+.model-list { outline: none; display: flex; flex-direction: column; gap: 8px; min-height: 0; font-size: 14px; color: var(--text); }
+.model-list p { margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+.model-search { flex: none; display: flex !important; align-items: center; gap: 8px !important; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.model-search:focus-within { border-color: var(--accent); }
+.model-search input { flex: 1; min-width: 0; height: 36px; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 16px; }
+.model-search small { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.model-list .menu-list { flex: 0 1 auto; max-height: min(320px, 38dvh); padding: 0; overscroll-behavior: contain; scroll-padding-top: 30px; }
+.model-list [role="option"] { padding-block: 5px; }
+.model-list .menu-name small { font-size: 12px; line-height: 1.4; }
+.model-list .model-id { font-family: var(--mono); }
+.model-provider { position: sticky; top: 0; z-index: 1; flex: none; display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px 4px; background: var(--raised); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.model-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.model-foot button { flex: none; }
+.model-foot .old { color: var(--waiting); }
+.option-menu .model-popup { width: min(400px, calc(100vw - 16px)); }
+.model-popup .model-list { padding: 12px; }
+.settings-menu:has(.model-list) { width: min(400px, calc(100vw - 48px)); }
+.model-head { display: flex; align-items: center; gap: 4px; }
+.model-button { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 6px; background: var(--raised); color: var(--text); font-size: 14px; text-align: left; }
+.model-button span:first-child, .pill .menu-value > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.pill { width: 100%; }
+.pill .menu-label { font-size: 12px; line-height: inherit; }
+.pill .menu-value { flex: 1; min-width: 0; color: var(--text); font-weight: 500; }
+.pill .menu-value > span:first-child { text-align: right; }
+.pill .menu-value > .chevron { flex: none; }
+.settings-warning { margin: 0 0 8px; color: var(--waiting); font-size: 13px; overflow-wrap: anywhere; }
+
 .new-button { min-height: 38px; padding: 0 14px; font-weight: 600; white-space: nowrap; }
 @media (max-width: 760px) {
   .graph .new-place { bottom: 0; width: 100%; align-items: flex-end; }
   .new-button { min-width: 40px; min-height: 44px; padding: 0; font-size: 18px; }
   .new-agent button { padding-block: 9px; padding-inline: 6px; }
   .new-actions button, .menu-list [role="option"] { min-height: 40px; }
+  .model-list [role="option"], .model-foot button, .model-button, .model-head button, .model-search input { min-height: 44px; }
+  .settings-menu:has(.model-list) { width: calc(100vw - 48px); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .graph:not(.phone) .new-place .overlay { animation-name: graph-open; }

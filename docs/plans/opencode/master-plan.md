@@ -129,7 +129,8 @@ Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip p
   models**, once for all projects, because the user's providers are global.
   The same day: that press may restart the app's own server when nothing runs or waits in it, because OpenCode works its list
   out once for each start.
-- Done: the model and effort in every message, the list, the check for a model that is gone, and changes of effort and mode.
+- Done: the model and effort in every message, the list, the check for a model that is gone, changes of model, effort and mode, and the
+  Model menu with **Load models** and a search, inside the settings menu (the user's choice of two mockups), in **+** and in the graph's **New session**.
   Known limit: OpenCode leaves a model out of its list when it finds its data invalid (a plugin can add one). It still runs in
   the terminal and is refused here.
 
@@ -217,7 +218,7 @@ restart, and that the database showed `opencode run` at work in the same folder.
 ## Next
 
 - Phase 1: after a deploy the user opens one of their sessions.
-- Phase 3: the Model menu with **Load models** and a search, inside the settings menu (the user's choice of two mockups).
+- Phase 3: after a deploy the user changes the model and the mode of a real session.
 - A real OpenCode runs only with a new yes from the user.
 - Not yet observed with a real OpenCode: the npm wrapper of `opencode` passing on a stop signal, the stop after 10 quiet
   minutes, Stop during a turn, a question, a file edit's card, a subagent's request, a turn that ends in an error, OpenCode

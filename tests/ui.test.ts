@@ -84,5 +84,6 @@ test('a session’s model and effort have the same values in its details and in 
   for (const none of [undefined, { model: null, effort: null }]) assert.deepEqual(claude(none), [false, 'model and effort unavailable', 'Model: Unavailable, Thinking effort: Unavailable']);
   assert.deepEqual(words({ agent: 'codex', model: 'gpt-a', effort: null }), [true, 'gpt-a · effort unavailable', 'Model: gpt-a']);
   assert.deepEqual(words({ agent: 'antigravity', model: 'gemini-a', effort: null }), [true, 'gemini-a', 'Model: gemini-a'], 'its model has no efforts');
+  assert.deepEqual(words({ agent: 'opencode', model: 'labs/pro', effort: null })[1], 'labs/pro');
   assert.deepEqual(words({ agent: 'antigravity', model: null, effort: null }), [false, 'model and effort unavailable', '']);
 });

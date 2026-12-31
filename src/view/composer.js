@@ -9,6 +9,7 @@ import { followUpKind, lineFor, messageFor, LOST, postMessage, receiverFor, wait
 import { AskAProject } from './project-ask.js';
 import { useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
+import { ModelList } from './model-list.js';
 
 export function QuestionChoices({ question, selected, choose }) {
   const group = 'question-' + encodeURIComponent(question.id);
@@ -289,6 +290,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${to && !session.cannotSend && html`<p class="receives">${receiverFor(session.title, to, lineFor(session, instead.about), 'your message')}</p>`}
     ${lost && !session.cannotSend && html`<p class="quiet">${LOST}${filled ? ' Your draft stays here.' : ''}</p>`}
+    ${session.settingsWarning && html`<p class="settings-warning" role="status">${session.settingsNote}</p>`}
     ${asking && canAsk && !session.cannotSend && html`<${AskAProject} key=${path} session=${session} text=${mentions.message} app=${app} />`}
     ${!session.cannotSend ? html`<div class="composer">
       ${mentions.picker}
@@ -329,6 +331,21 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
 // One menu for model, effort and permission mode, using the choices in the snapshot.
 function SettingsMenu({ session, app, onStaleClaim }) {
   const [open, setOpen] = useState(false), [error, setError] = useState(''), [saving, setSaving] = useState(null);
+  // OpenCode's models, as the server last read them; they show in this menu's place while the user chooses one.
+  const manyModels = session.agent === 'opencode', [list, setList] = useState(null), [listing, setListing] = useState(false), [listError, setListError] = useState(''), modelButton = useRef(null), returns = useRef(false);
+  useEffect(() => {
+    if (!manyModels || !open) return setListing(false);
+    let current = true;
+    api('/api/choices/opencode').then(({ ok, body }) => { if (current) { if (ok) setList(body); setListError(ok ? '' : body.error || 'The models could not be read. Open this menu again.'); } });
+    return () => { current = false; };
+  }, [manyModels, open]);
+  const closeList = () => { returns.current = true; setListing(false); };
+  // The keyboard goes back to the Model button, which is off while the choice is saved.
+  useEffect(() => {
+    if (!returns.current || listing || saving) return;
+    returns.current = false;
+    if (document.activeElement === document.body) modelButton.current?.focus({ preventScroll: true });
+  }, [listing, saving]);
   const directClaude = session.conversation?.agent === 'claude';
   const resumes = directClaude && session.status === 'stopped';
   const { models, efforts, permissionModes } = session.choices;
@@ -384,7 +401,12 @@ function SettingsMenu({ session, app, onStaleClaim }) {
     <button type="button" class="ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
       <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
     <div class="settings-menu" hidden=${!open} inert=${!open}>
-      ${select('Model', 'model', session.model, modelOptions)}
+      ${listing ? html`<div class="model-head"><button type="button" class="icon" aria-label="Back to the settings" onClick=${closeList}>‹</button><strong>Model</strong></div>
+        <${ModelList} list=${list} value=${session.model} close=${closeList} loaded=${(read) => { setList(read); app.refresh(); }}
+          choose=${(id) => { closeList(); if (id !== session.model) change('model', id); }} />` : html`
+      ${manyModels ? html`<label>Model<button type="button" class="model-button" ref=${modelButton} disabled=${!!saving || !!session.settingsUnavailable} onClick=${() => setListing(true)}>
+        <span>${list?.models.find(({ id }) => id === session.model)?.label ?? session.model ?? 'Default'}</span><span aria-hidden="true">⌄</span></button></label>`
+        : select('Model', 'model', session.model, modelOptions)}
       ${select('Effort', 'effort', session.effort, [...session.agent === 'opencode' && efforts.length ? [{ id: '', label: 'Default' }] : [], ...efforts.map((effort) => ({ id: effort, label: effort }))])}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
       ${(retainable || retentionNote) && html`<label class="retention-choice">
@@ -392,8 +414,8 @@ function SettingsMenu({ session, app, onStaleClaim }) {
           onChange=${(event) => change('keepRunningWhenIdle', event.target.checked)} />Keep running when idle</label>`}
       ${retentionNote ? html`<small>${retentionNote}</small>` : ''}
       ${resumes && retainable && html`<small>Idle protection applies the next time this session runs.</small>`}
-      ${note ? html`<p class="quiet" role="status">${note}</p>` : ''}
-      ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
+      ${note ? html`<p class="quiet" role="status">${note}</p>` : ''}`}
+      ${error || listError ? html`<p class="error" role="alert">${error || listError}</p>` : ''}
     </div>
   </div>`;
 }

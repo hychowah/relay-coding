@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeLines, gitTarget, opencodeId, opencodeStore, parent, setup, transcript } from '../fixture.ts';
@@ -44,13 +45,13 @@ test('an OpenCode session starts in a mode that says what it does, takes message
   await option.click({ force: true });
   assert.equal(await box.inputValue(), 'Ask @Trail');
   await page.keyboard.press('Escape');
-  // + names no model, takes no file, and says what the mode does.
+  // + starts with OpenCode's own model, takes no file, and says what the mode does.
   await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
   await page.getByRole('button', { name: 'OpenCode', exact: true }).click();
   await page.getByText('OpenCode asks only where your OpenCode settings say so').waitFor();
   await page.locator('.pill').filter({ hasText: 'Permission' }).locator('select').selectOption('ask-first');
   await page.getByText('can empty a file').waitFor();
-  assert.deepEqual([await page.locator('.pill').filter({ hasText: 'Model' }).count(), await page.getByRole('button', { name: 'Attach' }).count()], [0, 0]);
+  assert.deepEqual([await page.getByRole('button', { name: 'Model: Default' }).count(), await page.getByRole('button', { name: 'Attach' }).count()], [1, 0]);
   await opencode.put({ agent: [{ name: 'build', permission: [{ permission: '*', pattern: '*', action: 'allow' }] }] });
   await page.getByRole('textbox', { name: 'Request' }).fill('Draw the map.');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
@@ -80,4 +81,140 @@ test("the graph's card for an OpenCode session that asks sends the user's answer
   const sent = () => s.opencode.requests().filter(({ path }) => path.endsWith('/prompt_async')).map(({ body }) => body.parts[0].text);
   for (let tries = 0; tries < 100 && !sent().length; tries++) await page.waitForTimeout(100);
   assert.deepEqual([sent(), s.daemon.requests, s.failures], [['Yes, by length.'], [], []]);
+});
+
+// Two small providers and one with 366 models, as a router has.
+const providers = { providers: [{ id: 'labs', name: 'Example Labs', models: { pro: { name: 'Example Pro', variants: { low: {}, high: {} } }, flash: { name: 'Example Flash' } } },
+  { id: 'router', name: 'Northwind Router', models: Object.fromEntries(Array.from({ length: 366 }, (_, n) => [`maker-${n % 12}/birch-${n}`, { name: `Birch ${n}`, variants: n % 2 ? { high: {} } : {} }])) },
+  { id: 'local', name: 'On this computer', models: { small: { name: 'Small' } } }] };
+
+for (const [name, viewport] of [['a wide window', { width: 1280, height: 800 }], ['a phone', { width: 390, height: 844 }]] as const)
+  test(`OpenCode's models are loaded on a press, searched and chosen in ${name}`, { timeout: 60_000 }, async (t) => {
+    const { app, dir, opencode } = await setup(t, (root) => [{ ...gitTarget(root), agents: ['claude', 'opencode'] }]), repo = join(dir, 'repo'), at = Date.now() - 3_600_000;
+    const store = opencodeStore(join(dir, 'opencode')), id = opencodeId('ses', 1);
+    store.session(id, { title: 'Trail notes', folder: repo, at });
+    store.prompt(id, 1, at, 'List the trails.');
+    store.answer(id, 2, at + 1, [{ type: 'text', text: 'Two trails.' }]);
+    opencode.behave({ providers });
+    const runs = (model: string) => store.write((database) => database.prepare('UPDATE session SET model = ? WHERE id = ?').run(JSON.stringify({ id: model, providerID: 'labs', variant: 'default' }), id));
+    runs('gone');
+    const { page, local } = await servedPage(t, app), shot = async (state: string) => { if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `${viewport.width}-${state}.png`) }); };
+    page.setDefaultTimeout(7000);
+    await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+    await chooseWorkspace(page, 'Repo');
+    await page.getByRole('button', { name: 'Sessions 1', exact: true }).click();
+    await page.locator('.session-row .session').filter({ hasText: 'Trail notes' }).click();
+    await page.getByText('Two trails.').waitFor();
+    await page.setViewportSize(viewport);
+    const unfold = page.locator('.composer-unfold');
+    if (await unfold.isVisible()) await unfold.click();
+    // Nothing starts before the press.
+    await page.getByRole('button', { name: /OpenCode · .*⌄/ }).click();
+    const model = page.locator('.model-button');
+    await model.click();
+    await page.getByText('No list yet.').waitFor();
+    await shot('no-list');
+    assert.equal(opencode.starts().length, 0);
+    await page.getByRole('button', { name: 'Load models', exact: true }).click();
+    const search = page.getByRole('combobox', { name: 'Search models' }), options = page.locator('.model-list [role=option]');
+    await search.waitFor();
+    assert.equal(await options.count(), 369);
+    await page.getByText('Not in this list').waitFor();
+    await shot('list');
+    // Every word counts, wherever it stands, and the keys do the rest.
+    await search.fill('');
+    const began = Date.now();
+    await search.pressSequentially('router 36');
+    assert.ok(Date.now() - began < 3000, 'typing in a long list must not be slow');
+    await page.getByText('10 found').waitFor();
+    await page.getByText('10 of 366').waitFor();
+    await shot('search');
+    await search.fill('nothing like it');
+    await page.getByText('No model matches').waitFor();
+    await shot('no-match');
+    await search.fill('birch 36');
+    await search.press('ArrowDown');
+    await search.press('ArrowUp');
+    await search.press('Enter');
+    await page.getByText('Your choice goes out with your next message here').waitFor();
+    assert.match(await model.innerText(), /Birch 36/);
+    await shot('chosen');
+    // A failed load keeps the old list and says why.
+    await page.waitForFunction(() => document.activeElement?.className === 'model-button');
+    await page.keyboard.press('Enter');
+    await search.waitFor();
+    opencode.behave({ providers: {} });
+    await page.getByRole('button', { name: 'Load again' }).click();
+    await page.locator('.model-list [role=alert]').waitFor();
+    assert.equal(await options.count(), 369);
+    await shot('failed');
+    // Escape leaves only the list.
+    await page.keyboard.press('Escape');
+    await search.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.className === 'model-button');
+    // The terminal changed the session meanwhile: that shows without the menu.
+    await model.press('Escape');
+    runs('other');
+    await page.locator('.settings-warning', { hasText: 'so your choice was dropped' }).waitFor();
+    await shot('dropped');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  });
+
+test("+ and the graph's New session offer OpenCode's models, and say when the last one is gone", { timeout: 60_000 }, async (t) => {
+  const { app, dir, opencode } = await setup(t, (root) => {
+    mkdirSync(join(root, 'data'), { recursive: true });
+    writeFileSync(join(root, 'data', 'last-models.json'), JSON.stringify({ opencode: { model: 'labs/gone' } }));
+    return [{ ...gitTarget(root), agents: ['opencode'] }];
+  });
+  opencodeStore(join(dir, 'opencode'));
+  opencode.behave({ providers });
+  const { page, local } = await servedPage(t, app), shot = async (state: string) => { if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `form-${state}.png`) }); };
+  page.setDefaultTimeout(7000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
+  const gone = page.getByText('labs/gone was used last and is not in the list now'), search = page.getByRole('combobox', { name: 'Search models' });
+  await gone.waitFor();
+  // The keyboard goes into the list, also while there is nothing to search, and comes back.
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.className);
+  await page.getByRole('button', { name: 'Model: Default' }).click();
+  await page.getByText('No list yet.').waitFor();
+  assert.equal(await focused(), 'model-list');
+  await page.keyboard.press('Escape');
+  assert.deepEqual([await page.getByText('No list yet.').count(), await focused()], [0, 'Model: Default']);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Load models', exact: true }).click();
+  await search.waitFor();
+  assert.equal(await focused(), 'Search models');
+  assert.equal(await gone.isVisible(), true);
+  await shot('plus-list');
+  await page.keyboard.type('pro');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Model: Example Pro' }).waitFor();
+  assert.equal(await gone.count(), 0);
+  await page.locator('.pill').filter({ hasText: 'Effort' }).locator('select').selectOption('high');
+  await shot('plus-chosen');
+  await page.getByRole('textbox', { name: 'Request' }).fill('Draw the map.');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.locator('.user').filter({ hasText: 'Draw the map.' }).waitFor();
+  const { model, variant } = opencode.requests().findLast(({ path }) => path.endsWith('/prompt_async'))!.body;
+  assert.deepEqual([model, variant], [{ providerID: 'labs', modelID: 'pro' }, 'high']);
+  // The graph's form has the same list, with the model of the last start.
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await page.getByRole('button', { name: /New session/ }).first().click();
+  const button = page.locator('.new-settings').getByRole('button', { name: 'Model: Example Pro' });
+  await button.click();
+  await page.keyboard.type('small');
+  assert.equal(await search.inputValue(), 'small');
+  await shot('graph-list');
+  await page.keyboard.press('Escape');
+  await search.waitFor({ state: 'detached' });
+  assert.equal(await button.evaluate((element) => element === document.activeElement), true);
+  await button.click();
+  await page.locator('.model-list [role=option]').first().click(); // OpenCode's own
+  await page.locator('.new-settings').getByRole('button', { name: 'Model: Default' }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.new-settings').getByRole('button', { name: 'Model: Default' }).click();
+  await search.waitFor();
+  await shot('graph-phone');
 });

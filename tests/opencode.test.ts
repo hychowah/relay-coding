@@ -113,11 +113,21 @@ test("a choice on the screen waits for the next message, and a start takes a mod
   assert.deepEqual(await of(), ["example/team/other", "high", "own-rules", ["high"], true]);
   assert.equal((await set({ effort: null }))[0], 200);
   assert.equal((await set({ permissionMode: "plan" }))[0], 200);
-  assert.match((await json(path)).session.settingsNote, /goes out with your next message here/);
+  const { settingsNote, settingsWarning } = (await json(path)).session;
+  assert.match(settingsNote, /goes out with your next message here/);
+  assert.equal(settingsWarning, undefined);
   await say(`${path}/messages`, { text: "Second.", requestId: randomUUID() });
   assert.deepEqual(await of(), ["example/team/other", null, "plan", ["high"], false]);
   const { body } = opencode.requests().findLast(({ path }) => path.endsWith("/prompt_async"))!;
   assert.deepEqual([body.agent, body.model, body.variant], ["plan", { providerID: "example", modelID: "team/other" }, "default"]);
+  // One that OpenCode kept in Ask first is said without the menu.
+  await set({ permissionMode: "ask-first" });
+  await say(`${path}/messages`, { text: "Third.", requestId: randomUUID() });
+  await opencode.put({ keepsRules: true });
+  await set({ permissionMode: "own-rules" });
+  await say(`${path}/messages`, { text: "Fourth.", requestId: randomUUID() });
+  for (let tries = 0; !(await json(path)).session.settingsWarning; tries++) { assert.ok(tries < 100); await new Promise((done) => setTimeout(done, 20)); }
+  assert.match((await json(path)).session.settingsNote, /did not leave Ask first/);
   // Not while it works.
   await put({ status: { [path.split("/").at(-1)!]: { type: "busy" } } });
   await until(path, ({ settingsUnavailable }: any) => settingsUnavailable === "Wait until OpenCode ends its turn.");

@@ -247,7 +247,7 @@ export function modelAndEffort(session) {
   // A model's default effort is its own: what another model ran with says nothing of it.
   if (thinks.value !== effort && lastUsed && runs.value !== lastUsed.model && !isOfModel(runs.value, lastUsed.model)) thinks.value = undefined;
   const words = [runs.value ?? (runs.isDefault ? 'default model' : 'model unavailable'),
-    thinks.value ? `${thinks.value} effort` : thinks.isDefault ? 'default effort' : session.agent === 'antigravity' && model ? '' : 'effort unavailable']; // an Antigravity model can have no efforts
+    thinks.value ? `${thinks.value} effort` : thinks.isDefault ? 'default effort' : ['antigravity', 'opencode'].includes(session.agent) && model ? '' : 'effort unavailable']; // their models can have no efforts
   const known = [runs, thinks].some(({ value, isDefault }) => value || isDefault);
   return { known, line: known ? words.filter(Boolean).join(' · ') : 'model and effort unavailable',
     rows: [[runs.isLast ? 'Last used model' : 'Model', runs.detail], [thinks.isLast ? 'Last used thinking effort' : 'Thinking effort', thinks.detail]]

@@ -1,6 +1,7 @@
 // New session over the graph: the + form's start (session-start.js) in the style of the graph's panels, with a menu for the project.
 import { AGENT_NAMES, api, html, useEffect, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
 import { OptionMenu, ProjectMenu } from './menus.js';
+import { ModelMenu } from './model-list.js';
 import { noAgent } from './session.js';
 import { TrustFolder } from './session-choices.js';
 import { moveUnstarted, useSessionStart } from './session-start.js';
@@ -61,11 +62,11 @@ function Form({ app, place, project, close }) {
   };
   useEffect(() => { read(); }, []);
   const { text, setText, name, setName, error, starting, blocked, asksTrust, start, attachments, choices } = useSessionStart(place.id, workspace, app.startedInGraph);
-  const { selection, agents, chooseAgent, fields, skipsApprovals, modeNote, retry, titlePrompt, branch } = choices;
+  const { selection, agents, chooseAgent, fields, skipsApprovals, modeNote, modelNote, retry, titlePrompt, branch } = choices;
   const [more, setMore] = useState(!!name), field = (id) => fields.find((field) => field.id === id);
   // Seldom changed, so they wait behind the line that states the worktree. A name that is set shows.
   const worktree = selection && field('worktree'), named = selection?.agent === 'claude', extra = [worktree && 'worktree', named && 'name'].filter(Boolean).join(' and ');
-  const menu = (id, label) => { const shown = field(id); return html`<${OptionMenu} key=${id} ...${shown ?? { options: [{ id: '', label: 'Default' }], value: '' }} id=${`new-${id}`} label=${label} disabled=${starting || !shown} />`; };
+  const menu = (id, label) => { const shown = field(id); return shown?.list ? html`<${ModelMenu} key=${id} ...${shown} disabled=${starting} />` : html`<${OptionMenu} key=${id} ...${shown ?? { options: [{ id: '', label: 'Default' }], value: '' }} id=${`new-${id}`} label=${label} disabled=${starting || !shown} />`; };
   const inMode = skipsApprovals ? ` in ${skipsApprovals}` : '';
   return html`<${Head} close=${close}>${selection && html`<span>Runs in ${workspace.name}${workspace.device ? ` on ${workspace.device.name}` : ''} on ${branch}</span>
       ${extra && html`<button type="button" class="link" aria-expanded=${more} onClick=${() => setMore(!more)}>${`Change ${extra}`}</button>`}`}</${Head}>
@@ -80,6 +81,7 @@ function Form({ app, place, project, close }) {
         onClick=${() => { if (agent !== selection.agent) chooseAgent(agent); }}>${AGENT_NAMES[agent] ?? agent}</button>`)}</div></section>
       <div class="new-foot">
         <div class="new-settings">${menu('model', 'Model')}${menu('effort', 'Thinking effort')}${menu('permission', 'Permission')}</div>
+        ${modelNote && html`<p class="quiet mode-note" role="status">${modelNote}</p>`}
         ${retry}
         <div class="new-message"><textarea rows="4" aria-label="Request" placeholder="What should the session do?" value=${text} onInput=${(event) => setText(event.target.value)} onPaste=${attachments.onPaste}></textarea>
           ${attachments.tray}

@@ -1,6 +1,7 @@
 import { AGENT_NAMES, AgentMark, api, html, useEffect, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
+import { ModelMenu } from './model-list.js';
 
 /** `inMode` names the permission mode on the button where nothing beside it does. */
 export function TrustFolder({ directory, inMode = '', disabled, approve }) {
@@ -57,9 +58,10 @@ export function useSessionChoices(targetId, workspace, { own, settings: keptSett
     : list.permissionModes?.find((mode) => mode.id === agentSettings.permissionMode)?.id ?? list.permissionMode ?? '';
   const workspaceMode = list.permissionModes?.find((mode) => mode.id === workspace.permissionMode)?.label ?? 'Default';
   const worktree = workspace.worktrees.length ? folder : settings.worktree;
+  const loadedModels = (read) => setChoices((all) => ({ ...all, opencode: { ...all.opencode, ...read } }));
   const change = (key) => (value) => setSettings({ ...agentSettings, worktree, agent: chosenAgent, [key]: value });
   // The embedded report form keeps choices inside the page, without a native popup over the web view.
-  const pill = ({ label, value, options, choose }) => report ? html`
+  const pill = ({ label, value, options, choose, list, loaded }) => list ? html`<${ModelMenu} pill ...${{ label, value, list, choose, loaded }} />` : report ? html`
     <details name="report-setting" onToggle=${({ currentTarget: menu }) => {
       if (menu.open) menu.scrollIntoView({ block: 'start' });
     }}>
@@ -93,20 +95,23 @@ export function useSessionChoices(targetId, workspace, { own, settings: keptSett
   // What the form chooses besides the agent, for a form that draws it in its own way.
   const fields = [
     ...workspace.worktrees.length ? [field('worktree', 'Worktree', folder, workspace.worktrees.map((tree) => ({ id: tree.folder, label: branch(tree) })), change('worktree'), '')] : [],
-    // OpenCode's model is its own.
-    ...chosenAgent === 'opencode' ? [] : [field('model', 'Model', chosenModel?.id ?? '', list.models, change('model'))],
+    // OpenCode's are too many for a menu of options. The report form starts none of its sessions.
+    ...chosenAgent !== 'opencode' ? [field('model', 'Model', chosenModel?.id ?? '', list.models, change('model'))]
+      : !report && choices.opencode ? [{ ...field('model', 'Model', chosenModel?.id ?? '', [], change('model')), list, loaded: loadedModels }] : [],
     ...efforts.length ? [field('effort', 'Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'), chosenModel?.effort ? '' : 'Default')] : [],
     ...!bare && list.permissionModes ? [field('permission', 'Permission', chosenPermission, list.permissionModes, report ? setReportMode : change('permissionMode'),
       !report && chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '')] : [],
   ];
   // What the chosen mode does, where its name does not say it.
   const modeNote = list.permissionModes?.find((mode) => mode.id === chosenPermission)?.note;
-  const pills = html`<div class="pills">${fields.map(pill)}</div>${modeNote && html`<p class="quiet mode-note">${modeNote}</p>`}`;
+  // Never another model than the last one without a word.
+  const modelNote = chosenAgent === 'opencode' && !report && model && !chosenModel && `${model} was used last and is not in the list now, so this session starts with OpenCode’s own model.`;
+  const pills = html`<div class="pills">${fields.map(pill)}</div>${modelNote && html`<p class="quiet mode-note" role="status">${modelNote}</p>`}${modeNote && html`<p class="quiet mode-note">${modeNote}</p>`}`;
   // The mode it starts in when that one skips approvals: the workspace's where the form sends none.
   const skipsApprovals = list.permissionModes?.find((mode) => mode.skipsApprovals && mode.id === (chosenPermission || workspace.permissionMode))?.label;
   const retry = choices[chosenAgent] === null ? html`<p class="error" role="status">Could not load the session settings.
       <button type="button" onClick=${() => loadChoices(chosenAgent)}>Retry</button></p>` : '';
-  return { folder, selection, remember, cards, pills, agents: workspace.agents, chooseAgent, fields, skipsApprovals, modeNote, retry, ready: !!choices[chosenAgent] && (!report || list.permissionModes.some((mode) => mode.id === chosenPermission)),
+  return { folder, selection, remember, cards, pills, agents: workspace.agents, chooseAgent, fields, skipsApprovals, modeNote, modelNote, retry, ready: !!choices[chosenAgent] && (!report || list.permissionModes.some((mode) => mode.id === chosenPermission)),
     resetReportMode: () => setReportMode(''),
     titlePrompt: !report && !workspace.device ? list.titlePrompt : undefined,
     attachmentLimits: list.attachmentLimits, runsIn, branch: branch(runsIn ?? { folder }) };

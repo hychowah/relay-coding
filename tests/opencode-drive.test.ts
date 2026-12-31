@@ -69,7 +69,7 @@ test("a message for a model OpenCode no longer offers is not sent, and a list th
   const offer = (...models: string[]) => opencode.put({ providers: { providers: [{ id: "example", models: Object.fromEntries(models.map((model) => [model, {}])) }] } });
   await offer("another-model");
   const before = sent();
-  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && /does not offer default-model here now\. Choose another model here.*Nothing was sent/.test(error.message));
+  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && /does not offer default-model here now\. Choose another under Model in the settings.*Nothing was sent/.test(error.message));
   assert.equal(sent(), before);
   assert.equal(opencode.requests().findLast(({ path }) => path === "/config/providers")!.folder, folder);
   // The same press goes out once the model is back.
@@ -264,7 +264,7 @@ test("a start takes a model, unless OpenCode no longer offers it", async (t) => 
   const count = () => rows("SELECT id FROM session").length, before = count();
   for (const model of [{ model: "example/gone" }, { model: "example/large/v1", effort: "max" }]) {
     const outcome = await drive.start(folder, "Text", "own-rules", model);
-    assert.ok(outcome.kind === "refused" && /does not offer.*Nothing was sent/.test(outcome.reason));
+    assert.ok(outcome.kind === "refused" && /does not offer.*Choose another .*in this form.*Nothing was sent/.test(outcome.reason));
   }
   assert.equal(count(), before);
   assert.equal((await drive.start(folder, "Text", "own-rules", { model: "example/large/v1", effort: "high" })).kind, "started");

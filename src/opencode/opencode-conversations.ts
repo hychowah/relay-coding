@@ -31,6 +31,7 @@ const NEXT_ANSWER = 60_000;
 const OTHER_PROGRAM = "OpenCode is working on this session in another program. Send to it or stop it there.";
 // OpenCode takes a model, an effort or a mode only with a message.
 const WORKS = "Wait until OpenCode ends its turn.";
+// `dropped` and `stuck` change what may run without asking, so they show at the message box too (settingsWarning).
 const NOTES: Record<NonNullable<OpencodeNext["state"]> | "none", string> = {
   none: "A change goes out with your next message here. Until then the session keeps what it has, also in the terminal.",
   waiting: "Your choice goes out with your next message here. Until then the session keeps what it had, also in the terminal.",
@@ -116,7 +117,7 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
         model: next?.model ?? null, effort: next?.effort ?? null, permissionMode: next?.mode ?? null,
         // The list itself comes from /api/choices: it is long, and a page is read again at every change.
         choices: { models: [], efforts: models.kept()?.models.find((model) => model.id === next?.model)?.efforts ?? [], permissionModes: MODE_CHOICES.map(({ id, label }) => ({ id, label })) },
-        own: { ...(works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : {}) } };
+        own: { ...(works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : next?.state ? { settingsWarning: true } : {}) } };
       return { listed: rowOf(session, reply, activityOf(session, live, elsewhere, reply)), before, page: shown };
     },
 

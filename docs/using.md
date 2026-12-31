@@ -1153,18 +1153,24 @@ A message whose answer did not come back is not sent again: check the conversati
   - **Your OpenCode settings run.** A start, a message, an answer or a stop here loads the folder's own OpenCode settings and
     plugins, and those can run code. This happens as it does in the terminal, and **without a trust question**, because
     OpenCode has none. So start OpenCode only in a folder whose files you trust.
-  - **Starting and sending.** **+** and a draft's **Start** start one, and **Send** continues one, also one from the terminal. OpenCode
-    uses its own model. A later message here goes on with the model and effort the session last used, also when the terminal
+  - **Starting and sending.** **+** and a draft's **Start** start one, and **Send** continues one, also one from the terminal. Without
+    a model chosen here, OpenCode uses its own. A later message here goes on with the model and effort the session last used, also when the terminal
     chose them or your OpenCode settings give the agent others. When OpenCode does not offer that model there now, nothing is sent, and the
-    reason shows: choose another model, or go on in the terminal. (OpenCode leaves a model out of its list when it finds the model's data
+    reason shows: choose another under **Model**, or go on in the terminal. (OpenCode leaves a model out of its list when it finds the model's data
     invalid, which a plugin's can be. Such a session goes on only in the terminal.) This app runs one private OpenCode server for all of it, which goes on when this app restarts and
     stops by itself when it is quiet. A session takes no files here.
-  - **Changing the effort or mode.** A change goes out with your next message here, and the menu says so until then. It cannot be
-    made while OpenCode works, or while it is not known whether your last message arrived. When you change the session in the terminal after you chose here, your choice is dropped. If you send before you
+  - **The model.** OpenCode can offer hundreds, so **Model** opens a list with a search, in the settings menu at the message box,
+    in **+** and in the graph's **New session**. The search looks in names, ids and providers; the arrow keys and Enter choose, and Escape closes
+    the list. The app reads the list only when you press **Load models** or **Load again**. This takes a few seconds, starts this app's OpenCode
+    server, runs your global OpenCode settings and plugins, and uses no tokens. The list shows its age. After you signed in to a
+    new provider, load it again. While a session works or waits, the server goes on as it is, and the list says that it may be old. When a load
+    fails, the old list stays. A new session begins with the model of your last start. When that one is not in the list, it begins with OpenCode's own and says so.
+  - **Changing the model, effort or mode.** A change goes out with your next message here, and the menu says so until then. It cannot be
+    made while OpenCode works, or while it is not known whether your last message arrived. When you change the session in the terminal after you chose here, your choice is dropped, and a line at the message box says so. If you send before you
     saw that, nothing goes out and the reason shows; send again. Leaving **Ask first** needs OpenCode to replace the session's rules. The app looks
-    each time whether it did; if not, the session stays in Ask first and the menu says so. A session with rules of its own that would
+    each time whether it did; if not, the session stays in Ask first and a line at the message box says so. A session with rules of its own that would
     be lost may not be able to enter or leave Ask first; the reason shows. (Rules that another program adds to a session while it is in
-    Ask first are not kept.) The model cannot be chosen on this screen yet.
+    Ask first are not kept.)
   - **Modes.** **OpenCode's own rules** (the default) asks only where your OpenCode settings say so, which is seldom unless you
     set it. **Plan** turns OpenCode's file editing off, but it can still run commands without asking. **Ask first** asks before
     OpenCode changes a file or runs a command, keeps what your settings deny, and turns subagents and the tools of plugins off.

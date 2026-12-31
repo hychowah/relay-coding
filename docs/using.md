@@ -500,9 +500,12 @@ the folder. Press **Design** to open the most recently changed design full scree
 on a desktop and a phone screen side by side (see **Compare desktop and phone**).
 Its file name opens a menu of the other designs, the open or changed HTML files
 elsewhere in the worktree and, in a matching session, **Add design brief to draft**,
-which asks the agent for a new file under `.design/`. On this computer the menu
+which asks the agent for a new file under `.design/`. Above the designs, the menu says
+when only some could be listed, or why the last check for them failed; after a failed
+check it keeps the designs it found before. On this computer the menu
 also lists **Other saved versions**: designs with saved versions but no working file
-in `.design/`, such as one you deleted or started with **New design**. Choose one to open
+in `.design/`, such as one you deleted or started with **New design**. When only some
+designs could be listed, one whose file still exists can appear there too. Choose one to open
 its version tree. On local Linux and WSL the menu has **New design** (see **Branch a
 design**). **Versions** and **Source**
 beside the file name leave the canvas for the version editor or the read-only HTML. With no

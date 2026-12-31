@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parseDevices } from '../../src/devices.ts';
+import { createRemoteWorkspaces } from '../../src/remote/remote-workspace.ts';
+import { codexBuild } from '../../src/remote/worker.ts';
 import { chooseWorkspace, gitTarget, parent, setup } from '../fixture.ts';
+import { devicesSupported, REMOTE_WORKSPACE, standInDevices } from '../remote-stand-in.ts';
 import { servedPage } from './served-page.ts';
 
 test('standalone designs branch from any version and preview the saved HTML in isolation', { timeout: 30_000 }, async (t) => {
@@ -221,6 +226,65 @@ test('the canvas file menu starts a new design and opens saved versions without 
   await menu.click();
   await canvas.getByRole('list', { name: 'Designs' }).waitFor();
   assert.equal(await start.count(), 0);
+});
+
+// Where the worktree is on another device, the menu has no New design.
+for (const place of ['this computer', 'a device']) test(`on ${place}, the canvas file menu says when only some designs are listed and when they cannot be read`,
+  { timeout: 60_000, skip: place === 'a device' && !devicesSupported() && 'bubblewrap cannot give a stand-in device its own folders here' }, async (t) => {
+  const remote = place === 'a device';
+  let stand!: ReturnType<typeof standInDevices>;
+  const { app, dir } = await setup(t, (dir) => {
+    if (!remote) return [gitTarget(dir)];
+    stand = standInDevices(dir, { a: {} });
+    return [{ id: 'repo', name: 'Repo', description: 'A workspace on a stand-in device.', directory: REMOTE_WORKSPACE, agents: [], permissionMode: 'default', device: 'a' }];
+  }, remote ? { remote: () => createRemoteWorkspaces(parseDevices([{ id: 'a', name: 'Device a', ssh: 'a' }]),
+    { sshPath: stand.ssh, build: () => codexBuild(stand.codexPath, stand.workersDir) }) } : {});
+  if (remote) execFileSync('git', ['init', '-q', '-b', 'main', stand.devices.a.workspace]);
+  const folder = join(remote ? stand.devices.a.workspace : join(dir, 'repo'), '.design');
+  mkdirSync(folder, { recursive: true });
+  const write = (from: number, to: number) => { for (let n = from; n <= to; n++) writeFileSync(join(folder, `d${n}.html`), `<h1>Design ${n}</h1>`); };
+  write(1, 3);
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(15_000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  const design = page.getByRole('button', { name: 'Design', exact: true });
+  await design.locator('.count').filter({ hasText: /^3$/ }).waitFor();
+  await design.click();
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const list = canvas.getByRole('list', { name: 'Designs' }), some = canvas.getByText('Only some designs could be listed.');
+  const refused = canvas.getByText('The designs could not be read.');
+  await canvas.getByLabel(/^Design file: /).click();
+  await list.waitFor();
+  if (!remote) await canvas.getByRole('button', { name: 'New design', exact: true }).waitFor();
+  else assert.equal(await canvas.getByRole('button', { name: 'New design', exact: true }).count(), 0);
+  assert.equal(await some.count() + await refused.count(), 0);
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  // In sight without scrolling a long list, and inside the menu, on a computer and a phone.
+  const seen = async (message: typeof some) => {
+    for (const [device, width, height] of [['computer', 1280, 800], ['phone', 390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      const line = await message.boundingBox(), menu = await canvas.locator('.canvas-files-menu').boundingBox(), first = await list.boundingBox();
+      assert.ok(line && menu && first);
+      assert.ok(line.y >= menu.y && line.y + line.height <= first.y && line.x >= 0 && line.x + line.width <= width, device);
+    }
+  };
+
+  // A failed read keeps the last good list, so the canvas stays open and its menu says what went wrong.
+  await page.route('**/browser/designs?*', (route) => route.fulfill({ status: 502, json: { error: 'The designs could not be read.' } }));
+  await refresh();
+  await refused.waitFor();
+  assert.equal(await list.getByRole('button').count(), 3);
+  await seen(refused);
+  await page.unroute('**/browser/designs?*');
+
+  // The next good read clears it. The listing stops at 200 designs.
+  write(4, 201);
+  await refresh();
+  await some.waitFor();
+  assert.equal(await refused.count(), 0);
+  assert.equal(await list.getByRole('button').count(), 200);
+  await seen(some);
 });
 
 test('Design discovers and previews ignored HTML automatically as it appears and changes', async (t) => {

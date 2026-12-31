@@ -12,6 +12,11 @@ const otherHtml = (browser) => [...new Set([...browser.tabs, ...browser.changed.
   .map((change) => change.file)].filter((file) => isDesign(file) && !file.startsWith('.design/')))];
 const brief = 'Create a responsive UI mockup in a new standalone HTML file under .design/ in this worktree. Use inline CSS and inline SVG, without JavaScript or external resources. Design the following screen: ';
 
+// What the user must know about the list of designs, wherever it is drawn. After a failed scan it is the last good one's.
+const DiscoveryNotes = ({ discovery }) => html`
+  ${discovery?.error && html`<p class="error">${discovery.error}</p>`}
+  ${discovery?.truncated && html`<p class="quiet">Only some designs could be listed.</p>`}`;
+
 export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
   const files = otherHtml(browser);
   const [choice, setChoice] = useState('');
@@ -24,8 +29,7 @@ export function DesignList({ browser, canAsk, onAsk, openVersions, children }) {
       canAsk=${canAsk} onAsk=${onAsk} openVersions=${openVersions} />`}
     <div class="design-library"><h2>UI designs</h2>
       <p class="quiet">Put standalone HTML in <code>.design/</code> to preview it here automatically.</p>
-      ${browser.discovery?.error && html`<p class="error">${browser.discovery.error}</p>`}
-      ${browser.discovery?.truncated && html`<p class="quiet">Only some designs could be listed.</p>`}
+      <${DiscoveryNotes} discovery=${browser.discovery} />
       ${canAsk && html`<button class="primary" type="button" onClick=${() => onAsk(brief)}>Add design brief to draft</button>`}
       ${children}
       <h3>Open and changed HTML files</h3>
@@ -163,6 +167,7 @@ function DesignModeFile({ browser, file, files, choose, canAsk, onAsk, openVersi
       <summary title=${file} aria-label=${`Design file: ${file}`}><strong>${file.split('/').pop()}</strong><span aria-hidden="true">▾</span></summary>
       <div class="canvas-files-menu">
         ${busy && html`<p class="quiet">Send or cancel your comment to change files${local && ' or start a new design'}.</p>`}
+        <${DiscoveryNotes} discovery=${browser.discovery} />
         <ul aria-label="Designs">${files.map((name) => html`<li key=${name}><button type="button" disabled=${busy}
           aria-current=${name === file ? 'true' : undefined} onClick=${(event) => { event.currentTarget.closest('details').open = false; choose(name); }}>
           <span>${name.replace(/^\.design\//, '')}</span>${modified(browser.discovery, name) ? html`<small>${ago(modified(browser.discovery, name))}</small>` : ''}</button></li>`)}</ul>

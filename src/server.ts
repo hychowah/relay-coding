@@ -1121,8 +1121,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const meant = meantFor === undefined ? to : conversationOf(meantFor as Side);
     // An answer to a reply is the same decision here and on its card in For you (`reply`, for-you.ts).
     const decided = asked === undefined ? input.decision : `${sideOf(meant)}:${asked}`;
-    // Only this app's record says that another session got the answer to a session's question, so without it that could go twice.
-    if (meantFor !== undefined && decided !== undefined && dismissed.unreadable) return c.json({ error: `${dismissed.unreadable}. Nothing was sent.` }, 502);
+    // Only this app's record says that another session got the answer to a reply, so without it a second one could go, to either.
+    const toReply = asked !== undefined || typeof decided === "string" && decided.startsWith(`${sideOf(meant)}:`) && !decided.startsWith(`${sideOf(meant)}:stopped:`);
+    if (toReply && dismissed.unreadable) return c.json({ error: `${dismissed.unreadable}. Nothing was sent.` }, 502);
     const words = { meant: sideOf(meant), to: sideOf(to), text, ...(isDecision(decided) ? { decision: decided } : {}) };
     let instead: Instead | undefined;
     const send = async (request: string, delivered: () => void = () => {}): Promise<Delivery> => {

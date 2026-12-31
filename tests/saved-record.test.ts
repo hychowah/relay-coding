@@ -254,6 +254,10 @@ test("each press that a damaged file stops says which file it is, saves nothing,
   // An answer that would go to another session is refused, because only that file says that one went before.
   const redirected = await post(`${path}/messages`, { text: "Yes.", requestId: randomUUID(), meantFor: `claude:${randomUUID()}`, asked: "reply:1" });
   assert.match((await redirected.json()).error, /dismissed-questions\.json.*Nothing was sent\.$/);
+  // Nor one to the session itself from For you: the first may have gone to the orchestrator. Its own message box is not refused for this file.
+  const box = (fields: object) => post(`${path}/messages`, { text: "Yes.", requestId: randomUUID(), ...fields }).then((answer) => answer.text());
+  for (const reply of ["reply:1", "call_1"]) assert.match(await box({ decision: `claude:${id}:${reply}` }), /dismissed-questions\.json.*Nothing was sent\./);
+  for (const fields of [{}, { decision: `claude:${id}:stopped:1` }]) assert.doesNotMatch(await box(fields), /dismissed-questions/);
   for (const [name, text] of Object.entries(good)) if (text === undefined) rmSync(join(data, name)); else writeFileSync(join(data, name), text);
   for (const [name, press] of Object.entries(files)) if (name !== "app-starts.json") assert.equal((await press()).status, 200, name);
 });

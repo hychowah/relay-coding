@@ -48,7 +48,7 @@ once, without a restart. Removing the file forgets what it held. While these are
 | `assistant-codex.json` | The page assistant with Codex |
 | `app-starts.json` | Starts and stops by another app |
 | `settled-questions.json` | Answers to the coding mailbox's questions |
-| `dismissed-questions.json` | **Not waiting**, and an answer that would go to the orchestrator instead of its session |
+| `dismissed-questions.json` | **Not waiting**, and the answer to a question in a reply: in **For you**, and in a message box that writes to the orchestrator instead. A message box that writes to its own session still sends |
 | `conversation-names.json`, `conversation-pins.json`, `session-cleanup.json`, `folders.json`, `hidden-targets.json` | Changes of what the file holds, which does not show meanwhile |
 
 The table above says it for `orchestrators.json`, `assistant.json`, `graph-hidden.json`, `project-asks.json` and

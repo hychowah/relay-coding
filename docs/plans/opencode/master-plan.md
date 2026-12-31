@@ -1,6 +1,6 @@
 # OpenCode as the fourth agent
 
-Status: agreed 2026-12-30; phases 1 and 2 merged and live, phase 3 merged, phase 4 in progress
+Status: agreed 2026-12-30; phases 1 to 3 merged and live, phase 4 merged and in part live
 
 ## Outcome
 
@@ -139,7 +139,8 @@ Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip p
 - Settled from the source of 1.18.32 and by a trial with it: OpenCode does not tell an MCP server which session calls it, and tells a
   plugin's tools. Decided with the user (2026-12-31): a small plugin that the user adds; a message wakes a sleeping session
   and waits while it is busy; the mailbox's tools are on in Ask first, without asking, but for
-  starting a worker, which asks.
+  starting a worker, which asks. Another plugin or tool server that uses exactly such a name on its own runs without asking
+  too: "Keep trusting tools by name for now."
 - OpenCode's list of tools names a plugin's too, so an OpenCode session is not started as an orchestrator, and no
   session is asked to hand over to one, where the plugin is missing. Automatic handover from an OpenCode session does
   not begin, because the app does not read how full its context is.
@@ -224,6 +225,8 @@ None.
 
 - Phase 1: after a deploy the user opens one of their sessions.
 - Phase 3: after a deploy the user changes the model and the mode of a real session.
+- Phase 4: its third slice, the orchestrator role, goes live with the next restart of the app. Then the user adds the plugin
+  and sends one real message each way.
 - A real OpenCode runs only with a new yes from the user.
 - Not yet observed with a real OpenCode: the npm wrapper of `opencode` passing on a stop signal, the stop after 10 quiet
   minutes, Stop during a turn, a question, a file edit's card, a subagent's request, a turn that ends in an error, OpenCode

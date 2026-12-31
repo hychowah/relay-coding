@@ -363,20 +363,15 @@ function SettingsMenu({ session, app, onStaleClaim }) {
     api('/api/choices/antigravity').then(({ ok, body }) => { if (current && ok && body.models?.length) app.refresh(); });
     return () => { current = false; };
   }, [awaitingModels, pathOf(session)]);
-  // The idle pin shows for a saved background job; on an unchecked Claude Code version it is greyed out with the reason.
-  const retainable = typeof session.keepRunningWhenIdle === 'boolean', retentionNote = session.keepRunningUnavailable;
-  if (!models.length && !efforts.length && !permissionModes.length && !retainable && !retentionNote)
+  if (!models.length && !efforts.length && !permissionModes.length)
     return html`<span class="settings quiet"><${AgentMark} agent=${session.agent} /> ${session.agentName}</span>`;
-  const SETTING_TARGETS = { model: 'model', effort: 'effort', permissionMode: 'permission-mode', keepRunningWhenIdle: 'keep-running' };
+  const SETTING_TARGETS = { model: 'model', effort: 'effort', permissionMode: 'permission-mode' };
   const change = async (key, value) => {
     setSaving({ key, value });
     setError('');
     const target = SETTING_TARGETS[key];
     recordActivity('session.setting', { phase: 'started', target });
-    const retention = key === 'keepRunningWhenIdle';
-    const { ok, body, unanswered } = retention
-      ? await api(`${pathOf(session)}/keep-running`, { enabled: value })
-      : await api(`${pathOf(session)}/settings`, { [key]: value });
+    const { ok, body, unanswered } = await api(`${pathOf(session)}/settings`, { [key]: value });
     if (ok) recordActivity('session.setting', { phase: 'succeeded', target });
     else recordActivity('session.setting', { phase: 'failed', target, code: body.staleClaim ? 'stale-claim' : unanswered ? 'network-error' : 'setting-failed' });
     // A stale record: the composer's Resume offers to clear it; the setting is chosen again after the resume.
@@ -384,7 +379,7 @@ function SettingsMenu({ session, app, onStaleClaim }) {
     setError(ok ? '' : body.staleClaim ? 'Resume below offers to clear a stale record first. Once the conversation runs, change the setting again.'
       : body.error || 'The setting could not be changed.');
     await app.refresh();
-    if (resumes && !retention) app.reloadBar();
+    if (resumes) app.reloadBar();
     setSaving(null);
   };
   const select = (label, key, value, options) => options.length ? html`<label>${label}
@@ -409,11 +404,6 @@ function SettingsMenu({ session, app, onStaleClaim }) {
         : select('Model', 'model', session.model, modelOptions)}
       ${select('Effort', 'effort', session.effort, [...session.agent === 'opencode' && efforts.length ? [{ id: '', label: 'Default' }] : [], ...efforts.map((effort) => ({ id: effort, label: effort }))])}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
-      ${(retainable || retentionNote) && html`<label class="retention-choice">
-        <input type="checkbox" checked=${saving?.key === 'keepRunningWhenIdle' ? saving.value : !!session.keepRunningWhenIdle} disabled=${!!saving || !retainable}
-          onChange=${(event) => change('keepRunningWhenIdle', event.target.checked)} />Keep running when idle</label>`}
-      ${retentionNote ? html`<small>${retentionNote}</small>` : ''}
-      ${resumes && retainable && html`<small>Idle protection applies the next time this session runs.</small>`}
       ${note ? html`<p class="quiet" role="status">${note}</p>` : ''}`}
       ${error || listError ? html`<p class="error" role="alert">${error || listError}</p>` : ''}
     </div>

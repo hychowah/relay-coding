@@ -5,7 +5,7 @@
 // version is one on which this was seen to hold, and the saved job still has those settings.
 import type { StartOutcome } from "../config.ts";
 import { CannotContinue, start } from "./claude.ts";
-import { holdsFlags } from "./claude-retention.ts";
+import { holdsFlags } from "./claude-saved-job.ts";
 import { claudeVersion, versionGate } from "./claude-version.ts";
 
 // Claude Code versions on which, in a live check, a session told to use tools ran none, at the start and after a stop

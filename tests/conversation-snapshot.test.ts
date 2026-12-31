@@ -47,14 +47,13 @@ test("a Claude Code snapshot's whole session in each state its list, its job and
     content: [{ type: "text", text: "Done." }], usage: { input_tokens: 40_000, output_tokens: 10, cache_read_input_tokens: 10_000, context_window: 200_000 } } }), cwd: repo }];
   for (const conversation of Object.values(id)) if (conversation !== id.namesake)
     transcript(dir, "claude", conversation, conversation === id.lastUsed ? lastUsedLines : lines);
-  // Saved background jobs: one stopped, its choice saved and pinned to keep running; one now in its terminal.
+  // Saved background jobs: one stopped, its choice saved; one now in its terminal.
   const job = (conversation: string, fields: object) => {
     mkdirSync(join(jobs, conversation.slice(0, 8)), { recursive: true });
     writeFileSync(join(jobs, conversation.slice(0, 8), "state.json"), JSON.stringify({ sessionId: conversation, template: "bg", ...fields }));
   };
   job(id.saved, { respawnFlags: ["--model=opus", "--effort=high"] });
   job(id.terminal, { respawnFlags: ["--model=haiku"] });
-  writeFileSync(join(jobs, "pins.json"), JSON.stringify([id.saved.slice(0, 8)]));
   const worker = (sessionId: string, fields: object = {}) => ({ kind: "background", id: sessionId.slice(0, 8), sessionId, pid: process.pid,
     status: "idle", state: "done", ...fields });
   const atPrompt = { status: "waiting", state: "blocked", waitingFor: "permission prompt" };
@@ -72,9 +71,9 @@ test("a Claude Code snapshot's whole session in each state its list, its job and
   assert.deepEqual(await snapshot(id.idle), session(id.idle));
   assert.deepEqual(await snapshot(id.busy), session(id.busy, { status: "running", settingsUnavailable: "Wait for Claude Code to finish its turn." }));
   assert.deepEqual(await snapshot(id.prompt), session(id.prompt, AT_PROMPT));
-  // In its terminal: only the terminal takes its input, and its job's saved choice is not read, though its pin state is.
-  assert.deepEqual(await snapshot(id.terminal), session(id.terminal, { cannotSend: "To type here, run /bg in its terminal.", keepRunningWhenIdle: false }));
-  assert.deepEqual(await snapshot(id.saved), session(id.saved, { status: "stopped", claudeSettings: { model: "opus", effort: "high" }, keepRunningWhenIdle: true }));
+  // In its terminal: only the terminal takes its input, and its job's saved choice is not read.
+  assert.deepEqual(await snapshot(id.terminal), session(id.terminal, { cannotSend: "To type here, run /bg in its terminal." }));
+  assert.deepEqual(await snapshot(id.saved), session(id.saved, { status: "stopped", claudeSettings: { model: "opus", effort: "high" } }));
   assert.deepEqual(await snapshot(id.lastUsed), session(id.lastUsed, { status: "stopped",
     claudeSettings: { model: null, effort: null, lastUsed: { model: "claude-sonnet-4-6" } }, contextUsed: 0.25 }, lastUsedLines));
   // Its listed name is its title too, and the other running session under that name is its namesake.
@@ -94,12 +93,12 @@ test("a Claude Code snapshot's whole session in each state its list, its job and
   assert.equal((await post(`/api/conversations/claude/${id.held}/approvals/${requestId}`, { decision: "deny" })).status, 200);
   await hook.done;
 
-  // On a Claude Code version whose job formats were not read, the saved choice is not read and the pin shows why it is off.
+  // On a Claude Code version whose job format was not read, the saved choice is not read.
   const version = claudeAgents.list + ".version";
   writeFileSync(version, "2.1.999 (Claude Code)");
   t.after(() => rmSync(version, { force: true }));
   t.mock.timers.tick(61_000); // past the version read, kept for a minute
-  assert.deepEqual(await snapshot(id.saved), session(id.saved, { status: "stopped", keepRunningUnavailable: "Not yet checked with Claude Code 2.1.999." }));
+  assert.deepEqual(await snapshot(id.saved), session(id.saved, { status: "stopped" }));
 });
 
 const codexSession = (conversation: string, lines: object[], fields: object = {}) => ({ replyRevision: replyAt(lines, 5),

@@ -876,14 +876,8 @@ A message whose answer did not come back is not sent again: check the conversati
   seconds counts as failed, and the next one runs a minute later. A missing weekly window, unsupported CLI or failed CLI read shows **Unavailable** for that agent (for an
   Antigravity group without a weekly window, for that group). When the app server does not
   answer, the panel keeps its last reading, or shows **Unavailable** when it has none.
-- **Keep running when idle.** Open the Claude Code settings in the composer and check
-  **Keep running when idle**. This sets Claude’s native pin for that background job,
-  which prevents its normal idle shutdown. Pinning a stopped job takes effect the
-  next time it runs. The sidebar pin controls where the conversation appears.
-  The native pin writer supports Claude Code 2.1.332 and 2.1.333 on Linux, the
-  versions whose pin code has been checked. On any other version the setting is
-  greyed out and names the version, until that version is checked and added to
-  `PIN_VERSIONS` in `src/claude/claude-retention.ts`.
+- **An idle Claude Code session** may be stopped by Claude Code after about an hour; to keep one running, pin it in
+  Claude Code itself with `Ctrl+T` in `claude agents`. The sidebar's pin only controls where the conversation appears.
 - **New-session settings.** After **+** or the report form creates a session, the app
   remembers its model and effort for that agent. The next **+** form opens with them in every
   workspace, browser and device. This browser remembers the worktree, agent and

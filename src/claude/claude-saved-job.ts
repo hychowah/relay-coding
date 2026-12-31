@@ -1,19 +1,12 @@
-// What this app reads and writes of Claude Code's saved background jobs (`jobs/<short id>/state.json`), each reached
-// only through a checked conversation id: the native idle pin, and the model and effort a job restarts with.
-// Claude Code's agent view and supervisor share a set of pinned short job IDs.
-// A native pin exempts a saved job from normal idle retirement, including after its next start.
+// What this app reads of Claude Code's saved background jobs (`jobs/<short id>/state.json`), each reached only through a
+// checked conversation id: the model and effort a job restarts with, and whether it holds given launch flags.
 import { claudeModelId } from "./claude.ts";
 import { claudeConfig } from "./claude-config.ts";
 import { versionGate } from "./claude-version.ts";
-import { randomUUID } from "node:crypto";
 import { constants, watch } from "node:fs";
-import { lstat, open, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
-import lockfile from "proper-lockfile";
 
-// Claude Code versions whose own pins.json reader and writer were read and match pinsAt and setKeepRunningWhenIdle
-// below. The format is Claude Code's and undocumented, so add a version only after reading its pin code.
-const PIN_VERSIONS = new Set(["2.1.332", "2.1.333"]);
 // Claude Code versions whose own respawnFlags writer (on a model or effort change in a background job) and restart
 // reader match savedSelections below. Add a version only after reading that code or, for a build whose code cannot be
 // read, observing by hand that each change writes the flags as savedSelections reads them (docs/development.md says
@@ -23,7 +16,6 @@ const SAVED_SETTINGS_VERSIONS = new Set(["2.1.332", "2.1.333", "2.1.334", "2.1.3
 const SAVED_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const MAX_JOB_BYTES = 8 * 1024 * 1024;
 const jobsRoot = () => claudeConfig("jobs");
-const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
 async function readJson(path: string) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -35,37 +27,12 @@ async function readJson(path: string) {
 }
 
 /** The saved job of this conversation, or nothing when its folder or state names another conversation. */
-async function matchedJob(root: string, id: string) {
-  const short = id.slice(0, 8), folder = join(root, short);
+async function matchedJob(id: string) {
+  const short = id.slice(0, 8), folder = join(jobsRoot(), short);
   if (!(await lstat(folder)).isDirectory()) return;
   const job = await readJson(join(folder, "state.json"));
   if (job?.sessionId === id && (job.daemonShort === undefined || job.daemonShort === short)
     && (job.resumeSessionId === undefined || job.resumeSessionId === id) && !job.sessionIdTaken && job.template !== "exec") return job;
-}
-
-async function pinsAt(path: string): Promise<Set<string>> {
-  let contents;
-  try { contents = await readJson(path); }
-  catch (error) { if (absent(error)) return new Set(); throw error; }
-  if (!Array.isArray(contents) || !contents.every((pin) => typeof pin === "string")) throw new Error("Invalid native pins");
-  return new Set(contents);
-}
-
-/**
- * The snapshot's idle setting: `keepRunningWhenIdle` on a checked Claude Code version, `keepRunningUnavailable` with
- * the reason on an unchecked one, and neither off Linux or when the transcript cannot be bound to a saved native job.
- * Reading never creates a pin file. It reuses the version read for up to a minute, so just after Claude Code updates
- * itself the snapshot may still read the pin file under the old version; a write always reads the version again.
- */
-export async function keepRunningState(claudePath: string, id: string): Promise<{ keepRunningWhenIdle?: boolean; keepRunningUnavailable?: string }> {
-  const root = jobsRoot();
-  try {
-    if (!await matchedJob(root, id)) return {};
-    const gate = await versionGate(claudePath, PIN_VERSIONS);
-    if (gate.kind === "hidden") return {};
-    if (gate.kind === "unchecked") return { keepRunningUnavailable: gate.reason };
-    return { keepRunningWhenIdle: (await pinsAt(join(root, "pins.json"))).has(id.slice(0, 8)) };
-  } catch { return {}; } // Unavailable job metadata must not prevent reading the conversation.
 }
 
 /**
@@ -81,7 +48,7 @@ export interface SavedSelections { model?: string; effort?: string }
  */
 export async function savedSelections(claudePath: string, id: string): Promise<SavedSelections | undefined> {
   try {
-    const job = await matchedJob(jobsRoot(), id);
+    const job = await matchedJob(id);
     if (job && (await versionGate(claudePath, SAVED_SETTINGS_VERSIONS)).kind === "checked") return flagSelections(job.respawnFlags);
   } catch { /* Unavailable job metadata must not prevent reading the conversation. */ }
 }
@@ -89,7 +56,7 @@ export async function savedSelections(claudePath: string, id: string): Promise<S
 /** Whether the conversation's saved job holds the flags `holds` looks for, which a resume starts it with again. Throws when
     the job cannot be read. The caller checks the version (claude-sealed.ts). */
 export async function holdsFlags(id: string, holds: (flags: string[]) => boolean): Promise<boolean> {
-  const flags = (await matchedJob(jobsRoot(), id))?.respawnFlags;
+  const flags = (await matchedJob(id))?.respawnFlags;
   return Array.isArray(flags) && flags.every((flag) => typeof flag === "string") && holds(flags);
 }
 
@@ -140,30 +107,4 @@ export async function watchSavedSelections(claudePath: string, id: string, onCha
     }).on("error", () => {});
     return () => { closed = true; watcher.close(); };
   } catch { /* The job's folder went away before the watch started. */ }
-}
-
-/** Called only on a screen setting change on a checked native CLI version. Interoperates with Ctrl+T. */
-export async function setKeepRunningWhenIdle(claudePath: string, id: string, enabled: boolean) {
-  if ((await versionGate(claudePath, PIN_VERSIONS, true)).kind !== "checked") return false;
-  const root = jobsRoot(), short = id.slice(0, 8), path = join(root, "pins.json");
-  let compromised = false;
-  const release = await lockfile.lock(path, { realpath: false, stale: 5_000, retries: { retries: 5, minTimeout: 20 },
-    onCompromised: () => { compromised = true; } });
-  try {
-    if (!await matchedJob(root, id)) throw new Error("Job identity changed");
-    const pins = await pinsAt(path);
-    if (pins.has(short) === enabled) return true;
-    if (enabled) pins.add(short);
-    else pins.delete(short);
-    const tmp = join(root, `.pins-${randomUUID()}.tmp`);
-    try {
-      const content = JSON.stringify([...pins]);
-      if (Buffer.byteLength(content) > MAX_JOB_BYTES) throw new Error("Native pins exceed their size limit");
-      await writeFile(tmp, content, { flag: "wx", mode: 0o600 });
-      if (compromised || !await matchedJob(root, id)) throw new Error("Pin update interrupted");
-      if (!enabled) await unlink(join(root, short, "order")).catch(error => { if (!absent(error)) throw error; });
-      await rename(tmp, path);
-    } finally { await unlink(tmp).catch(error => { if (!absent(error)) throw error; }); }
-    return true;
-  } finally { await release(); }
 }

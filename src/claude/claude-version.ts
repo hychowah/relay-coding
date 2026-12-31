@@ -22,7 +22,7 @@ export function claudeVersion(command: string, fresh = false): Promise<string | 
 
 /**
  * Whether a format of Claude Code's own files may be used: not off Linux; not on an unreadable version or one missing
- * from `versions` (with the reason, for a setting shown greyed out); yes on a listed one.
+ * from `versions` (with the reason); yes on a listed one.
  */
 export type VersionGate = { kind: "hidden" } | { kind: "unchecked"; reason: string } | { kind: "checked" };
 

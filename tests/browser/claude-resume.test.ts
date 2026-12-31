@@ -56,12 +56,6 @@ test('Resume runs a stopped Claude conversation again without sending, and keeps
   transcript(dir, 'claude', id, claudeLines.map((line) => ({ ...line, cwd: root })));
   writeFileSync(claudeAgents.list, '[]');
   t.after(() => writeFileSync(claudeAgents.list, '[]'));
-  // A saved background job on a Claude Code version whose pin code is unchecked.
-  const job = join(dir, 'claude', 'jobs', id.slice(0, 8)), version = claudeAgents.list + '.version';
-  mkdirSync(job, { recursive: true });
-  writeFileSync(join(job, 'state.json'), JSON.stringify({ sessionId: id, template: 'bg' }));
-  writeFileSync(version, '2.1.999 (Claude Code)');
-  t.after(() => rmSync(version, { force: true }));
   claudeAgents.ran();
 
   const { page, local } = await servedPage(t, app, { viewport: { width: 1000, height: 900 } });
@@ -80,12 +74,6 @@ test('Resume runs a stopped Claude conversation again without sending, and keeps
   await chooseWorkspace(frame, 'Repo');
   await frame.getByRole('button', { name: 'Sessions 1', exact: true }).click();
   await frame.locator('.session-row .session').filter({ hasText: 'Login fix' }).click();
-
-  // On an unchecked version the idle setting stays visible, greyed out with the version, rather than hidden.
-  await frame.locator('.settings > button').click();
-  assert.equal(await frame.getByRole('checkbox', { name: 'Keep running when idle' }).isDisabled(), true);
-  await frame.getByText('Not yet checked with Claude Code 2.1.999.').waitFor();
-  await frame.locator('.settings > button').click();
 
   // Resume needs no message; a draft is left in place and is not sent.
   const message = frame.getByRole('textbox', { name: 'Message', exact: true });

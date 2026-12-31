@@ -6,7 +6,7 @@ import { conversationContext, deliver, type ResumeRule } from "./claude-delivery
 import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { sessionPlan, type SessionPlan } from "./claude-plan.ts";
-import { keepRunningState, savedSelections, watchSavedSelections, type SavedSelections } from "./claude-retention.ts";
+import { savedSelections, watchSavedSelections, type SavedSelections } from "./claude-saved-job.ts";
 import * as claudeTranscript from "./claude-transcript.ts";
 import { confirmSealed, startSealed, unfitClaude } from "./claude-sealed.ts";
 import { ASSISTANT, readyAssistantFolder } from "../assistant-folder.ts";
@@ -35,8 +35,6 @@ interface ClaudeSessionFields {
   namesakes?: claudeCode.Namesake[]; // the other running sessions listed under that name
   claudeSettings: { model: string | null; effort: string | null; lastUsed?: { model: string; effort?: string } };
   settingsUnavailable: string;
-  keepRunningWhenIdle?: boolean;
-  keepRunningUnavailable?: string;
   prompt?: claudeCode.PendingPrompt;
   permissionRequest?: HeldPermission;
   plan?: SessionPlan;
@@ -275,7 +273,6 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
         ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
       claudeSettings: claudeSettings(saved, lastUsedModel, transcript.entries),
       settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
-      ...await keepRunningState(claudePath, id),
       prompt: transcript.prompt, permissionRequest: permissions.held(id), plan: await sessionPlan(id),
     };
     return { blocks, contextUsed,

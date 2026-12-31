@@ -411,7 +411,6 @@ test("an action that belongs to the other agent is refused with its reason, and 
   claudeAgents.ran();
   const id = randomUUID(), claude = `/api/conversations/claude/${id}`, other = `/api/conversations/codex/${id}`;
   for (const [path, body, error] of [
-    [`${other}/keep-running`, { enabled: true }, "This setting belongs to Claude Code."],
     [`${other}/resume`, {}, "Only a Claude Code conversation resumes here."],
     [`${claude}/questions/ask-1`, { text: "Yes" }, "A Claude Code conversation asks no follow-up questions."],
     [`${other}/approvals/${randomUUID()}`, { decision: "always" }, "Expected approve or deny."],

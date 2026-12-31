@@ -841,7 +841,6 @@ test("pin, rename and Not waiting act on an agy conversation as this app's own",
   const path = `/api/conversations/antigravity/${ID.working}`;
   for (const [action, body] of [["pin", { pinned: true }], ["rename", { title: "Mine" }], ["not-waiting", { asked: "x" }]] as const)
     assert.equal((await post(`${path}/${action}`, body)).status, 200, action);
-  assert.equal((await post(`${path}/keep-running`, { enabled: true })).status, 400);
   assert.equal((await post(`${path}/resume`, {})).status, 400);
 });
 

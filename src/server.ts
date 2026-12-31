@@ -18,7 +18,6 @@ import { Unreadable } from "./agent-shared.ts";
 import * as claudeCode from "./claude/claude.ts";
 import { StaleClaim } from "./claude/claude-claims.ts";
 import type { ResumeRule } from "./claude/claude-delivery.ts";
-import { setKeepRunningWhenIdle } from "./claude/claude-retention.ts";
 import { ATTACHMENT_LIMITS, isMedia, attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, PERMISSION_MODES as CODEX_MODES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
@@ -898,16 +897,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     } catch (error) {
       return c.json(error instanceof Unreadable ? { error: error.message } : failed("The file could not be opened", error), 502);
     }
-  });
-  app.post(`${CONVERSATION}/keep-running`, async (c) => {
-    if (c.req.param("agent") !== "claude") return c.json({ error: "This setting belongs to Claude Code." }, 400);
-    const { enabled } = await body(c);
-    if (typeof enabled !== "boolean") return c.json({ error: "Choose whether to keep the session running." }, 400);
-    try {
-      if (!await setKeepRunningWhenIdle(claudePath, c.req.param("id")!, enabled))
-        return c.json({ error: "This Claude Code version does not have a verified native pin format." }, 409);
-    } catch { return c.json({ error: "Could not update the native pin. Refresh the conversation and try again." }, 409); }
-    return c.json({ ok: true });
   });
   // A resume may leave no transcript entry, and an accepted message may take time to appear.
   // Failure to update the sidebar must never turn a successful delivery into a failed send.

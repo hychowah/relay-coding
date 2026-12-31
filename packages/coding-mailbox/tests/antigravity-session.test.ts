@@ -97,7 +97,7 @@ for await (const line of createInterface({input: process.stdin})) {
   await a.saw(`Reply to ${receipt.messageId}`);
   await a.saw(args.body);
   // The worker's own send, the recipient's reply, is logged like any other.
-  const log = new DatabaseSync(join(directory, "mailbox.sqlite"), { readOnly: true });
+  const log = new DatabaseSync(join(directory, "mailbox.sqlite"), { readOnly: true, timeout: 5000 });
   t.after(() => log.close());
   const reply = () => log.prepare("SELECT sender, recipient, kind, result FROM session_messages WHERE reply_to = ?").get(receipt.messageId);
   for (let i = 0; i < 250 && reply()?.result !== "accepted"; i++) await delay(20);
@@ -106,7 +106,7 @@ for await (const line of createInterface({input: process.stdin})) {
   // waits for the next one. The queued session address stays as an older worker reads it.
   const project = realpathSync(mkdtempSync(join(root, "project-")));
   execFileSync("git", ["-C", project, "init", "--quiet"]);
-  const mail = new DatabaseSync(join(directory, "mailbox.sqlite"));
+  const mail = new DatabaseSync(join(directory, "mailbox.sqlite"), { timeout: 5000 });
   t.after(() => mail.close());
   mail.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 0)").run(project, `antigravity:${a.id}`);
   mail.exec("CREATE TABLE queued (body TEXT); CREATE TRIGGER release AFTER INSERT ON agy_input BEGIN INSERT INTO queued VALUES (new.body); UPDATE orchestrators SET session = NULL; END");

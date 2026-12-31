@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { ConversationWaits } from "../src/agent-conversations.ts";
 import type { Block } from "../src/blocks.ts";
 import { createDecisions } from "../src/decisions.ts";
 import { createForYou, type Undelivered } from "../src/for-you.ts";
@@ -47,15 +48,15 @@ function world(t: TestContext) {
       return id;
     },
     /** A session whose own conversation asks: its latest reply, or what `page` adds. `userAt`: when the user last wrote. */
-    asks(session: string, at: number, { reply = "Shall I go on?", userAt = 0, blocks = [], own = {}, activity = { status: "idle", asking: true, asked: "a".repeat(64) } }: { reply?: string; userAt?: number; blocks?: Block[]; own?: object; activity?: object } = {}, into = waiting) {
+    asks(session: string, at: number, { reply = "Shall I go on?", userAt = 0, blocks = [], waits, activity = { status: "idle", asking: true, asked: "a".repeat(64) } }: { reply?: string; userAt?: number; blocks?: Block[]; waits?: ConversationWaits; activity?: object } = {}, into = waiting) {
       into.push({ kind: "request", session, at: start + at * minute, conversation: of(session) });
-      pages.set(session, { listed: { replyRevision: at, lastEntryAt: start + at * minute, lastReply: reply, activity }, page: { own, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }, { kind: "agent", id: `r${at}`, text: reply }, ...blocks] } });
+      pages.set(session, { listed: { replyRevision: at, lastEntryAt: start + at * minute, lastReply: reply, activity }, page: { waits, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }, { kind: "agent", id: `r${at}`, text: reply }, ...blocks] } });
     },
     stop(session: string, at: number, title = "A change", into = waiting) { into.push({ kind: "halted", session, at: start + at * minute, title, replyRevision: at }); },
     /** The assistant found `quote` in a text of the session, in a check `at`. `userAt`: when the user last wrote there, if its conversation can be read. */
     finds(session: string, quote: string, { at = 50, source = `message:${notes.found.length}`, userAt }: { at?: number; source?: string; userAt?: number } = {}) {
       present.push(session);
-      if (userAt !== undefined && !pages.has(session)) pages.set(session, { listed: { replyRevision: 1, activity: { status: "idle" } }, page: { own: {}, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }] } });
+      if (userAt !== undefined && !pages.has(session)) pages.set(session, { listed: { replyRevision: 1, activity: { status: "idle" } }, page: { blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }] } });
       const id = `found:${notes.found.length}`;
       notes.found.push({ id, source, quote, kind: "message", session, conversation: of(session), at: start + minute, text: `Well. ${quote} So.`, about: [session], checked: start + at * minute, told: [], explained: { ask: `Found ${id}?`, why: "Because.", leads: [null, null], answers: ["Yes", "No"] } });
       return id;
@@ -130,13 +131,13 @@ test("a question listed as a need of another project, or answered beside an open
 
 test("a prompt that only the agent's program shows is another one after another step, though no reply came between", async (t) => {
   const w = world(t), one = w.session(), activity = { status: "blocked", asking: false };
-  w.asks(one, 20, { reply: "Running the tests.", activity, own: { prompt: { reason: "permission: npm test" } } });
+  w.asks(one, 20, { reply: "Running the tests.", activity, waits: { prompt: { reason: "permission: npm test" } } });
   const [first] = (await w.read()).decisions;
   assert.equal(await w.forYou.dismiss(first!.id), undefined);
   assert.deepEqual(await w.kinds(), []);
   const page = w.pages.get(one);
   page.listed.lastEntryAt += minute;
-  page.page.own.prompt.reason = "permission: rm -r build";
+  page.page.waits.prompt.reason = "permission: rm -r build";
   assert.deepEqual((await w.read()).decisions.map(({ kind, says }) => [kind, says]), [["prompt", "permission: rm -r build"]]);
 });
 
@@ -156,17 +157,17 @@ test("a question settled in the turn hides a later question of a reply only whil
 test("each request of a session is a decision of its own, and another request is another decision", async (t) => {
   const w = world(t), codex = w.session("codex"), claude = w.session();
   w.asks(codex, 10, { blocks: [approval("one"), approval("two", "Edit files")], activity: { status: "waiting", asking: true } });
-  w.asks(claude, 11, { own: { permissionRequest: { requestId: "three", tool: "Bash", input: "{}" } }, activity: { status: "blocked" } });
+  w.asks(claude, 11, { waits: { permissionRequest: { requestId: "three", tool: "Bash", input: "{}" } }, activity: { status: "blocked" } });
   const first = (await w.read()).decisions;
   assert.deepEqual(first.map(({ kind, says }) => [kind, says]), [["approval", "Codex asks to run command"], ["approval", "Codex asks to edit files"], ["approval", "Claude Code asks to use Bash"]]);
   assert.equal(await w.forYou.dismiss(first[2]!.id), undefined);
   assert.equal((await w.read()).count, 2);
-  w.pages.get(claude).page.own.permissionRequest = { requestId: "four", tool: "Bash", input: "{}" };
+  w.pages.get(claude).page.waits.permissionRequest = { requestId: "four", tool: "Bash", input: "{}" };
   assert.equal((await w.read()).count, 3, "what was dismissed is that request alone");
   // Several questions at once, one, and a prompt only the agent's own program can say.
-  w.pages.get(claude).page.own = { prompt: { reason: "Pick", group: { id: "g", questions: [{}, {}] } } };
+  w.pages.get(claude).page.waits = { prompt: { reason: "Pick", group: { id: "g", questions: [{}, {}] } } };
   assert.equal((await w.read()).decisions.at(-1)!.says, "Claude Code has 2 questions");
-  w.pages.get(claude).page.own = { prompt: { reason: "Trust this folder" } };
+  w.pages.get(claude).page.waits = { prompt: { reason: "Trust this folder" } };
   assert.deepEqual((({ kind, says }) => [kind, says])((await w.read()).decisions.at(-1)!), ["prompt", "Trust this folder"]);
   w.pages.delete(claude);
   assert.equal((await w.read()).decisions.at(-1)!.says, "What it asks could not be read just now", "it stays in the list");
@@ -348,7 +349,7 @@ test("the assistant is told of a question its text and choices, and of none of i
 
 test("an explanation stands only at its own decision, and never at a hidden workspace's", async (t) => {
   const w = world(t), session = w.session(), away = w.session(), explained: Explained = { ask: "Which format?", why: "Both work.", leads: [null, null], suggested: 0 };
-  w.asks(session, 20, { own: { permissionRequest: { requestId: "p1", tool: "Bash", input: "rm -r build" } }, activity: { status: "waiting" } });
+  w.asks(session, 20, { waits: { permissionRequest: { requestId: "p1", tool: "Bash", input: "rm -r build" } }, activity: { status: "waiting" } });
   w.stop(away, 30, "Hidden", w.away);
   const id = `${session}:p1`;
   w.notes.explained[id] = explained;
@@ -356,7 +357,7 @@ test("an explanation stands only at its own decision, and never at a hidden work
   let [decision] = (await w.read()).decisions;
   assert.deepEqual([decision!.explained, decision!.what, decision!.says], [explained, undefined, "Claude Code asks to use Bash"]);
   // The next request of the same session is another decision.
-  w.pages.get(session)!.page.own.permissionRequest = { requestId: "p2", tool: "Bash", input: "rm -r /" };
+  w.pages.get(session)!.page.waits.permissionRequest = { requestId: "p2", tool: "Bash", input: "rm -r /" };
   [decision] = (await w.read()).decisions;
   assert.deepEqual([decision!.explained, decision!.what], [undefined, "Clears the old build."]);
   // What the assistant is told of it: the whole request, and the answers its card has.

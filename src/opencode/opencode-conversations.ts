@@ -4,7 +4,7 @@
 // is worked out from how the newest messages stand and when they were last written. server.ts routes start, stop and
 // answers to the driver.
 import { uptime } from "node:os";
-import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
+import type { AgentConversations, ConversationPage, Listed, MessageQueue, SessionActivity } from "../agent-conversations.ts";
 import { oneLine, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import { isConversationId } from "../config.ts";
@@ -82,7 +82,7 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
   });
   const queue = createOpencodeQueue({ store: queued, drive, send });
   /** As the page shows what waits; `error`: why it stopped. */
-  function queueShown(id: string) {
+  function queueShown(id: string): MessageQueue | undefined {
     const waiting = queue.waiting(id);
     return waiting && { queued: waiting.queued.map(({ messageId, from, text }) => ({ requestId: messageId, from, text })), canHold: true,
       ...(waiting.sending ? { sending: waiting.queued[0]!.messageId } : {}), ...(waiting.stopped ? { error: waiting.stopped.reason, stoppedAt: waiting.stopped.at } : {}) };
@@ -139,7 +139,8 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
         model: next?.model ?? null, effort: next?.effort ?? null, permissionMode: next?.mode ?? null,
         // The list itself comes from /api/choices: it is long, and a page is read again at every change.
         choices: { models: [], efforts: models.kept()?.models.find((model) => model.id === next?.model)?.efforts ?? [], permissionModes: MODE_CHOICES.map(({ id, label }) => ({ id, label })) },
-        own: { ...(messageQueue ? { messageQueue } : {}), ...(drive.unreadable ? { settingsUnavailable: `${drive.unreadable}.` } : works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : next?.state ? { settingsWarning: true } : {}) } };
+        ...(messageQueue ? { waits: { messageQueue } } : {}),
+        own: { ...(drive.unreadable ? { settingsUnavailable: `${drive.unreadable}.` } : works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : next?.state ? { settingsWarning: true } : {}) } };
       return { listed: rowOf(session, reply, activityOf(session, live, elsewhere, reply)), before, page: shown };
     },
 

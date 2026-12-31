@@ -128,7 +128,8 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
         model: parts?.model ?? next?.model ?? null, effort: parts?.effort ?? null, permissionMode: next?.mode ?? null,
         choices: { models: catalog.models.map(({ id, label }) => ({ id, label })),
           efforts: catalog.models.find((model) => model.id === parts?.model)?.efforts ?? [], permissionModes: MODE_CHOICES },
-        own: { ...(live?.messageQueue ? { messageQueue: live.messageQueue } : {}), settingsNote: SETTINGS_NOTE + (next && next.model === undefined ? OWN_MODEL_NOTE : "") } };
+        ...(live?.messageQueue ? { waits: { messageQueue: live.messageQueue } } : {}),
+        own: { settingsNote: SETTINGS_NOTE + (next && next.model === undefined ? OWN_MODEL_NOTE : "") } };
       return { listed, before: newest.before, page: shown };
     },
 

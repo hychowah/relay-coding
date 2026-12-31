@@ -1,9 +1,9 @@
-import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
+import type { AgentConversations, ConversationPage, Listed, PendingPrompt, SessionActivity } from "../agent-conversations.ts";
 import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
 import { conversationContext, deliver, type ResumeRule } from "./claude-delivery.ts";
-import type { ClaudePermissions, HeldPermission } from "./claude-permissions.ts";
+import type { ClaudePermissions } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { sessionPlan, type SessionPlan } from "./claude-plan.ts";
 import { savedSelections, watchSavedSelections, type SavedSelections } from "./claude-saved-job.ts";
@@ -30,15 +30,13 @@ function claudeSettingsUnavailable(busy: boolean, blocked: boolean) {
 export const PICKER_MODELS = [{ id: "default", label: "Default" }, ...claudeCode.MODEL_CHOICES];
 
 /** The session fields of a snapshot that only Claude Code has (docs/api.md). */
-interface ClaudeSessionFields {
+type ClaudeSessionFields = {
   claudeName?: string; // the name other Claude Code sessions reach it by
   namesakes?: claudeCode.Namesake[]; // the other running sessions listed under that name
   claudeSettings: { model: string | null; effort: string | null; lastUsed?: { model: string; effort?: string } };
   settingsUnavailable: string;
-  prompt?: claudeCode.PendingPrompt;
-  permissionRequest?: HeldPermission;
   plan?: SessionPlan;
-}
+};
 
 /** A Claude Code conversation as its activity rule and page read it. Titles are untrusted text. */
 interface Conversation {
@@ -58,7 +56,7 @@ interface Conversation {
 
 /** A conversation and its newest page's entries. */
 interface Transcript extends Conversation {
-  prompt?: claudeCode.PendingPrompt;
+  prompt?: PendingPrompt;
   listedName?: ReturnType<typeof claudeCode.listedName>; // its name in Claude Code's list, from the same list read
   entries: claudeTranscript.ClaudeEntry[];
 }
@@ -267,19 +265,20 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     const { id } = transcript;
     const saved = transcript.terminal ? undefined : await savedSelections(claudePath, id);
     const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder);
+    const waits = { prompt: transcript.prompt, permissionRequest: permissions.held(id) };
     const own: ClaudeSessionFields = {
       // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
       ...(transcript.listedName ? { claudeName: transcript.listedName.name,
         ...(transcript.listedName.namesakes.length ? { namesakes: transcript.listedName.namesakes } : {}) } : {}),
       claudeSettings: claudeSettings(saved, lastUsedModel, transcript.entries),
       settingsUnavailable: claudeSettingsUnavailable(transcript.busy, transcript.blocked),
-      prompt: transcript.prompt, permissionRequest: permissions.held(id), plan: await sessionPlan(id),
+      plan: await sessionPlan(id),
     };
     return { blocks, contextUsed,
       // An interactive Claude Code session takes input only in its own terminal.
       ...(transcript.terminal ? { cannotSend: "To type here, run /bg in its terminal." } : {}),
       model: null, effort: null, permissionMode: null, // the header shows `claudeSettings`
-      choices: { models: PICKER_MODELS, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] }, own };
+      choices: { models: PICKER_MODELS, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] }, waits, own };
   }
 
   const conversations: AgentConversations = {

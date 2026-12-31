@@ -871,7 +871,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const about = instead?.to && asksIn(opened, agentNames[agent]).asks.find(({ kind }) => kind === "reply")?.text;
     const place = placeIn(await workspaces.listed(), listed.folder), where = pathOf(listed.folder), files = mailbox.files(`${agent}:${id}`);
     // The agent's own fields first, so one named like a field below does not replace it.
-    return c.json({ session: { ...page.own,
+    return c.json({ session: { ...page.own, ...page.waits,
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || (listed.folder === assistantDir ? ASSISTANT : listed.title) || lastName(listed.folder),
       agent, agentName: agentNames[agent], ...(agent === "opencode" ? {} : { attachmentLimits: ATTACHMENT_LIMITS }),
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),

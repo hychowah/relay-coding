@@ -3,8 +3,6 @@
 import type { Opened } from "./agent-conversations.ts";
 import { oneLine } from "./agent-shared.ts";
 import type { Block, FollowUp } from "./blocks.ts";
-import type { PendingPrompt } from "./claude/claude.ts";
-import type { HeldPermission } from "./claude/claude-permissions.ts";
 import type { Side } from "./mailbox-log.ts";
 
 /**
@@ -31,8 +29,7 @@ export function closingQuestion(text: string) {
 /** What the session asks, a request of its turn before what waits beside it. `answeredAt`: when the user last wrote, in the
     part of the transcript that was read, else 0. `reply`: the id of its latest reply there. */
 export function asksIn({ listed, page }: Pick<Opened, "listed" | "page">, agentName: string): { asks: SessionAsk[]; answeredAt: number; reply?: string } {
-  const { prompt, permissionRequest } = (page.own ?? {}) as { prompt?: PendingPrompt; permissionRequest?: HeldPermission };
-  const { messageQueue: queue } = (page.own ?? {}) as { messageQueue?: { queued: { requestId: string; from?: Side }[]; error?: string; stoppedAt?: number } };
+  const { prompt, permissionRequest, messageQueue: queue } = page.waits ?? {};
   const pending = stepsIn(page.blocks).flatMap(({ approval, title, detail, diffs }) => approval?.state === "pending" ? [{ approval, title, whole: approval.asks ?? [detail, ...(diffs ?? []).map(({ file }) => file)].filter(Boolean).join("\n") }] : []);
   const followUp = ({ id, text }: FollowUp): SessionAsk => ({ id, kind: "follow-up", text: oneLine(text, LINE) || "It has a question for you", whole: text });
   const asks: SessionAsk[] = [

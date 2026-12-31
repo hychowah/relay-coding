@@ -236,6 +236,22 @@
       "why": "The graph, the asks, the orchestrator starts, the page assistant and the routes all ask these rules, so the rules stay below them.",
       "fix": "Pass what the module needs into createWorkspaces, or keep a feature's own decision with that feature.",
       "allow": []
+    },
+    {
+      "name": "What every agent shares about conversations imports no agent folder",
+      "files": [
+        "src/agent-conversations.ts",
+        "src/agent-shared.ts",
+        "src/session-asks.ts",
+        "src/session-list.ts",
+        "src/session-graph.ts",
+        "src/for-you.ts",
+        "src/reply-questions.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?(?:claude|codex|antigravity|opencode)/",
+      "why": "These hold one rule for every agent. A type taken from one agent's folder makes them read that agent's private part, which can change without a failed type check.",
+      "fix": "Put what they need in the contract in src/agent-conversations.ts, and have each agent's conversations module fill it in.",
+      "allow": []
     }
   ]
 }

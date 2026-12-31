@@ -10,6 +10,8 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import type { PendingPrompt } from "../agent-conversations.ts";
+import type { FollowUp } from "../blocks.ts";
 import { cliControl } from "../cli-control.ts";
 import type { SendReceipt } from "../send-log.ts";
 import { weeklyWindow } from "../usage.ts";
@@ -330,10 +332,6 @@ export async function resume(claudePath: string, conversationId: string, folder:
   return started[1];
 }
 
-interface Question { id: string; text: string; options: { label: string; description?: string }[] }
-interface QuestionGroup { id: string; questions: Question[] }
-export interface PendingPrompt { reason: string; question?: Question; group?: QuestionGroup }
-
 /** Read only the selected conversation's prompt. The job file also contains private launch settings. */
 export async function pendingPrompt(id: string, running: Running | undefined, questionTurn: string | undefined): Promise<PendingPrompt | undefined> {
   if (!running?.blocked) return;
@@ -347,11 +345,11 @@ export async function pendingPrompt(id: string, running: Running | undefined, qu
     const raw = job.block?.questions;
     if (!Array.isArray(raw) || !raw.length || raw.length > 4) return { reason };
     const key = createHash("sha256").update(JSON.stringify([id, questionTurn, job.block])).digest("hex");
-    const questions: Question[] = [];
+    const questions: FollowUp[] = [];
     for (const q of raw) {
       if (typeof q?.question !== "string" || !q.question.trim() || q.question.length > 4096 || q.multiSelect) return { reason };
       if (!Array.isArray(q.options) || q.options.length > 20) return { reason };
-      const options: Question["options"] = [];
+      const options: FollowUp["options"] = [];
       for (const option of q.options) {
         if (typeof option?.label !== "string" || !option.label.trim() || option.label.length > 500) return { reason };
         options.push({ label: option.label, ...(typeof option.description === "string" ? { description: option.description.slice(0, 2048) } : {}) });

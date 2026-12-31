@@ -1,4 +1,4 @@
-import type { Block } from "./blocks.ts";
+import type { Block, FollowUp } from "./blocks.ts";
 
 /** What a conversation is doing, as the list and the screen show it. */
 export interface SessionActivity {
@@ -76,6 +76,22 @@ export interface Listed { id: string; title: string; folder: string; startedAt: 
     before it. */
 export interface Opened { listed: Listed; before: number | null; page: ConversationPage }
 
+/** A tool permission request held for the user. All of it is untrusted text, shown whole: `tool` is the agent's name of the
+    tool, `input` its input as indented JSON, `always` what Always allow applies, one line per rule, absent when the agent
+    suggested nothing that this app can describe. */
+export interface HeldPermission { requestId: string; tool: string; input: string; always?: string[] }
+
+/** A prompt the turn stands at: `reason` says for what, with its one question or its several when they could be read. */
+export interface PendingPrompt { reason: string; question?: FollowUp; group?: { id: string; questions: FollowUp[] } }
+
+/** Messages that wait for the conversation, oldest first; one another session sent has its sender in `from`, as
+    `provider:id`. `sending`: the one that goes out now; `error`: why they stopped, since `stoppedAt` (ms). */
+export interface MessageQueue { queued: { requestId: string; from?: string; text: string }[]; canHold?: boolean; sending?: string; error?: string; stoppedAt?: number }
+
+/** What an open conversation waits for, beside the requests on its blocks' steps. session-asks.ts makes what the user is
+    asked from it, and the screen gets each under its name here (docs/api.md). */
+export interface ConversationWaits { permissionRequest?: HeldPermission; prompt?: PendingPrompt; messageQueue?: MessageQueue }
+
 /** The agent's part of a snapshot (docs/api.md). The route adds what this app knows: the conversation's name and
     its workspace place. */
 export interface ConversationPage {
@@ -89,7 +105,9 @@ export interface ConversationPage {
   model: string | null; effort: string | null; permissionMode: string | null;
   /** What the composer offers for each. */
   choices: { models: { id: string; label: string }[]; efforts: readonly string[]; permissionModes: { id: string; label: string }[] };
-  /** The session fields only this agent has, as docs/api.md names them, in the form the screen gets. The route
-      spreads them under the common fields, so one named like a common field is not sent. */
-  own?: object;
+  waits?: ConversationWaits;
+  /** The session fields that only the screen draws and only this agent has, as docs/api.md names them, in the form the
+      screen gets. The route spreads them under the common fields, so one named like a common field is not sent. Nothing
+      but the screen reads them, so the type refuses the names of `ConversationWaits`: those go in `waits`. */
+  own?: { [field: string]: unknown } & { [Name in keyof ConversationWaits]?: never };
 }

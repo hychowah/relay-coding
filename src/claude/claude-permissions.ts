@@ -6,14 +6,9 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
+import type { HeldPermission } from "../agent-conversations.ts";
 import { backgroundWorker, isPermissionMode, roster } from "./claude.ts";
 
-/**
- * A request shown on the screen. All of it is untrusted text, shown whole: `tool` is Claude Code's tool name, `input`
- * the tool's input as indented JSON, `always` what Always allow applies, one line per rule, absent when Claude Code
- * suggested nothing that this app can describe.
- */
-export interface HeldPermission { requestId: string; tool: string; input: string; always?: string[] }
 export type PermissionDecision = "approve" | "deny" | "always";
 
 export interface ClaudePermissions {

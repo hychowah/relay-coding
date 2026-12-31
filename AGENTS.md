@@ -123,6 +123,14 @@ hosts). The coding mailbox follows its own guide.
   user's send, resume, stop, answer or setting on the screen acts on one. A model
   or effort change on an idle Claude Code background conversation goes through
   Claude Code's own picker (`src/claude/AGENTS.md`).
+- A session that cannot get a message has `Instead`, decided only in
+  `src/session-graph.ts`. Every place that offers a message or an answer uses
+  it: the user's words go to the project's orchestrator only on the user's press
+  on this app's screen, with that receiver named before the press and a line
+  above the words saying which session they were for. The server decides the
+  receiver again at the send (`meantFor`, checked in `src/server.ts`), and words
+  that may have reached one receiver never go to the other. Approvals, forms,
+  settings and Resume are never redirected.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than
   `same-origin`, and their writes, like `/_relay/call`, accept only JSON. Never
   add CORS headers. Serve only this app's own host names. This app needs its

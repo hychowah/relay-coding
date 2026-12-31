@@ -350,11 +350,11 @@ database in `tests/opencode-transcript.test.ts`; the listing, working and idle, 
 `session_v2` comes from its source; no 2.x database was seen.
 This app's own OpenCode server (`src/opencode/opencode-server.ts`) and its modes are tested against a stand-in
 command (`tests/opencode-stand-in.ts`), made from the same source. `tests/opencode-server.test.ts`
-covers the start, finding it again, the folder rule, the quiet stop, the outcome of each request and where the password
-must not show; `tests/opencode-modes.test.ts` decides with a copy of OpenCode's own rule that Ask first is never looser
+covers the start, finding it again, the folder rule, the quiet stop, the outcome of each request, the model list, and where the password
+and the user's provider keys must not show; `tests/opencode-modes.test.ts` decides with a copy of OpenCode's own rule that Ask first is never looser
 than the user's rules. `tests/opencode-drive.test.ts` drives conversations against the same stand-in, which then keeps
 sessions and messages in the synthetic database: starts in each mode, what becomes of a message that is refused, lost or not
-confirmed, the same press twice, the model and effort a later message names, restarts of this app, stops, and approvals and questions, a subagent's included. `tests/opencode.test.ts` drives the screen's routes over the same two
+confirmed, the same press twice, the model and effort a later message names, a model that is gone, restarts of this app, stops, and approvals and questions, a subagent's included. `tests/opencode.test.ts` drives the screen's routes over the same two
 stand-ins: starts, drafts, sends, answers, stops, what is refused, a session that another program works in, and an answer
 in For you that OpenCode cannot take; `tests/browser/opencode.test.ts` the **+** form, the message box and the graph's card.
 One run with the real OpenCode, on 2026-12-31 with the user's yes: a second copy of the app with its own data folder, driven
@@ -368,9 +368,17 @@ through its routes with five short messages to the user's default model. It show
 - `opencode run` in the same folder shown as another program at work, a message to it refused, and the session free afterwards;
 - the server's own folder still empty, and the server gone after one stop signal. It was one process, not the npm wrapper.
 
+A second one the same day, also with the user's yes: three short messages and one subagent. It showed:
+
+- one message of the test script with OpenCode's deprecated `tools` field, which this app does not send, replaced the 201 rules of an
+  Ask first session, and a subagent ran afterwards;
+- a later message from the app kept the session's model and effort;
+- the model list: 378 models of 3 providers, 366 of them from one, 229 with efforts; 305 KB, in 0.8 s the first time and about 40 ms
+  after that, the same with and without a folder. Only counts were taken from it.
+
 Not seen with a real OpenCode: one of the user's own older sessions, the npm wrapper, the stop after 10 quiet minutes, Stop during a turn, a question, a file
-edit's card, a subagent, a turn that ends in an error, OpenCode shortening a session by itself, Plan, a
-later message that names its model and effort, and the screen itself.
+edit's card, a subagent's request, a turn that ends in an error, OpenCode shortening a session by itself, Plan, a
+model that is gone, and the screen itself.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
 blocks and paging, the watch, and a missing or unreadable store. The summaries table's schema was

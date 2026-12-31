@@ -29,6 +29,7 @@ import { createAntigravityConversations } from "./antigravity/antigravity-conver
 import { createOpencodeConversations } from "./opencode/opencode-conversations.ts";
 import { createOpencodeDrive, type OpencodeDrive } from "./opencode/opencode-drive.ts";
 import { MODE_CHOICES as OPENCODE_MODE_CHOICES, MODES as OPENCODE_MODES, isMode as isOpencodeMode, type OpencodeMode } from "./opencode/opencode-modes.ts";
+import { createOpencodeModels, type OpencodeModels } from "./opencode/opencode-models.ts";
 import { createOpencodeServer, privateFiles as opencodePrivateFiles } from "./opencode/opencode-server.ts";
 import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityModels } from "./antigravity/antigravity-models.ts";
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
@@ -133,6 +134,7 @@ export interface CodingAppOptions {
   antigravityRoot: string; // agy's data folder, where its conversation list and transcripts are read
   opencodeRoot: string; // OpenCode's data folder, where only its database is read
   opencode: OpencodeDrive; // drives OpenCode conversations through this app's own `opencode serve`
+  opencodeModels: OpencodeModels; // the models that server offers, as last read on the user's press
   antigravity: AntigravityAcp; // the `agy acp` processes that drive Antigravity conversations
   antigravityModels: AntigravityModels; // agy's model list, from `agy models`, and its account usage
   usageLog: UsageLog; // every good account usage reading, kept for good (usage-log.jsonl)
@@ -142,7 +144,7 @@ export interface CodingAppOptions {
   remote: RemoteWorkspaces; // workspaces on other devices (docs/remote-devices.md); none without a devices file
 }
 
-export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot, opencodeRoot, opencode,
+export function createCodingApp({ hosts, targets, parentOrigins, store, folders, names, pins, claudePath, claudePermissions, codexPath, codex, antigravityRoot, opencodeRoot, opencode, opencodeModels,
   antigravity, antigravityModels, usageLog, dataDir, mailboxDir, terminal: terminalLaunch, remote }: CodingAppOptions) {
   const app = new Hono();
   // The machine a workspace's folders are on (workspace-host.ts): this computer, or the device its target names, which
@@ -812,10 +814,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         const models = await antigravityModels.list().catch(() => []);
         return c.json({ models: catalogOf(models).models, efforts: [], permissionMode: MODES.antigravity.default, ...common });
       }
-      // Its model is OpenCode's own, and it takes no files, so it has no limits for them.
-      case "opencode": return c.json({ models: [], efforts: [], permissionMode: MODES.opencode.default, permissionModes: common.permissionModes, last: common.last });
+      // The models as last read, which starts nothing. It takes no files, so it has no limits for them.
+      case "opencode": return c.json({ models: opencodeModels.kept()?.models ?? [], modelsAt: opencodeModels.kept()?.at, efforts: [], permissionMode: MODES.opencode.default, permissionModes: common.permissionModes, last: common.last });
       default: return noCase(agent);
     }
+  });
+  // The user's press on Load models. It may start this app's OpenCode server.
+  app.post("/api/choices/opencode/models", async (c) => {
+    try { const { at, models } = await opencodeModels.read(); return c.json({ models, modelsAt: at }); }
+    catch (error) { return c.json(failed("OpenCode's models could not be listed", error), 502); }
   });
 
   const cursorNumber = (value = "") => /^(?:0|[1-9][0-9]{0,15})$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
@@ -1714,8 +1721,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const opencodeRoot = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode");
   // Its `opencode serve` starts only for the user's start or send on the screen, or a start by an app `startApps` lists. One that
   // still runs from before a restart is found again now, so the driver must listen from the same turn on.
-  const opencode = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(settings.dataDir),
-    server: createOpencodeServer({ command: settings.opencodePath, dataDir: settings.dataDir }) });
+  const opencodeServer = createOpencodeServer({ command: settings.opencodePath, dataDir: settings.dataDir });
+  const opencode = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(settings.dataDir), server: opencodeServer });
+  const opencodeModels = createOpencodeModels({ server: opencodeServer, dataDir: settings.dataDir });
   // A process starts only on a user's start or send on the screen, or a start by an app `startApps` lists.
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot,
     attachmentRoot: agentAttachmentRoot(settings.dataDir, "antigravity"), runs: new AntigravityRuns(settings.dataDir) });
@@ -1729,7 +1737,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // conversation routed to where it runs.
   const codex = createCodexes({ local: createCodex(settings.codexPath, sharedRuntime(settings.codexPath, agentAttachmentRoot(settings.dataDir, "codex"))),
     codexPath: settings.codexPath, dataDir: settings.dataDir, remote });
-  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, opencodeRoot, opencode, antigravity, antigravityModels, remote,
+  const app = createCodingApp({ ...settings, codex, claudePermissions, antigravityRoot, opencodeRoot, opencode, opencodeModels, antigravity, antigravityModels, remote,
     usageLog: new UsageLog(settings.dataDir),
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });

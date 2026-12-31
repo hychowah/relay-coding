@@ -19,6 +19,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { oneLine } from "../agent-shared.ts";
 import { agentEnvironment, folderGone, inOwnScope, isConversationId, PRIVATE_PREFIX, userEnvironment } from "../config.ts";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../json-rpc.ts";
 
@@ -33,12 +34,17 @@ export interface Approval { id: string; session: string; permission: string; pat
     option. `onlyOptions`: OpenCode may take any other text for a yes. */
 export interface Question { id: string; session: string; tool?: ToolCall; questions: { question: string; options: { label: string; description: string }[]; several: boolean; onlyOptions: boolean }[] }
 
+/** A model the user can run. `id` is "provider/model", where the model's part may hold more slashes; `provider` is the
+    provider's name; `efforts` are OpenCode's own names, none for a model without. */
+export interface OpencodeModel { id: string; label: string; provider: string; efforts: string[] }
+
 /**
  * Every request about a folder or a session; besides these, this file asks only for the server's health, its events and
- * its end, which load no folder. So OpenCode's "always" cannot be sent: it has no name here. Each names a folder of `use`,
- * because it loads that folder in the server. With a session's id that must be the folder OpenCode keeps for the
- * session: OpenCode loads that one, whatever the request names. The failures are those of json-rpc.ts: RpcUnavailable
- * (nothing was sent), RpcRefused (OpenCode said no) and RpcUnconfirmed (it may have done it).
+ * its end, which load no folder, and for the models without a folder (`OpencodeServer.models`). So OpenCode's "always"
+ * cannot be sent: it has no name here. Each names a folder of `use`, because it loads that folder in the server. With a
+ * session's id that must be the folder OpenCode keeps for the session: OpenCode loads that one, whatever the request
+ * names. The failures are those of json-rpc.ts: RpcUnavailable (nothing was sent), RpcRefused (OpenCode said no) and
+ * RpcUnconfirmed (it may have done it).
  */
 export interface OpencodeApi {
   /** Names this run of the server: while another one answers, this one has ended and does nothing more. */
@@ -50,6 +56,8 @@ export interface OpencodeApi {
   /** Each agent's rules, as OpenCode resolved them from its defaults and the user's settings, and the ids of all tools
       but MCP ones; an id is there twice when a tool of the user's took a built-in one's name. */
   rules(folder: string): Promise<{ agents: Map<string, Rule[]>; tools: string[] }>;
+  /** The models a message in this folder can run with, those of the project's own settings included. */
+  models(folder: string): Promise<OpencodeModel[]>;
   /** Adds rules after the session's own. */
   addRules(folder: string, id: string, rules: Rule[]): Promise<void>;
   /** OpenCode answers before it stores the message, so this proves only that it took the request. A message without a
@@ -82,6 +90,11 @@ export interface OpencodeServer {
   /** Runs `work` with the server, which is started when none runs. Only for the user's start, send, stop or answer, in
       `folder`. The server is not stopped while `work` runs. Throws RpcUnavailable, with the reason, when it cannot run. */
   use<T>(folder: string, work: (api: OpencodeApi) => Promise<T>): Promise<T>;
+  /** The models that the user's global OpenCode settings and sign-ins offer. Only for the user's press: it starts the
+      server when none runs. It names no folder, so OpenCode loads the server's own empty one, and no project's settings
+      but those it looks for in the folders above that one. OpenCode works the list out once for each run of its server, so
+      a provider added since shows only after the next quiet stop, which this does not put off. */
+  models(): Promise<OpencodeModel[]>;
   /** The server when it runs, for reading the state of the folders it was used in. */
   current(): Pick<OpencodeApi, "state"> | undefined;
   /** The folders of the server that still runs from before a restart of this app, once that is known; none without one, or
@@ -97,7 +110,7 @@ export const passwordFile = (dataDir: string) => join(resolve(dataDir), "opencod
 export const privateFiles = (dataDir: string) => [passwordFile(dataDir), join(resolve(dataDir), "opencode-server.log")];
 
 const LEAST = [1, 18, 32]; // the oldest version whose routes and database this app knows
-const WAITS = { start: 30_000, answer: 30_000, quiet: 10 * 60_000, look: 60_000, stop: 10_000, silence: 35_000, again: 1_000 }; // ms
+const WAITS = { start: 30_000, answer: 30_000, models: 15_000, quiet: 10 * 60_000, look: 60_000, stop: 10_000, silence: 35_000, again: 1_000 }; // ms
 const ABORTED = "MessageAbortedError"; // a turn that was stopped, which says nothing of a message sent since
 const EVENTS = /^(session\.(status|idle|error)|permission\.|question\.)/;
 
@@ -370,6 +383,20 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
       return { question, options: options.map(({ label, description }) => ({ label, description })), several: multiple === true, onlyOptions: custom === false };
     }) };
   }
+  /** The one place that sees OpenCode's answer about its models. It holds the user's keys, so only names leave here, and
+      no error carries a piece of it. */
+  async function models(folder?: string): Promise<OpencodeModel[]> {
+    const answer = await request("GET", "/config/providers", { folder, wait: waits.models }).catch((error) => {
+      throw error instanceof RpcRefused ? new RpcRefused("OpenCode could not list its models", error.code) : error;
+    });
+    if (!Array.isArray(answer?.providers)) throw unknownForm();
+    return answer.providers.flatMap((provider: any) => {
+      if (!isText(provider?.id) || !isTable(provider.models)) throw unknownForm();
+      const nameOf = (name: unknown, id: string) => isText(name) && name.trim() ? oneLine(name, 200) : id;
+      return Object.entries(provider.models).map(([id, model]: [string, any]) => ({ id: `${provider.id}/${id}`, label: nameOf(model?.name, id),
+        provider: nameOf(provider.name, provider.id), efforts: isTable(model?.variants) ? Object.keys(model.variants) : [] }));
+    });
+  }
   function rulesOf(rules: unknown): Rule[] {
     if (!Array.isArray(rules) || !rules.every((rule) => isText(rule?.permission) && isText(rule.pattern) && ["allow", "deny", "ask"].includes(rule.action))) throw unknownForm();
     return rules.map(({ permission, pattern, action }) => ({ permission, pattern, action }));
@@ -393,6 +420,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
       if (!Array.isArray(agents) || !agents.every((agent) => isText(agent?.name)) || !isTexts(tools)) throw unknownForm();
       return { agents: new Map(agents.map((agent) => [agent.name as string, rulesOf(agent.permission)])), tools };
     },
+    models: async (folder) => models(loaded(folder)),
     addRules: (folder, id, permission) => ask("PATCH", inSession(id), folder, { permission }),
     prompt: (folder, id, { messageId: messageID, agent, model, text }) => ask("POST", `${inSession(id)}/prompt_async`, folder, { messageID, agent,
       ...(model ? { model: { providerID: model.provider, modelID: model.id }, variant: model.effort ?? "default" } : {}), parts: [{ type: "text", text }] }),
@@ -406,17 +434,21 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   // A server from before a restart of this app: its turns and cards show again without the user's doing.
   const found = alone(find).then((ours) => ours ? [...kept!.folders] : [], () => [] /* The next use says why. */);
 
+  /** Runs `work` with the server, which does not stop meanwhile. */
+  async function held<T>(work: () => Promise<T>, folder?: string): Promise<T> {
+    inHand++;
+    try {
+      await alone(async () => {
+        if (!await find()) await launch();
+        if (folder) brought(folder);
+      });
+      return await work();
+    } finally { inHand--; if (folder) heard = Date.now(); }
+  }
+
   return {
-    async use(folder, work) {
-      inHand++;
-      try {
-        await alone(async () => {
-          if (!await find()) await launch();
-          brought(folder);
-        });
-        return await work(api);
-      } finally { inHand--; heard = Date.now(); }
-    },
+    use: (folder, work) => held(() => work(api), folder),
+    models: () => held(() => models()),
     current: () => connected ? api : undefined,
     found,
     onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },

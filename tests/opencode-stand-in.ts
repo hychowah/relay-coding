@@ -7,8 +7,8 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** `prompt`: what becomes of the next messages: stored (the default, `works`: and its turn runs until it is stopped), refused by an event (with `after`, the error was another turn's and the message is stored later), never
-    stored, or the server ends first. `mute`: the path whose next request gets no answer. */
-export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; refuse?: Record<string, [number, object]> }
+    stored, or the server ends first. `providers`: the answer about the models, whole, a text as it is; without it, none this app knows. `mute`: the path whose next request gets no answer. */
+export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; providers?: unknown; refuse?: Record<string, [number, object]> }
 export interface SeenRequest { method: string; path: string; folder?: string; loads?: string; body?: any }
 export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid: number; env: Record<string, string> }
 
@@ -51,6 +51,7 @@ require("node:http").createServer(async (request, response) => {
   if (path === "/session/status") return answer(state.status ?? {});
   if (path === "/permission" || path === "/question") return answer(state[path.slice(1)] ?? []);
   if (path === "/agent") return answer(state.agent ?? []);
+  if (path === "/config/providers" && state.providers) return typeof state.providers === "string" ? response.end(state.providers) : answer(state.providers);
   if (path === "/experimental/tool/ids") return answer(state.tools ?? []);
   if (path === "/session") {
     const id = "ses_" + String(++made).padStart(12, "0") + "0".repeat(14), directory = state.directory ?? require("node:fs").realpathSync(decodeURIComponent(folder));

@@ -96,6 +96,19 @@ test("a session opens with its history, and what cannot be done with it is refus
   assert.ok(seen.every((answer) => !answer.includes(OPENCODE_SECRET)));
 });
 
+test("the models load on the user's press only, and stay after a restart", async (t) => {
+  const { json, say, request, opencode, started, restart } = await setUp(t), press = () => say("/api/choices/opencode/models", {});
+  assert.deepEqual([(await json("/api/choices/opencode")).models, opencode.starts().length], [[], 0]);
+  assert.deepEqual(await press(), [502, { error: "OpenCode's models could not be listed: OpenCode answered in a form this app does not know." }]);
+  await opencode.put({ providers: { providers: [{ id: "example", name: "Example", key: "k", models: { small: { name: "Small", variants: { high: {} } } } }] } });
+  const [code, { models, modelsAt }] = await press();
+  assert.deepEqual([code, models], [200, [{ id: "example/small", label: "Small", provider: "Example", efforts: ["high"] }]]);
+  restart();
+  const kept = await json("/api/choices/opencode");
+  assert.deepEqual([kept.models, kept.modelsAt], [models, modelsAt]);
+  assert.equal((await request("/api/choices/opencode/models", { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" }, body: "{}" })).status, 403);
+});
+
 test("the user starts a session in a mode, sends to it, and a second press sends nothing more", async (t) => {
   const { json, say, started, texts, call, draft, action } = await setUp(t);
   const { models, efforts, permissionMode, permissionModes, attachmentLimits } = await json("/api/choices/opencode");

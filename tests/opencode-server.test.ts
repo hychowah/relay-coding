@@ -2,12 +2,13 @@
 // stopped only when quiet, and its password nowhere to be seen. Every server here is the stand-in.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { localFiles, fileBytes } from "../src/code-browser.ts";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
+import { createOpencodeModels } from "../src/opencode/opencode-models.ts";
 import { createOpencodeServer, passwordFile, privateFiles, type ServerChange } from "../src/opencode/opencode-server.ts";
 import { gitTarget, setup } from "./fixture.ts";
 import { standInOpencode } from "./opencode-stand-in.ts";
@@ -322,4 +323,41 @@ test("the password file and the server's output are never shown: by path, also o
   const gone = await inside.request(`/api/workspaces/repo/worktrees/file?${new URLSearchParams({ worktree: home, file: "kept/opencode-server.key" })}`);
   assert.equal(gone.status, 403);
   assert.ok(!(await gone.text()).includes(secret));
+});
+
+test("the models come as names only, without naming a folder, and the user's keys reach nothing", async (t) => {
+  const { dir, dataDir, folder, opencode, app } = world(t), server = app(), KEY = "invented-provider-key";
+  assert.deepEqual(await server.use(folder, async (api) => api.models(folder).catch((error: Error) => error.message)), "OpenCode answered in a form this app does not know");
+  const providers = [{ id: "example", name: "Example\nInc.", key: KEY, env: [KEY], options: { apiKey: KEY }, models: {
+    "large/v1": { id: "other", name: "Large", headers: { "x-key": KEY }, options: { key: KEY }, variants: { low: { key: KEY }, max: {} } }, plain: { name: " " } } }, { id: "empty", key: KEY, models: {} }];
+  await opencode.put({ providers: { providers, default: { example: KEY } } });
+  const models = createOpencodeModels({ server, dataDir }), names = [{ id: "example/large/v1", label: "Large", provider: "Example Inc.", efforts: ["low", "max"] }, { id: "example/plain", label: "plain", provider: "Example Inc.", efforts: [] }];
+  assert.equal(models.kept(), undefined);
+  const [read, twice] = await Promise.all([models.read(), models.read()]);
+  assert.deepEqual([read.models, twice], [names, read]);
+  const asked = () => opencode.requests().filter(({ path }) => path === "/config/providers");
+  assert.deepEqual(asked().map(({ folder }) => folder), [folder, undefined]); // the two presses read it once
+  assert.deepEqual(server.current() && await server.use(folder, (api) => api.models(folder)), names);
+  // After a restart the list is there, and nothing was asked for it.
+  assert.deepEqual([createOpencodeModels({ server: app(), dataDir }).kept(), asked().length], [read, 3]);
+  // A read that fails says why without a piece of the answer, and the last list stays.
+  const shown: string[] = [];
+  const failing = async (state: Parameters<typeof opencode.put>[0], reason: RegExp) => {
+    await opencode.put(state);
+    await assert.rejects(models.read(), (error: Error) => { shown.push(String(error.stack), JSON.stringify(error), String(error.cause)); return reason.test(error.message); });
+    assert.equal(models.kept(), read);
+  };
+  await failing({ providers: `{"providers":[{"key":"${KEY}"` }, /a form this app does not know/);
+  await failing({ providers: { providers: [{ id: 7, key: KEY, models: {} }] } }, /a form this app does not know/);
+  await failing({ refuse: { "/config/providers": [500, { data: { message: `bad key ${KEY}` } }] } }, /^OpenCode could not list its models$/);
+  await failing({ refuse: {}, mute: "/config/providers" }, /did not answer/);
+  for (const name of readdirSync(dataDir).filter((name) => name !== "opencode")) shown.push(readFileSync(join(dataDir, name), "utf8"));
+  assert.ok(shown.length > 14 && shown.every((text) => !text.includes(KEY)), dir);
+});
+
+test("a press for the models starts the server, brings no folder in, and does not keep it on", async (t) => {
+  const { opencode, app, kept } = world(t), server = app({ quiet: 0, look: 20 });
+  await assert.rejects(server.models(), /a form this app does not know/);
+  assert.deepEqual([opencode.starts().length, kept().folders], [1, []]);
+  await until(() => server.changes.includes("lost"));
 });

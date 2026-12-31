@@ -64,6 +64,33 @@ test("a session starts in each mode with its agent, and Ask first with its rules
   assert.equal(opencode.requests().findLast(({ path }) => path.endsWith("/prompt_async"))!.body.agent, "plan");
 });
 
+test("a message for a model OpenCode no longer offers is not sent, and a list that cannot be read stops none", async (t) => {
+  const { drive, folder, opencode, started, texts, prompts, sent } = world(t), id = await started();
+  const offer = (...models: string[]) => opencode.put({ providers: { providers: [{ id: "example", models: Object.fromEntries(models.map((model) => [model, {}])) }] } });
+  await offer("another-model");
+  const before = sent();
+  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && /does not offer default-model here now.*Nothing was sent/.test(error.message));
+  assert.equal(sent(), before);
+  assert.equal(opencode.requests().findLast(({ path }) => path === "/config/providers")!.folder, folder);
+  // The same press goes out once the model is back.
+  await offer("another-model", "default-model");
+  await drive.send(id, { text: "Second", requestId: "2" });
+  await opencode.put({ providers: undefined, refuse: { "/config/providers": [500, {}] } });
+  await drive.send(id, { text: "Third", requestId: "3" });
+  await opencode.put({ refuse: {}, mute: "/config/providers" });
+  await drive.send(id, { text: "Fourth", requestId: "4" });
+  assert.deepEqual([texts(id), prompts().length], [["First", "Second", "Third", "Fourth"], 4]);
+});
+
+test("a message goes on with what another program left while it was prepared", async (t) => {
+  const { drive, started, store, prompts, texts } = world(t), id = await started();
+  let asked = 0;
+  await drive.send(id, { text: "Second", requestId: "2" }, () => {
+    if (++asked === 2) store.write((database) => database.prepare("UPDATE session SET model = ? WHERE id = ?").run(JSON.stringify({ id: "newer-model", providerID: "example", variant: "high" }), id));
+  });
+  assert.deepEqual([asked, texts(id), prompts().at(-1)!.body.model, prompts().at(-1)!.body.variant], [2, ["First", "Second"], { providerID: "example", modelID: "newer-model" }, "high"]);
+});
+
 test("Ask first without OpenCode's build agent starts and sends nothing", async (t) => {
   const { drive, folder, opencode, sent, started, prompts } = world(t);
   await started();

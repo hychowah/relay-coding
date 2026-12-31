@@ -124,6 +124,12 @@ Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip p
 - Touches: a models module in `src/opencode/`, the settings and choices routes, the composer. About 400 lines.
 - Exit conditions and evidence: stand-in tests for the list, a model, effort and mode change and a model that is gone;
   both checks pass; the user changes model and mode on a real session.
+- Agreed with the user on 2026-12-31: a choice goes out with the next message; Ask first can be left during a conversation,
+  and the app checks each time that OpenCode's rules really changed; the model list is read only on a press of **Load
+  models**, once for all projects, because the user's providers are global.
+- Done: the model and effort in every message, the list, and the check for a model that is gone. Known limits: OpenCode
+  works its list out once for each run of its server, and leaves out a model whose data it finds invalid (a plugin can add
+  one), which still runs in the terminal and is refused here.
 
 ### 4. Mailbox and handover
 
@@ -209,8 +215,9 @@ restart, and that the database showed `opencode run` at work in the same folder.
 ## Next
 
 - Phase 1: after a deploy the user opens one of their sessions.
-- Phase 3 starts with its design. It is built against stand-ins; a real OpenCode runs only with a new yes from the user.
+- Phase 3: the saved choice and the modes, then the screen, then a search in the list, after a mockup.
+- A real OpenCode runs only with a new yes from the user.
 - Not yet observed with a real OpenCode: the npm wrapper of `opencode` passing on a stop signal, the stop after 10 quiet
-  minutes, Stop during a turn, a question, a file edit's card, a subagent, a turn that ends in an error, OpenCode shortening
-  a session by itself, Plan, a later message that names its model and effort, and the screen itself.
+  minutes, Stop during a turn, a question, a file edit's card, a subagent's request, a turn that ends in an error, OpenCode
+  shortening a session by itself, Plan, a model that is gone, and the screen itself.
 - Changes to the guides need the user's yes to the exact words.

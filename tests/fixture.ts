@@ -18,6 +18,7 @@ import { standInCodex } from "./codex-stand-in.ts";
 import { standInAgy } from "./agy-stand-in.ts";
 import { standInOpencode } from "./opencode-stand-in.ts";
 import { createOpencodeDrive } from "../src/opencode/opencode-drive.ts";
+import { createOpencodeModels } from "../src/opencode/opencode-models.ts";
 import { createOpencodeServer } from "../src/opencode/opencode-server.ts";
 import { claudeAgents, standInDaemon } from "./claude-stand-in.ts";
 import { createRemoteWorkspaces, type RemoteWorkspaces } from "../src/remote/remote-workspace.ts";
@@ -92,8 +93,8 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const agyModels = await standInAgy(t, join(dir, "agy-models"), { typed: () => {} });
   const antigravityModels = createAntigravityModels({ command: agyModels.command, kept: new AntigravityKept(join(dir, "data")) });
   // This app's OpenCode server, as that stand-in over the synthetic store (opencodeStore); it runs once a test starts or sends.
-  const opencodeDrive = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(join(dir, "data")), waits: { confirm: 5000, late: 300, look: 10, again: 10, ...options.opencodeWaits },
-    server: createOpencodeServer({ command: opencode.command, dataDir: join(dir, "data"), waits: { again: 10 } }) });
+  const opencodeServer = createOpencodeServer({ command: opencode.command, dataDir: join(dir, "data"), waits: { again: 10 } });
+  const opencodeDrive = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(join(dir, "data")), waits: { confirm: 5000, late: 300, look: 10, again: 10, ...options.opencodeWaits }, server: opencodeServer });
   // Other devices, when a test gives them (tests/remote-stand-in.ts), each Codex conversation there through the stand-in
   // for Codex's private app-server the test names; else none.
   const build = () => {
@@ -104,7 +105,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
       parentOrigins: [parent], dataDir: join(dir, "data"), store: new DraftStore(join(dir, "data")), folders: new FolderStore(join(dir, "data")),
       pins: new ConversationPins(join(dir, "data")), names: new ConversationNames(join(dir, "data")), claudePath: options.claudePath ?? claudeAgents.command, codexPath: join(dir, "codex-cli"),
       codex: codexes,
-      mailboxDir: join(dir, "mailbox"), opencodeRoot, opencode: opencodeDrive, antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
+      mailboxDir: join(dir, "mailbox"), opencodeRoot, opencode: opencodeDrive, opencodeModels: createOpencodeModels({ server: opencodeServer, dataDir: join(dir, "data") }), antigravityRoot, antigravity, antigravityModels, usageLog: new UsageLog(join(dir, "data")),
       terminal: { shell: standInShell(dir), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir } } });
   };
   let app = build();

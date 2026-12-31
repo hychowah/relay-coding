@@ -62,6 +62,7 @@ const BUSY = "OpenCode is still working in this conversation. Wait for it, or st
 const HELD = "OpenCode is waiting for an answer in this conversation. Answer it before sending another message";
 const UNRESOLVED = "It is not known yet whether the last message arrived. Look at the conversation before sending another";
 const NO_BUILD = "Ask first needs OpenCode's build agent, and the OpenCode settings for this folder turn it off. Nothing was sent";
+const gone = (model: string) => `OpenCode does not offer ${model} here now. Send one message with another model in OpenCode's terminal first. Nothing was sent`;
 const NOT_YET = "OpenCode has not said yet what it asks for. If this stays, deny it.";
 const REPLACES = "It would replace a file that already exists, and what that file holds cannot be shown here.";
 const INNER_CALL = "It asks to use a tool from inside a script, and what it gives that tool cannot be shown here.";
@@ -314,22 +315,30 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
       const passed = earlier?.passed?.find((one) => one.requestId === requestId);
       if (passed) { if (isThere(id, passed)) return; throw new RpcUnconfirmed("OpenCode has not stored the message"); }
       try {
-        let session: opencode.Origin | undefined;
-        try { session = opencode.stored(root, id); } catch (error) { throw new RpcUnavailable(phraseOf(error)); }
-        if (!session) throw new RpcUnavailable("This conversation is no longer in OpenCode");
-        const { folder } = session;
+        const read = () => {
+          let session: opencode.Origin | undefined;
+          try { session = opencode.stored(root, id); } catch (error) { throw new RpcUnavailable(phraseOf(error)); }
+          if (!session) throw new RpcUnavailable("This conversation is no longer in OpenCode");
+          return session;
+        };
+        const { folder } = read();
         if (!repeats) free();
         await needFolder(folder).catch((error) => { throw new RpcUnavailable(error.message); });
         await server.use(folder, async (api) => {
           const last = sends.get(id), fate = last && fateOf(id, last, api.server);
           if (last?.requestId === requestId && fate !== "nothing") return fate === "sent" ? undefined : confirm(id, last);
           if (fate === "open" && Date.now() - last!.at < waits.lost) throw new RpcUnavailable(UNRESOLVED);
+          // OpenCode stores a message for a model it no longer has, and then fails without an answer on the page. A list
+          // that cannot be read stops nothing.
+          const { model } = read(), offered = model && await api.models(folder).catch(() => undefined);
+          if (offered && !offered.some(({ id }) => id === `${model!.provider}/${model!.id}`)) throw new RpcUnavailable(gone(model!.id));
           const now = await before(api.state(folder));
           if ([...now.approvals, ...now.questions].some(({ session }) => top(session) === id)) throw new RpcUnavailable(HELD);
           if (now.running.some((session) => top(session) === id)) throw new RpcUnavailable(BUSY);
           if (fate === "open") { const there = isThere(id, last!); if (there) settle(id, last!, "sent"); else if (there === undefined) throw new RpcUnavailable(UNRESOLVED); }
           free();
-          const mode = modeOf(session);
+          // Read only now: another program may have ended a turn meanwhile, with another agent or model.
+          const session = read(), mode = modeOf(session);
           if (mode === "ask-first") {
             // OpenCode only adds rules, after the ones it has. The new list still replaces the old one, because it is
             // whole and begins with "ask" for everything: a deny the user took back is gone, a new one holds.

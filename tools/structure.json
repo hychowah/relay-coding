@@ -155,6 +155,7 @@
       "files": [
         "src/opencode/opencode-conversations.ts",
         "src/opencode/opencode-drive.ts",
+        "src/opencode/opencode-models.ts",
         "src/opencode/opencode-modes.ts",
         "src/opencode/opencode-transcript.ts"
       ],

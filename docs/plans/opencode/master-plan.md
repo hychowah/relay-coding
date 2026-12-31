@@ -213,5 +213,4 @@ restart, and that the database showed `opencode run` at work in the same folder.
 - Not yet observed with a real OpenCode: the npm wrapper of `opencode` passing on a stop signal, the stop after 10 quiet
   minutes, Stop during a turn, a question, a file edit's card, a subagent, a turn that ends in an error, OpenCode shortening
   a session by itself, Plan, a later message that names its model and effort, and the screen itself.
-- Changes to the guides need the user's yes to the exact words. Two corrections wait for it: when the app stops its server
-  (`src/opencode/AGENTS.md`), and why `opencode serve` is an exception to `execFile` (`AGENTS.md`).
+- Changes to the guides need the user's yes to the exact words.

@@ -259,7 +259,8 @@ hosts). The coding mailbox follows its own guide.
   `src/claude/claude-picker-host.ts`, which starts `claude attach`, each with an
   argument list; and `agy acp` (`src/antigravity/AGENTS.md`), this app's `opencode serve` (`src/opencode/AGENTS.md`), a device's `ssh` connections to its executor and a device's or the
   page assistant's private `codex app-server` (`src/codex/AGENTS.md`), each spawned with an argument list because a
-  long-lived stream cannot go through `execFile`, which buffers its output.
+  long-lived stream cannot go through `execFile`, which buffers its output, or,
+  for `opencode serve`, because it must outlive this app.
   A command that may start an agent's daemon (Claude Code's `--bg`, with `stop`
   through the same runner, Codex's `daemon start` and `opencode serve`) goes through `inOwnScope`
   (`src/config.ts`): in a

@@ -24,10 +24,10 @@ for every file that touches this behaviour, not only the files in this folder.
     that only the user can read: never in an argument, a log, an answer or the code
     browser. A command OpenCode runs inherits it, and **Ask first** says so on the
     screen.
-  - The server outlives this app and is found again after a restart. The app stops it
-    only when nothing has run or waited in it for 10 minutes. When it runs but cannot be
-    reached, no second one is started: the screen names the process and the user ends
-    it.
+  - The server outlives this app and is found again after a restart. Once it has started,
+    the app stops it only when nothing has run or waited in it for 10 minutes. When it
+    runs but cannot be reached, no second one is started: the screen names the process
+    and the user ends it.
   - Naming a folder to the server loads that project's OpenCode settings and plugins,
     which run code. Only the user's start, send, stop or answer, or an allowed start or
     stop by another app, brings a folder in. Listing, opening and watching a session

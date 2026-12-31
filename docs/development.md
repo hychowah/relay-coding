@@ -19,8 +19,9 @@ that Relay’s sandbox blocks. Large files get a note. Run
 `python3 tools/check_structure.py` to check the working tree.
 
 `npm test` runs the tests against a stand-in `claude` command, a stand-in Codex
-app server and daemon socket, a stand-in `agy` (`tests/agy-stand-in.ts`, as `agy acp`, `agy models` and agy's `/usage`) and
-a synthetic agy store; the terminal tests run a real `/bin/sh` in a temporary
+app server and daemon socket, a stand-in `agy` (`tests/agy-stand-in.ts`, as `agy acp`, `agy models` and agy's `/usage`),
+a stand-in `opencode` (`tests/opencode-stand-in.ts`), stand-in devices (`tests/remote-stand-in.ts`) and
+synthetic agy and OpenCode stores; the terminal tests run a real `/bin/sh` in a temporary
 folder. `npm run check` runs the type check. Both build the screen first. Both then run the coding mailbox's own
 (`packages/coding-mailbox`, whose dependencies need `npm ci` there once): its tests, against the same stand-in
 `claude` command and daemon (`tests/claude-stand-in.ts`) and Codex app-server, and its type check, which also checks
@@ -35,7 +36,7 @@ the Design list, sandbox isolation, responsive previews, file refresh and unsent
 **Annotate** on a composer's attached picture: no **Annotate** for a text file, **Cancel** keeping the picture, a drawn line and a placed note turned into `<name>-annotated.png` of the same size with their colours at their places, and reopening it with its marks undoable (`tests/browser/annotate-attachment.test.ts`, with a mouse; drawing by touch or pen, the **+** form's tray, Escape, the dark ink on yellow and white notes, a long note's wrapping, a large picture's scaling and a marked-up PNG refused by the limits are not tested),
 selection-to-draft, search navigation, read-only input, resize, deployment restoration,
 terminal lifetime, composer attachments, an unsent draft kept per conversation in this browser, across another session, a send still out (also cut off by a reload), a reload, a day's expiry, a failed Claude Code list and its conversation stopping (`tests/browser/composer-drafts.test.ts`; the record's rules, with a stand-in `localStorage`, in `tests/composer-drafts.test.ts` in the default suite), resuming (with and without sending) a stopped Claude Code conversation, opening a Claude Code conversation whose
-transcript appears after the session starts, naming one from **+**, the **+** form opening with the last started model and effort in another workspace and browser, and a choice of Default sending no model, picking the agent from the **+** form's cards, its **Attach** sending files with the request for all three agents, stopping another session listed under its name,
+transcript appears after the session starts, naming one from **+**, the **+** form opening with the last started model and effort in another workspace and browser, and a choice of Default sending no model, picking the agent from the **+** form's cards, its **Attach** keeping the files when you switch between Claude Code, Codex and Antigravity, and sending them with a request to Codex, stopping another session listed under its name,
 a Claude Code session's model and thinking effort in the header (`tests/browser/claude-settings.test.ts`),
 an Antigravity conversation's **Model** and **Effort** menus, in the **+** form and the composer, an effort change
 and a model change that keeps or changes the effort, **Keep Antigravity’s current model** taking the **Effort** menu away, the composer's menu filled in once a list read after the page arrives, and the composer's settings note (`tests/browser/antigravity-settings.test.ts`, against the stand-in `agy`),
@@ -304,10 +305,10 @@ its repository (a claim for another one is refused); that Codex passes `XDG_RUNT
 daemon that `start_session` starts gets no scope of its own; and that agy accepts the new tools' schemas.
 
 Starts and stops by another app (`caller`, listed in `startApps`) are verified only against the stand-ins, through the
-HTTP routes: starts in Claude Code and Codex, a stop in Claude Code, and the refusals for all three agents
+HTTP routes: starts in Claude Code and Codex, a stop in Claude Code, and the refusals for Claude Code, Codex and Antigravity
 (`tests/drafts.test.ts`, `tests/conversation-actions.test.ts`). An app's Antigravity start and its Codex and Antigravity
 stops use the same code as the user's and have no test of their own. That All projects leaves such a session out once it
-ended is verified the same way, for all three agents (`tests/app-sessions-listing.test.ts`), and not yet with a real app.
+ended is verified the same way, for the same three agents (`tests/app-sessions-listing.test.ts`), and not yet with a real app.
 
 Weekly usage reads and reset times have been verified only with the stand-in CLIs, and the past 24 hours' figure (`dayPercent`), the usage log (`usage-log.jsonl`) and the figure kept over a restart only with stand-in readings under fake timers; that the past 24 hours' segment stays after a restart of the deployed server is not yet seen. Antigravity's reading is parsed
 from the output the real agy 1.5.29 printed for `agy --output-format json -p /usage` on 2026-12-12, run by hand
@@ -433,7 +434,7 @@ The user's own words: "Send fine", and "I think just fine. I don't want to be a 
 on the plan's full round trip. Everything else the driver does is verified only against the stand-in, and its shapes are
 assumed from hapi's recordings (agy 1.5.2 and 1.5.3) and code, as the header of
 `src/antigravity/antigravity-acp.ts` lists under Assumed: an approval (the request's shape, the card, Approve with the
-one-time option, Deny), a question, Stop's 10-second hard stop and its cancelling of held requests (the one Stop seen
+one-time option, Deny), a question's answer (one real question showed its card, item 7 below), Stop's 10-second hard stop and its cancelling of held requests (the one Stop seen
 was answered by agy with nothing held), a resume after the process ended, the second-press rule, the other-program guard with a real second program,
 Always proceed (whether `acp` accepts the flag), a turn agy starts on its own, and what ending the process does to
 background work. The status agy's list shows while another program and this app both act on one conversation was not
@@ -583,7 +584,7 @@ notice with neither the bar above its title nor a "1. Yes, switch to" row below 
 job exists at the moment the page's update stream starts following the conversation, a later saved change shows only at
 the next transcript write or when the conversation is reopened.
 
-Not yet verified: `claude agents --json`; this app starting, waking, steering and stopping real
+Not yet verified: this app waking, steering and stopping real
 Claude Code background sessions (live tests by hand ran the same commands and
 sent the same daemon line), text that starts with `-` (sent after `--`),
 steering during a real prompt, while the user is attached in a terminal, or

@@ -1,6 +1,6 @@
 # OpenCode as the fourth agent
 
-Status: agreed 2026-12-30; phase 1 merged and live, phase 2 done, phase 3 next
+Status: agreed 2026-12-30; phases 1 and 2 merged and live, phase 3 merged, phase 4 next
 
 ## Outcome
 

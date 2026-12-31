@@ -20,7 +20,7 @@ and Git changes from the same screen.
 | **A private Codex app-server per device, with `CODEX_EXEC_SERVER_URL`** | `codex app-server` on stdio, started by this app, whose only environment is the device | **Chosen for Codex.** Upstream's own variable: when it is set the app-server registers that executor as `remote`, makes it the default, and registers **no local environment** (`exec-server/src/environment_provider.rs`). Its threads still live in the user's `CODEX_HOME`, so they keep the user's sign-in and appear in the sidebar as before. |
 | Pi's `pi-env` daemon (MIT, prebuilt daemons for 8 platforms) | A general remote file and process daemon | Kept as the reference and the fallback worker. Its npm package pulls a large dependency tree, and it would be a second remote binary beside Codex's executor. |
 | SSH-only tools (ssh-mcp) | One `ssh` per operation | Rejected as the core: no streaming, no cancellation, no PTY, a connection per call. |
-| Claude Code with remote MCP tools (remote-claude, cc-remote) | Local `claude`, native tools removed by a `--settings` deny list, a remote MCP server | The path for Claude Code later (phase 3). Not built. |
+| Claude Code with remote MCP tools (remote-claude, cc-remote) | Local `claude`, native tools removed by a `--settings` deny list, a remote MCP server | The path for Claude Code later. Not built. |
 
 ## The decision
 
@@ -144,7 +144,7 @@ stops reading the device's link (above 4 MiB waiting, again below 1 MiB).
 
 ## What is not built yet
 
-- Claude Code and Antigravity on devices (refused when configured). Claude Code's route is a `--settings`
+- Any agent but Codex on devices (refused when configured). Claude Code's route is a `--settings`
   deny list of its file and shell tools plus a remote MCP server; it needs proof that the deny list reaches
   subagents and survives `--resume` of a background session.
 - The terminal on a device, Windows devices, and downloading Codex's release for another target.

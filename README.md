@@ -63,7 +63,7 @@ the data:
 1. **You ask.** You tell the orchestrator of `trail-map`: "Show on the map whether a hut is open today." It makes
    a worktree and starts a session there with a brief.
 2. **The session needs another project.** It draws the label, then finds that `trail-api` sends no opening times. It
-   says so in its status, and a card waits for you: **Needs another project**.
+   says so in its status, and a card waits for you with the reason.
 3. **You decide.** The card shows every message before it goes. Press **Ask trail-api**, and that project's
    orchestrator hears that you approve one session for this. Or keep the change in `trail-map`.
 4. **Both halves work together.** The orchestrator of `trail-api` starts a session, and the two sessions settle the

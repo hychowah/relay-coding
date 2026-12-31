@@ -4,7 +4,8 @@ How the coding sessions screen behaves. For setup see [setup.md](setup.md); for 
 HTTP surface see [api.md](api.md).
 
 Open Coding sessions directly in your browser or inside Relay. In either case, Claude Code runs its own background
-sessions, Codex uses its shared app-server, and Antigravity (`agy`) runs conversations through `agy acp`.
+sessions, Codex uses its shared app-server, Antigravity (`agy`) runs conversations through `agy acp`, and OpenCode runs them through
+a private `opencode serve`.
 
 Relay's agent can list the configured repositories and save a draft
 request. The user reads the draft on the screen, edits it if needed and presses
@@ -72,8 +73,8 @@ left untouched for a day, or when its Claude Code conversation stops (goes from
 running to **Not running**) while you are not looking at it, no send from it is
 still out and it holds no failed send's error (that one stays until you edit or
 resend it, or a day passes). A draft you type into a conversation
-that is already stopped, for **Resume and send**, stays. Codex conversations do not
-stop, so only the day's limit applies to them. A send still out when you come back
+that is already stopped, for **Resume and send**, stays. Only Claude Code
+conversations stop, so only the day's limit applies to the others. A send still out when you come back
 shows **Sending…** until it settles. One confirmed after you left clears what it
 sent; one that failed, or that a reload or another tab cut off before it settled,
 keeps the draft and shows why until you edit it or send again.
@@ -215,8 +216,8 @@ asks something else too, the card says so. The numbers on **You** and on **Graph
 what it is about when the **Assistant** said so, and the answers. An answer there works as it does in **For you**, with the same 5
 seconds. One that needs more than a press, or does not fit the card whole (an approval with a long request, say), has only **Open**. Close the card and it stays away; the decision is still in the list. Several come one
 after the other. Otherwise a bar in that place says how many are for you and which is first; on a phone the line beside **You** does. **Ask**
-beside it opens **Ask the assistant** while the assistant is on. Turn the card off with **Show new decisions on the graph** at the end of
-**You**.
+beside it opens **Ask the assistant** while the assistant is on. Turn the card off with **Show new decisions on the graph** in
+**You**, under **Assistant**.
 
 While a decision is open in **For you**, the sessions it is about stay bright on the graph and the rest is dimmed.
 
@@ -702,7 +703,7 @@ equals the open workspace is last. **↑** and **↓** move the highlight, **Ent
 pressed again, closes the menu. The arrows and **Enter** also work on the whole menu before you type. When nothing matches, **Choose a folder…** takes the highlight. On a touch
 screen the search button in the open picker brings up the field and the keyboard.
 
-The server owns the session model: its readers turn Claude Code's and Codex's transcripts into blocks, and
+The server owns the session model: its readers turn each agent's own records into blocks, and
 the page draws the server's snapshots.
 
 ## Remote devices
@@ -733,8 +734,7 @@ A message whose answer did not come back is not sent again: check the conversati
   Reload waits for screen writes, selected attachments, pending canvas comments, unsaved design edits or
   version names, live terminal streams and
   a conversation reading position that depends on a fetched page.
-  Restarting this app ends any terminal's shell; the refreshed screen leaves the terminal closed until you select Terminal again. Screens that predate this
-  feature need one manual refresh to pick it up.
+  Restarting this app ends any terminal's shell; the refreshed screen leaves the terminal closed until you select Terminal again.
 - **Loading a session.** Switching sessions cancels the previous read. If the
   session takes longer than 15 seconds, you can keep waiting or choose **Retry loading session**
   to start a fresh read. Retry is also available after a failed read. It never resends a message.
@@ -798,7 +798,7 @@ A message whose answer did not come back is not sent again: check the conversati
   never requests a title.
 - **Rename** a session by clicking its title in the session header: Enter or
   clicking elsewhere saves, Escape keeps the old name. The name is saved in this
-  app's data folder only; Claude Code and Codex keep their own names.
+  app's data folder only; the agent keeps its own name for the session.
 - **Claude Code name.** Other Claude Code sessions reach a session only by the
   name in Claude Code's list, never by its ID. For a running Claude Code
   conversation the header's details show that name below the session ID. The app cannot
@@ -856,7 +856,7 @@ A message whose answer did not come back is not sent again: check the conversati
   for a saved reading, when it was read (for Antigravity, its most used group's figure, named). Each bar shades from
   the accent colour to the danger colour (green to red by default) as the allowance runs out, and a grey striped segment after a small gap marks what the past 24 hours used: the difference
   from the server's own oldest reading of the same weekly window in that day. The server logs its readings in its data
-  folder, so the figure survives a restart, but it reads only while a screen shows the sidebar, so when its oldest
+  folder, so the figure survives a restart, but it reads only while a screen shows the sidebar or the graph, so when its oldest
   reading in the day is younger the tooltip and the open panel's label name the shorter span ("in the past 9 hours", "in 9 h"). There is no figure until
   it has read usage an hour apart within the past day, nor in the first hour after a reset; an early reset that keeps the reset date counts too, once a reading shows more than one point less used. The panel's chevron points up while closed. With reduced
   motion off, the panel slides in when it opens or closes, and each bar fills to where it stood before the use its striped segment marks, then drains to what is left; without that figure it only fills.
@@ -869,7 +869,7 @@ A message whose answer did not come back is not sent again: check the conversati
   the restart (at most a day old) shows at once until the new one arrives a few seconds later. Any agent's reading
   over five minutes old shows **Read** and the time it was read, also while the app server does not answer. A failed new reading shows **Unavailable**. The panel
   keeps showing its last reading, also after the screen reloads for a new build, and checks again
-  every two minutes while the sidebar shows, open or closed. When the server is reading again, the new reading follows a few seconds later.
+  every two minutes while the sidebar or the graph shows, open or closed. When the server is reading again, the new reading follows a few seconds later.
   It uses Claude Code’s `get_usage` control request, Codex’s `account/rateLimits/read` and agy’s `/usage`
   command (`agy --output-format json -p /usage`, which starts no conversation). The server reads each at most once a
   minute and apart from the others, so one that is slow or fails holds back no other; a read that has not ended after 20
@@ -1018,7 +1018,7 @@ A message whose answer did not come back is not sent again: check the conversati
   that mode: a managed permission profile names none, since Codex may let it
   write, and a disabled one is full access.
   One the Codex app has loaded keeps its own settings.
-- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, antigravity, or none; lines from earlier builds may say hapi or hapi-resume), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
+- **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, antigravity, opencode, or none; lines from earlier builds may say hapi or hapi-resume), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
 - **Conversations** (Claude Code or Codex, started here, in a terminal or in an
   app; Antigravity's and OpenCode's below) are listed and read
   from their own transcript files, with this app's own readers; reading starts and
@@ -1027,7 +1027,7 @@ A message whose answer did not come back is not sent again: check the conversati
   conversation goes through Codex's shared app-server, the one the Codex app and
   CLI use, only when the user starts, sends, stops, answers or changes a setting, or an app
   they allowed ([`startApps`](setup.md#targets)) starts or stops a session;
-  the app starts that server for the action when it is not running, and leaves
+  for a start, a send or a changed setting the app starts that server when it is not running, and leaves
   it running. After that the app follows the conversation: Codex's own status
   shows in the header, the sidebar and the workspace menu, and an approval Codex
   asks shows **Approve** and **Deny** on its step until the user, or another
@@ -1216,7 +1216,7 @@ shows Coding’s workspace picker. The app focused at Stop suggests a workspace
 when a single mapping matches. Choose a different workspace for a problem
 in Relay itself. Select a workspace row to see its session settings.
 **More workspaces** reveals the rest of the list. **Change** returns to
-the list without starting anything. **Remember for this app** saves the mapping in this browser after
+the list without starting anything. **Remember for** the app **on this device** saves the mapping in this browser after
 a successful start. This overrides the targets file while the workspace is visible and works
 for added folders.
 

@@ -4,7 +4,7 @@ A local MCP server that sends messages directly into Codex, Claude Code and Anti
 
 ## Install for your user account
 
-Use Node 24.9 or later in the 24.x series on Linux, WSL 2 or macOS. From the repository root, install the shared Claude adapter dependencies and the mailbox package, then register the MCP server.
+Use Node 24.9 or later in the 24.x series on Linux, WSL 2 or macOS. From the repository root, install the app’s dependencies, which its Claude Code and Codex delivery needs, and the mailbox package, then register the MCP server.
 
 ```sh
 npm ci

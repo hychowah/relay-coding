@@ -136,9 +136,10 @@ Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip p
 
 ### 4. Mailbox and handover
 
-- Settled from the source of 1.18.32, not observed: OpenCode does not tell an MCP server which session calls it, and tells a
+- Settled from the source of 1.18.32 and by a trial with it: OpenCode does not tell an MCP server which session calls it, and tells a
   plugin's tools. Decided with the user (2026-12-31): a small plugin that the user adds; a message wakes a sleeping session
-  and waits while it is busy; the mailbox's tools are on in Ask first, without asking.
+  and waits while it is busy; the mailbox's tools are on in Ask first, without asking, but for
+  starting a worker, which asks.
 - Three slices: another session's message reaches an OpenCode session; an OpenCode session uses the mailbox itself; it
   holds the orchestrator role.
 - Outcome: an OpenCode session sends and receives mailbox messages, posts its status, asks the user questions, holds
@@ -214,7 +215,7 @@ restart, and that the database showed `opencode run` at work in the same folder.
 
 ## Open decisions
 
-- In phase 4: whether starting a new worker still asks in Ask first.
+None.
 
 ## Next
 

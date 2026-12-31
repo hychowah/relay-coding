@@ -73,8 +73,10 @@ test("the coding mailbox's tools run without a question where the user's own rul
   for (const name of [send, "coding-mailbox_*", "*"]) for (const action of ["ask", "deny"] as const) assert.equal(of(send, [rule(name, "*", action)]), action, `${name} ${action}`);
   assert.deepEqual([of(send, [rule("*", "*", "deny"), rule(send, "*", "allow")]), of(MAILBOX_TOOLS[1]!, [rule("*", "*", "deny"), rule(send, "*", "allow")])], ["allow", "deny"]);
   assert.equal(decide(askFirstRules([], tools), send, "*"), "ask");
-  // One that starts a session, one whose name another plugin took too, and a name like theirs.
-  assert.deepEqual([of(start), of(send, [], [...tools, send]), of("coding-mailbox_other", [], [...tools, "coding-mailbox_other"])], ["deny", "deny", "deny"]);
+  // Starting a worker asks, unless the user's rules deny it or another plugin took its name too.
+  assert.deepEqual([of(start), of(start, [rule(start, "*", "deny")]), of(start, [], [...tools, start])], ["ask", "deny", "deny"]);
+  // One whose name another plugin took too, and a name like theirs.
+  assert.deepEqual([of(send, [], [...tools, send]), of("coding-mailbox_other", [], [...tools, "coding-mailbox_other"])], ["deny", "deny"]);
   assert.deepEqual([of("bash"), of("task")], ["ask", "deny"]);
   // A session that was in Ask first before the plugin came gets them with the next rules, over the earlier denies.
   assert.equal(decide([...OWN, ...askFirstRules(OWN, [...TOOLS, send, send]), ...askFirstRules(OWN, tools)], send, "*"), "allow");

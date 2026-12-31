@@ -59,10 +59,12 @@ const QUIET = ["read", "glob", "grep", "list", "todowrite", "question", "skill",
 /** The tools of OpenCode's own that ask by themselves before they act. */
 const BUILT_IN = new Set(["invalid", "question", "bash", "read", "glob", "grep", "edit", "write", "task", "webfetch", "todowrite", "websearch", "skill", "apply_patch", "lsp", "plan_exit"]);
 /** The coding mailbox's tools, as its plugin names them in OpenCode. The user let them run without a question here. They stay
-    off where another plugin took their name too, and one that starts a session stays off as every plugin's tool. Only the
+    off where another plugin took their name too, as does the one that starts a worker, which asks. Only the
     name says that a tool is the mailbox's: one of a plugin or MCP server that has such a name alone runs without a question too. */
 export const MAILBOX_TOOLS = ["send_to_session", "read_open_messages", "post_status", "ask_user", "show_file", "remove_file", "close_question", "claim_orchestrator", "release_orchestrator", "post_message", "read_inbox"]
   .map((name) => `coding-mailbox_${name}`);
+/** The user wants a question for this one. Only an orchestrator can use it, which no OpenCode session is yet. */
+const START_WORKER = "coding-mailbox_start_session";
 /** OpenCode turns these off by the name `edit`. */
 const EDITS = new Set(["edit", "write", "apply_patch"]);
 
@@ -81,14 +83,14 @@ export function matches(input: string, pattern: string): boolean {
  * The invariant: for every permission and pattern, what the user denies stays denied, and nothing becomes looser than the
  * user's own rules. It holds because the user's list is copied whole, in its order: a deny or an ask stays as it is, and
  * an allow becomes an ask, but for the quiet permissions and the coding mailbox's tools it covered. Then come only denies:
- * - tools that are not OpenCode's own (a plugin's or the user's), because they may act without asking. One that took the name
+ * - tools that are neither OpenCode's own nor the coding mailbox's (a plugin's or the user's), because they may act without asking. One that took the name
  *   of a built-in tool is listed twice, and closes that name. MCP tools are not in the list, and OpenCode asks for each;
  * - subagents, because OpenCode does not give a subagent its parent's "ask" rules.
  */
 export function askFirstRules(build: Rule[], tools: string[]): Rule[] {
   const deny = (permission: string): Rule => ({ permission, pattern: "*", action: "deny" });
-  const mailbox = MAILBOX_TOOLS.filter((name) => tools.filter((tool) => tool === name).length === 1), quiet = [...QUIET, ...mailbox];
-  const foreign = new Set(tools.filter((tool, index) => !(BUILT_IN.has(tool) || mailbox.includes(tool)) || tools.indexOf(tool) !== index).map((tool) => EDITS.has(tool) ? "edit" : tool));
+  const quiet = [...QUIET, ...MAILBOX_TOOLS.filter((name) => tools.filter((tool) => tool === name).length === 1)];
+  const foreign = new Set(tools.filter((tool, index) => !(BUILT_IN.has(tool) || MAILBOX_TOOLS.includes(tool) || tool === START_WORKER) || tools.indexOf(tool) !== index).map((tool) => EDITS.has(tool) ? "edit" : tool));
   return [
     ASK_ALL,
     ...build.flatMap((rule): Rule[] => rule.action !== "allow" ? [rule] : [{ ...rule, action: "ask" },

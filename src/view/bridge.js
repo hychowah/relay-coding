@@ -16,6 +16,16 @@ const AGENTS = new Set(['claude', 'codex', 'antigravity', 'opencode']);
 /** Return a known agent identifier for activity targets, never an unchecked value. */
 export const agentTarget = (agent) => AGENTS.has(agent) ? agent : undefined;
 
+/** Whether Relay may take a picture of what `root` holds: no password field, and no frame that could hide one from this check. */
+function screenAllowed(root) {
+  if (root.querySelector('input[type=password]')) return false;
+  for (const node of root.querySelectorAll('*')) {
+    if (node.shadowRoot && !screenAllowed(node.shadowRoot)) return false;
+    if (node.matches('iframe,frame,object,embed') && !(node.contentDocument && screenAllowed(node.contentDocument))) return false;
+  }
+  return true;
+}
+
 export function connectBridge({ token, parentOrigin, getContext, present, initialGeneration, onReport }) {
   const parent = window.parent;
   let generation = initialGeneration ?? 0, pending, recording = false, disposed = false;
@@ -60,6 +70,10 @@ export function connectBridge({ token, parentOrigin, getContext, present, initia
   const onMessage = async (event) => {
     const data = event.data;
     if (disposed || event.source !== parent || event.origin !== parentOrigin || data?.version !== 2 || data.token !== token) return;
+    if (data.type === 'relay.checkScreen') {
+      post({ version: 2, token, type: 'relay.screenChecked', id: data.id, allowed: !pending && screenAllowed(document) });
+      return;
+    }
     if (data.type === 'relay.report') {
       onReport?.(data);
       return;

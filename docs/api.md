@@ -23,6 +23,11 @@ bridge also emits `relay.activity` notes (`name`, `phase`, optional `target` and
 `code` on failure) using only fixed app constants (lower-case identifiers of at most 64 characters; the bridge drops any other note) — never conversation or draft
 ids, paths, titles, prompts or error text — and omits `context`.
 
+Before and after Relay takes a picture of the screen for its agent, it sends `relay.checkScreen` with an `id`. The
+bridge answers `relay.screenChecked` with the same `id` and `allowed`: false while a presentation is pending, or while
+the page holds a password field or a frame, object or embed whose document it cannot read, open shadow roots and
+readable frames included. The answer carries nothing else.
+
 Start, from a draft or from **+**, has two outcomes besides success. If Claude
 Code, Codex, Antigravity or OpenCode clearly refuses, nothing exists and the screen shows
 its reason (Antigravity also counts as refused when it created the conversation

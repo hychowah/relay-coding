@@ -115,7 +115,14 @@ hosts). The coding mailbox follows its own guide.
   so this server and the commands it starts never hold it. It inherits neither
   this app's own settings nor the launcher markers `src/config.ts` lists (agent,
   systemd, terminal multiplexer, Node and npm variables). No Relay operation,
-  result or view context reaches a terminal or its output.
+  result or view context reaches a terminal or its output; only a picture of the
+  screen (below) can show it.
+- Relay's agent may get a picture of this screen, session text and an open
+  Terminal included, when it asks Relay for one while the user has this app on
+  screen in Relay. This app only answers whether one may be taken: no while a
+  presentation is pending, or while the page has a password field or a frame it
+  cannot check. This gives the agent no other session data, and no operation or
+  view context carries more for it.
 - Reading a conversation reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. For a Claude
   Code background job it also reads the model and effort saved in that job's

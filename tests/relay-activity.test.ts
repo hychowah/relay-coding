@@ -239,3 +239,45 @@ test('every static recordActivity call in src/view uses valid identifier constan
   }
   assert.ok(checked >= 30, `expected instrumented recordActivity calls across src/view, found ${checked}`);
 });
+
+test('the bridge answers relay.checkScreen only to its own parent, and with no while a presentation is pending', async (t) => {
+  const { connectBridge } = await loadBridge();
+  const page = globalThis as { window?: unknown; document?: unknown }, before = { window: page.window, document: page.document };
+  t.after(() => { Object.assign(page, before); });
+  let receive!: (event: unknown) => unknown;
+  const sent: Array<{ data: Record<string, unknown>; origin: string }> = [];
+  const parentWindow = { postMessage(data: Record<string, unknown>, origin: string) { sent.push({ data, origin }); } };
+  page.window = { parent: parentWindow, removeEventListener() {},
+    addEventListener(type: string, fn: (event: unknown) => unknown) { if (type === 'message') receive = fn; } };
+  // An empty page. What on a page refuses the picture is tested in a browser (tests/browser/screen-check.test.ts).
+  page.document = { querySelector: () => null, querySelectorAll: () => [] };
+  let settle!: () => void;
+  const bridge = connectBridge({ token: 'tok', parentOrigin: 'https://relay.test', getContext: () => ({ viewId: 'home' }),
+    present: (intent: { viewId: string }) => new Promise((done) => { settle = () => done({ viewId: intent.viewId }); }) });
+  const send = (data: Record<string, unknown>, from: { origin?: string; source?: unknown } = {}) =>
+    receive({ source: parentWindow, origin: 'https://relay.test', data: { version: 2, token: 'tok', ...data }, ...from });
+  const answer = (id: string, allowed: boolean) => ({ origin: 'https://relay.test', data: { version: 2, token: 'tok', type: 'relay.screenChecked', id, allowed } });
+  const check = { type: 'relay.checkScreen', id: 'refused' };
+  sent.length = 0;
+
+  await send({ ...check, token: 'wrong' });
+  await send({ ...check, version: 1 });
+  await send(check, { origin: 'https://other.test' });
+  await send(check, { source: {} });
+  assert.equal(sent.length, 0);
+
+  await send({ ...check, id: 'before' });
+  assert.deepEqual(sent.splice(0), [answer('before', true)]);
+  const presented = send({ type: 'relay.present', commandId: 'c1', expectedGeneration: 0, intent: { viewId: 'home' } });
+  await send({ ...check, id: 'during' });
+  assert.deepEqual(sent.splice(0), [answer('during', false)]);
+  settle();
+  await presented;
+  assert.deepEqual(sent.splice(0).map(({ data }) => data.type), ['relay.presented']);
+  await send({ ...check, id: 'after' });
+  assert.deepEqual(sent.splice(0), [answer('after', true)]);
+
+  bridge.dispose();
+  await send(check);
+  assert.equal(sent.length, 0);
+});

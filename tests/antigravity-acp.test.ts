@@ -206,21 +206,22 @@ test("a refused prompt was not sent, an exit after the write is unconfirmed, one
   await turnEnded(ID);
 
   agy.answers["session/prompt"] = () => HOLD;
-  const open = acp.send(ID, { text: "Two", requestId: "r2" }, place());
+  // Listened to from here: the send may reject while the test still waits for the exit.
+  const unconfirmed = assert.rejects(acp.send(ID, { text: "Two", requestId: "r2" }, place()), RpcUnconfirmed);
   await until(() => prompts() === 3, "the prompt");
   assert.equal(await acp.send(ID, { text: "Three", requestId: "r3" }, place()), "queued");
   await agy.exit();
-  await assert.rejects(open, RpcUnconfirmed);
+  await unconfirmed;
   await until(() => !acp.live(ID)?.turnStartedAt, "the turn to end");
 
   assert.ok(acp.live(ID)?.messageQueue?.error);
   assert.ok(acp.withdraw(ID, "r3"));
   agy.answers["session/resume"] = () => HOLD;
-  const resuming = acp.send(ID, { text: "Four", requestId: "r4" }, place());
+  const unavailable = assert.rejects(acp.send(ID, { text: "Four", requestId: "r4" }, place()), RpcUnavailable);
   await until(() => agy.sent("session/resume").length === 2, "the second resume");
   assert.equal(await acp.send(ID, { text: "Five", requestId: "r5" }, place()), "queued");
   await agy.exit();
-  await assert.rejects(resuming, RpcUnavailable);
+  await unavailable;
   assert.equal(prompts(), 3);
 });
 
@@ -785,7 +786,7 @@ test("a change to or from Always proceed is refused while a turn runs, a send st
   for (const method of ["initialize", "session/resume"]) {
     const answer = agy.answers[method];
     agy.answers[method] = () => HOLD;
-    const resuming = acp.send(ID, { text: "Three", requestId: `r-${method}` }, place());
+    const unavailable = assert.rejects(acp.send(ID, { text: "Three", requestId: `r-${method}` }, place()), RpcUnavailable);
     await until(() => agy.calls.at(-1)?.method === method && agy.calls.at(-1)!.spawn !== proc, method);
     refused(ID, FLIP_WORKING);
     assert.equal(runs.get(ID)?.mode, undefined);
@@ -793,7 +794,7 @@ test("a change to or from Always proceed is refused while a turn runs, a send st
     assert.ok(agy.running(resumer) && !resumer.signalled);
     agy.answers[method] = answer;
     await agy.exit(resumer);
-    await assert.rejects(resuming, RpcUnavailable);
+    await unavailable;
   }
 
   // No process of this app's runs it: recorded only, and nothing starts.

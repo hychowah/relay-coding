@@ -152,8 +152,9 @@ hosts). The coding mailbox follows its own guide.
   for **+** and settings to an Antigravity conversation, a model from agy's list
   as split into models and efforts (for settings, or null for agy's own) and an
   effort that model has, sent to agy only as one of agy's own entries;
-  for an OpenCode conversation no model, effort or files, for
-  settings, one change at a time,
+  for an OpenCode conversation no files, and for **+** and settings a model from the
+  list this app last read and an effort that model has (for settings, or null for its
+  default), for settings, one change at a time,
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
   folder outside git, that folder itself; on a device, that device's list, by place key), for **+** a permission
@@ -198,8 +199,9 @@ hosts). The coding mailbox follows its own guide.
   on the screen included, else its workspace's agy mode unless that is Always
   proceed, else `default`. A new OpenCode conversation gets the **+** form's
   choice (**+** without one is refused), or for a draft its target's mode when
-  OpenCode has that mode, else `own-rules`; a later send the mode OpenCode's own
-  data shows for it. `own-rules` and `plan` count as modes that skip approvals.
+  OpenCode has that mode, else `own-rules`; a later send the mode the user chose
+  here for it, while that choice waits, else the mode OpenCode's own data
+  shows for it. `own-rules` and `plan` count as modes that skip approvals.
   OpenCode holds no orchestrator role while it has no mailbox. A new
   orchestrator gets the mode saved for its project, else its target's, for every
   agent.

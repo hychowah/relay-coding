@@ -25,7 +25,11 @@ for every file that touches this behaviour, not only the files in this folder.
     browser. A command OpenCode runs inherits it, and **Ask first** says so on the
     screen.
   - The server outlives this app and is found again after a restart. Once it has started,
-    the app stops it only when nothing has run or waited in it for 10 minutes. When it
+    the app stops it only when nothing has run or waited in it for 10 minutes, or on the
+    user's press on Load models, which then starts it again. Both need the same proof,
+    looked at again right before the stop: nothing runs, waits or is under way in it, and
+    no message it took is still unknown. Otherwise it stays, and the screen says that the
+    list may be old. When it
     runs but cannot be reached, no second one is started: the screen names the process
     and the user ends it.
   - Naming a folder to the server loads that project's OpenCode settings and plugins,
@@ -51,6 +55,21 @@ for every file that touches this behaviour, not only the files in this folder.
   OpenCode's `once`, never `always`. A card shows the whole request, or offers only
   Deny. What a tool wrote about its request never replaces OpenCode's own words for it.
   A subagent's request shows in the session the user opened.
-- A session takes no files, and its model, effort and mode cannot be changed here yet.
+- **Settings.** A model, effort or mode chosen on the screen is saved here and goes out with the
+  next message; the choice itself starts nothing and names no folder. No change is taken while
+  the session works or while its last message is not known to have arrived. A choice is dropped
+  when another program changed the session after it. That, and a session that did not leave Ask
+  first, shows at the message box without opening a menu. A model or effort that OpenCode does
+  not offer in that folder is refused before anything is sent, and the reason says where to
+  choose another; a list that cannot be read stops nothing.
+- **Leaving Ask first** replaces the session's rules, by the message's `tools`; never add a copy
+  of the user's rules instead. Read the rules back afterwards. The screen says Ask first exactly
+  as long as those rules stand. Rules of the session's own go in and out with it; where they
+  would be lost, refuse the change.
+- **The model list** is read only on the user's press, without naming a folder, so no
+  workspace's settings load; the user's global OpenCode settings and plugins run. The answer
+  holds the user's keys: only names leave `opencode-server.ts`, and no error carries a piece of
+  it.
+- A session takes no files yet.
   It has no coding mailbox yet: it holds no orchestrator role, asks no other project and
   cannot be mentioned.

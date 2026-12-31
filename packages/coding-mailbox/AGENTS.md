@@ -65,6 +65,11 @@ live-only delivery.
   socket in the mailbox's folder. Without the app nothing is sent. An OpenCode
   ID keeps its upper and lower case. The text offers no shell helper, and the
   helper refuses to run inside OpenCode, because it cannot know the session.
+- OpenCode's plugin (`src/opencode-plugin.ts`) runs inside OpenCode and imports
+  only Node's own modules. A session's id comes only from it, beside a call's
+  input and never in it. Before each call it asks OpenCode's own rules and shows
+  them the whole input. It refuses a subagent, sends nothing for a turn that was
+  stopped, and never repeats a call by itself.
 - Its code reaches `src/` only through those three delivery modules, and nothing
   in `src/` imports it (the structure check enforces both).
 - Its tests use the repository's stand-ins only (`tests/claude-stand-in.ts`,

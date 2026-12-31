@@ -206,9 +206,8 @@ hosts). The coding mailbox follows its own guide.
   OpenCode has that mode, else `own-rules`; a later send the mode the user chose
   here for it, while that choice waits, else the mode OpenCode's own data
   shows for it. `own-rules` and `plan` count as modes that skip approvals.
-  OpenCode holds no orchestrator role while it has no mailbox. A new
-  orchestrator gets the mode saved for its project, else its target's, for every
-  agent.
+  A new orchestrator gets the mode saved for its project, else its target's, for
+  every agent.
 - The embedded report form (`reportForm=1`, `src/view/report-form.js`) is
   this app's own screen. It shows the fixed `$deliver-change` request with
   placeholders for the report id and description, and names the attachments

@@ -25,8 +25,9 @@ for every file that touches this behaviour, not only the files in this folder.
     browser. A command OpenCode runs inherits it, and **Ask first** says so on the
     screen.
   - The server outlives this app and is found again after a restart. Once it has started,
-    the app stops it only when nothing has run or waited in it for 10 minutes, or on the
-    user's press on Load models, which then starts it again. Both need the same proof,
+    the app stops it only when nothing has run or waited in it for 10 minutes, on the
+    user's press on Load models, or when the look before an orchestrator's start finds
+    no mailbox plugin; the last two then start it again. All need the same proof,
     looked at again right before the stop: nothing runs, waits or is under way in it, and
     no message it took is still unknown. Otherwise it stays, and the screen says that the
     list may be old. When it
@@ -55,7 +56,9 @@ for every file that touches this behaviour, not only the files in this folder.
 - **Modes** are data in `opencode-modes.ts`. Always send the agent. Ask first is built
   from the user's resolved rules at the start and before each send: what the user denies
   stays denied, nothing becomes looser than the user's own rules, and subagents and
-  unknown tools are off. When those rules cannot be read, nothing is sent.
+  unknown tools are off, but for the coding mailbox's, known by name: those run without
+  a question where the user's rules allow them, and starting a worker asks. When those
+  rules cannot be read, nothing is sent.
 - **Approvals and questions.** Answer one only with the user's press: Approve is
   OpenCode's `once`, never `always`. A card shows the whole request, or offers only
   Deny. What a tool wrote about its request never replaces OpenCode's own words for it.
@@ -75,6 +78,8 @@ for every file that touches this behaviour, not only the files in this folder.
   workspace's settings load; the user's global OpenCode settings and plugins run. The answer
   holds the user's keys: only names leave `opencode-server.ts`, and no error carries a piece of
   it.
-- A session takes no files yet.
-  It gets mailbox messages but has no coding mailbox of its own yet: it holds no
-  orchestrator role, asks no other project and cannot be mentioned.
+- A session takes no files yet. It uses the coding mailbox, and holds the orchestrator
+  role, only through the plugin that the user adds to OpenCode's settings, which the app
+  never adds. Before an old session is asked to hand over to one, and before one starts
+  as orchestrator, `cannotLead` looks whether it could take the role. A refusal waits
+  for the user's press and is never looked at again by itself.

@@ -50,7 +50,9 @@ for every file that touches this behaviour, not only the files in this folder.
   again right before the send.
 - **Messages of other sessions** (`opencode-queue.ts`). Save each before it goes out and
   send it only through the driver, under its mailbox ID. The user's own message goes first.
-  A message that may have arrived is only looked for. One that cannot go on stops the queue
+  A message that may have arrived is only looked for. The exception is a lost `opencode-sends.json`:
+  every queue is then stopped on disk before anything touches one or a new record is written, and
+  **Go on** sends. One that cannot go on stops the queue
   where the user sees it, with the sender and the reason; only their press lets it go on.
   Remove a text once its fate is known, and put none in a log, an error or a reason.
 - **Modes** are data in `opencode-modes.ts`. Always send the agent. Ask first is built

@@ -353,7 +353,7 @@ covers the start, finding it again, the folder rule, the quiet stop, the outcome
 must not show; `tests/opencode-modes.test.ts` decides with a copy of OpenCode's own rule that Ask first is never looser
 than the user's rules. `tests/opencode-drive.test.ts` drives conversations against the same stand-in, which then keeps
 sessions and messages in the synthetic database: starts in each mode, what becomes of a message that is refused, lost or not
-confirmed, the same press twice, restarts of this app, stops, and approvals and questions, a subagent's included. `tests/opencode.test.ts` drives the screen's routes over the same two
+confirmed, the same press twice, the model and effort a later message names, restarts of this app, stops, and approvals and questions, a subagent's included. `tests/opencode.test.ts` drives the screen's routes over the same two
 stand-ins: starts, drafts, sends, answers, stops, what is refused, a session that another program works in, and an answer
 in For you that OpenCode cannot take; `tests/browser/opencode.test.ts` the **+** form, the message box and the graph's card.
 One run with the real OpenCode, on 2026-12-31 with the user's yes: a second copy of the app with its own data folder, driven
@@ -368,7 +368,8 @@ through its routes with five short messages to the user's default model. It show
 - the server's own folder still empty, and the server gone after one stop signal. It was one process, not the npm wrapper.
 
 Not seen with a real OpenCode: one of the user's own older sessions, the npm wrapper, the stop after 10 quiet minutes, Stop during a turn, a question, a file
-edit's card, a subagent, a turn that ends in an error, OpenCode shortening a session by itself, Plan, and the screen itself.
+edit's card, a subagent, a turn that ends in an error, OpenCode shortening a session by itself, Plan, a
+later message that names its model and effort, and the screen itself.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
 blocks and paging, the watch, and a missing or unreadable store. The summaries table's schema was

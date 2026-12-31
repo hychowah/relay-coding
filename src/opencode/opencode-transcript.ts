@@ -130,17 +130,25 @@ export const session = (root: string, id: string): Session | undefined => read(r
 export const subagentsWroteAt = (root: string, id: string): number => read(root, 0, (database) =>
   database.prepare(`${SESSIONS} WHERE s.parent_id = ?`).all(id).reduce((last, row) => Math.max(last, sessionOf(database, row)?.lastWriteAt ?? 0), 0));
 
+/** A model as OpenCode names it, with an effort unless that is the model's default. */
+export interface Model { provider: string; id: string; effort?: string }
+const modelOf = (provider: unknown, id: unknown, effort: unknown): Model | undefined => str(provider) && str(id)
+  ? { provider: str(provider), id: str(id), ...(str(effort) && effort !== NO_VARIANT ? { effort: str(effort) } : {}) } : undefined;
 /** What driving a session needs of it, a subagent's included, exactly as OpenCode keeps it. `rules`: the session's own
     permission rules. `parent`: the session whose subagent it is. `agent`: the one its newest prompt used, which
-    OpenCode's plan mode changes without changing the session's. */
-export interface Origin { folder: string; parent?: string; agent?: string; metadata?: Record<string, unknown>; rules: unknown[] }
+    OpenCode's plan mode changes without changing the session's. `model`: the one the session last used. */
+export interface Origin { folder: string; parent?: string; agent?: string; model?: Model; metadata?: Record<string, unknown>; rules: unknown[] }
 export const stored = (root: string, id: string): Origin | undefined => read(root, undefined, (database) => {
-  const row = database.prepare(`SELECT directory, parent_id, agent, metadata, permission, (SELECT json_extract(data, '$.agent') FROM message
-    WHERE session_id = session.id AND CASE WHEN json_valid(data) THEN json_extract(data, '$.role') END = 'user' ORDER BY time_created DESC, id DESC LIMIT 1) AS prompted FROM session WHERE id = ?`).get(id);
+  const row = database.prepare(`SELECT directory, parent_id, agent, model, metadata, permission, (SELECT json_extract(data, '$.agent') FROM message
+    WHERE session_id = session.id AND CASE WHEN json_valid(data) THEN json_extract(data, '$.role') END = 'user' ORDER BY time_created DESC, id DESC LIMIT 1) AS prompted,
+    (SELECT json_extract(data, '$.model') FROM message WHERE session_id = session.id AND CASE WHEN json_valid(data) THEN json_extract(data, '$.role') = 'user' AND json_extract(data, '$.model.modelID') IS NOT NULL END
+      ORDER BY time_created DESC, id DESC LIMIT 1) AS used FROM session WHERE id = ?`).get(id);
   if (!row) return;
   const metadata = json(row.metadata), rules = json(row.permission), agent = str(row.prompted) || str(row.agent);
+  // As OpenCode looks for it itself: the session's own, else its newest message's that names one.
+  const own = json(row.model), used = json(row.used), model = modelOf(own?.providerID, own?.id, own?.variant) ?? modelOf(used?.providerID, used?.modelID, used?.variant);
   return { folder: str(row.directory), rules: Array.isArray(rules) ? rules : [], ...(str(row.parent_id) ? { parent: str(row.parent_id) } : {}),
-    ...(agent ? { agent } : {}), ...(metadata && typeof metadata === "object" ? { metadata } : {}) };
+    ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(metadata && typeof metadata === "object" ? { metadata } : {}) };
 });
 
 /** Whether the session holds that message with its text. OpenCode writes the message first and its text after it. */

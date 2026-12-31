@@ -1151,7 +1151,8 @@ A message whose answer did not come back is not sent again: check the conversati
     plugins, and those can run code. This happens as it does in the terminal, and **without a trust question**, because
     OpenCode has none. So start OpenCode only in a folder whose files you trust.
   - **Starting and sending.** **+** and a draft's **Start** start one, and **Send** continues one, also one from the terminal. OpenCode
-    uses its own model. This app runs one private OpenCode server for all of it, which goes on when this app restarts and
+    uses its own model. A later message here goes on with the model and effort the session last used, also when the terminal
+    chose them or your OpenCode settings give the agent others. This app runs one private OpenCode server for all of it, which goes on when this app restarts and
     stops by itself when it is quiet. A session takes no files here, and you cannot change its model, effort or mode after the start yet.
   - **Modes.** **OpenCode's own rules** (the default) asks only where your OpenCode settings say so, which is seldom unless you
     set it. **Plan** turns OpenCode's file editing off, but it can still run commands without asking. **Ask first** asks before

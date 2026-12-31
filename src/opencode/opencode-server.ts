@@ -52,8 +52,10 @@ export interface OpencodeApi {
   rules(folder: string): Promise<{ agents: Map<string, Rule[]>; tools: string[] }>;
   /** Adds rules after the session's own. */
   addRules(folder: string, id: string, rules: Rule[]): Promise<void>;
-  /** OpenCode answers before it stores the message, so this proves only that it took the request. */
-  prompt(folder: string, id: string, message: { messageId: string; agent: string; text: string }): Promise<void>;
+  /** OpenCode answers before it stores the message, so this proves only that it took the request. A message without a
+      `model` gets the one the user's settings give the agent, else the session's, and none of the session's effort. A
+      `model` without an effort runs at its default, also where those settings give the agent one. */
+  prompt(folder: string, id: string, message: { messageId: string; agent: string; model?: { provider: string; id: string; effort?: string }; text: string }): Promise<void>;
   abort(folder: string, id: string): Promise<void>;
   /** The sessions at work, and what waits for the user, in this folder. */
   state(folder: string): Promise<{ running: string[]; approvals: Approval[]; questions: Question[] }>;
@@ -392,7 +394,8 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
       return { agents: new Map(agents.map((agent) => [agent.name as string, rulesOf(agent.permission)])), tools };
     },
     addRules: (folder, id, permission) => ask("PATCH", inSession(id), folder, { permission }),
-    prompt: (folder, id, { messageId: messageID, agent, text }) => ask("POST", `${inSession(id)}/prompt_async`, folder, { messageID, agent, parts: [{ type: "text", text }] }),
+    prompt: (folder, id, { messageId: messageID, agent, model, text }) => ask("POST", `${inSession(id)}/prompt_async`, folder, { messageID, agent,
+      ...(model ? { model: { providerID: model.provider, modelID: model.id }, variant: model.effort ?? "default" } : {}), parts: [{ type: "text", text }] }),
     abort: (folder, id) => ask("POST", `${inSession(id)}/abort`, folder),
     approve: (folder, id) => settle(`/permission/${encodeURIComponent(id)}/reply`, folder, { reply: "once" }),
     deny: (folder, id) => settle(`/permission/${encodeURIComponent(id)}/reply`, folder, { reply: "reject" }),

@@ -282,6 +282,42 @@ test("the next message goes on with the agent of the last prompt, as after an ap
   assert.deepEqual(prompts().map(({ body }) => body.agent), ["plan", "build"]);
 });
 
+test("a message goes on with the model and effort the session last used, whatever the agent's settings name", async (t) => {
+  const { drive, folder, opencode, rows, started, store, prompts } = world(t);
+  const own = await started(), plan = await started("plan");
+  await opencode.put({ agent: [{ name: "build", permission: OWN, model: { providerID: "example", modelID: "agents-model" }, variant: "max" }], tools: [] });
+  const ask = await started("ask-first");
+  const use = (id: string, model: object | null) => store.write((database) => database.prepare("UPDATE session SET model = ? WHERE id = ?").run(model && JSON.stringify(model), id));
+  const modelOf = (id: string) => JSON.parse(rows("SELECT model FROM session WHERE id = ?", id)[0]!.model as string);
+  // The user chose these in the terminal; a model's id may hold slashes. An effort goes out as stored, also one the model
+  // lacks, which OpenCode ignores by its source.
+  const chosen = { id: "maker/some-model", providerID: "router", variant: "high" };
+  for (const [index, id] of [own, plan, ask].entries()) {
+    use(id, chosen);
+    await drive.send(id, { text: "More", requestId: `${index}` });
+    assert.deepEqual([modelOf(id), prompts().at(-1)!.body.model, prompts().at(-1)!.body.variant], [chosen, { providerID: "router", modelID: "maker/some-model" }, "high"]);
+  }
+  // No effort chosen, or one that was lost: the default stays, also where the settings give the agent an effort for this model.
+  const plain = { id: "agents-model", providerID: "example", variant: "default" };
+  use(own, plain);
+  await drive.send(own, { text: "More", requestId: "4" });
+  assert.deepEqual(modelOf(own), plain);
+  // The session itself holds none: its newest message that does.
+  const old = opencodeId("ses", 910), later = Date.now() - 60_000;
+  store.session(old, { folder, at: later });
+  store.message(old, 1, later, { role: "user", agent: "build", model: { providerID: "router", modelID: "older-model", variant: "low" } }, [{ type: "text", text: "Hi" }]);
+  store.answer(old, 2, later + 1, [{ type: "text", text: "Hello" }]);
+  store.message(old, 3, later + 2, { role: "user", agent: "build" }, [{ type: "text", text: "Again" }]);
+  store.answer(old, 4, later + 3, [{ type: "text", text: "Hello" }]);
+  await drive.send(old, { text: "More", requestId: "5" });
+  assert.deepEqual([prompts().at(-1)!.body.model.modelID, prompts().at(-1)!.body.variant], ["older-model", "low"]);
+  // Nothing names one: neither does the message, and OpenCode chooses.
+  const bare = opencodeId("ses", 911);
+  store.session(bare, { folder, at: later });
+  await drive.send(bare, { text: "More", requestId: "6" });
+  assert.deepEqual(["model" in prompts().at(-1)!.body, "variant" in prompts().at(-1)!.body], [false, false]);
+});
+
 test("a message whose fate is open is remembered however many others follow", (t) => {
   const { dir } = world(t), kept = join(dir, "sends"), sends = new OpencodeSends(kept), send = (state: "open" | "sent") => ({ requestId: "1", messageId: "msg", server: "1", at: 1, state });
   sends.set("open", send("open"));

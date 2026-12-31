@@ -186,12 +186,12 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
   }
 
   /** Sends `text` once and waits until OpenCode stored it. */
-  async function write(api: OpencodeApi, { id, folder, agent, text, requestId }: { id: string; folder: string; agent: string; text: string; requestId: string }) {
+  async function write(api: OpencodeApi, { id, folder, agent, model, text, requestId }: { id: string; folder: string; agent: string; model?: opencode.Model; text: string; requestId: string }) {
     const last = sends.get(id), passed = [...last?.passed ?? [], ...last?.state === "open" ? [{ requestId: last.requestId, messageId: last.messageId }] : []];
     const arrived = last?.state === "sent" ? last.messageId : last?.arrived;
     const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, at: Date.now(), state: "open", ...(passed.length ? { passed } : {}), ...(arrived ? { arrived } : {}) };
     try { sends.set(id, record); } catch { throw new RpcUnavailable("This app could not save that it sends this message, so it did not send it"); }
-    await confirm(id, record, () => api.prompt(folder, id, { messageId: record.messageId, agent, text }));
+    await confirm(id, record, () => api.prompt(folder, id, { messageId: record.messageId, agent, model, text }));
   }
   async function confirm(id: string, record: OpencodeSend, deliver?: () => Promise<void>) {
     let refused: { reason: string; at: number } | undefined, lost = false;
@@ -336,7 +336,7 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
             const rules = await askFirst(api, folder);
             if (!sameRules(session.rules.slice(-rules.length), rules)) await before(api.addRules(folder, id, rules));
           }
-          await write(api, { id, folder, agent: mode === "own-rules" ? session.agent ?? MODES[mode].agent : MODES[mode].agent, text, requestId });
+          await write(api, { id, folder, model: session.model, agent: mode === "own-rules" ? session.agent ?? MODES[mode].agent : MODES[mode].agent, text, requestId });
         });
         void refresh(folder);
       } catch (error) {

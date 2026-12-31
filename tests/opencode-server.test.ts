@@ -269,7 +269,7 @@ test("the password is in no argument, no kept state, no log and no error", async
   const { dataDir, folder, opencode, app, password } = world(t), server = app(), secret = await server.use(folder, async () => password()), shown: string[] = [];
   await opencode.put({ refuse: { "/session/status": [500, { data: { message: `env: OPENCODE_SERVER_PASSWORD=${secret}` } }] } });
   await assert.rejects(server.current()!.state(folder), (error: Error) => { shown.push(String(error.stack), error.message); return error.message === "env: OPENCODE_SERVER_PASSWORD=…"; });
-  await opencode.event(folder, "session.error", { sessionID: "ses_a", error: { name: secret } });
+  await until(async () => await opencode.event(folder, "session.error", { sessionID: "ses_a", error: { name: secret } }) > 0); // once the app listens
   await until(() => server.changes.some((change) => change !== "lost" && change.failed));
   shown.push(JSON.stringify(server.changes), ...opencode.runs().map(({ args }) => args.join(" ")), ...["opencode-server.json", "opencode-server.log"].map((name) => readFileSync(join(dataDir, name), "utf8")));
   for (const text of shown) assert.ok(!text.includes(secret), text);

@@ -1,7 +1,8 @@
 // A stand-in `opencode` command: `--version`, and `serve` as a process of its own, as the app starts it. The server asks for
 // the password from its environment as OpenCode does, answers the routes the app calls from a state the test sets (`put`),
 // sends events (`event`), and writes down every start and request. Given a synthetic store's folder, it keeps sessions and
-// messages there as OpenCode does: the session's real folder, a message first and its text after it, both after its answer.
+// messages there as OpenCode does: the session's real folder, a message first and its text after it, both after its answer,
+// and the model and effort of each message, which become the session's.
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -36,7 +37,7 @@ require("node:http").createServer(async (request, response) => {
   if (path === "/stand-in/cut") { for (const stream of streams) stream.end(); streams.clear(); return answer(true); }
   if (how.serve !== "open" && request.headers.authorization !== right) return answer(undefined, 401);
   const folder = request.headers["x-opencode-directory"], [, session, action] = /^\\/session\\/(ses_\\w+)(?:\\/(\\w+))?$/.exec(path) ?? [];
-  const row = session && ${JSON.stringify(!!store)} ? inStore((database) => database.prepare("SELECT directory, permission FROM session WHERE id = ?").get(session)) : undefined;
+  const row = session && ${JSON.stringify(!!store)} ? inStore((database) => database.prepare("SELECT directory, permission, model FROM session WHERE id = ?").get(session)) : undefined;
   const kept = row?.directory;
   note(${JSON.stringify(log("requests"))}, { method: request.method, path, ...(folder ? { folder: decodeURIComponent(folder) } : {}), ...(kept ? { loads: kept } : {}), ...(body ? { body } : {}) });
   const refused = state.refuse?.[path];
@@ -65,8 +66,11 @@ require("node:http").createServer(async (request, response) => {
     if (fate === "never" || !kept) return;
     if (fate === "works") state = { ...state, status: { ...state.status, [session]: { type: "busy" } } };
     if (fate?.after) await new Promise((done) => setTimeout(done, fate.after));
-    inStore((database) => database.prepare("UPDATE session SET agent = ? WHERE id = ?").run(body.agent, session));
-    write("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)", body.messageID, [session], { role: "user", agent: body.agent });
+    // The message's own, else the agent's from the user's settings, else the session's; an effort only from the first two.
+    const own = JSON.parse(row.model ?? "null"), agent = (state.agent ?? []).find(({ name }) => name === body.agent);
+    const model = body.model ?? agent?.model ?? (own ? { providerID: own.providerID, modelID: own.id } : { providerID: "example", modelID: "default-model" }), variant = body.variant ?? (agent?.model?.modelID === model.modelID ? agent.variant : undefined);
+    inStore((database) => database.prepare("UPDATE session SET agent = ?, model = ? WHERE id = ?").run(body.agent, JSON.stringify({ id: model.modelID, providerID: model.providerID, variant: variant ?? "default" }), session));
+    write("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)", body.messageID, [session], { role: "user", agent: body.agent, model: { ...model, variant } });
     write("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)", "prt_" + body.messageID.slice(4), [body.messageID, session], body.parts[0]);
     return say(kept, "session.status", { sessionID: session, status: { type: fate === "works" ? "busy" : "idle" } });
   }

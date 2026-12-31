@@ -109,11 +109,6 @@ export function FollowUp({ approval, session, app, dismissed, hold, failed }) {
   </div>`;
 }
 
-/**
- * `panel`: the box stands at the bottom of a phone's panel over the graph, where the cards above it draw what waits, so it
- * draws no grouped questions. There `aside` says that a card has an answer field of its own: a box not in use then waits
- * folded, so that one field shows for a question.
- */
 /** The messages that wait to go into a conversation, or that stopped, and why. OpenCode's come from other sessions, so the
     user can make them wait (`canHold`), which lets the user's own message go first. */
 export function MessageQueue({ queue, path, refresh }) {
@@ -138,6 +133,11 @@ export function MessageQueue({ queue, path, refresh }) {
   </div>`;
 }
 
+/**
+ * `panel`: the box stands at the bottom of a phone's panel over the graph, where the cards above it draw what waits, so it
+ * draws no grouped questions. There `aside` says that a card has an answer field of its own: a box not in use then waits
+ * folded, so that one field shows for a question.
+ */
 export function Composer({ session, blocks, app, busy, stop, initial, initialFiles, panel }) {
   const path = pathOf(session), key = `${path}:composer`;
   // The kept draft (drafts.js), unless the page opened this conversation with text or files of its own. A send

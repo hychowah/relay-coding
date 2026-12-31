@@ -15,7 +15,7 @@ for every file that touches this behaviour, not only the files in this folder.
   show.
 - **The server.** OpenCode is driven only through one `opencode serve` of this app's own
   (`opencode-server.ts`, the only file here that starts a process or opens a
-  connection). It is spawned with an argument list, listens on this computer only, runs
+  connection, except the local socket of `opencode-delivery.ts`). It is spawned with an argument list, listens on this computer only, runs
   in an empty folder of this app's own, and gets the service's environment without this
   app's own settings and the launcher markers `src/config.ts` lists.
   - Before every use the app proves that the process is the one it started. It never
@@ -33,8 +33,8 @@ for every file that touches this behaviour, not only the files in this folder.
     runs but cannot be reached, no second one is started: the screen names the process
     and the user ends it.
   - Naming a folder to the server loads that project's OpenCode settings and plugins,
-    which run code. Only the user's start, send, stop or answer, or an allowed start or
-    stop by another app, brings a folder in. Listing, opening and watching a session
+    which run code. Only the user's start, send, stop or answer, an allowed start or
+    stop by another app, or a mailbox message to a session in it, brings a folder in. Listing, opening and watching a session
     never do.
 - **Sends.** Save the message's id before it goes out. It counts as sent only once the
   database has it. The same press again only looks, and is written again only when it is
@@ -47,6 +47,11 @@ for every file that touches this behaviour, not only the files in this folder.
   or a subagent of it wrote in the last 15 minutes, a prompt or a tool step with nothing
   after it for one minute, and never a turn that this app's own message began. Read it
   again right before the send.
+- **Messages of other sessions** (`opencode-queue.ts`). Save each before it goes out and
+  send it only through the driver, under its mailbox ID. The user's own message goes first.
+  A message that may have arrived is only looked for. One that cannot go on stops the queue
+  where the user sees it, with the sender and the reason; only their press lets it go on.
+  Remove a text once its fate is known, and put none in a log, an error or a reason.
 - **Modes** are data in `opencode-modes.ts`. Always send the agent. Ask first is built
   from the user's resolved rules at the start and before each send: what the user denies
   stays denied, nothing becomes looser than the user's own rules, and subagents and
@@ -71,5 +76,5 @@ for every file that touches this behaviour, not only the files in this folder.
   holds the user's keys: only names leave `opencode-server.ts`, and no error carries a piece of
   it.
 - A session takes no files yet.
-  It has no coding mailbox yet: it holds no orchestrator role, asks no other project and
-  cannot be mentioned.
+  It gets mailbox messages but has no coding mailbox of its own yet: it holds no
+  orchestrator role, asks no other project and cannot be mentioned.

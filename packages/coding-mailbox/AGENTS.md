@@ -60,7 +60,12 @@ live-only delivery.
 - Antigravity: the mailbox runs `agy --input-format stream-json` (not
   `agy acp`, and without `--dangerously-skip-permissions`) in a worker process
   of its own per conversation, and agy's own prompts decide approvals.
-- Its code reaches `src/` only through those two delivery modules, and nothing
+- OpenCode: delivery goes only through `src/opencode/opencode-delivery.ts`,
+  which hands the message to the running coding sessions app over a private
+  socket in the mailbox's folder. Without the app nothing is sent. An OpenCode
+  ID keeps its upper and lower case. The text offers no shell helper, and the
+  helper refuses to run inside OpenCode, because it cannot know the session.
+- Its code reaches `src/` only through those three delivery modules, and nothing
   in `src/` imports it (the structure check enforces both).
 - Its tests use the repository's stand-ins only (`tests/claude-stand-in.ts`,
   `tests/codex-stand-in.ts`, a stand-in `agy`) and a mailbox folder of their own.

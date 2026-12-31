@@ -49,7 +49,7 @@ several parts needs each of their guides.
 | Antigravity: agy's files, `agy acp`, models, usage, modes, queued messages, permission requests | [src/antigravity/AGENTS.md](src/antigravity/AGENTS.md) |
 | OpenCode: its database, this app's own `opencode serve`, modes, sends, approvals and questions, a session busy in another program | [src/opencode/AGENTS.md](src/opencode/AGENTS.md) |
 | Another device: `devices.json`, SSH, the executor, files and code browsing there | [src/remote/AGENTS.md](src/remote/AGENTS.md) |
-| The coding mailbox, any code that reads its log, and the two modules it delivers through (`src/claude/claude-delivery.ts` and `src/codex/codex-delivery.ts`) | [packages/coding-mailbox/AGENTS.md](packages/coding-mailbox/AGENTS.md) |
+| The coding mailbox, any code that reads its log, and the three modules it delivers through (`src/claude/claude-delivery.ts`, `src/codex/codex-delivery.ts` and `src/opencode/opencode-delivery.ts`) | [packages/coding-mailbox/AGENTS.md](packages/coding-mailbox/AGENTS.md) |
 
 Put a new rule for one part in that part's guide, and a rule for the whole app
 here. Keep this file, together with any one of those guides, under 32 KiB: Codex
@@ -72,6 +72,10 @@ hosts). The coding mailbox follows its own guide.
   that skips approvals, and it never sends a message, answers an approval or
   changes a setting. This app may by itself reconnect to the OpenCode server it
   started, and stop that server when nothing runs or waits in it.
+  A message another session sends through the coding mailbox to an OpenCode
+  session goes out through this app, which may start that server and load the
+  session's folder settings and plugins for it. It never goes before the user's
+  own message, and what stopped goes on only on the user's press.
 - Pressing **Hand over** on this app's own screen lets the app ask that
   project's orchestrator for a handover, start one new session with the
   project's saved choices, and stop the old one once the mailbox shows that the

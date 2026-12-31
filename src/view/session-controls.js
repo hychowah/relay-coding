@@ -180,7 +180,7 @@ function NotWaiting({ session, app }) {
 }
 
 // The title is a button that turns into a field: Enter or leaving the field saves, Escape keeps the old name.
-// A conversation keeps its name only in this app; Claude Code and Codex keep their own.
+// A conversation keeps its name only in this app; the agent keeps its own.
 function SessionName({ session, app }) {
   const [name, setName] = useReloadState(`${pathOf(session)}:name`, () => null);
   const [saving, setSaving] = useState(false), [error, setError] = useState('');

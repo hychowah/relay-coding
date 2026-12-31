@@ -23,8 +23,8 @@ import { childLink, openPeer, RpcRefused, RpcUnavailable, type Handlers, type Li
 const run = promisify(execFile);
 
 /**
- * Every method this app calls on Codex, over either connection. Any other (archive, delete, fork, rollback, compact,
- * rename, config) is never sent.
+ * Every method this app calls on Codex, over any of its connections. Any other (archive, delete, fork, rollback, compact,
+ * rename, a change of its config) is never sent.
  */
 export type Method = "initialize" | "thread/loaded/list" | "thread/turns/list" | "thread/start" | "thread/sample"
   | "thread/resume" | "thread/settings/update" | "turn/start" | "turn/interrupt" | "model/list" | "account/rateLimits/read"
@@ -135,7 +135,7 @@ export async function openPrivateCodex(codexPath: string, args: string[], env: R
   return initialize(childLink(child), handlers, REPLY_WAIT, `Codex's app-server for the ${device ? "device" : "assistant"} did not start`, device ? DEVICE_CLIENT : ASSISTANT_CLIENT);
 }
 
-// The peer over either connection, initialized: Codex's handshake is `initialize`, then the `initialized` notification.
+// The peer over any of the connections, initialized: Codex's handshake is `initialize`, then the `initialized` notification.
 async function initialize(link: Link, handlers: Handlers, wait: number, failure: string, client = "relay_coding_sessions"): Promise<CodexChannel> {
   const peer = openPeer(link, handlers, { wait, name: "Codex" });
   try {

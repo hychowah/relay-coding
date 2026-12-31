@@ -12,7 +12,7 @@ import { lineBatches, lines, parse, WINDOW, type Line } from "../jsonl.ts";
 
 const home = () => process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
 const ROLLOUT = new RegExp(`(?:^|/)rollout-[^/]*-(${UUID.source.slice(1, -1)})\\.jsonl$`);
-// Codex's context window when a record names none, less headroom (hapi's web/src/chat/modelConfig.ts).
+// Codex's context window when a record names none, less headroom.
 const DEFAULT_WINDOW = 258_400 - 10_000;
 
 /** Every rollout, by conversation id. */

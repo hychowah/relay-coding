@@ -1,4 +1,4 @@
-// The graph's one setting, in its header: after how many hours without a message a session at rest leaves the graph.
+// A setting of the graph, in its header: after how many hours without a message a session at rest leaves the graph.
 // The label turns into its field. What the setting hides is decided by the server (src/session-graph.ts).
 import { api, html, useLayoutEffect, useNumberSetting, useRef, useState } from './ui.js';
 

@@ -8,8 +8,8 @@ export const LOCAL_DEVICE = "local";
 /** The device of a conversation that ran on another device this app has no record of: no device id can be it. */
 export const UNKNOWN_DEVICE = "?";
 
-/** The agents that may run for a workspace on another device. Only Codex: Claude Code and Antigravity have no remote
-    route yet, so a devices file that names them is refused. */
+/** The agents that may run for a workspace on another device. Only Codex: the others have no remote
+    route yet, so a devices file that names one is refused. */
 export const REMOTE_AGENTS = ["codex"] as const satisfies readonly Agent[];
 export type RemoteAgent = typeof REMOTE_AGENTS[number];
 

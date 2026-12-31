@@ -61,8 +61,8 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
   const leave = (after) => { setCanvas(null); if (after) { onModeChange('code'); after(); } };
   // The user's terminal is a shell on this computer, so a worktree on another device has none.
   const shell = root && !onDevice(root.folder);
-  // `focus` is the Chat layout's id, kept so a reload from an earlier build restores it. Terminal with no worktree to
-  // open a shell in, as after choosing All projects, shows Code only.
+  // `focus` is the Chat layout's id. Terminal with no worktree to open a shell in, as after choosing All projects, shows
+  // Code only.
   const shown = special ? 'focus' : mode === 'terminal' && !root ? 'code' : mode;
   // The worktree the Terminal button was just pressed for. Pressing it opens that worktree's shell; any change of
   // worktree spends it, so coming back to one never opens a shell by itself.
@@ -100,7 +100,6 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
     },
   };
   const designs = browser.discovery?.files.length ?? 0;
-  // An explicit request from Ask agent also reveals the conversation on narrow layouts.
   const differentRoot = session && root && (root.targetId !== session.targetId || root.folder !== session.worktree);
   return html`<div class="workbench mode-${shown}">
     <header class="workbench-header">

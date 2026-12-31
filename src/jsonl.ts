@@ -1,4 +1,4 @@
-// Reading JSON lines files by byte range: Claude Code's transcripts and Codex's rollouts are both appended one record
+// Reading JSON lines files by byte range: Claude Code's and Antigravity's transcripts and Codex's rollouts are appended one record
 // per line, and the screen pages them from the end by byte offset.
 import { open, type FileHandle } from "node:fs/promises";
 

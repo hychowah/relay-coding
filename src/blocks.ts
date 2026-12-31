@@ -1,5 +1,5 @@
-// The screen's conversation blocks: their contract, and how a tool call shows as a step. Claude Code's and Codex's
-// transcripts both end here, so a tool looks the same whichever reader found it.
+// The screen's conversation blocks: their contract, and how a tool call shows as a step. Every agent's
+// transcript ends here, so a tool looks the same whichever reader found it.
 import { fromPatch, fromStrings, type Diff } from "./diff.ts";
 
 export type StepState = "pending" | "running" | "completed" | "error";
@@ -170,7 +170,7 @@ export interface StepFacts {
   steps?: Block[]; approval?: Request; named?: Named;
 }
 
-/** A tool call as a step: titles and details for the common Claude Code and Codex tools, diffs, bounded output. */
+/** A tool call as a step: titles and details for the agents' common tools, diffs, bounded output. */
 export function stepBlock(call: StepFacts, folder: string): Block {
   const input: any = call.input ?? {};
   const relative = relativeTo(folder), described = describe(call.name, input, relative), { diffs, patch, proposal } = described, { title, detail } = call.named ?? described;
@@ -191,7 +191,7 @@ export function stepBlock(call: StepFacts, folder: string): Block {
     ...(call.steps?.length ? { steps: call.steps } : {}) };
 }
 
-/** A tool result as text, bounded for the screen: Claude Code and Codex pass results on as strings, parts or streams. */
+/** A tool result as text, bounded for the screen: the agents pass results on as strings, parts or streams. */
 export function outputText(result: unknown): string {
   return bounded(textOf(result));
 }
@@ -223,7 +223,7 @@ export function describeCall(name: string, input: unknown, folder: string) {
 // Paths inside the session's folder are shown relative to it.
 const relativeTo = (folder: string) => (path: string) => folder && path.startsWith(folder + "/") ? path.slice(folder.length + 1) : path;
 
-/** Titles for the common Claude Code and Codex tools; any other shows its name and a short input summary. */
+/** Titles for the agents' common tools; any other shows its name and a short input summary. */
 function describe(name: string, input: any, relative: (path: string) => string): { title: string; detail: string; diffs?: Diff[]; patch?: string; proposal?: string } {
   const path = relative(text(input, "file_path", "filePath", "path", "notebook_path", "file"));
   switch (name) {

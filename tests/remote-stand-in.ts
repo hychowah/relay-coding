@@ -94,9 +94,9 @@ child.on("exit", (code, signal) => process.exit(code ?? 255));
     set(name: string, change: Partial<StandInDevice>) { Object.assign(resolved[name], change); save(); },
     /** Every ssh call so far. */
     calls: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { destination: string; command: string; options: string[] }),
-    /** The executor calls a device's worker took, each `{method, path?}`. */
     /** What each private app-server took: `{start}` with its arguments, then `{method, params}` per request. */
     appServer: () => readFileSync(appServerLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
+    /** The executor calls a device's worker took, each `{method, path?}`. */
     workerCalls: (name: string) => { try { return readFileSync(join(resolved[name].home, "exec-server.log"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } },
   };
 }

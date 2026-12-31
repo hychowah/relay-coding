@@ -147,7 +147,7 @@ function Activity({ id, tally, label, compact = false }) {
     ${tally.finished ? html`<span class="badge finished">✓${tally.finished}</span>` : ''}</span>`;
 }
 
-// Forgets an added folder: the first click turns the button into a red Confirm in place, the second removes it.
+// Takes a workspace off the menu: the first click turns the button into a red Confirm in place, the second removes it.
 // It grows to the left, so the pointer stays on it. Leaving it, or pressing elsewhere, cancels.
 function Remove({ onRemove }) {
   const { armed, setArmed, disarms } = useArmed();

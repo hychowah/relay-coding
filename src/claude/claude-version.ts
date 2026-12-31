@@ -1,5 +1,7 @@
-// Claude Code's version, and the rule that a format of Claude Code's own files is used only on a version whose code for
-// it was read. Each module that reads or writes such a file keeps its own version list and applies this gate itself.
+// Claude Code's version, and the rule that a format of Claude Code's own files is used only on a version checked for it:
+// its code for the format was read or, where the list's own comment allows it, the format was observed by hand. Each module
+// that needs this keeps its own version list and applies this gate itself. The prompt a job waits at (`pendingPrompt` in
+// claude.ts) and a conversation's plan (claude-plan.ts) are read without it.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 

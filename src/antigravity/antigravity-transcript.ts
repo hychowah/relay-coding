@@ -3,7 +3,7 @@
 // names under agy's data folder, by fixed name and a checked id. It never lists that folder, so agy's OAuth token beside
 // them is never opened.
 //
-// The plan supports agy 1.5.10 and later, but this format was read from agy 1.5.27 only, once, after one short
+// This app supports agy 1.5.10 and later, but this format was read from agy 1.5.27 only, once, after one short
 // conversation run by hand (a command, a file read, a command sent to the background, an interrupt).
 // Observed there:
 // - The table conversation_summaries, keyed by conversation_id, with title, preview, workspace_uris (a JSON array of

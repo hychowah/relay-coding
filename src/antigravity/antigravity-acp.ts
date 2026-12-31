@@ -21,8 +21,8 @@
 // the items marked Observed were seen; the rest are Assumed, from hapi's recordings (agy 1.5.2 and 1.5.3 fixtures,
 // agent/backends/acp/__fixtures__/agy-*.json) and hapi's code (AcpSdkBackend.ts, AcpPermissionHandler.ts,
 // agy/agyAcpRemoteLauncher.ts, agyQuestion.ts, agyToolCards.ts and their tests), and each says what would confirm it
-// (docs/development.md, "what a real round trip should still show"). The phase closed on the user's word ("Send
-// fine"), not on the full round trip.
+// (docs/development.md, "What a real round trip should still show"). Driving agy was
+// accepted on the user's word ("Send fine"), not on a full round trip.
 // - Observed in part: `agy acp` speaks ACP on standard input and output, one JSON-RPC message a line (inferred: a start
 //   and a send worked under the service). On SIGTERM it exits: the idle close ended this app's process ten minutes after
 //   the conversation's last write (2026-12-12), though a process named `agy acp` was still listed some two minutes later
@@ -41,8 +41,8 @@
 //   recording shows it. A send after a model change on the screen, running in that model as agy itself shows the
 //   conversation, would confirm it.
 // - Assumed: sending `set_mode` and `set_model` before every prompt writes no step that a send's confirmation could
-//   take for the prompt: agy puts its settings blocks inside the next USER_INPUT, beside <USER_REQUEST> (phase 1's
-//   observation of a request typed into agy itself). A send confirmed after a setting changed would confirm it.
+//   take for the prompt: agy puts its settings blocks inside the next USER_INPUT, beside <USER_REQUEST> (seen on
+//   2026-12-11 for a request typed into agy itself). A send confirmed after a setting changed would confirm it.
 // - Assumed: a process this app ended for a change into or out of Always proceed leaves nothing that refuses the next
 //   process's `session/resume`, even while an `agy acp` of the old one is still listed for minutes (seen 2026-12-12
 //   after an idle close). The next send waits only for this app's own child to exit. A send right after
@@ -58,11 +58,11 @@
 //   (the 1.5.2 and 1.5.3 fixtures); a refused prompt would confirm the second.
 // - Observed in part: a send was confirmed (a typed step with the same text, or the prompt's answer; which one was not
 //   recorded). That agy writes the prompt to transcript_full.jsonl as a USER_INPUT step, its text unchanged inside
-//   <USER_REQUEST>, within seconds of the prompt (unknown U1), is Assumed; Phase 1 saw that wrapping for a request typed
-//   into agy itself. The log line for a send saying which confirmation fired would confirm it.
-// - Assumed: agy keeps no prompt it never wrote to its transcript, and a resume never replays one (unknown U8). Not
+//   <USER_REQUEST>, within seconds of the prompt, is Assumed; on 2026-12-11 that wrapping was seen for a request
+//   typed into agy itself. The log line for a send saying which confirmation fired would confirm it.
+// - Assumed: agy keeps no prompt it never wrote to its transcript, and a resume never replays one. Not
 //   observable without a crash.
-// - Observed in part: `session/cancel {sessionId}` makes agy answer the open prompt (unknown U3). One Stop on a running
+// - Observed in part: `session/cancel {sessionId}` makes agy answer the open prompt. One Stop on a running
 //   turn (2026-12-12) logged "agy answered the cancel" three seconds after that turn's send, and the next send was
 //   confirmed. The stopReason it answered with was not recorded (`cancelled` is Assumed, hapi's launcher), and the hard
 //   stop for an agy that ignores the cancel was not needed.
@@ -72,11 +72,13 @@
 //   `WaitMsBeforeAsync` and `toolSummary`. hapi's code and tests. hapi's recordings show `WaitMsBeforeAsync` on every
 //   command; if agy always sends it, a command rarely gets the command card and shows its whole input instead, the safe
 //   reading. An approval on a real command would confirm it.
-// - Assumed: `elicitation/create {sessionId, toolCallId, mode: "form", message, requestedSchema}` asks a question as one
+// - Observed in part: `elicitation/create {sessionId, toolCallId, mode: "form", message, requestedSchema}` asks a question as one
 //   string property `qN` with `oneOf: [{const, title}]` and an optional free-text `qN_other`, answered `{action:
 //   "accept", content}`, `{action: "decline"}` or `{action: "cancel"}`; free text goes in `qN_other` alone (the fixture
-//   sent it beside a chosen option). The 1.5.3 question fixture. A real question would confirm it.
-// - Assumed: ending the process drops the requests it held and stops its background work (unknown U4). The idle close
+//   sent it beside a chosen option). A real question (agy 1.5.29, 2026-12-12) showed its card with its three options,
+//   but the user's reply never reached agy, so the answers are Assumed, from the 1.5.3 question fixture. A real answer
+//   would confirm them.
+// - Assumed: ending the process drops the requests it held and stops its background work. The idle close
 //   with work in the background would confirm it.
 // - Observed in part: agy sets its list row's last_modified_time when a turn starts, not only when it ends, and marks the
 //   row idle a few seconds after it answers the prompt; so a working row last modified at or before `ownEndedAt` can be
@@ -87,8 +89,9 @@
 //   later than ownEndedAt. A newer working row stops queued delivery as another program's turn. Sending
 //   two queued messages in a real conversation would check this first instant after each reply.
 // - Assumed: agy starts a turn only for a prompt: it starts none on its own (a wakeup or a background task finishing)
-//   inside this app's process. A turn it did start so would show on the page as another program's, with Stop hidden,
-//   since this app holds no prompt for it. Watching the page while agy works in the background would confirm it.
+//   inside this app's process. From 1.5.10 agy streams its own wakeups (hapi's code), one reason this app drives no
+//   older one. A turn it did start so would show on the page as another program's, with Stop hidden, since this app
+//   holds no prompt for it. Watching the page while agy works in the background would confirm it.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -849,7 +852,6 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
   };
 }
 
-// agy's version, major.minor.patch with an optional pre-release (which sorts below its release), at least 1.5.10.
 /** Whether `settled` settles within `ms`. */
 async function within(settled: Promise<unknown>, ms: number) {
   let timer: NodeJS.Timeout | undefined;
@@ -858,6 +860,7 @@ async function within(settled: Promise<unknown>, ms: number) {
   return intime;
 }
 
+// agy's version, major.minor.patch with an optional pre-release (which sorts below its release), at least 1.5.10.
 function recent(version: unknown, minimum = OLDEST_VERSION) {
   const match = typeof version === "string" && /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(version);
   if (!match) return false;

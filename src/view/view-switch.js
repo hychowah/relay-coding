@@ -1,4 +1,4 @@
-// The switch between today's screen and the graph of all projects, and the view this browser last chose. Part of the
+// The switch between the Workspace screen and the graph of all projects, and the view this browser last chose. Part of the
 // main bundle, so it works when the graph cannot load.
 import { html } from './ui.js';
 import { leftOf, useHeld } from './held-press.js';

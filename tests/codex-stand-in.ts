@@ -83,7 +83,6 @@ if (args === "app-server daemon version") {
     command, socketPath, calls, responses, answers,
     /** The `codex` commands the app ran, one line of arguments each. */
     commands: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
-    /** Whether the daemon counts as running for `daemon version`. */
     /** The models the private stdio app-server lists, one per page. */
     setModels: (models: object[]) => writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), models })),
     notify: (method: string, params: object) => broadcast({ method, params }),

@@ -1,7 +1,8 @@
 // Claude Code's own command: its list of running sessions, and the background sessions this app starts, resumes
-// without a prompt and stops, only on the user's action or, for a start and stop, that of an app the user allowed
-// (`startApps`). Every call is execFile with an argument list, never a shell, and the user's text is one argument. A
-// running background session gets the message through its daemon's control socket instead.
+// without a prompt and stops, only on the user's action or what the user allowed: a start and stop by another app
+// (`startApps`), a handover (orchestrator.ts), the page assistant (claude-sealed.ts), and the coding mailbox's messages
+// and starts (claude-delivery.ts). Every call is execFile with an argument list, never a shell, and the user's text is
+// one argument. A running background session gets the message through its daemon's control socket instead.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
@@ -85,7 +86,7 @@ interface Listing { running: Roster; withoutProcess: Set<string> }
 let last: { at: number; answer: Promise<Listing> } | undefined;
 
 /**
- * Claude Code's running sessions, from its own list (as hapi cli/src/claude/existing.ts reads it). Readers share one
+ * Claude Code's running sessions, from its own list. Readers share one
  * call, and its answer for ROSTER_FRESH; an action asks `fresh`. A failed call is not kept.
  */
 export function roster(claudePath: string, fresh = false): Promise<Roster> {
@@ -402,8 +403,8 @@ export const NOT_WANTED = "It was paused before anything was sent";
 
 /**
  * A send can only address an existing worker. Neither roster absence nor ENOJOB proves a resume with the user's
- * message is safe, so this never resumes: the user's Resume and send calls `resume` first and passes the worker it
- * confirmed as `confirmed`, and delivery goes only to that worker.
+ * message is safe, so this never resumes: a caller that may resume (Resume and send, the coding mailbox) calls `resume`
+ * first and passes the worker it confirmed as `confirmed`, and delivery goes only to that worker.
  */
 export async function send(claudePath: string, conversationId: string, receipt: SendReceipt,
   { text, answerTo, questionTurn, attachments, confirmed, wanted = () => true }: { text: string; answerTo?: string; questionTurn?: string; wanted?: () => boolean;

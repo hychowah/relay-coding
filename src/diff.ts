@@ -22,7 +22,7 @@ export function fromStrings(file: string, before: string, after: string): Diff {
   return patch ? toDiff(file, patch.hunks, false) : { file, added: lines(after), removed: lines(before), hunks: [] };
 }
 
-/** The files of a unified diff (Codex's patches; `git diff` in step 2), with their line numbers. */
+/** The files of a unified diff (Codex's patches, `git diff`), with their line numbers. */
 export function fromPatch(text: string): Diff[] {
   return parsePatch(text).map((patch) => toDiff((patch.newFileName ?? patch.oldFileName ?? "").replace(/^[ab]\//, ""), patch.hunks, true));
 }

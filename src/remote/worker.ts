@@ -306,7 +306,7 @@ function channelOver(peer: Peer, down: () => DeviceUnavailable): WorkerChannel {
   };
 }
 
-/** The worker of one device. Nothing connects until a caller asks for `channel` or `launch`. */
+/** The worker of one device. Nothing connects until a caller asks for `channel` or `executor`. */
 export function createWorker(context: WorkerContext, device: Device): Worker {
   let state: DeviceStatus = { state: "disconnected" };
   let opening: Promise<{ peer: Peer; channel: WorkerChannel }> | undefined, idle: NodeJS.Timeout | undefined;

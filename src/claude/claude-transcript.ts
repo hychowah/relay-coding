@@ -32,7 +32,7 @@ export const newest = async (id: string) => (await present((await places(id)).ma
 
 /**
  * A conversation's folder, start and title: a title line anywhere in the first and last windows, the last one
- * winning, else the first prompt (hapi's claudeSessions.ts); none for a subagent's.
+ * winning, else the first prompt; none for a subagent's.
  */
 export async function describe(path: string, size: number) {
   const head = await lines(path, 0, Math.min(size, WINDOW));

@@ -1,4 +1,4 @@
-// The stand-in `claude attach <short>`, loaded by the stand-in `claude` command in fixture.ts. It draws Claude Code
+// The stand-in `claude attach <short>`, loaded by the stand-in `claude` command in claude-stand-in.ts. It draws Claude Code
 // 2.1.340's screen as the model and effort picker needs it, inside the PTY it is given: rules around a `❯ ` input box
 // with a dim suggestion while empty, bracketed paste into the input, and /model and /effort opening their pickers.
 // Arrows move the selection, `s` applies it for the session only and prints Claude Code's confirmation, Esc closes

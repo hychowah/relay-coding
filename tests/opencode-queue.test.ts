@@ -271,3 +271,55 @@ test("when the data folder cannot be written, a hold says so, and a refused mess
   await unwritable(() => assert.rejects(refused, RpcUnconfirmed));
   assert.deepEqual(texts(id), ["First", "Second"]);
 });
+
+test("after the user's message that leaves Ask first for Plan, a waiting one goes out in Plan, however late OpenCode stores the rules", async (t) => {
+  const { drive, queue, opencode, started, texts, prompts } = queues(t), { take, waiting, press } = queue();
+  await started(); // its server runs
+  await opencode.put({ agent: [{ name: "build", permission: [{ permission: "*", pattern: "*", action: "allow" }] }] });
+  const id = await started("ask-first");
+  await opencode.put({ rulesAfter: 60 });
+  assert.equal(drive.choose(id, { mode: "plan" }), "done");
+  const pressed = press(id, "From the user");
+  await until(() => texts(id).length === 2);
+  assert.equal(await take(id, mail("From a session")), "queued");
+  await pressed;
+  assert.equal(drive.next(id)!.mode, "plan");
+  await until(() => !waiting(id));
+  assert.deepEqual([texts(id), prompts().slice(-2).map(({ body }) => body.agent)], [["First", "From the user", "From a session"], ["plan", "plan"]]);
+});
+
+test("when the rules do not change in time, the message still counts as sent, a waiting one stops, and the user's next is refused once", async (t) => {
+  const { drive, queue, opencode, started, texts, prompts } = queues(t), { take, waiting, press, goOn } = queue();
+  await started(); // its server runs
+  await opencode.put({ agent: [{ name: "build", permission: [{ permission: "*", pattern: "*", action: "allow" }] }], keepsRules: true });
+  const id = await started("ask-first"), before = prompts().length;
+  drive.choose(id, { mode: "plan" });
+  const pressed = press(id, "Second");
+  await until(() => texts(id).length === 2);
+  // Not while the rules are read back.
+  assert.notEqual(drive.choose(id, { mode: "own-rules" }), "done");
+  assert.equal(await take(id, mail("From a session")), "queued");
+  await pressed;
+  await until(() => waiting(id)?.stopped);
+  assert.match(waiting(id)!.stopped!.reason, /did not leave Ask first/);
+  assert.equal(prompts().length, before + 1);
+  await assert.rejects(press(id, "Third"), says(RpcUnavailable, /did not leave Ask first with your last message.*Nothing was sent/));
+  await press(id, "Third");
+  goOn(id);
+  await until(() => !waiting(id));
+  assert.deepEqual([texts(id), prompts().length], [["First", "Second", "Third", "From a session"], before + 3]);
+});
+
+test("a message that left Ask first and is found only later holds the next one back until its rules are there", async (t) => {
+  const { app, opencode, started, texts, prompts } = queues(t), drive = app(50);
+  await started(); // its server runs
+  await opencode.put({ agent: [{ name: "build", permission: [{ permission: "*", pattern: "*", action: "allow" }] }] });
+  const id = await started("ask-first");
+  drive.choose(id, { mode: "plan" });
+  await opencode.put({ prompt: { after: 200 }, rulesAfter: 60 });
+  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), RpcUnconfirmed);
+  await until(() => texts(id).length === 2);
+  await opencode.put({ prompt: { after: 0 } });
+  await drive.send(id, { text: "Third", requestId: "3" });
+  assert.deepEqual([texts(id), prompts().at(-1)!.body.agent, drive.next(id)!.mode], [["First", "Second", "Third"], "plan", "plan"]);
+});

@@ -37,6 +37,7 @@ const HELD = "You held these messages, or this session was stopped. They wait un
 const UNSURE = "It is not known whether the first message arrived. Look at the conversation. Go on looks for it once more and does not send it again";
 const NOT_THERE = "The first message did not arrive. Go on sends it";
 const DROPPED = "Another program changed the model, effort or mode of this session after you chose here. Look at the settings. Go on sends with what the session has now";
+const STUCK = "OpenCode did not leave Ask first, as you chose. Look at the settings. Go on sends with what the session has now";
 
 /** `send` sends as the user's own message goes, and calls `yields` again right before the text goes out. */
 export function createOpencodeQueue({ store, drive, send, waits: given = {} }: { store: OpencodeQueued; drive: Pick<OpencodeDrive, "arrived" | "awake" | "live" | "next" | "choose" | "onChange">;
@@ -83,12 +84,17 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
     const head = store.get(id)?.queued[0];
     if (head && !going.has(id) && drive.arrived(id, head.messageId)) done(id, head.messageId);
   }
-  const dropped = (id: string) => { try { return drive.next(id)?.state === "dropped"; } catch { return false; } }; // the send says why it cannot be read
+  /** Why the session does not have what the user chose for it: a notice of theirs, which no other session's message may use up. */
+  function overruled(id: string) {
+    try { const state = drive.next(id)?.state; return state === "dropped" ? DROPPED : state === "stuck" ? STUCK : undefined; }
+    catch { return undefined; } // the send says why it cannot be read
+  }
 
   /** One try for the first message. `look`: it may have arrived, so it is only looked for. */
   async function attempt(id: string, look: boolean) {
     const { messageId, text } = store.get(id)!.queued[0]!;
-    if (!look && dropped(id)) return stop(id, DROPPED, messageId);
+    const notice = look ? undefined : overruled(id);
+    if (notice) return stop(id, notice, messageId);
     try {
       await send(id, { text, requestId: messageId }, () => { if (look || presses.has(id) || store.get(id)?.stopped) throw new NotNow("The user goes first"); });
       senders.get(messageId)?.sent();
@@ -169,7 +175,7 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
       const { stopped, queued } = store.get(id) ?? {};
       if (!stopped || !queued) return;
       if (stopped.look) return void go(id, true);
-      const next = dropped(id) ? drive.next(id) : undefined;
+      const next = overruled(id) ? drive.next(id) : undefined;
       if (next) drive.choose(id, { effort: next.effort }); // what the session has: this ends the notice, which the user saw
       keep(id, { queued });
       void go(id);

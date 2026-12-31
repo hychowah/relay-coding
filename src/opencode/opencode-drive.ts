@@ -85,6 +85,7 @@ const NO_BUILD = "Ask first needs OpenCode's build agent, and the OpenCode setti
 // Where the user chooses another model or effort.
 const AT_BOX = "in the settings at this session's message box", IN_FORM = "in this form";
 const DROPPED = "Another program changed the model, effort or mode of this session after you chose here, so your choice was dropped. Look at the settings, then send again. Nothing was sent";
+const STUCK = "OpenCode did not leave Ask first with your last message, so this session is still in it. Look at the settings, then send again. Nothing was sent";
 const RULES_LOST = "This session has rules of its own that would be lost. Start a new session for another mode";
 const NOT_YET = "OpenCode has not said yet what it asks for. If this stays, deny it.";
 const REPLACES = "It would replace a file that already exists, and what that file holds cannot be shown here.";
@@ -186,11 +187,13 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
 
   // Sending.
   const sending = new Map<string, { requestId: string; done: Promise<unknown> }>();
-  /** One message at a time in a conversation. A second press of the same one waits for the first. */
+  /** The conversations whose last message leaves Ask first and whose new rules are still read back (`left`). */
+  const leavingNow = new Map<string, Promise<void>>();
+  /** One message at a time in a conversation, until its rules are there too. A second press of the same one waits for the first. */
   function alone<T>(id: string, requestId: string, work: () => Promise<T>): Promise<T> {
     const going = sending.get(id);
     if (going) return going.requestId === requestId ? going.done as Promise<T> : Promise.reject(new NotNow(SENDING));
-    const done = work().finally(() => { sending.delete(id); changed(id); });
+    const done = work().then(async (sent) => { await leavingNow.get(id); return sent; }).finally(() => { sending.delete(id); changed(id); });
     sending.set(id, { requestId, done });
     changed(id);
     return done;
@@ -209,7 +212,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
       const choice = choices.get(id);
       if (state === "sent" && choice && choice.at <= record.at) { // it went out with this message
         choices.set(id);
-        if (choice.over.mode === "ask-first" && choice.want.mode !== "ask-first") void left(id, record);
+        if (choice.over.mode === "ask-first" && choice.want.mode !== "ask-first") leavingNow.set(id, left(id, record).finally(() => { leavingNow.delete(id); changed(id); }));
       }
     } catch { /* Worked out again at the next press. */ }
     return state;
@@ -226,7 +229,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   /** The session as it is now, and whether a message of this app's may still change it. One that arrived late is settled first. */
   function settled(id: string) {
     const last = sends.get(id), open = last?.state === "open" && !(isThere(id, last) && settle(id, last, "sent"));
-    return { session: opencode.stored(root, id), onWay: sending.has(id) || open && Date.now() - last.at < waits.lost };
+    return { session: opencode.stored(root, id), onWay: sending.has(id) || leavingNow.has(id) || open && Date.now() - last.at < waits.lost };
   }
   // A choice counts only over what the session had when it was made.
   function nextOf(id: string, session: opencode.Origin): OpencodeNext {
@@ -253,7 +256,8 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     return askFirstRules([...build, ...own], tools);
   }
 
-  /** Whether the session left Ask first with the message it just stored. The page says Ask first for as long as the rules
+  /** Ends once the session left Ask first with the message it just stored, or did not in time; it never fails.
+      OpenCode stores a message before its rules, and says only later that it works. The page says Ask first for as long as the rules
       stand, and this adds the reason: OpenCode may drop the field that replaces them. */
   async function left(id: string, { messageId }: OpencodeSend) {
     for (const until = Date.now() + waits.late; ; await pause(waits.look)) {
@@ -432,11 +436,13 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
         await server.use(folder, async (api) => {
           const last = sends.get(id), fate = last && fateOf(id, last, api.server);
           if (last?.requestId === requestId && fate !== "nothing") return fate === "sent" ? undefined : confirm(id, last);
+          await leavingNow.get(id); // one that arrived late, seen only now
           if (fate === "open" && Date.now() - last!.at < waits.lost) throw new NotNow(UNRESOLVED);
           const goesOut = () => {
             const session = read(), next = nextOf(id, session);
             // Said once, and before anything goes out: the choice may have been a stricter mode.
             if (next.state === "dropped") { choices.set(id); changed(id); throw new RpcUnavailable(DROPPED); }
+            if (next.state === "stuck") { choices.set(id); changed(id); throw new RpcUnavailable(STUCK); }
             return { session, next };
           };
           // An effort the session itself has is not looked up: OpenCode ignores one the model lacks.

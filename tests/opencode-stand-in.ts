@@ -7,8 +7,8 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** `prompt`: what becomes of the next messages: stored (the default), refused by an event (with `after`, the error was another turn's and the message is stored later), never
-    stored, or the server ends first. `keepsRules`: a message's `tools` no longer replace the session's. `providers`: the answer about the models, whole, a text as it is; without it, none this app knows. `mute`: the path whose next request gets no answer. */
-export interface StandInState { prompt?: "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; keepsRules?: boolean; providers?: unknown; refuse?: Record<string, [number, object]> }
+    stored, or the server ends first. `rulesAfter`: the ms between a message and its `tools`, in which the session does not say that it works. `keepsRules`: a message's `tools` no longer replace the session's. `providers`: the answer about the models, whole, a text as it is; without it, none this app knows. `mute`: the path whose next request gets no answer. */
+export interface StandInState { prompt?: "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; keepsRules?: boolean; rulesAfter?: number; providers?: unknown; refuse?: Record<string, [number, object]> }
 export interface SeenRequest { method: string; path: string; folder?: string; loads?: string; body?: any }
 export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid: number; env: Record<string, string> }
 
@@ -72,6 +72,7 @@ require("node:http").createServer(async (request, response) => {
     inStore((database) => database.prepare("UPDATE session SET agent = ?, model = ? WHERE id = ?").run(body.agent, JSON.stringify({ id: model.modelID, providerID: model.providerID, variant: variant ?? "default" }), session));
     write("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)", body.messageID, [session], { role: "user", agent: body.agent, model: { ...model, variant } });
     write("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)", "prt_" + body.messageID.slice(4), [body.messageID, session], body.parts[0]);
+    if (body.tools && state.rulesAfter) await new Promise((done) => setTimeout(done, state.rulesAfter));
     if (body.tools && !state.keepsRules) inStore((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify(Object.entries(body.tools).map(([permission, on]) => ({ permission, action: on ? "allow" : "deny", pattern: "*" }))), session));
     return say(kept, "session.status", { sessionID: session, status: { type: "idle" } });
   }

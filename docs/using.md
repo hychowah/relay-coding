@@ -1177,7 +1177,7 @@ A message whose answer did not come back is not sent again: check the conversati
   - **Changing the model, effort or mode.** A change goes out with your next message here, and the menu says so until then. It cannot be
     made while OpenCode works, or while it is not known whether your last message arrived. When you change the session in the terminal after you chose here, your choice is dropped, and a line at the message box says so. If you send before you
     saw that, nothing goes out and the reason shows; send again. Leaving **Ask first** needs OpenCode to replace the session's rules. The app looks
-    each time whether it did; if not, the session stays in Ask first and a line at the message box says so. A session with rules of its own that would
+    each time whether it did; if not, the session stays in Ask first, a line at the message box says so, and your next message is refused once with that reason, so that it does not go out in a mode you did not choose. A session with rules of its own that would
     be lost may not be able to enter or leave Ask first; the reason shows. (Rules that another program adds to a session while it is in
     Ask first are not kept.)
   - **Modes.** **OpenCode's own rules** (the default) asks only where your OpenCode settings say so, which is seldom unless you

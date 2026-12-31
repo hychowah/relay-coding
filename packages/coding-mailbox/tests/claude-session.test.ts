@@ -21,9 +21,9 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   writeFileSync(join(config, "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
   const daemon = await standInDaemon(t, config);
   const ok = { ok: true, op: "reply" };
-  // Each `claude` command the mailbox runs: its arguments and the Claude, Codex and agy variables it was given.
+  // Each `claude` command the mailbox runs: its arguments and the Claude, Codex, agy and OpenCode variables it was given.
   const seen = join(root, "commands.log"), claude = join(root, "claude-command");
-  writeFileSync(claude, `#!/bin/sh\nPATH="$PATH:/usr/bin:/bin"\necho "$* | $(env | cut -d= -f1 | grep -E '^(CLAUDE|CODEX_THREAD_ID|ANTIGRAVITY)' | sort | tr '\\n' ' ') | $0" >> '${seen}'\nexec '${claudeAgents.command}' "$@"\n`);
+  writeFileSync(claude, `#!/bin/sh\nPATH="$PATH:/usr/bin:/bin"\necho "$* | $(env | cut -d= -f1 | grep -E '^(CLAUDE|CODEX_THREAD_ID|ANTIGRAVITY|OPENCODE|AGENT$)' | sort | tr '\\n' ' ') | $0" >> '${seen}'\nexec '${claudeAgents.command}' "$@"\n`);
   chmodSync(claude, 0o755);
   const commands = () => existsSync(seen) ? readFileSync(seen, "utf8").split("\n").filter(Boolean) : [];
 
@@ -51,7 +51,8 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("../src/mailbox-mcp.ts", import.meta.url)), join(root, "db"), "claude", "codex"],
-    cwd: root, env: environment, stderr: "pipe",
+    cwd: root, stderr: "pipe",
+    env: { ...environment, AGENT: "1", OPENCODE: "1", OPENCODE_PID: "1", OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: "synthetic", OPENCODE_CONSOLE_TOKEN: "synthetic" },
   }));
   async function send(id: string, resume?: boolean, body = "Ready") {
     const result = await client.callTool({ name: "send_to_session", arguments: {
@@ -149,6 +150,6 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   for (const line of ran) {
     const names = line.split(" | ")[1].trim().split(" ");
     assert.ok(names.includes("CLAUDE_CONFIG_DIR"), line);
-    for (const marker of ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"]) assert.ok(!names.includes(marker), line);
+    for (const marker of ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "AGENT", "OPENCODE", "OPENCODE_PID", "OPENCODE_SERVER_USERNAME", "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONSOLE_TOKEN"]) assert.ok(!names.includes(marker), line);
   }
 });

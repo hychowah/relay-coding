@@ -1183,7 +1183,8 @@ A message whose answer did not come back is not sent again: check the conversati
     Ask first are not kept.)
   - **Modes.** **OpenCode's own rules** (the default) asks only where your OpenCode settings say so, which is seldom unless you
     set it. **Plan** turns OpenCode's file editing off, but it can still run commands without asking. **Ask first** asks before
-    OpenCode changes a file or runs a command, keeps what your settings deny, and turns subagents and the tools of plugins off.
+    OpenCode changes a file or runs a command, keeps what your settings deny, and turns subagents and the tools of plugins off, except
+    the coding mailbox's: those run without asking where your settings allow them, but cannot start a session.
   - **What Ask first cannot do.** A shell line without a command, such as `> file`, runs without asking and can empty a file:
     OpenCode finds no command in it to ask about. A command that you approve can read the password of this app's OpenCode server, and
     with it answer what the session asks later. So approve only commands whose work you know.

@@ -2,7 +2,7 @@
 // nothing becomes looser than their own rules.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ASK_FIRST_METADATA, askFirstRules, matches, modeOf } from "../src/opencode/opencode-modes.ts";
+import { ASK_FIRST_METADATA, askFirstRules, MAILBOX_TOOLS, matches, modeOf } from "../src/opencode/opencode-modes.ts";
 import type { Rule } from "../src/opencode/opencode-server.ts";
 
 type Action = Rule["action"];
@@ -63,6 +63,21 @@ test("a tool that is not OpenCode's own is off, also under the name of one that 
   const user = [...OWN, rule("deploy", "*", "allow")], of = (tools: string[], permission: string) => decide([...user, ...askFirstRules(user, tools)], permission, "x");
   assert.deepEqual([of([...TOOLS, "deploy"], "deploy"), of([...TOOLS, "bash"], "bash"), of([...TOOLS, "write"], "edit"), of([...TOOLS, "execute"], "execute")], ["deny", "deny", "deny", "deny"]);
   assert.deepEqual([of(TOOLS, "bash"), of(TOOLS, "edit")], ["ask", "ask"]);
+});
+
+test("the coding mailbox's tools run without a question where the user's own rules allow them, and only those", () => {
+  const send = "coding-mailbox_send_to_session", start = "coding-mailbox_start_session", tools = [...TOOLS, ...MAILBOX_TOOLS, start];
+  const of = (permission: string, user: Rule[] = [], listed = tools) => { const build = [...OWN, ...user]; return decide([...build, ...askFirstRules(build, listed)], permission, "*"); };
+  assert.deepEqual(MAILBOX_TOOLS.map((name) => of(name)), MAILBOX_TOOLS.map(() => "allow"));
+  // The user's own rules hold, by the name or by a pattern, and the last one counts.
+  for (const name of [send, "coding-mailbox_*", "*"]) for (const action of ["ask", "deny"] as const) assert.equal(of(send, [rule(name, "*", action)]), action, `${name} ${action}`);
+  assert.deepEqual([of(send, [rule("*", "*", "deny"), rule(send, "*", "allow")]), of(MAILBOX_TOOLS[1]!, [rule("*", "*", "deny"), rule(send, "*", "allow")])], ["allow", "deny"]);
+  assert.equal(decide(askFirstRules([], tools), send, "*"), "ask");
+  // One that starts a session, one whose name another plugin took too, and a name like theirs.
+  assert.deepEqual([of(start), of(send, [], [...tools, send]), of("coding-mailbox_other", [], [...tools, "coding-mailbox_other"])], ["deny", "deny", "deny"]);
+  assert.deepEqual([of("bash"), of("task")], ["ask", "deny"]);
+  // A session that was in Ask first before the plugin came gets them with the next rules, over the earlier denies.
+  assert.equal(decide([...OWN, ...askFirstRules(OWN, [...TOOLS, send, send]), ...askFirstRules(OWN, tools)], send, "*"), "allow");
 });
 
 test("a pattern matches as OpenCode matches it", () => {

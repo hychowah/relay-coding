@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { listenForDeliveries, type MailboxMessage } from "../../../src/opencode/opencode-delivery.ts";
+import { MAILBOX_TOOLS } from "../../../src/opencode/opencode-modes.ts";
 import { opencodeId } from "../../../tests/fixture.ts";
 import { addressOf } from "../src/message-log.ts";
 import { mailboxSessions } from "./mailbox-sessions.ts";
@@ -57,4 +58,10 @@ test("inside OpenCode the shell helper sends nothing, whatever the terminal it w
     assert.match(said, /Use the send_to_session tool/);
   }
   assert.deepEqual([daemon.requests.length, rows("SELECT id FROM session_messages")], [0, []]);
+});
+
+test("the app lets every tool of the mailbox run in Ask first, but the one that starts a session", async t => {
+  const { root, session } = await mailboxSessions(t), { tools } = await (await session(root)).client.listTools();
+  assert.deepEqual(tools.map(({ name }) => `coding-mailbox_${name}`).filter(name => !MAILBOX_TOOLS.includes(name)), ["coding-mailbox_start_session"]);
+  assert.equal(tools.length, MAILBOX_TOOLS.length + 1);
 });

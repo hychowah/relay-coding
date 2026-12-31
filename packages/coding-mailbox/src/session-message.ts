@@ -39,7 +39,9 @@ const script = fileURLToPath(import.meta.url);
  * recipient (`claude agents --json`, `claude --bg --resume`, `claude stop`, `agy`) do not run as part of the
  * sender's session; the app's service, whose commands these are, never has them.
  */
-const SESSION_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
+const SESSION_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID",
+  // OpenCode's, with the password of the server it runs in and its account's token, which no other program may have.
+  "AGENT", "OPENCODE", "OPENCODE_PID", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME", "OPENCODE_CONSOLE_TOKEN"];
 export function prepareMailboxEnvironment() {
   for (const name of SESSION_MARKERS) delete process.env[name];
 

@@ -12,7 +12,7 @@ export const MODES = {
   "own-rules": { label: "OpenCode's own rules", agent: "build", skipsPermissions: true, note: "OpenCode asks only where your OpenCode settings say so, as in its terminal." },
   plan: { label: "Plan", agent: "plan", skipsPermissions: true, note: "OpenCode plans with its file editing off. It can still run commands without asking." },
   "ask-first": { label: "Ask first", agent: "build", skipsPermissions: false, note: "OpenCode asks before it changes a file or runs a command, and what your OpenCode settings deny stays denied. "
-    + "Subagents and tools of plugins are off. Two gaps stay. A shell line without a command, such as “> file”, runs without asking and can empty a file. "
+    + "Subagents and tools of plugins are off, except the coding mailbox’s, which run without asking but cannot start a session. Two gaps stay. A shell line without a command, such as “> file”, runs without asking and can empty a file. "
     + "And a command you approve can reach the password of this app’s OpenCode server, so it could answer later approvals itself." },
 } as const satisfies Record<string, { label: string; agent: string; skipsPermissions: boolean; note: string }>;
 export type OpencodeMode = keyof typeof MODES;
@@ -58,6 +58,11 @@ export function leaving(rules: unknown[]): Record<string, boolean> | undefined {
 const QUIET = ["read", "glob", "grep", "list", "todowrite", "question", "skill", "external_directory"];
 /** The tools of OpenCode's own that ask by themselves before they act. */
 const BUILT_IN = new Set(["invalid", "question", "bash", "read", "glob", "grep", "edit", "write", "task", "webfetch", "todowrite", "websearch", "skill", "apply_patch", "lsp", "plan_exit"]);
+/** The coding mailbox's tools, as its plugin names them in OpenCode. The user let them run without a question here. They stay
+    off where another plugin took their name too, and one that starts a session stays off as every plugin's tool. Only the
+    name says that a tool is the mailbox's: one of a plugin or MCP server that has such a name alone runs without a question too. */
+export const MAILBOX_TOOLS = ["send_to_session", "read_open_messages", "post_status", "ask_user", "show_file", "remove_file", "close_question", "claim_orchestrator", "release_orchestrator", "post_message", "read_inbox"]
+  .map((name) => `coding-mailbox_${name}`);
 /** OpenCode turns these off by the name `edit`. */
 const EDITS = new Set(["edit", "write", "apply_patch"]);
 
@@ -75,18 +80,19 @@ export function matches(input: string, pattern: string): boolean {
  *
  * The invariant: for every permission and pattern, what the user denies stays denied, and nothing becomes looser than the
  * user's own rules. It holds because the user's list is copied whole, in its order: a deny or an ask stays as it is, and
- * an allow becomes an ask, but for the quiet permissions it covered. Then come only denies:
+ * an allow becomes an ask, but for the quiet permissions and the coding mailbox's tools it covered. Then come only denies:
  * - tools that are not OpenCode's own (a plugin's or the user's), because they may act without asking. One that took the name
  *   of a built-in tool is listed twice, and closes that name. MCP tools are not in the list, and OpenCode asks for each;
  * - subagents, because OpenCode does not give a subagent its parent's "ask" rules.
  */
 export function askFirstRules(build: Rule[], tools: string[]): Rule[] {
   const deny = (permission: string): Rule => ({ permission, pattern: "*", action: "deny" });
-  const foreign = new Set(tools.filter((tool, index) => !BUILT_IN.has(tool) || tools.indexOf(tool) !== index).map((tool) => EDITS.has(tool) ? "edit" : tool));
+  const mailbox = MAILBOX_TOOLS.filter((name) => tools.filter((tool) => tool === name).length === 1), quiet = [...QUIET, ...mailbox];
+  const foreign = new Set(tools.filter((tool, index) => !(BUILT_IN.has(tool) || mailbox.includes(tool)) || tools.indexOf(tool) !== index).map((tool) => EDITS.has(tool) ? "edit" : tool));
   return [
     ASK_ALL,
     ...build.flatMap((rule): Rule[] => rule.action !== "allow" ? [rule] : [{ ...rule, action: "ask" },
-      ...QUIET.filter((name) => matches(name, rule.permission)).map((permission): Rule => ({ permission, pattern: rule.pattern, action: "allow" }))]),
+      ...quiet.filter((name) => matches(name, rule.permission)).map((permission): Rule => ({ permission, pattern: rule.pattern, action: "allow" }))]),
     ...[...foreign].map(deny), deny("task"),
   ];
 }

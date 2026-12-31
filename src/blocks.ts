@@ -13,7 +13,7 @@ export type Block =
   | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
-      diffs?: Diff[]; proposal?: string; output?: string; approval?: Approval; steps?: Block[] }
+      diffs?: Diff[]; proposal?: string; output?: string; approval?: Approval }
   | { kind: "note"; id: string; at: number; type: "event" | "error" | "report" | "thinking"; text: string };
 
 const OUTPUT_SHOWN = 4000;
@@ -163,18 +163,18 @@ export function pageBlocks(entries: Entry[], folder: string, requests = new Map<
 
 /**
  * What a step shows of one tool call. `result` is the call's output as text (see `outputText`); it shows only when
- * the step has no diff and no child steps, or when the call failed. `named` titles a step whose call is not known.
+ * the step has no diff, or when the call failed. `named` titles a step whose call is not known.
  */
 export interface StepFacts {
   id: string; at: number; name: string; input: unknown; state: StepState; durationMs?: number; result: string;
-  steps?: Block[]; approval?: Request; named?: Named;
+  approval?: Request; named?: Named;
 }
 
 /** A tool call as a step: titles and details for the agents' common tools, diffs, bounded output. */
 export function stepBlock(call: StepFacts, folder: string): Block {
   const input: any = call.input ?? {};
   const relative = relativeTo(folder), described = describe(call.name, input, relative), { diffs, patch, proposal } = described, { title, detail } = call.named ?? described;
-  const output = patch !== undefined ? bounded(patch) : (!diffs && !call.steps?.length) || call.state === "error" ? call.result : "";
+  const output = patch !== undefined ? bounded(patch) : !diffs || call.state === "error" ? call.result : "";
   const approval = call.approval;
   // A pending approval shows the card its host decided; one with changes shows them on its step, as what it asks.
   const card = approval?.state === "pending" && !approval.followUp
@@ -187,8 +187,7 @@ export function stepBlock(call: StepFacts, folder: string): Block {
     ...(output ? { output } : {}),
     ...(approval ? { approval: { requestId: approval.requestId, state: approval.state,
       ...(approval.followUp ? { followUp: approval.followUp } : {}),
-      ...(card && !("diffs" in card) ? card : {}) } } : {}),
-    ...(call.steps?.length ? { steps: call.steps } : {}) };
+      ...(card && !("diffs" in card) ? card : {}) } } : {}) };
 }
 
 /** A tool result as text, bounded for the screen: the agents pass results on as strings, parts or streams. */
@@ -215,19 +214,15 @@ const text = (input: any, ...keys: string[]) => {
 };
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 200);
 
-/** How a tool call shows: its title and detail, and its changes as diffs (or a patch that cannot be read as diffs). */
-export function describeCall(name: string, input: unknown, folder: string) {
-  return describe(name, input ?? {}, relativeTo(folder));
-}
-
 // Paths inside the session's folder are shown relative to it.
 const relativeTo = (folder: string) => (path: string) => folder && path.startsWith(folder + "/") ? path.slice(folder.length + 1) : path;
 
-/** Titles for the agents' common tools; any other shows its name and a short input summary. */
+/** How a tool call shows: titles for the agents' common tools (any other shows its name and a short input summary), and
+    its changes as diffs, or a patch that cannot be read as diffs. */
 function describe(name: string, input: any, relative: (path: string) => string): { title: string; detail: string; diffs?: Diff[]; patch?: string; proposal?: string } {
   const path = relative(text(input, "file_path", "filePath", "path", "notebook_path", "file"));
   switch (name) {
-    case "Bash": case "bash": case "CodexBash": case "shell_command": case "run_shell_command": {
+    case "Bash": case "bash": case "shell_command": {
       const command = Array.isArray(input.command) ? (input.command[0] === "bash" && input.command[1] === "-lc" ? input.command[2] : input.command.join(" ")) : input.command;
       return { title: "Run", detail: typeof command === "string" ? command : "" };
     }
@@ -263,10 +258,9 @@ function describe(name: string, input: any, relative: (path: string) => string):
       const items = Array.isArray(input.todos) ? input.todos : Array.isArray(input.plan) ? input.plan : [];
       return { title: "Plan", detail: `${items.length} task${items.length === 1 ? "" : "s"}` };
     }
-    case "ExitPlanMode": case "exit_plan_mode": return { title: "Plan proposal", detail: "", proposal: text(input, "plan") };
-    case "AskUserQuestion": case "ask_user_question": case "request_user_input":
+    case "ExitPlanMode": return { title: "Plan proposal", detail: "", proposal: text(input, "plan") };
+    case "AskUserQuestion": case "request_user_input":
       return { title: "Question", detail: text(Array.isArray(input.questions) ? input.questions[0] : undefined, "question", "header") };
-    case "CodexReasoning": return { title: "Reasoning", detail: text(input, "title") };
   }
   const first = Object.values(input && typeof input === "object" ? input : {}).find((value) => typeof value === "string" && value.trim());
   return { title: name, detail: typeof first === "string" ? first.slice(0, 120) : "" };

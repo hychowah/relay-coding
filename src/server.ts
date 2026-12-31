@@ -20,7 +20,7 @@ import { StaleClaim } from "./claude/claude-claims.ts";
 import type { ResumeRule } from "./claude/claude-delivery.ts";
 import { ATTACHMENT_LIMITS, isMedia, attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
-import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, PERMISSION_MODES as CODEX_MODES, type Codex, type PermissionMode as CodexMode } from "./codex/codex.ts";
+import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, PERMISSION_MODES as CODEX_MODES, type PermissionMode as CodexMode } from "./codex/codex.ts";
 import { createCodexConversations, ranPrivately } from "./codex/codex-conversations.ts";
 import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
@@ -979,10 +979,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The screen supplies bytes and names. The agent adapter supplies the paths.
   function message(c: Context, input: Record<string, unknown>): Response | { text: string; files: MessageFile[] } {
     const text = typed(input.text);
-    // A page from before several files would otherwise send the caption without its file, and holding a file keeps it
-    // from reloading.
-    if (input.file !== undefined)
-      return c.json({ error: "This page is out of date. Remove the attachment so it can reload, then attach it again." }, 400);
     if (input.files === undefined || (Array.isArray(input.files) && !input.files.length))
       return text ? { text, files: [] } : c.json({ error: "The message is empty." }, 400);
     if (input.text !== undefined && typeof input.text !== "string") return c.json({ error: "The caption must be text." }, 400);

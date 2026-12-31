@@ -17,7 +17,7 @@ export interface SessionAsk { id: string; kind: "approval" | "form" | "follow-up
 
 const LINE = 300;
 type Step = Extract<Block, { kind: "step" }>;
-const stepsIn = (blocks: Block[]): Step[] => blocks.flatMap((block) => block.kind === "step" ? [block, ...stepsIn(block.steps ?? [])] : []);
+const stepsIn = (blocks: Block[]): Step[] => blocks.filter((block) => block.kind === "step");
 
 /** The question a reply ends with: the last sentence of its last line, without Markdown's marks around it. */
 export function closingQuestion(text: string) {

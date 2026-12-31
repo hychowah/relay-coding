@@ -6,7 +6,6 @@ import { randomUUID } from "node:crypto";
 import type { AgentConversations, Listed, SessionActivity } from "../agent-conversations.ts";
 import { asks, oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks, type Entry, type Request } from "../blocks.ts";
-import type { MessageFile } from "../config.ts";
 import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode, type Policy } from "./codex.ts";
 import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";

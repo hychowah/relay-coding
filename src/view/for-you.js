@@ -104,7 +104,7 @@ function Question({ item, session, name, app, hold, failed, writing }) {
     ${item.also && html`<p class="also">It also wrote: <span>${item.also}</span></p>`}
     ${item.files?.map((file) => html`<${FileCard} key=${file.id} file=${file} from=${session.title} />`)}
     ${item.answering ? html`<p class="quiet" role="status">Your answer waits in ${to ? `the queue of ${short(to.title)}` : 'this session’s queue'}, or is being sent. To change it, remove it from the queue in ${to ? 'its chat' : 'Chat'}.</p>`
-      : isLost(item) ? html`<${Lost} instead=${item.instead} />` : answer.sent ? html`<${Outcome} sent=${answer.sent} />` : html`
+      : isLost(item) ? html`<${Lost} />` : answer.sent ? html`<${Outcome} sent=${answer.sent} />` : html`
         ${choices.length > 0 && html`<${Answers} to=${keyOf(to)} explained=${item.explained} answers=${choices.map((label) => ({ label }))} disabled=${answer.sending} press=${(label) => answer.send(label)} />`}
         ${(!choices.length || writing || answer.text) ? html`<${OwnWords} answer=${answer} other=${choices.length > 0} receives />` : to ? '' : html`<p class="receives">The session receives your answer under this line: “${above}”</p>`}
         ${to && html`<${Redirected} name=${name} to=${to} line=${above} />`}`}
@@ -122,7 +122,7 @@ function Found({ item, session, name, app, hold, failed, writing }) {
   const { instead, quote } = item, to = instead?.to;
   const answer = useAnswer(item.id, { hold, message: (text) => messageFor(session, to ? text.trim() : text, instead, quote), post: (payload) => postMessage(session, { ...payload, decision: item.id }, [], instead), done: app.reloadBar }), { answers } = item.explained;
   if (item.answering || answer.sent) return html`<p class="quiet" role="status">It has your message.</p>`;
-  if (isLost(item)) return html`<${Lost} instead=${item.instead} /><${Outcome} error=${failed ? '' : answer.error} />`;
+  if (isLost(item)) return html`<${Lost} /><${Outcome} error=${failed ? '' : answer.error} />`;
   return html`<${Answers} to=${keyOf(to)} explained=${item.explained} answers=${answers.map((label) => ({ label }))} disabled=${answer.sending} press=${(label) => answer.send(label)} />
     ${to ? html`<${Redirected} name=${name} to=${to} line=${lineFor(session, quote)} />` : html`<${Exactly} to=${name} />`}
     ${(writing || (answer.text && !answers.includes(answer.text))) && html`<${OwnWords} answer=${answer} other receives=${!!to} />`}
@@ -159,7 +159,7 @@ function Reply({ item, session, name, app, question, below, hold, failed, writin
   // The field stays once it stood here: an explanation that comes later must not take what the user writes in.
   const field = useRef(false);
   field.current ||= !own || !!failed || writing || !!draftText(path);
-  if (isLost(item)) return html`<${Lost} instead=${item.instead} />`;
+  if (isLost(item)) return html`<${Lost} />`;
   return html`${options}${to && html`<${Redirected} name=${name} to=${to} line=${lineFor(session, says)} />`}${option.sent ? html`<${Outcome} sent=${option.sent} />` : html`<${Outcome} error=${failed ? '' : option.error} />
     ${!field.current ? '' : below ? html`<p class="quiet">Answer ${options ? 'in your own words ' : ''}in the message box below.</p>` : html`<${ReplyHere} path=${path} session=${session} app=${app} question=${question} post=${post} message=${message} receives=${!!to} other=${!!options} hold=${hold} failed=${failed} />`}`}`;
 }

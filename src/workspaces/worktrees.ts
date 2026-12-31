@@ -37,7 +37,6 @@ export const localGit = gitOver(([command, ...args]) => run(command, args, { tim
     if (typeof error.code !== "number") throw error;
     return { code: error.code, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") };
   }));
-const git = (folder: string, ...args: string[]) => localGit(folder, args);
 
 /** A git worktree of a target. A session belongs to the worktree whose folder is its own (`treeOf`). */
 export interface Worktree {

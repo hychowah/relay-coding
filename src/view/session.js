@@ -1,5 +1,5 @@
 // The conversation pane: one session (conversation and composer), the new-session composer, or a draft.
-import { api, html, pathOf, useEffect, useState } from './ui.js';
+import { api, html, pathOf, useState } from './ui.js';
 import { agentTarget, recordActivity } from './bridge.js';
 import { TrustFolder } from './session-choices.js';
 import { useSessionStart } from './session-start.js';

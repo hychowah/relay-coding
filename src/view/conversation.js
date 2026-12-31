@@ -10,7 +10,7 @@ import { FileCard, placeFiles } from './shown-files.js';
 import { holdReload, keepForReload, takeReloadValue } from './refresh.js';
 
 const HISTORY_BATCH = 20;
-const needsAnswer = (item) => item.approval?.state === 'pending' || item.steps?.some(needsAnswer);
+const needsAnswer = (item) => item.approval?.state === 'pending';
 
 // Only mounted items have layout boxes. Save the visible item's offset so prepending history
 // or restoring a snapshot with a different tail leaves the reader on the same message.
@@ -40,8 +40,7 @@ export function Conversation({ snapshot, app }) {
   const latest = useMemo(() => placeFiles(snapshot.blocks, files, !snapshot.before), [snapshot]);
   const blocks = useMemo(() => placeFiles(pages.blocks, files, !pages.before), [pages.blocks, files, pages.before]);
   const [position] = useState(() => takeReloadValue(key, () => null));
-  // Old deployment checkpoints measured scrollTop in a fully mounted transcript.
-  const [count, setCount] = useState(position?.count ?? (position?.stick === false ? Infinity : HISTORY_BATCH));
+  const [count, setCount] = useState(position?.count ?? HISTORY_BATCH);
   const scroller = useRef(null), history = useRef(null), stick = useRef(position?.stick ?? true);
   const first = useRef(position?.first), restore = useRef(position), focusHistory = useRef(null);
   const lastPosition = useRef(position), previousBlocks = useRef(blocks), releaseReload = useRef(null);
@@ -76,8 +75,7 @@ export function Conversation({ snapshot, app }) {
       releaseReload.current();
       releaseReload.current = null;
     }
-    return { ...lastPosition.current, stick: stick.current, first: first.current,
-      count: Number.isFinite(count) ? count : items.length };
+    return { ...lastPosition.current, stick: stick.current, first: first.current, count };
   };
   useLayoutEffect(() => keepForReload(key, () => {
     // A version check can finish before the browser dispatches a queued scroll event.
@@ -220,12 +218,10 @@ export function PermissionRequest({ request, session, app, hold }) {
 
 // An optional Codex question can wait long after its turn. Its reply and Dismiss controls sit at the end of the
 // conversation, by the waiting label, wherever its row is in the history. The snapshot always carries it.
-export const pendingFollowUps = (blocks) => blocks.flatMap((block) => [
-  ...(block.approval?.state === 'pending' && block.approval.followUp ? [block] : []), ...pendingFollowUps(block.steps ?? [])]);
+export const pendingFollowUps = (blocks) => blocks.filter(({ approval }) => approval?.state === 'pending' && approval.followUp);
 
 /** The steps that wait for the user's Approve or Deny, wherever they are in `blocks`. */
-export const pendingApprovals = (blocks) => blocks.flatMap((block) => [
-  ...(block.approval?.state === 'pending' && !block.approval.followUp ? [block] : []), ...pendingApprovals(block.steps ?? [])]);
+export const pendingApprovals = (blocks) => blocks.filter(({ approval }) => approval?.state === 'pending' && !approval.followUp);
 
 // The last line of the conversation: whether the agent still works, and for how long. The page refetches a
 // working snapshot (main.js); this only ticks the elapsed time from the turn's start.
@@ -258,10 +254,10 @@ function Activity({ session, blocks }) {
     <span class="step-end">${since ? duration(Math.max(0, Math.floor((Date.now() - since) / 1000) * 1000)) : ''}</span></p>`;
 }
 
-// Finished neighbouring steps of the same kind fold into one line. Steps with diffs, a proposed plan, approvals or child steps stay apart.
+// Finished neighbouring steps of the same kind fold into one line. Steps with diffs, a proposed plan or approvals stay apart.
 function group(blocks) {
   const out = [];
-  const plain = (block) => block.kind === 'step' && block.state === 'completed' && !block.diffs && !block.proposal && !block.approval && !block.steps;
+  const plain = (block) => block.kind === 'step' && block.state === 'completed' && !block.diffs && !block.proposal && !block.approval;
   for (const block of blocks) {
     const last = out.at(-1);
     if (plain(block) && last && (last.kind === 'group' || plain(last)) && last.title === block.title) {

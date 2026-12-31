@@ -70,8 +70,7 @@ export function useCodeBrowser(root, inSight) {
   const base = root && `/api/workspaces/${encodeURIComponent(root.targetId)}`;
   const url = (what, params = {}) => `${base}/browser/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
   const gitUrl = (what, params = {}) => `${base}/worktrees/${what}?` + new URLSearchParams({ worktree: root.folder, ...params });
-  // A deployment can restore a checkpoint from before Design, when only changes had a separate view.
-  const pane = current.pane ?? (current.review ? 'changes' : 'files');
+  const pane = current.pane ?? 'files';
   const watch = readMode === 'preview' && pane === 'files' ? current.active : undefined;
   // Only the scan for this worktree and tab can tell if its HTML changed.
   const preview = useDesignText({ url, designCache, refresh: () => refresh((value) => value + 1),

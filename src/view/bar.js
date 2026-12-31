@@ -1,7 +1,6 @@
 // The left bar: the workspace menu, and the workspace's worktrees and sessions or the recent sessions in all projects.
 import { canFinish } from './finish.js';
 import { Explorer } from './code-browser.js';
-import { recordActivity } from './bridge.js';
 import { AgentMark, BarIcon, Counts, StatusBadge, ago, api, html, pathOf, useArmed, useEffect, useNumberSetting, useRef, useState } from './ui.js';
 import { WorkspaceMenu } from './workspace-menu.js';
 import { ViewSwitch } from './view-switch.js';

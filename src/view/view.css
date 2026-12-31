@@ -37,7 +37,7 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); }
-code, pre, textarea.mono { font-family: var(--mono); }
+code, pre { font-family: var(--mono); }
 code { font-size: 0.92em; }
 button, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 6px 12px; }
@@ -166,7 +166,6 @@ div.workspace-picker .workspace-name { padding-right: 20px; }
 .session-cleanup p { margin: 6px 0; color: var(--muted); }
 .session-cleanup .error { color: var(--danger); }
 .session-cleanup input { margin-left: auto; width: 64px; border-radius: 5px; border: 1px solid var(--line); padding: 5px; background: var(--bg); color: inherit; font: inherit; }
-.new-session-button { display: grid; place-items: center; margin-left: auto; width: 28px; height: 28px; border-radius: 7px; padding: 0; background: var(--raised); font-size: 18px; }
 .filter { display: block; max-width: calc(100% - 24px); margin: 0 12px 8px; font-size: 12px; }
 .sessions { padding: 0 8px 8px; }
 .sessions h3 { margin: 12px 6px 4px; color: var(--muted); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }

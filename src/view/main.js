@@ -355,7 +355,7 @@ const app = {
     const { ok, body, unanswered } = await api(`/api/workspaces/${encodeURIComponent(id)}/remove`, {});
     if (!ok) {
       recordActivity('workspace.remove', { phase: 'failed', code: unanswered ? 'network-error' : 'request-failed' });
-      return update({ barError: body.error || 'The folder was not removed.' });
+      return update({ barError: body.error || 'The workspace was not removed from the menu.' });
     }
     recordActivity('workspace.remove', { phase: 'succeeded' });
     state.workspaces = state.workspaces.filter((entry) => entry.id !== id);
@@ -462,9 +462,7 @@ function App() {
   const usage = useUsage(barOpen || state.view === 'graph');
   const swipe = useBarSwipe(narrow.matches && !barOpen, app.toggleBar);
   const [barWidth, setBarWidth] = useReloadState('code-sidebar-width', () => 280);
-  const [stored, setMode] = useReloadState('code-layout-mode', () => 'focus');
-  // Build, with code beside the conversation, is gone; a reload from an earlier build restores Chat.
-  const mode = stored === 'build' ? 'focus' : stored;
+  const [mode, setMode] = useReloadState('code-layout-mode', () => 'focus');
   const [sidebarSection, setSidebarSection] = useReloadState('code-sidebar-section', () => 'files');
   const special = route.view === 'new' || (route.view === 'draft' && !path);
   // Each layout determines navigation. Unstarted forms retain a sidebar choice.
@@ -554,7 +552,6 @@ if (restored) {
   const { space, filter, barOpen, route, text, notice, browserRoot, folderPickerOpen } = restored;
   if (space === 'all' || state.workspaces.some((workspace) => workspace.id === space)) Object.assign(state, { space, filter });
   Object.assign(state, { panel: restored.panel ?? null, barOpen, route, text, notice, browserRoot, folderPickerOpen: !!folderPickerOpen });
-  if (route.view === 'folders') { state.route = { view: 'home' }; state.folderPickerOpen = true; }
   state.alignedPath = restored.alignedPath ?? (opened() || ''); // Restore browser selection independently of the open conversation.
   if (route.view === 'draft') {
     const { ok, body } = await api(`/api/drafts/${encodeURIComponent(route.draftId)}`);

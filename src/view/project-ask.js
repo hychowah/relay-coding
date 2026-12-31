@@ -82,7 +82,7 @@ export function ProjectAsk({ ask, session, app, reload, asked, hold, settled }) 
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   useEffect(() => setError(''), [ask.rev, ask.why]);
-  const to = session.instead?.to, name = to?.title || session.title || 'this session', project = other(ask), { offers, orchestrator } = ask;
+  const to = session.instead?.to, name = to?.title || session.title || 'this session', project = other(ask), { offers } = ask;
   const had = () => { took(ask, session); asked?.(); };
   /** Answers why nothing was done. What the server keeps says how a message ended; without that, nothing was sent, or the answer was lost. */
   const run = async (work) => {

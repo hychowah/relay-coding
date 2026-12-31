@@ -7,7 +7,7 @@ import type { Opened } from "./agent-conversations.ts";
 import type { ShownNotes } from "./assistant-notes.ts";
 import type { Explained, Quoted } from "./assistant-report.ts";
 import { catchUpOf, type CatchUp } from "./catch-up.ts";
-import { agentNames, type Agent } from "./config.ts";
+import { agentNames } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
 import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.ts";
 import { SENDS, type AskRefusal } from "./project-asks.ts";
@@ -304,4 +304,3 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     },
   };
 }
-export type ForYouList = ReturnType<typeof createForYou>;

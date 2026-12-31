@@ -3,16 +3,14 @@ import { recordActivity } from './bridge.js';
 import { useMemo } from './preact.js';
 
 function archive(block) {
-  if (block.kind !== 'step' || (!block.approval && !block.steps)) return block;
-  return { ...block, approval: block.approval?.state === 'pending' ? undefined : block.approval, steps: block.steps?.map(archive) };
+  return block.kind === 'step' && block.approval?.state === 'pending' ? { ...block, approval: undefined } : block;
 }
 
 // A tool call and its result can fall on different pages. Keep the original row
 // and its call details, and apply the later result and approval state.
 function combineBlock(earlier, latest) {
   if (earlier?.kind !== 'step' || latest.kind !== 'step') return latest;
-  return { ...earlier, ...latest, at: earlier.at, title: earlier.title, detail: earlier.detail, approval: latest.approval,
-    steps: earlier.steps && latest.steps ? combineBlocks(earlier.steps, latest.steps) : latest.steps ?? earlier.steps };
+  return { ...earlier, ...latest, at: earlier.at, title: earlier.title, detail: earlier.detail, approval: latest.approval };
 }
 
 function combineBlocks(older, latest) {

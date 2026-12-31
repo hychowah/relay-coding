@@ -209,8 +209,6 @@ test("invalid files are refused before any session action", async (t) => {
     assert.equal((await post(path, { text: "caption", files: [file, invalid] })).status, 400);
   assert.equal((await post(path, { text: "caption", files: file })).status, 400);
   assert.equal((await post(path, { files: Array(11).fill(file) })).status, 400);
-  // A page from before several files is told to reload instead of sending the caption alone.
-  assert.match((await (await post(path, { text: "caption", file })).json()).error, /out of date/);
   const mebibytes = (n: number) => Buffer.alloc(n * 1024 * 1024).toString("base64");
   assert.equal((await post(path, { files: [{ ...file, content: Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64") }] })).status, 413);
   // Media retain their own combined allowance, even with room for more documents.

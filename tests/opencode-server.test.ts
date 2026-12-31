@@ -416,3 +416,13 @@ test("a damaged record of the server starts no second one, ends nothing, and cou
     assert.equal(opencode.starts().length, 1, "it is found again");
   }
 });
+
+test("a server that rest ended counts as ended, also when its closed event stream shows that first", async (t) => {
+  const { folder, app } = world(t), server = app({ again: 1, rest: 0 });
+  for (let n = 0; n < 5; n++) {
+    await server.use(folder, async () => {});
+    await until(() => server.changes.some((change) => change !== "lost"));
+    assert.equal(await server.rest(), true);
+    assert.equal(server.current(), undefined);
+  }
+});

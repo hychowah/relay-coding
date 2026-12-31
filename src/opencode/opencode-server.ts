@@ -366,8 +366,8 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
     if (!await isOurs(server)) { forget(); return true; }
     process.kill(server.pid, "SIGTERM");
     for (const until = Date.now() + waits.stop; await isOurs(server) && Date.now() < until;) await pause(50);
-    if (kept !== server || await isOurs(server)) return false;
-    forget();
+    if (await isOurs(server)) return false;
+    if (kept === server) forget(); // else `listen` saw its end first
     return true;
   }
   setInterval(() => void alone(stopQuiet).catch(() => {}), waits.look).unref();

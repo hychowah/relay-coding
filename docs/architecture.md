@@ -103,13 +103,19 @@ its worktree's project in the second. Joining them would change what the user se
 
 ## Area check
 
-Should a part become a module of its own? Checked at `ecc8f3b` (2026-12-29). Raise a part again only when its reason
+Should a part become a module of its own? Checked at `cec7ca5` (2026-12-31). Raise a part again only when its reason
 no longer holds.
 
 - **Saved records: proposed.** One helper for reading and saving a record, with the rule for a damaged file, and each
   feature keeps the check of its own record beside its rules; no new folder. Today `src/store.ts` imports from
   `orchestrator.ts`, `project-asks.ts`, `assistant.ts` and `visits.ts`, which import their store's type back, and five
-  stores each write the rule that a damaged file is not taken for empty.
+  stores each write the rule that a damaged file is not taken for empty; two of them look again, so that a repaired
+  file counts without a restart. Most others, the three OpenCode stores among them, have no rule: a file that is not JSON
+  keeps the app from starting.
+- **What an open conversation waits for: proposed.** A typed part of the contract in `src/agent-conversations.ts` for a
+  held permission request, a prompt and waiting messages; no new folder. Today `src/session-asks.ts` casts the page's
+  private `own` back to Claude Code's types and to a queue's shape written by hand, so a renamed key of `own`
+  or field of that queue would compile, and For you would lose what it asks.
 - Start, send and stop in `src/server.ts`: fine. They are apart from the routes, and no fix had to be repeated there.
 - HTTP routes in `src/server.ts`: fine. The file is large and changes often, because it checks input and connects the
   parts.
@@ -120,6 +126,7 @@ no longer holds.
   owner.
 - Account usage: fine. `codexWeeklyUsage` speaks Codex's protocol; move it to `src/codex/` when usage code next
   changes.
+- OpenCode's server, driver, modes, queue and delivery: fine. They are separate files with rules of their own.
 - Agent folders, devices, the JSON-RPC peer, PTY hosts, the permission hook, the coding mailbox: fine. Import rules
   guard them.
 - Graph, design, code and approval parts of the screen: fine. They are split by what they own and used as whole

@@ -7,6 +7,7 @@ import { posix } from "node:path";
 import type { BrowserFiles, EntryKind } from "../code-browser.ts";
 import * as codeBrowser from "../code-browser.ts";
 import { placeKey, placeOf, readFailure, UNKNOWN_DEVICE, type Device } from "../devices.ts";
+import { RpcRefused } from "../json-rpc.ts";
 import { changes, fileDiff, gitOver, lastChange, listWorktrees, type Git, type Worktree } from "../workspaces/worktrees.ts";
 import type { WorkspaceHost } from "../workspace-host.ts";
 import { createWorker, type DeviceStatus, type RemoteMetadata, type Worker, type WorkerChannel, type WorkerContext } from "./worker.ts";
@@ -47,13 +48,18 @@ export function createRemoteWorkspaces(devices: Device[], context: WorkerContext
 const kindOf = (found: RemoteMetadata | undefined): EntryKind =>
   !found ? "unavailable" : found.isSymlink ? "link" : found.isDirectory ? "directory" : found.isFile ? "file" : "unavailable";
 
+// The code Codex's executor gives only when nothing is at the path (its map_fs_error); a refused read has another.
+const NOT_FOUND = -32004;
+
 /** The device's file system through its worker, as the code browser reads it. */
 function workerFiles(worker: WorkerChannel, git: Git): BrowserFiles {
   const revisionOf = (info: RemoteMetadata | undefined) => kindOf(info) === "file" && info?.modifiedAtMs !== undefined
     ? `${info.size}:${info.modifiedAtMs}` : undefined;
   return {
     revision: async (path) => revisionOf((await worker.metadataBatch([path]))[0]),
-    isLink: async (path) => (await worker.metadata(path)).isSymlink,
+    isLink: async (path) => (await worker.metadata(path).catch((error) => {
+      throw error instanceof RpcRefused && error.code === NOT_FOUND ? Object.assign(new Error("nothing is there"), { code: "ENOENT" }) : error;
+    })).isSymlink,
     canonical: (path) => worker.canonical(path),
     async list(path, limit, revisionFor) {
       const kept = (await worker.readDirectory(path)).slice(0, limit);

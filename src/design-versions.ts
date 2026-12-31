@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readlink, unlink, type FileHandle } from 'node:fs/promises';
 import { randomInt } from 'node:crypto';
 import type { WorkspaceHost } from './workspace-host.ts';
-import { ENTRY_LIMIT } from './code-browser.ts';
+import { ENTRY_LIMIT, MissingPath } from './code-browser.ts';
 import { DeviceUnavailable } from './devices.ts';
 
 const folder = '.design', archive = folder + '/.versions';
@@ -18,7 +18,8 @@ export const versionTitle = (name: unknown): name is string => typeof name === '
 export const parentId = (id: unknown): id is number | null => id === null ||
   (typeof id === 'number' && Number.isSafeInteger(id) && id > 0);
 
-// Walk a bounded number of folders, even for ignored files or outside Git. A missing .design is normal.
+// Walk a bounded number of folders, even for ignored files or outside Git. A missing .design is normal;
+// one that is there but cannot be read, or is a link or a file, throws.
 export async function discoverDesigns(host: WorkspaceHost, root: string, watch?: string) {
   const pending = [folder], files: string[] = [];
   const revisions: Record<string, string> = {};
@@ -45,6 +46,7 @@ export async function discoverDesigns(host: WorkspaceHost, root: string, watch?:
     } catch (error) {
       if (error instanceof DeviceUnavailable) throw error;
       if (path !== folder) truncated = true;
+      else if (!(error instanceof MissingPath)) throw error;
     }
   }
   // A tab outside the listing gets a revision without adding it to the Design menu.

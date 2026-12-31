@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { localHost } from '../src/workspace-host.ts';
@@ -90,6 +90,44 @@ test('design discovery includes ignored nested files and refuses links and unche
   symlinkSync(outside, join(other, '.design'));
   assert.equal((await post(save + encodeURIComponent(other), entry)).status, 502);
   assert.deepEqual(readdirSync(outside), []);
+});
+
+test('a .design that is there but cannot be read is an error, with a watched file or an archive too, and a missing one is not', async (t) => {
+  const { request, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const root = join(dir, 'repo'), designs = join(root, '.design'), outside = join(dir, 'outside');
+  writeFileSync(join(root, 'page.html'), '<p>Page</p>');
+  const scan = async (watch = '') => {
+    const response = await request('/api/workspaces/repo/browser/designs?worktree=' + encodeURIComponent(root) + watch);
+    return { status: response.status, body: await response.json() };
+  };
+  const refused = async () => {
+    for (const watch of ['', '&watch=page.html']) assert.deepEqual(await scan(watch),
+      { status: 404, body: { error: 'This path is unavailable. It may have moved or be a symbolic link.' } });
+  };
+  assert.deepEqual(await scan(), { status: 200, body: { files: [], truncated: false } });
+  assert.deepEqual(Object.keys((await scan('&watch=page.html')).body.revisions), ['page.html']);
+  // A link is not followed.
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'secret.html'), 'Outside');
+  symlinkSync(outside, designs);
+  await refused();
+  unlinkSync(designs);
+  writeFileSync(designs, 'A file');
+  await refused();
+  unlinkSync(designs);
+  mkdirSync(join(designs, '.versions'), { recursive: true });
+  assert.deepEqual(await scan(), { status: 200, body: { files: [], truncated: false } });
+  // Root reads a folder whatever its mode.
+  if (process.getuid?.() !== 0) {
+    chmodSync(designs, 0o000);
+    try { await refused(); } finally { chmodSync(designs, 0o755); }
+    // A folder below it that cannot be read cuts the list short instead.
+    mkdirSync(join(designs, 'closed'), { mode: 0o000 });
+    assert.deepEqual(await scan(), { status: 200, body: { files: [], truncated: true } });
+    chmodSync(join(designs, 'closed'), 0o755);
+  }
+  rmSync(designs, { recursive: true });
+  assert.deepEqual(await scan(), { status: 200, body: { files: [], truncated: false } });
 });
 
 test('missing HTML preserves descendants and cannot bypass the archive budget', async (t) => {

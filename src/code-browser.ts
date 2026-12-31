@@ -25,7 +25,7 @@ export type EntryKind = 'file' | 'directory' | 'link' | 'unavailable';
  * follows a symbolic link.
  */
 export interface BrowserFiles {
-  /** Whether `path` is a symbolic link; throws when nothing is there. */
+  /** Whether `path` is a symbolic link; throws with the code ENOENT when nothing is there. */
   isLink(path: string): Promise<boolean>;
   /** `path` with every link resolved. */
   canonical(path: string): Promise<string>;
@@ -127,6 +127,8 @@ export function localFiles(protectedPaths: () => string[]): BrowserFiles {
   };
 }
 
+/** Nothing is at the path, as opposed to something that cannot be read. */
+export class MissingPath extends Error {}
 const unavailable = () => new Error('This path is unavailable or is a symbolic link.');
 // A failed read is an unavailable path, unless the device it is on cannot be reached.
 const closed = (error: unknown) => readFailure(error, unavailable().message);
@@ -154,7 +156,9 @@ export async function directory(files: BrowserFiles, root: string, folder: strin
     const entries = all.slice(0, ENTRY_LIMIT);
     entries.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name));
     return { entries, truncated: all.length > ENTRY_LIMIT };
-  } catch (error) { throw closed(error); }
+  } catch (error) {
+    throw (error as NodeJS.ErrnoException).code === 'ENOENT' ? new MissingPath(unavailable().message) : closed(error);
+  }
 }
 
 /** A preview tab can name a working file outside the bounded design listing. */

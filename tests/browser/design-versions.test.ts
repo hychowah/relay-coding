@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseDevices } from '../../src/devices.ts';
@@ -253,7 +253,7 @@ for (const place of ['this computer', 'a device']) test(`on ${place}, the canvas
   await design.click();
   const canvas = page.getByRole('dialog', { name: 'Design canvas' });
   const list = canvas.getByRole('list', { name: 'Designs' }), some = canvas.getByText('Only some designs could be listed.');
-  const refused = canvas.getByText('The designs could not be read.');
+  const refused = canvas.getByText('This path is unavailable. It may have moved or be a symbolic link.');
   await canvas.getByLabel(/^Design file: /).click();
   await list.waitFor();
   if (!remote) await canvas.getByRole('button', { name: 'New design', exact: true }).waitFor();
@@ -271,12 +271,16 @@ for (const place of ['this computer', 'a device']) test(`on ${place}, the canvas
   };
 
   // A failed read keeps the last good list, so the canvas stays open and its menu says what went wrong.
-  await page.route('**/browser/designs?*', (route) => route.fulfill({ status: 502, json: { error: 'The designs could not be read.' } }));
-  await refresh();
-  await refused.waitFor();
-  assert.equal(await list.getByRole('button').count(), 3);
-  await seen(refused);
-  await page.unroute('**/browser/designs?*');
+  // Root reads a folder whatever its mode.
+  if (process.getuid?.() !== 0) {
+    chmodSync(folder, 0o000);
+    try {
+      await refresh();
+      await refused.waitFor();
+      assert.equal(await list.getByRole('button').count(), 3);
+      await seen(refused);
+    } finally { chmodSync(folder, 0o755); }
+  }
 
   // The next good read clears it. The listing stops at 200 designs.
   write(4, 201);

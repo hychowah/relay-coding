@@ -3,7 +3,7 @@
 // Verified only against these stand-ins; docs/development.md has the manual procedure against a real device.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseTargets, type Target } from "../src/config.ts";
@@ -286,6 +286,30 @@ test("a device's repository whose Git data is in a folder of its own works in it
   renameSync(join(folder, ".git"), join(folder, ".git-local"));
   writeFileSync(join(folder, ".git"), "gitdir: .git-local\n");
   assert.deepEqual(await (await reopen(t, stand)).trees("a", REMOTE_WORKSPACE), [{ folder: `a:${REMOTE_WORKSPACE}`, branch: "main", gitName: `a:${REMOTE_WORKSPACE}/.git-local` }]);
+});
+
+test("a device's .design that cannot be read is an error, and a missing one is not", { skip }, async (t) => {
+  const { request, route, stand } = await withDevices(t, { a: {} }, () => [workspace("arm", "a")]);
+  const root = stand.devices.a.workspace, designs = join(root, ".design");
+  repository(root, "workspace");
+  const scan = async () => {
+    const response = await request(route("arm", "designs", { worktree: `a:${REMOTE_WORKSPACE}` }));
+    return { status: response.status, body: await response.json() };
+  };
+  const refused = { status: 404, body: { error: "This path is unavailable. It may have moved or be a symbolic link." } };
+  assert.deepEqual(await scan(), { status: 200, body: { files: [], truncated: false } });
+  symlinkSync(".", designs);
+  assert.deepEqual(await scan(), refused);
+  unlinkSync(designs);
+  writeFileSync(designs, "A file");
+  assert.deepEqual(await scan(), refused);
+  unlinkSync(designs);
+  mkdirSync(designs);
+  if (process.getuid?.() !== 0) {
+    chmodSync(designs, 0o000);
+    try { assert.deepEqual(await scan(), refused); } finally { chmodSync(designs, 0o755); }
+  }
+  assert.deepEqual(await scan(), { status: 200, body: { files: [], truncated: false } });
 });
 
 test("a device reports design revisions without opening its archive", { skip }, async (t) => {

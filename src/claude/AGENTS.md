@@ -27,10 +27,6 @@ for every file that touches this behaviour, not only the files in this folder.
   way, once per send. A worker in a turn or at a prompt keeps its run. A resume never
   carries the message; it is delivered only to the worker the resume confirmed. A send delivers only through the selected Claude Code worker’s daemon socket.
   A missing worker or a refused send keeps the draft for the user.
-- The composer's **Keep running when idle** writes Claude's native pin under its
-  own pin-file lock, for the checked saved background job, only on a Claude Code
-  version whose pin code was read and listed. Another version shows the setting
-  greyed out with its version. The sidebar pin is separate.
 - A tool permission request from Claude Code's PermissionRequest hook (which the
   user adds to Claude Code's settings by hand; this app never edits them) is held
   in `src/claude/claude-permissions.ts` only for the conversation's own background

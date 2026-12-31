@@ -44,7 +44,7 @@ several parts needs each of their guides.
 
 | What you touch | Read first |
 |---|---|
-| Claude Code: starting, sending, resuming or stopping, the model and effort picker, **Keep running when idle**, permission requests, process records, the daemon control key | [src/claude/AGENTS.md](src/claude/AGENTS.md) |
+| Claude Code: starting, sending, resuming or stopping, the model and effort picker, permission requests, process records, the daemon control key | [src/claude/AGENTS.md](src/claude/AGENTS.md) |
 | Codex: the shared app-server, its model list and account usage, sends, approvals, questions, title requests, the page assistant's private app-server, conversations on a device | [src/codex/AGENTS.md](src/codex/AGENTS.md) |
 | Antigravity: agy's files, `agy acp`, models, usage, modes, queued messages, permission requests | [src/antigravity/AGENTS.md](src/antigravity/AGENTS.md) |
 | OpenCode: its database, this app's own `opencode serve`, modes, sends, approvals and questions, a session busy in another program | [src/opencode/AGENTS.md](src/opencode/AGENTS.md) |
@@ -115,9 +115,9 @@ hosts). The coding mailbox follows its own guide.
 - Reading a conversation reads its transcript file, found
   only by a checked conversation id, and starts or attaches nothing. For a Claude
   Code background job it also reads the model and effort saved in that job's
-  state, checked as for the pin (`src/claude/AGENTS.md`) and only on a Claude Code version whose format
+  state, only when that state names this conversation and only on a Claude Code version whose format
   was read (or, for a build whose code cannot be read, observed by hand); nothing
-  else of that file leaves `src/claude/claude-retention.ts`. For the page assistant's
+  else of that file leaves `src/claude/claude-saved-job.ts`. For the page assistant's
   session it also answers whether that job still holds the no-tools settings it was
   started with, yes or no. For any Claude Code
   conversation it also reads the plan Claude Code keeps for it, one file by fixed

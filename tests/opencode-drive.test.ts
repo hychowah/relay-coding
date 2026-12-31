@@ -1,53 +1,18 @@
 // Driving OpenCode conversations (opencode-drive.ts): no message goes out twice, one that is not known to have arrived is
 // said to be so, and only what a card shows whole is approved. The server is the stand-in, the database synthetic.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
+import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
-import { createOpencodeDrive } from "../src/opencode/opencode-drive.ts";
 import { createOpencodeConversations } from "../src/opencode/opencode-conversations.ts";
 import { matches, type OpencodeMode } from "../src/opencode/opencode-modes.ts";
-import { createOpencodeServer, type Rule } from "../src/opencode/opencode-server.ts";
-import { OpencodeChoices, OpencodeSends } from "../src/store.ts";
-import { opencodeId, opencodeStore } from "./fixture.ts";
-import { standInOpencode } from "./opencode-stand-in.ts";
-
-delete process.env.XDG_RUNTIME_DIR; // no scope of the user's own systemd
+import type { Rule } from "../src/opencode/opencode-server.ts";
+import { OpencodeQueued, OpencodeSends } from "../src/store.ts";
+import { opencodeId } from "./fixture.ts";
+import { until, world } from "./opencode-world.ts";
 
 const OWN: Rule[] = [{ permission: "*", pattern: "*", action: "allow" }];
-async function until(check: () => unknown) {
-  for (let tries = 0; !check(); tries++) {
-    if (tries > 400) throw new Error("timed out");
-    await new Promise((done) => setTimeout(done, 10));
-  }
-}
-function world(t: TestContext) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "opencode-drive-"))), root = join(dir, "store"), folder = join(dir, "notes"), dataDir = join(dir, "data");
-  mkdirSync(folder);
-  const store = opencodeStore(root), opencode = standInOpencode(t, dir, root);
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  /** The app; another one over the same folders is the app after a restart. */
-  const app = (confirm = 5_000, lost = 300_000, answer = 30_000) => {
-    const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10, answer } });
-    const drive = createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), choices: new OpencodeChoices(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
-    return { ...drive, send: (id: string, message: { text: string; requestId: string }, free = () => {}) => drive.send(id, message, free) };
-  };
-  const rows = (query: string, ...values: string[]) => { const database = new DatabaseSync(join(root, "opencode.db"), { readOnly: true, timeout: 2_000 }); try { return database.prepare(query).all(...values); } finally { database.close(); } };
-  const texts = (id: string) => rows("SELECT p.data FROM part p WHERE p.session_id = ? ORDER BY p.time_created, p.id", id).map(({ data }) => JSON.parse(data as string).text);
-  const prompts = () => opencode.requests().filter(({ path }) => path.endsWith("/prompt_async"));
-  const drive = app();
-  /** A session this app started, whose first message is "First". */
-  const started = async (mode: OpencodeMode = "own-rules") => {
-    const outcome = await drive.start(folder, "First", mode);
-    assert.equal(outcome.kind, "started");
-    return (outcome as { conversationId: string }).conversationId;
-  };
-  return { dir, root, folder, store, opencode, app, drive, started, rows, texts, prompts, sent: () => opencode.requests().filter(({ method }) => method !== "GET").length,
-    put: async (state: Parameters<typeof opencode.put>[0]) => { await opencode.put(state); await opencode.event(folder, "session.status"); } };
-}
 
 test("a session starts in each mode with its agent, and Ask first with its rules", async (t) => {
   const { drive, folder, opencode, rows, texts, started } = world(t);
@@ -434,13 +399,13 @@ test("a turn that runs shows, also after a restart; it takes no message until it
 });
 
 test("after a restart a turn of this app's is not idle before its server has said so, and not for ever when none does", async (t) => {
-  const { app, root, opencode, started, put, store } = world(t), id = await started(), foreign = opencodeId("ses", 902), old = Date.now() - 20 * 60_000;
+  const { app, dir, root, opencode, started, put, store } = world(t), id = await started(), foreign = opencodeId("ses", 902), old = Date.now() - 20 * 60_000;
   await put({ status: { [id]: { type: "busy" } } });
   store.session(foreign, { at: old });
   store.message(foreign, 1, old, { role: "assistant", time: { created: old } });
   /** The status at the first look after a restart, and once the server was asked; each change is told to the page. */
   const restarted = async (answer?: number) => {
-    const drive = app(undefined, undefined, answer), { read } = createOpencodeConversations(root, drive, { kept: () => undefined }, { mayAsk: () => false, of: () => ({}) });
+    const drive = app(undefined, undefined, answer), { read } = createOpencodeConversations(root, drive, { kept: () => undefined }, { mayAsk: () => false, of: () => ({}) }, new OpencodeQueued(join(dir, "data")));
     const status = async (session: string) => (await read(session))!.listed.activity.status;
     let told = 0;
     drive.onChange(id, () => { told++; });

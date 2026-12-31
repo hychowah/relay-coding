@@ -57,11 +57,19 @@ export interface OpencodeDrive {
   reply(id: string, requestId: string, reply: { text: string } | { decline: true }): Promise<"done" | "gone" | { refused: string }>;
   /** Undefined when this app's server holds nothing for it, as for a session that was only opened. */
   live(id: string): OpencodeLive | undefined;
+  /** Whether OpenCode is known to have the message of this request: the last one, the one that arrived before it, or one that a
+      later message went past. Asks no server. */
+  arrived(id: string, requestId: string): boolean;
+  /** Whether this app's server runs. */
+  awake(): boolean;
   /** This app just started, and the server from before has not said yet what runs: `live` does not know either. It ends once
       the server has answered for each of its folders, or is gone, or has not answered for a while. */
   finding(): boolean;
   onChange(id: string, listener: () => void): () => void;
 }
+
+/** Nothing was sent, and the message can go out later: the session works, waits for the user or for another message. */
+export class NotNow extends RpcUnavailable {}
 
 // `late`: how long a message can still be stored after an error, which may be the turn's before it. `lost`: after this an
 // open message no longer holds back the next one.
@@ -179,7 +187,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   /** One message at a time in a conversation. A second press of the same one waits for the first. */
   function alone<T>(id: string, requestId: string, work: () => Promise<T>): Promise<T> {
     const going = sending.get(id);
-    if (going) return going.requestId === requestId ? going.done as Promise<T> : Promise.reject(new RpcUnavailable(SENDING));
+    if (going) return going.requestId === requestId ? going.done as Promise<T> : Promise.reject(new NotNow(SENDING));
     const done = work().finally(() => { sending.delete(id); changed(id); });
     sending.set(id, { requestId, done });
     changed(id);
@@ -253,8 +261,8 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   /** Sends `text` once and waits until OpenCode stored it. */
   async function write(api: OpencodeApi, { id, folder, agent, model, tools, text, requestId }: { id: string; folder: string; agent: string; model?: opencode.Model; tools?: Record<string, boolean>; text: string; requestId: string }) {
     const last = sends.get(id), passed = [...last?.passed ?? [], ...last?.state === "open" ? [{ requestId: last.requestId, messageId: last.messageId }] : []];
-    const arrived = last?.state === "sent" ? last.messageId : last?.arrived;
-    const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, at: Date.now(), state: "open", ...(passed.length ? { passed } : {}), ...(arrived ? { arrived } : {}) };
+    const arrived = last?.state === "sent" ? { arrived: last.messageId, arrivedFor: last.requestId } : { arrived: last?.arrived, arrivedFor: last?.arrivedFor };
+    const record: OpencodeSend = { requestId, messageId: messageId(), server: api.server, at: Date.now(), state: "open", ...(passed.length ? { passed } : {}), ...(arrived.arrived ? arrived : {}) };
     try { sends.set(id, record); } catch { throw new RpcUnavailable("This app could not save that it sends this message, so it did not send it"); }
     await confirm(id, record, () => api.prompt(folder, id, { messageId: record.messageId, agent, model, tools, text }));
   }
@@ -391,12 +399,18 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
       return "done";
     },
 
+    arrived(id, requestId) {
+      const last = sends.get(id), one = last?.requestId === requestId ? last : last?.passed?.find((passed) => passed.requestId === requestId);
+      return !!last && (last.arrivedFor === requestId || (one === last && last.state === "sent") || (!!one && !!isThere(id, one)));
+    },
+
     sent(id, message) {
       const { messageId, arrived, passed = [] } = sends.get(id) ?? {};
       return [messageId, arrived, ...passed.map((one) => one.messageId)].includes(message);
     },
 
     send: (id, { text, requestId }, free) => alone(id, requestId, async () => {
+      if (sends.get(id)?.arrivedFor === requestId) return;
       const earlier = sends.get(id), repeats = earlier?.requestId === requestId && earlier.state === "open";
       if (earlier?.requestId === requestId && (earlier.state === "sent" || isThere(id, earlier))) { settle(id, earlier, "sent"); return; }
       // One that a later message went past is never sent again either.
@@ -415,7 +429,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
         await server.use(folder, async (api) => {
           const last = sends.get(id), fate = last && fateOf(id, last, api.server);
           if (last?.requestId === requestId && fate !== "nothing") return fate === "sent" ? undefined : confirm(id, last);
-          if (fate === "open" && Date.now() - last!.at < waits.lost) throw new RpcUnavailable(UNRESOLVED);
+          if (fate === "open" && Date.now() - last!.at < waits.lost) throw new NotNow(UNRESOLVED);
           const goesOut = () => {
             const session = read(), next = nextOf(id, session);
             // Said once, and before anything goes out: the choice may have been a stricter mode.
@@ -426,9 +440,9 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
           const first = goesOut(), { model, effort } = first.next, has = settingsOf(first.session);
           await needOffer(api, folder, { model, effort: model === has.model && effort === has.effort ? undefined : effort }, AT_BOX);
           const now = await before(api.state(folder));
-          if ([...now.approvals, ...now.questions].some(({ session }) => top(session) === id)) throw new RpcUnavailable(HELD);
-          if (now.running.some((session) => top(session) === id)) throw new RpcUnavailable(BUSY);
-          if (fate === "open") { const there = isThere(id, last!); if (there) settle(id, last!, "sent"); else if (there === undefined) throw new RpcUnavailable(UNRESOLVED); }
+          if ([...now.approvals, ...now.questions].some(({ session }) => top(session) === id)) throw new NotNow(HELD);
+          if (now.running.some((session) => top(session) === id)) throw new NotNow(BUSY);
+          if (fate === "open") { const there = isThere(id, last!); if (there) settle(id, last!, "sent"); else if (there === undefined) throw new NotNow(UNRESOLVED); }
           free();
           // Read only now: another program may have ended a turn meanwhile, with another agent or model.
           const { session, next } = goesOut(), { mode } = next, held = modeOf(session);
@@ -521,6 +535,8 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     },
 
     finding: () => finding,
+
+    awake: () => !!server.current(),
 
     onChange(id, listener) {
       const all = listeners.get(id) ?? listeners.set(id, new Set()).get(id)!;

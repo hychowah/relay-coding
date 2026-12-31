@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { fromSession, mailboxLog, type MailboxState } from "../src/mailbox-log.ts";
 import { delivered, openLog, postStatus, record, Undelivered, type Address, type Message } from "../packages/coding-mailbox/src/message-log.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
+import { opencodeId } from "./fixture.ts";
 import { askUser, closeQuestion } from "../packages/coding-mailbox/src/user-questions.ts";
 
 const someone = () => `claude:${randomUUID()}` as Address;
@@ -183,5 +184,7 @@ test("a prompt the mailbox delivered is told from the user's own, in the mailbox
     assert.ok(fromSession(envelope(from, "Do it.", { messageId: randomUUID() })));
     assert.ok(fromSession(envelope(from, "Do it.", { messageId: randomUUID(), start: true, role: "orchestrator:/srv/relay" })));
   }
-  for (const own of ["Do it.", "Sent by post, it never came.", `What is this?\nSent by Claude session ${randomUUID()}`]) assert.ok(!fromSession(own));
+  const opencode = opencodeId("ses", 0xab);
+  assert.ok(fromSession(envelope(`opencode:${opencode}` as Address, "Do it.", { messageId: randomUUID() })));
+  for (const own of [`Sent by Claude session ${opencode}`, `Sent by OpenCode session ${randomUUID()}`, "Do it.", "Sent by post, it never came.", `What is this?\nSent by Claude session ${randomUUID()}`]) assert.ok(!fromSession(own));
 });

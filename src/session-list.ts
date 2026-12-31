@@ -11,9 +11,9 @@ type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "rep
   & { agent: Agent; running: boolean; title: string; pinned: boolean; assistant?: true };
 // `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach, and `assistant` the
 // page assistant's, which no other session is to write to (mentions.js).
-export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, pinned, replyRevision, assistant }: Row) => ({
+export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, held, pinned, replyRevision, assistant }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
-    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(asked ? { asked } : {}), ...(pinned ? { pinned } : {}),
+    ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(asked ? { asked } : {}), ...(held ? { held } : {}), ...(pinned ? { pinned } : {}),
     ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}), ...(assistant ? { assistant } : {}) });
 
 // A row's own identity, the same in every listing: its conversation's agent and id.
@@ -21,8 +21,8 @@ const activityKey = (row: Row) => `${row.agent}:${row.id}`;
 
 /** Visible workspaces in menu order, with their worktrees refreshed for the sessions' folders. */
 type Placement = (folders: string[]) => Promise<{ id: string; folders: string[] }[]>;
-/** Whether a conversation waits for the user: a prompt, an approval or a question. */
-export const needsUser = (row: SessionActivity) => !!row.asking || row.status === "waiting" || row.status === "blocked";
+/** Whether a conversation waits for the user: a prompt, an approval, a question, or messages to it that stopped. */
+export const needsUser = (row: SessionActivity) => !!row.asking || !!row.held || row.status === "waiting" || row.status === "blocked";
 const live = (row: SessionActivity) => needsUser(row) || row.status === "running";
 async function activityByWorkspace(rows: Row[], latest: Map<string, number>, place: Placement) {
   const spaces = await place([...latest.keys()]);
@@ -68,8 +68,8 @@ export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryA
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement, assistantFolder?: string) {
-  const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked } }: Listed): Row =>
-    ({ agent, id, title: names.get(agent, id) ?? (folder === assistantFolder ? ASSISTANT : title), ...(folder === assistantFolder ? { assistant: true as const } : {}), folder, running, lastWriteAt, replyRevision, status, asking, asked, pinned: pins.has(agent, id) });
+  const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked, held } }: Listed): Row =>
+    ({ agent, id, title: names.get(agent, id) ?? (folder === assistantFolder ? ASSISTANT : title), ...(folder === assistantFolder ? { assistant: true as const } : {}), folder, running, lastWriteAt, replyRevision, status, asking, asked, ...(held ? { held } : {}), pinned: pins.has(agent, id) });
   const candidates = () => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
     .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
   // Listings that overlap share one gathering, the costly part of each.
@@ -94,7 +94,7 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
           if (revision !== undefined && messages && !await messages.since(revision).catch(() => true)) return "hand";
           // Only a conversation that still runs asks past this time (reply-questions.ts), and one whose agent cannot say
           // what runs may do so.
-          if (!row.asking && !warning && finishesAt <= now) return "cleanup";
+          if (!row.asking && !row.held && !warning && finishesAt <= now) return "cleanup";
         } };
     } };
   }

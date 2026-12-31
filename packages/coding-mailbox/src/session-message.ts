@@ -11,6 +11,7 @@ import { addressOf, atomically, logged, MESSAGE_KINDS, openLog, providerName, re
 import { defaultDirectory } from "./private-store.ts";
 import { addressOfRole, folderOf, holderOf, namedProject, roleTarget } from "./roles.ts";
 import { deliverToCodex as codexDelivery, RpcUnconfirmed } from "../../../src/codex/codex-delivery.ts";
+import { deliverToOpencode as opencodeDelivery, isOpencodeId } from "../../../src/opencode/opencode-delivery.ts";
 
 export const SESSION_BODY_LIMIT = 32_000;
 export const messageBody = z.string().min(1)
@@ -18,12 +19,12 @@ export const messageBody = z.string().min(1)
   .refine(text => /^[^\u0000\uD800-\uDFFF]*$/u.test(text), "Message contains NUL or an unpaired surrogate")
   .refine(text => !!text.trim(), "Empty message");
 
-const names = { codex: "Codex", claude: "Claude", antigravity: "Antigravity" };
+const names = { codex: "Codex", claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" };
 
 export const sessionInput = z.strictObject({
   // Checked in code: agy's schema validator takes only plain patterns.
-  sessionId: z.string().refine(to => roleTarget(to) ?? z.uuid().safeParse(to).success,
-    "Use a session UUID, or orchestrator:<project>").describe("The recipient's session UUID, or orchestrator:<project> for the orchestrator of a project, by its folder name or full path."),
+  sessionId: z.string().refine(to => roleTarget(to) ?? (z.uuid().safeParse(to).success || isOpencodeId(to)),
+    "Use a session UUID, an OpenCode session ID, or orchestrator:<project>").describe("The recipient's session UUID, for OpenCode its session ID (ses_…), or orchestrator:<project> for the orchestrator of a project, by its folder name or full path."),
   provider: providerName.default("codex").describe("Recipient provider. Defaults to codex. Not used for orchestrator:<project>."),
   resume: z.boolean().default(true).describe("Reopen the same saved session if stopped. Set false for live-only delivery."),
   body: messageBody.max(SESSION_BODY_LIMIT),
@@ -52,9 +53,8 @@ export function prepareMailboxEnvironment() {
 
 /** The session a tool call or shell runs in, from the ID its provider gave the mailbox. */
 export function callerAddress(provider: Provider, id: unknown): Address {
-  const checked = z.uuid().safeParse(id);
-  if (!checked.success) throw new Error(`${names[provider]} did not supply a valid sender session ID.`);
-  return addressOf(provider, checked.data);
+  try { return addressOf(provider, id as string); }
+  catch { throw new Error(`${names[provider]} did not supply a valid sender session ID.`); }
 }
 
 const parts = (session: Address) => {
@@ -67,15 +67,16 @@ const parts = (session: Address) => {
  * sender holds, which takes the reply, so a reply after a handover reaches the next orchestrator. `kind` only when the
  * sender set one. `start`: it is the first message of a session started for it, so its message ID is that session's
  * start ID.
- * `plainReply`: the recipient's own answer is returned to the sender without a tool.
+ * `plainReply`: the recipient's own answer is returned to the sender without a tool. `noHelper`: the shell helper is not
+ * offered, because it could not tell who sends there.
  */
-export function envelope(from: Address, body: string, { messageId, role, inReplyTo, kind, start, plainReply }:
-  { messageId: string; role?: string; inReplyTo?: string; kind?: MessageKind; start?: boolean; plainReply?: boolean }) {
+export function envelope(from: Address, body: string, { messageId, role, inReplyTo, kind, start, plainReply, noHelper }:
+  { messageId: string; role?: string; inReplyTo?: string; kind?: MessageKind; start?: boolean; plainReply?: boolean; noHelper?: boolean }) {
   const { provider, id } = parts(from);
   const reference = [...(inReplyTo ? [`Reply to ${inReplyTo}`] : []), `Message ID ${messageId}`, ...(kind ? [`Kind ${kind}`] : [])].join(" · ");
   const hints = plainReply ? ["Reply in plain text. The mailbox will return your final response to the sender."]
     : [`To reply, use send_to_session with ${role ? `sessionId ${role}` : `provider ${provider}, sessionId ${id}`} and inReplyTo ${messageId}.`,
-      `If the tool is unavailable, pass ${role ?? from} and ${messageId} to the Node helper at ${script} with the reply on stdin.`];
+      ...(noHelper ? [] : [`If the tool is unavailable, pass ${role ?? from} and ${messageId} to the Node helper at ${script} with the reply on stdin.`])];
   const started = `Start ID ${messageId}. Before any other work, call post_status with this startId. If it answers with an error, stop and report it.`;
   return [`Sent by ${names[provider]} session ${id}`, body, [reference, ...(start ? [started] : []), ...(inReplyTo && !start ? [] : hints)].join("\n")].join("\n\n");
 }
@@ -96,8 +97,9 @@ export async function sendToSession(from: Address, input: z.input<typeof session
     const sender = parts(from), senderRole = await roleHeld(db, from);
     const receipt = { messageId, senderProvider: sender.provider, sender: sender.id };
     const named = roleTarget(sessionId);
-    let to = addressOf(provider, sessionId), role: string | undefined;
-    if (named) {
+    let to: Address, role: string | undefined;
+    if (named === undefined) to = addressOf(provider, sessionId);
+    else {
       if (db instanceof Error) throw new Undelivered("failed", db.message, { cause: db });
       const { project, main, session } = await holderOrWait(db, named, message);
       if (!session) return { status: "waiting", ...receipt, recipient: addressOfRole(db, { project, main }) };
@@ -106,16 +108,20 @@ export async function sendToSession(from: Address, input: z.input<typeof session
     if (to === from) throw new Undelivered("failed", "Choose another session as the recipient.");
     const recipient = parts(to);
     const plainReply = recipient.provider === "antigravity";
-    const text = envelope(from, body, { messageId, role: senderRole, inReplyTo, kind, plainReply });
-    const details = await logged<object>(db, { ...message, to, role }, () =>
-      recipient.provider === "antigravity" ? deliverToAntigravity(recipient.id, messageId, text, resume, inReplyTo ? undefined : { provider: sender.provider, sessionId: sender.id, role: senderRole }, directory)
-        : recipient.provider === "claude" ? deliverToClaude(recipient.id, text, resume)
-        : deliverToCodex(recipient.id, messageId, text, resume));
+    const text = envelope(from, body, { messageId, role: senderRole, inReplyTo, kind, plainReply, noHelper: recipient.provider === "opencode" });
+    const details = await logged<object>(db, { ...message, to, role }, () => {
+      switch (recipient.provider) {
+        case "antigravity": return deliverToAntigravity(recipient.id, messageId, text, resume, inReplyTo ? undefined : { provider: sender.provider, sessionId: sender.id, role: senderRole }, directory);
+        case "claude": return deliverToClaude(recipient.id, text, resume);
+        case "codex": return deliverToCodex(recipient.id, messageId, text, resume);
+        case "opencode": return deliverToOpencode(recipient.id, { messageId, from, text, resume }, directory);
+      }
+    });
     return { status: "accepted", ...receipt, recipientProvider: recipient.provider, recipient: recipient.id, ...details };
   } catch (error) {
     if (!(error instanceof Undelivered)) throw error;
     const unlogged = error.notLogged ? ` This message is not logged as it went: ${error.notLogged}` : "";
-    throw new Error(`delivery_${error.outcome} for ${sessionId.toLowerCase()} (message ${messageId}): ${error.message}${unlogged}`, { cause: error });
+    throw new Error(`delivery_${error.outcome} for ${isOpencodeId(sessionId) ? sessionId : sessionId.toLowerCase()} (message ${messageId}): ${error.message}${unlogged}`, { cause: error });
   } finally {
     if (!(db instanceof Error)) db.close();
   }
@@ -158,8 +164,16 @@ async function deliverToCodex(recipient: string, messageId: string, text: string
   }
 }
 
+/** The app sends it, because it alone knows whether the session works, and holds it until its turn ends (`queued`). */
+async function deliverToOpencode(recipient: string, message: { messageId: string; from: Address; text: string; resume: boolean }, directory: string) {
+  try { return { delivery: await opencodeDelivery(directory, recipient, message) }; }
+  catch (error) { throw new Undelivered(error instanceof RpcUnconfirmed ? "unknown" : "failed", (error as Error).message, { cause: error }); }
+}
+
 if (import.meta.main) {
   try {
+    // Its shells inherit the markers of the program OpenCode was started from, which would make another session the sender.
+    if (process.env.OPENCODE || process.env.OPENCODE_PID) throw new Error("This helper cannot tell which OpenCode session it runs in, so it sends nothing. Use the send_to_session tool.");
     const { values, positionals } = parseArgs({ options: { resume: { type: "boolean" }, from: { type: "string" }, kind: { type: "string" } }, allowNegative: true, allowPositionals: true });
     if (!positionals.length || positionals.length > 2) throw new Error("Usage: node session-message.ts [--resume|--no-resume] [--from codex|claude|antigravity] [--kind <kind>] [provider:]session-id|orchestrator:<project> [original-message-id], with the body on stdin.");
     const [address, inReplyTo] = positionals;
@@ -169,7 +183,7 @@ if (import.meta.main) {
     const recipient = toRole ? address : address.slice(colon + 1);
     const kind = z.enum(MESSAGE_KINDS).optional().parse(values.kind, { error: () => `Use one of these kinds: ${MESSAGE_KINDS.join(", ")}.` });
     const identities = { codex: process.env.CODEX_THREAD_ID, claude: process.env.CLAUDE_CODE_SESSION_ID,
-      antigravity: process.env.ANTIGRAVITY_CONVERSATION_ID };
+      antigravity: process.env.ANTIGRAVITY_CONVERSATION_ID, opencode: undefined };
     const hosts = Object.keys(identities).filter(name => identities[name as Provider]);
     if (!values.from && hosts.length > 1) throw new Error("Multiple providers are present. Select this shell’s provider with --from.");
     const from = providerName.parse(values.from ?? hosts[0] ?? "codex");

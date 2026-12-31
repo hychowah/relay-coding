@@ -138,6 +138,8 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => request(path, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", ...headers } });
   return { app, codex, opencode, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket, restart,
+    /** A message the coding mailbox hands over for an OpenCode conversation. */
+    take: (...handed: Parameters<typeof app.takeForOpencode>) => app.takeForOpencode(...handed),
     /** What the server's timer does for the orchestrators. */
     check: () => app.check() };
 }

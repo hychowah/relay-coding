@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { agentNames, isConversationId, type Agent } from "../src/config.ts";
 import { createOpencodeConversations } from "../src/opencode/opencode-conversations.ts";
+import { OpencodeQueued } from "../src/store.ts";
 import { claudeLines, gitTarget, OPENCODE_SECRET, opencodeId, opencodeStore, setup, transcript, updateStream } from "./fixture.ts";
 
 const MINUTE = 60_000, ses = (n: number) => opencodeId("ses", n), url = (n: number) => `/api/conversations/opencode/${ses(n)}`;
@@ -295,7 +296,7 @@ test("a session works while its turn is open and it or a subagent wrote lately, 
 test("for an action, an open turn runs however quiet it is, and a session at rest may need the user", async (t) => {
   const { dir, store, repo } = await setUp(t), at = Date.now() - 20 * MINUTE;
   // Every question counts here; which ones do is reply-questions.ts's own rule.
-  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { live: () => undefined, sent: () => false, finding: () => false, next: () => undefined } as any, { kept: () => undefined }, { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} });
+  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { live: () => undefined, sent: () => false, finding: () => false, next: () => undefined } as any, { kept: () => undefined }, { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} }, new OpencodeQueued(join(dir, "data")));
   for (const n of [1, 2, 3]) store.session(ses(n), { folder: repo, at });
   store.message(ses(1), 1, at, { role: "assistant", time: { created: at } }, [{ type: "text", text: "Working" }]);
   store.answer(ses(2), 2, at, [{ type: "text", text: "Shall I go on?" }]);
@@ -373,4 +374,69 @@ test("a store that is locked or not supported says so and leaves the other agent
   assert.equal((await listing()).sessions.length, 2);
   store.write((database) => database.exec("CREATE TABLE session_v2 (id TEXT)"));
   await says(/^This OpenCode version is not supported\./);
+});
+
+test("a message of another session waits in sight, and one that stops asks the user in the graph, with who sent it", async (t) => {
+  const { dir, repo, json, say, started, put, until, listing, texts, request, take } = await setUp(t), path = await started(), id = path.split("/").at(-1)!, messageId = randomUUID(), sender = randomUUID();
+  transcript(dir, "claude", sender, claudeLines.map((line) => ({ ...line, cwd: repo })));
+  const mail = { messageId, from: `claude:${sender}`, text: "Please check this.", resume: true };
+  await put({ status: { [id]: { type: "busy" } } });
+  await until(path, ({ status }) => status === "running");
+  assert.equal(await take(id, mail), "queued");
+  const { messageQueue, held } = (await json(path)).session;
+  assert.deepEqual([messageQueue, held], [{ queued: [{ requestId: messageId, from: mail.from, text: mail.text }], canHold: true }, undefined]);
+  // Stopping the session keeps the next message from starting it again.
+  assert.deepEqual(await say(`${path}/stop`, {}), [200, { ok: true }]);
+  await put({ status: {} });
+  const stopped = (await until(path, ({ held, status }) => held && status === "idle")).session;
+  assert.match(stopped.messageQueue.error, /until you choose Go on/);
+  const row = (await listing()).sessions.find(({ conversation }: any) => conversation.id === id);
+  assert.deepEqual([row.held, (await json("/api/sessions")).activity.flatMap(({ waiting }: any) => waiting).includes(`opencode:${id}`)], [true, true]);
+  const [decision] = (await json("/api/graph")).forYou.decisions.filter(({ session }: any) => session === `opencode:${id}`);
+  assert.equal(decision.kind, "held");
+  assert.match(decision.says, /^A message waits for you to let it go on, from (“.+”|a Claude Code session)$/);
+  assert.doesNotMatch(JSON.stringify(decision), /Please check this/);
+  // The user's own message goes first, and then theirs on their word.
+  assert.equal((await say(`${path}/messages`, { text: "Mine.", requestId: randomUUID() }))[0], 200);
+  assert.deepEqual(await texts(path), ["First.", "Mine."]);
+  assert.deepEqual(await say(`${path}/queue`, { hold: false }), [200, { ok: true }]);
+  await until(path, ({ messageQueue }) => !messageQueue);
+  assert.deepEqual(await texts(path), ["First.", "Mine.", mail.text]);
+  assert.equal((await json("/api/graph")).forYou.decisions.filter(({ kind }: any) => kind === "held").length, 0);
+  // Taken out, it never goes.
+  await put({ status: { [id]: { type: "busy" } } });
+  await until(path, ({ status }) => status === "running");
+  const second = { ...mail, messageId: randomUUID(), text: "Not this." };
+  await take(id, second);
+  assert.deepEqual([await say(`${path}/queue`, { hold: true }), (await json(path)).session.held], [[200, { ok: true }], true]);
+  assert.deepEqual([(await say(`${path}/withdraw`, { requestId: second.messageId }))[0], (await say(`${path}/withdraw`, { requestId: second.messageId }))[0]], [200, 409]);
+  for (const [to, body] of [[path, {}], [`/api/conversations/claude/${sender}`, { hold: true }]] as const) assert.equal((await say(`${to}/queue`, body))[0], 400);
+  assert.equal((await request(`${path}/queue`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" }, body: "{}" })).status, 403);
+});
+
+test("another session's message waits for a terminal's turn without starting a server, and a session that is archived or a subagent's gets none", async (t) => {
+  const { repo, store, opencode, json, until, texts, take } = await setUp(t), at = Date.now(), mail = (text: string) => ({ messageId: randomUUID(), from: `claude:${randomUUID()}`, text, resume: true });
+  store.session(ses(1), { folder: repo, at });
+  store.message(ses(1), 1, at, { role: "assistant", time: { created: at } }, [{ type: "text", text: "Working" }]);
+  assert.deepEqual([await take(ses(1), mail("After it.")), opencode.starts().length], ["queued", 0]);
+  store.session(ses(2), { folder: repo, at, archived: at });
+  store.session(ses(3), { folder: repo, at, parent: ses(1) });
+  for (const n of [2, 3, 4]) await assert.rejects(take(ses(n), mail("Not here.")), /no longer in OpenCode/);
+  assert.equal(opencode.starts().length, 0);
+  // The turn ends in the terminal, and the message then starts this app's server.
+  store.answer(ses(1), 1, at, [{ type: "text", text: "Done." }]);
+  for (let tries = 0; tries < 60 && (await json(url(1))).session.messageQueue; tries++) await new Promise((done) => setTimeout(done, 250));
+  assert.deepEqual([await texts(url(1)), opencode.starts().length > 0], [["After it."], true]);
+});
+
+test("another session's message waits while OpenCode waits for the user's approval", async (t) => {
+  const { started, put, until, texts, take, say } = await setUp(t), path = await started(), id = path.split("/").at(-1)!;
+  await put({ status: { [id]: { type: "busy" } }, permission: [{ id: "per_1", sessionID: id, permission: "webfetch", patterns: ["https://example.org"], metadata: {}, always: [] }] });
+  const { session } = await until(path, ({ status }) => status === "waiting");
+  assert.equal(await take(id, { messageId: randomUUID(), from: `claude:${randomUUID()}`, text: "After it.", resume: true }), "queued");
+  assert.equal(session.held, undefined);
+  assert.deepEqual(await texts(path), ["First."]);
+  await put({ status: {}, permission: [] });
+  await until(path, ({ messageQueue }) => !messageQueue);
+  assert.deepEqual(await texts(path), ["First.", "After it."]);
 });

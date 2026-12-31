@@ -30,7 +30,10 @@ export const isSide = (value: unknown): value is Side => typeof value === "strin
 
 /** Whether a prompt in a transcript is a message of another session, by the first line the mailbox gives each one
     (`envelope` in packages/coding-mailbox/src/session-message.ts), and so not the user's own. */
-export const fromSession = (prompt: string) => UUID.test(/^\s*Sent by (?:Claude|Codex|Antigravity) session (\S+)\s*(?:\n|$)/.exec(prompt)?.[1] ?? "");
+export const fromSession = (prompt: string) => {
+  const [, name, id] = /^\s*Sent by (Claude|Codex|Antigravity|OpenCode) session (\S+)\s*(?:\n|$)/.exec(prompt) ?? [];
+  return name === "OpenCode" ? isConversationId("opencode", id) : UUID.test(id ?? "");
+};
 
 export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
 

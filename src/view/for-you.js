@@ -5,7 +5,7 @@
 // draft (answers.js): the conversation's own where it is the session's next message, else the card's.
 import { api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
-import { FollowUp, GroupReply } from './composer.js';
+import { FollowUp, GroupReply, MessageQueue } from './composer.js';
 import { cannotFor, LOST, lineFor, messageFor, postMessage, receiverFor } from './composer-send.js';
 import { ProjectAsk } from './project-ask.js';
 import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
@@ -196,6 +196,7 @@ function Request({ item, session, name, app, stamp, below, hold, failed, writing
   if (item.kind === 'approval') body = permissionRequest?.requestId === item.requestId ? html`<${PermissionRequest} request=${permissionRequest} ...${given} />` : step && html`<${Step} step=${step} ...${given} />`;
   else if (item.kind === 'follow-up') body = step && html`<${FollowUp} approval=${step.approval} failed=${failed} ...${given} />`;
   else if (item.kind === 'prompt') body = html`<p>${prompt?.reason || cannotSend || 'It waits at a prompt. Open the session to answer it.'}</p>`;
+  else if (item.kind === 'held') body = asks.messageQueue?.error && html`<${MessageQueue} queue=${asks.messageQueue} path=${pathOf(session)} refresh=${own.refresh} />`;
   else if (cannotSend) body = html`<p class="quiet">${cannotSend}</p>`;
   else if (item.kind === 'form') {
     if (prompt?.group?.id === item.requestId) body = html`<${GroupReply} group=${prompt.group} failed=${failed} ...${given} />`;

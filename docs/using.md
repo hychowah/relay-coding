@@ -239,6 +239,8 @@ off your list for good and sends nothing; a new question of that session comes a
   message fails, the second is not sent; if only the second fails, **Send it again** sends that one alone. When nobody can
   say whether a message arrived, look in the chat and choose **It arrived** or **It did not arrive**; nothing is sent again
   before you do. When Antigravity queues the first message, press **Tell this session** once it is delivered.
+- **Messages that wait**: what other sessions wrote to an OpenCode session does not go on without you. The card names who sent the
+  first message and why it stopped. **Go on** and **Remove** act at once.
   **Keep it in \<project>** tells the session to stay in its own project. **Dismiss** sends nothing. The card leaves when
   both sessions are told, or when the session takes the need out of its status before you asked. A project without an
   orchestrator has **Start orchestrator** instead, and a name the app cannot match to one project cannot be asked.
@@ -1157,8 +1159,8 @@ A message whose answer did not come back is not sent again: check the conversati
 - **OpenCode sessions** (1.x, from 1.18.32), started here or in a terminal on this computer. The sidebar lists each one whose
   folder matches, under OpenCode's own title, and opening one shows its messages, thinking, replies and tool steps from
   OpenCode's own database, read without starting or attaching anything. Pin, Rename, Finish and Not waiting work as for the other agents.
-  - **Your OpenCode settings run.** A start, a message, an answer or a stop here loads the folder's own OpenCode settings and
-    plugins, and those can run code. This happens as it does in the terminal, and **without a trust question**, because
+  - **Your OpenCode settings run.** A start, a message, an answer or a stop here, and a message another session sends to one,
+    loads the folder's own OpenCode settings and plugins, and those can run code. This happens as it does in the terminal, and **without a trust question**, because
     OpenCode has none. So start OpenCode only in a folder whose files you trust.
   - **Starting and sending.** **+** and a draft's **Start** start one, and **Send** continues one, also one from the terminal. Without
     a model chosen here, OpenCode uses its own. A later message here goes on with the model and effort the session last used, also when the terminal
@@ -1197,7 +1199,14 @@ A message whose answer did not come back is not sent again: check the conversati
     message box is replaced by a line that says so. This app knows it only from what was written lately, so it cannot see everything: an
     approval that waits in a terminal for over 15 minutes, or a turn that begins there in the same moment, does not stop a
     message from here, and then both work in the session.
-  - **No mailbox yet.** An OpenCode session cannot write to another session, ask another project or be an orchestrator, and an
+  - **Messages from other sessions.** Your other agents' sessions can write to an OpenCode session through the coding mailbox
+    while this app runs. A message wakes a sleeping session. While the session works or waits for you, the message waits
+    above the message box, up to 20 of them, also over a restart of this app. Your own message goes first; **Hold** keeps the others back
+    until you choose **Go on**, and **Remove** takes one out unsent. When one cannot go on, or you press **Stop**, all of them stop. The session
+    then says **Messages wait for you**, and **For you** shows who sent the first one, the reason, **Go on** and **Remove**.
+    When nobody can say whether a message arrived, **Go on** only looks for it; only when it did not arrive does another press send it.
+    The sender has already been told that its message was accepted, so it does not hear that it stopped or that you removed it.
+  - **No mailbox of its own yet.** An OpenCode session cannot write to another session, ask another project or be an orchestrator, and an
     @ mention cannot choose it.
   - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.
   - OpenCode's database does not say what runs. A session shows Working while its answer is unfinished and it, or a

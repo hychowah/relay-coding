@@ -26,6 +26,7 @@ import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
 import { createOpencodeConversations } from "./opencode/opencode-conversations.ts";
+import { listenForDeliveries } from "./opencode/opencode-delivery.ts";
 import { createOpencodeDrive, type OpencodeDrive } from "./opencode/opencode-drive.ts";
 import { MODE_CHOICES as OPENCODE_MODE_CHOICES, MODES as OPENCODE_MODES, isMode as isOpencodeMode, type OpencodeMode } from "./opencode/opencode-modes.ts";
 import { createOpencodeModels, type OpencodeModels } from "./opencode/opencode-models.ts";
@@ -36,7 +37,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isOrchestratorAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type OrchestratorAgent, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeChoices, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -462,7 +463,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
   const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels, replyQuestions, workspaces.permissionModeFor);
-  const opencodeConversations = createOpencodeConversations(opencodeRoot, opencode, opencodeModels, replyQuestions);
+  const opencodeConversations = createOpencodeConversations(opencodeRoot, opencode, opencodeModels, replyQuestions, new OpencodeQueued(dataDir));
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
     antigravity: antigravityConversations, opencode: opencodeConversations } satisfies Record<Agent, AgentConversations>;
@@ -858,7 +859,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || (listed.folder === assistantDir ? ASSISTANT : listed.title) || lastName(listed.folder),
       agent, agentName: agentNames[agent], ...(agent === "opencode" ? {} : { attachmentLimits: ATTACHMENT_LIMITS }),
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
-      startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}),
+      startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}), ...(listed.activity.held ? { held: true } : {}),
       ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
       ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), ...(instead ? { instead: { ...instead, ...(about ? { about } : {}) } } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
@@ -1318,11 +1319,24 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   app.post(`${CONVERSATION}/withdraw`, async (c) => {
     const { requestId } = await body(c);
-    if (c.req.param("agent") !== "antigravity" || typeof requestId !== "string")
-      return c.json({ error: "Expected an Antigravity follow-up ID." }, 400);
-    const id = c.req.param("id")!, taken = antigravity.withdraw(id, requestId);
+    const agent = c.req.param("agent"), id = c.req.param("id")!;
+    if ((agent !== "antigravity" && agent !== "opencode") || typeof requestId !== "string")
+      return c.json({ error: "Expected the ID of a message that waits in Antigravity or OpenCode." }, 400);
+    if (agent === "opencode") {
+      try { return opencodeConversations.queue.remove(id, requestId) ? c.json({ ok: true }) : c.json({ error: "This message is on its way, or no longer waits." }, 409); }
+      catch (error) { return c.json(failed("The message could not be removed", error), 500); }
+    }
+    const taken = antigravity.withdraw(id, requestId);
     if (taken === "unwritten") oneReceiver.withdrawn(sideOf({ agent: "antigravity", id }), requestId);
     return taken ? c.json({ ok: true }) : c.json({ error: "This message is no longer waiting." }, 409);
+  });
+  // The messages other sessions sent to an OpenCode conversation wait until the user lets them go on, or go on.
+  app.post(`${CONVERSATION}/queue`, async (c) => {
+    const { hold } = await body(c), id = c.req.param("id")!;
+    if (c.req.param("agent") !== "opencode" || typeof hold !== "boolean") return c.json({ error: "Choose whether the messages to an OpenCode session wait." }, 400);
+    try { if (hold) opencodeConversations.queue.hold(id); else opencodeConversations.queue.goOn(id); }
+    catch (error) { return c.json(failed("The choice could not be saved", error), 500); }
+    return c.json({ ok: true });
   });
   // A conversation's run stops (a Claude Code background session, Codex's turn, or the turn this app's agy process
   // runs) and the conversation stays.
@@ -1332,6 +1346,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "codex": return codex.stop(id);
       case "antigravity": return antigravity.stop(id);
       case "opencode":
+        opencodeConversations.queue.hold(id); // else the next message would start a turn at once
         if (await opencode.stop(id) === "idle") throw new Error("nothing that this app started runs in it");
         return;
       default: return noCase(agent);
@@ -1712,7 +1727,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // nothing and touch no conversation; one that fails or hangs changes only what is kept.
   // From then on the timer moves the orchestrators' handovers on, runs the page assistant's checks and notes the user's visits, with or without a screen (`check`).
   const check = async () => { await Promise.all([orchestrators.check(), visits.check(), assistant.check()]); };
-  return Object.assign(app, { check,
+  return Object.assign(app, { check, takeForOpencode: opencodeConversations.queue.take,
     warm() { antigravityModels.kept(); usage.start(); void check(); setInterval(() => { void check(); }, TIMER).unref(); } });
 }
 
@@ -1748,6 +1763,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     usageLog: new UsageLog(settings.dataDir),
     store: new DraftStore(settings.dataDir), folders: new FolderStore(settings.dataDir),
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
+  // The mailbox's messages to OpenCode sessions. Without this the app still runs, and the mailbox says that they fail.
+  await listenForDeliveries(resolve(settings.mailboxDir), app.takeForOpencode).catch((error) => console.warn(`Other sessions cannot write to OpenCode sessions now: ${(error as Error).message}.`));
   serve({ fetch: app.fetch, hostname: "127.0.0.1", port: settings.port },
     (info) => { console.log(`Coding sessions app listening on 127.0.0.1:${info.port}`); app.warm(); });
 }

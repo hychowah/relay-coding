@@ -358,6 +358,8 @@ sessions and messages in the synthetic database: starts in each mode, what becom
 confirmed, the same press twice, the model and effort a later message names, a model that is gone, a waiting choice, all six changes of mode (for a subagent too), restarts of this app, stops, and approvals and questions, a subagent's included. `tests/opencode.test.ts` drives the screen's routes over the same two
 stand-ins: starts, drafts, sends, answers, stops, what is refused, a session that another program works in, and an answer
 in For you that OpenCode cannot take; `tests/browser/opencode.test.ts` the **+** form, the message box, the graph's card, and the list of models with its search, in the message box (also on a phone), **+** and the graph's **New session**.
+`tests/opencode-queue.test.ts` covers other sessions' messages over the same stand-ins: order, restarts while one waits and after it arrived, the user's message first, one that is stored late, never or
+refused, Hold, Go on and Remove, and the socket to the mailbox. No real OpenCode got a message this way.
 One run with the real OpenCode, on 2026-12-31 with the user's yes: a second copy of the app with its own data folder, driven
 through its routes with five short messages to the user's default model. It showed:
 

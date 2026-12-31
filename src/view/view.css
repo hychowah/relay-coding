@@ -240,7 +240,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .badge.running { display: inline-flex; align-items: center; gap: 5px; background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); }
 .badge.unread, .badge.finished { color: var(--on-accent); background: var(--accent); }
 .badge.reply { color: var(--text); background: var(--raised); box-shadow: inset 0 0 0 1px var(--muted); }
-.badge.waiting, .badge.blocked { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+.badge.waiting, .badge.blocked, .badge.held { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
 .terminal-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .terminal-tab[hidden] { display: none; }
 .terminal-tab .line { margin: 0; padding: 6px 24px; }

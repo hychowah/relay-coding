@@ -84,8 +84,8 @@ export type ServerChange = { folder: string; failed?: { session: string; reason:
  * The one `opencode serve` this app runs. It listens on this computer only and outlives this app.
  *
  * The rule of folders: a request that names a folder loads that project's OpenCode settings and plugins, which run code.
- * So only the user's start, send, stop or answer brings a folder in, through `use`. Listing, opening or watching a
- * session asks only `current`, which starts nothing and refuses any folder `use` did not bring to this server.
+ * So only the user's start, send, stop or answer, or another session's message (opencode-queue.ts), brings a folder in,
+ * through `use`. Listing, opening or watching a session asks only `current`, which starts nothing and refuses any folder `use` did not bring to this server.
  */
 export interface OpencodeServer {
   /** Runs `work` with the server, which is started when none runs. Only for the user's start, send, stop or answer, in

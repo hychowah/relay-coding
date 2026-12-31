@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseWorkspace, claudeLines, gitTarget, opencodeId, opencodeStore, parent, setup, transcript } from '../fixture.ts';
-import { decide, graphScene } from './graph-scene.ts';
+import { decide, graphScene, tab } from './graph-scene.ts';
 import { servedPage } from './served-page.ts';
 
 test('an OpenCode session starts in a mode that says what it does, takes messages when it rests, and cannot be mentioned in another session', async (t) => {
@@ -217,4 +218,40 @@ test("+ and the graph's New session offer OpenCode's models, and say when the la
   await page.locator('.new-settings').getByRole('button', { name: 'Model: Default' }).click();
   await search.waitFor();
   await shot('graph-phone');
+});
+
+test('messages of other sessions wait at the message box, and one that is held asks in the graph who may let it go on', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, at = Date.now() - 600_000, id = opencodeId('ses', 1), store = opencodeStore(join(s.dir, 'opencode')), folder = join(s.dir, 'repo');
+  const shot = async (state: string) => { if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `mail-${state}.png`) }); };
+  store.session(id, { title: 'Trail notes', folder, at });
+  store.prompt(id, 1, at, 'List the trails.');
+  store.answer(id, 2, at + 1, [{ type: 'text', text: 'Two trails.' }]);
+  const mail = (text: string) => ({ messageId: randomUUID(), from: s.sides.lead, text, resume: true });
+  assert.equal(await s.take(id, mail('Check the first map.')), 'sent');
+  await s.opencode.put({ status: { [id]: { type: 'busy' } } });
+  await s.opencode.event(folder, 'session.status');
+  await s.openGraph();
+  for (const text of ['Check the <b>second</b> map.', 'Check the third map.']) while (await s.take(id, mail(text)) !== 'queued') await page.waitForTimeout(50);
+  await page.getByRole('button', { name: /Trail notes/ }).first().click();
+  await tab(page, 'Chat').click();
+  const queue = page.locator('.message-queue');
+  await queue.getByText('Queued (2)').waitFor();
+  await queue.getByText('Check the <b>second</b> map.').waitFor();
+  await shot('queued');
+  await queue.getByRole('button', { name: 'Hold', exact: true }).click();
+  await queue.getByText('Stopped (2)').waitFor();
+  await shot('held');
+  await s.opencode.put({ status: {} });
+  await s.opencode.event(folder, 'session.status');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^You, / }).click();
+  const card = await decide(page, '2 messages wait for you to let them go on, the first from the Repo orchestrator');
+  await shot('card');
+  await card.locator('li').filter({ hasText: 'third' }).getByRole('button', { name: 'Remove' }).click();
+  await card.getByText('Stopped (1)').waitFor();
+  await card.getByRole('button', { name: 'Go on', exact: true }).click();
+  const sent = () => s.opencode.requests().filter(({ path }) => path.endsWith('/prompt_async')).map(({ body }) => body.parts[0].text);
+  for (let tries = 0; tries < 100 && sent().length < 2; tries++) await page.waitForTimeout(100);
+  await card.waitFor({ state: 'detached' });
+  assert.deepEqual([sent(), s.failures], [['Check the first map.', 'Check the <b>second</b> map.'], []]);
 });

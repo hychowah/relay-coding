@@ -19,7 +19,7 @@ import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shar
 
 
 /** The kinds of decision that a conversation has its own controls for. */
-const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt'];
+const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt', 'held'];
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by

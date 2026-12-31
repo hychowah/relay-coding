@@ -9,6 +9,8 @@ export interface SessionActivity {
   /** What it asks, as the id Not waiting sets aside. Only with `asking`, and absent when Not waiting cannot clear it:
       a follow-up question or a held request is answered or dismissed on its own card. */
   asked?: string;
+  /** Messages other sessions sent it do not go on until the user says so (opencode-queue.ts). It can be so beside any status. */
+  held?: true;
   /** A message to it now would first start or load it in its folder, because nothing runs it. Absent while something
       does, and when that cannot be told. */
   needsFolder?: true;

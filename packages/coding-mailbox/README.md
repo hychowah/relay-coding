@@ -1,6 +1,6 @@
 # Coding mailbox
 
-A local MCP server that sends messages directly into Codex, Claude Code and Antigravity conversations by provider and session ID. Each provider can be a worker or an orchestrator. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator, the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
+A local MCP server that sends messages directly into Codex, Claude Code, Antigravity and OpenCode conversations by provider and session ID. Codex, Claude Code and Antigravity sessions can be a worker or an orchestrator; OpenCode sessions only receive messages so far. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator, the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
 
 ## Install for your user account
 
@@ -34,7 +34,7 @@ The worker sees “Sent by …” with the provider and session UUID followed by
 
 | What the sender sees | Meaning |
 | --- | --- |
-| `status: "accepted"`, message ID and recipient | The provider accepted the text. A Codex receipt includes a turn ID. Claude reports `sent` or `queued`. |
+| `status: "accepted"`, message ID and recipient | The provider accepted the text. A Codex receipt includes a turn ID. Claude and OpenCode report `sent` or `queued`. |
 | A reply from the expected worker referencing the original message ID | The worker acknowledged the message. The reply body carries its response. |
 | `status: "waiting"` and `orchestrator:<project>` | The project has no orchestrator now. The next one finds the message. |
 | `delivery_failed` and the recipient | Delivery failed before the provider accepted the text. The reason identifies the problem. |
@@ -49,6 +49,8 @@ The worker sees “Sent by …” with the provider and session UUID followed by
 **Claude Code.** Use a background worker as the recipient. A foreground Claude terminal can send messages. To receive there through Relay, run `/bg` in that terminal first. The bridge delivers through the Relay app's own Claude Code delivery module (`src/claude/claude-delivery.ts` in this repository), as the screen sends. A worker left on an earlier Claude Code build after an update is restarted once when it is idle. The mailbox looks for `claude` on the inherited PATH, then in `~/.local/bin`. Set `CLAUDE_PATH` to select a specific executable. The MCP subprocess inherits its Claude sender ID at startup, then drops the providers' session variables, so the `claude` commands it runs are not part of the sender's session. After `/clear`, reconnect coding-mailbox before sending from the new conversation. [Claude session identity](https://code.claude.com/docs/en/env-vars)
 
 **Codex.** Use sessions on the same local app-server daemon. The bridge uses the sender ID supplied with the MCP call. The default destination is the Unix control socket under `$CODEX_HOME/app-server-control` (normally `~/.codex/app-server-control`). For a custom daemon, set `CODING_MAILBOX_CODEX_SOCKET` in the MCP launch environment. The mailbox connects only to a socket owned by your user, closed to others, in a folder only you can write, as the Relay app does. A conversation another Codex program has open keeps its own settings. A conversation that runs on another device (started from the Relay app's coding sessions screen) is refused, because this daemon would run it on this computer; send to it from that screen.
+
+**OpenCode.** Use `{"provider":"opencode","sessionId":"ses_…"}`, with the ID exactly as written, because upper and lower case differ. The coding sessions app sends the message, so it must run; it listens on `opencode.sock` in the mailbox folder. `sent` means that OpenCode has the message, and `queued` that the app saved it and sends it once the session can take it. The user can hold or remove a queued message, or it can stop there, and the sender does not hear of it. The shell helper refuses to run inside OpenCode, because it cannot tell which session it is in. Sessions that started before this version cannot address OpenCode: open a fresh one.
 
 ### Antigravity workers
 

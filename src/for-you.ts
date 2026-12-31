@@ -7,7 +7,7 @@ import type { Opened } from "./agent-conversations.ts";
 import type { ShownNotes } from "./assistant-notes.ts";
 import type { Explained, Quoted } from "./assistant-report.ts";
 import { catchUpOf, type CatchUp } from "./catch-up.ts";
-import { agentNames } from "./config.ts";
+import { agentNames, type Agent } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
 import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.ts";
 import { SENDS, type AskRefusal } from "./project-asks.ts";
@@ -20,7 +20,7 @@ type What =
   /** Asked through the mailbox. `also`: what its reply asks at its end, when that is not in the question's own words. */
   | { kind: "question"; text: string; choices: string[]; files?: ShownFile[]; laterMessages: number; also?: string }
   /** `requestId`: the agent's own id of what it asks, by which its snapshot has it. */
-  | { kind: "approval" | "form" | "follow-up" | "prompt"; requestId: string }
+  | { kind: "approval" | "form" | "follow-up" | "prompt" | "held"; requestId: string }
   | { kind: "reply"; asked: string }
   | { kind: "project"; ask: GraphAsk }
   | { kind: "handover" }
@@ -52,7 +52,7 @@ export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"
 export type Asking = ReturnType<typeof asksIn>;
 interface Facts {
   waiting: GraphWaiting[];
-  graph: Pick<Graph, "projects">;
+  graph: Pick<Graph, "projects" | "quiet">;
   asking: ReadonlyMap<Side, Asking | undefined>;
   questions: AskedQuestion[]; // every one its session has not closed, settled here or not
   stands: Decisions["stands"];
@@ -63,6 +63,8 @@ interface Facts {
 /** `covers`: by a decision's id, what the assistant found that is the same matter, and so is not listed. */
 interface Listed { decisions: Decision[]; covers: Map<string, Quoted[]> }
 
+/** A title can be a whole prompt. */
+const short = (title: string) => title.length > 80 ? `${title.slice(0, 79)}…` : title;
 const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** Whether `text` has all of `part` in it, word for word. Nothing less alike counts: it may be another matter. */
 const saysToo = (text: string, part: string) => !!words(part) && ` ${words(text)} `.includes(` ${words(part)} `);
@@ -70,8 +72,12 @@ const saysToo = (text: string, part: string) => !!words(part) && ` ${words(text)
 const alike = (a: string, b: string) => [[a, b], [b, a]].some(([text, part]) => words(part!).length >= 8 && words(part!).includes(" ") && saysToo(text!, part!));
 const line = (text: string, otherwise: string) => text.replace(/\s+/g, " ").trim().slice(0, 300) || otherwise;
 
-/** A title can be a whole prompt. */
-const short = (title: string) => title.length > 80 ? `${title.slice(0, 79)}…` : title;
+/** What the graph calls the session that sent a message, or only its agent when the session is not there. */
+function senderIn({ projects, quiet }: Pick<Graph, "projects" | "quiet">, from: Side) {
+  const is = (session: GraphSession | undefined) => !!session && `${session.conversation.agent}:${session.conversation.id}` === from;
+  const lead = [...projects, ...quiet].find(({ orchestrator }) => is(orchestrator)), session = projects.flatMap(({ sessions }) => sessions).find(is);
+  return lead ? `the ${lead.name} orchestrator` : session?.title ? `“${short(session.title)}”` : `a ${agentNames[from.slice(0, from.indexOf(":")) as Agent]} session`;
+}
 
 /** The sessions that another one waits for, directly or through others. One of a circle waits for itself too. */
 function blockers(projects: Graph["projects"]) {
@@ -118,7 +124,7 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
   for (const item of waiting) if (item.kind === "request") {
     const { session, at } = item, one = asking.get(session);
     for (const ask of one ? one.asks : [{ id: `unread:${at}`, kind: "prompt", text: "What it asks could not be read just now" } satisfies SessionAsk]) {
-      const id = `${session}:${ask.id}`, base = { id, session, at, says: ask.text };
+      const id = `${session}:${ask.id}`, base = { id, session, at: ask.at ?? at, says: ask.kind === "held" ? `${ask.text} ${senderIn(graph, ask.from!)}` : ask.text };
       if (ask.kind !== "reply") { requests.push({ ...base, kind: ask.kind, requestId: ask.id }); continue; }
       const turn = inTurn(item.conversation, one!.answeredAt), same = turn.filter(({ id }) => listed.has(id)), said = ({ text }: AskedQuestion) => saysToo(text, ask.text);
       // They may be two matters after all, so its words show with the question.

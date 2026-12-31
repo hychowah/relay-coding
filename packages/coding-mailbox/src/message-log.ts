@@ -6,20 +6,28 @@
 // here once.
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { isOpencodeId } from "../../../src/opencode/opencode-delivery.ts";
 import { openMailbox } from "./private-store.ts";
 
-export const providerName = z.enum(["codex", "claude", "antigravity"]);
+export const providerName = z.enum(["codex", "claude", "antigravity", "opencode"]);
 export type Provider = z.infer<typeof providerName>;
-/** A session, as `provider:uuid`: the form the shell helper takes and every session column here holds. */
+/** A session, as `provider:id`: the form the shell helper takes and every session column here holds. */
 export type Address = `${Provider}:${string}`;
-export const addressOf = (provider: Provider, sessionId: string): Address => `${provider}:${sessionId.toLowerCase()}`;
+/** The one rule of a session id: a UUID in lower case, or for OpenCode its own id exactly as it is, because its letters'
+    case counts. Throws on any other text. */
+export function addressOf(provider: Provider, sessionId: string): Address {
+  if (provider === "opencode" ? !isOpencodeId(sessionId) : !z.uuid().safeParse(sessionId).success)
+    throw new Error(provider === "opencode" ? "This is not an OpenCode session ID. One begins with ses_." : `This is not a session UUID.${isOpencodeId(sessionId) ? " It is an OpenCode session: set provider to opencode." : ""}`);
+  return `${provider}:${provider === "opencode" ? sessionId : sessionId.toLowerCase()}`;
+}
 
 /**
  * The tables other programs read. The Relay app opens them read only from its own code, so this text is the contract
  * between the two. Mailbox processes of different ages share the file: change these tables only by addition, and leave
  * the journal mode as it is.
  *
- * Times are milliseconds since 1970. A session is `provider:uuid`. A project is the absolute path of a repository's
+ * Times are milliseconds since 1970. A session is `provider:id`, where the id is a UUID in lower case or, for OpenCode, its
+ * own id, in which upper and lower case differ. A project is the absolute path of a repository's
  * main worktree as `git worktree list` gives it, so a linked worktree counts as its repository. For a repository whose
  * Git data is in a folder of its own that is the Git folder, and not the folder one works in: a name to compare, never
  * a folder to open.
@@ -39,6 +47,7 @@ const SCHEMA = `
     kind TEXT NOT NULL,             -- one of MESSAGE_KINDS
     reply_to TEXT,                  -- the message ID it answers
     body TEXT NOT NULL,             -- the sender's own text, without the mailbox's header and footer. Untrusted
+    -- 'accepted' also when the program that delivers holds the message until the recipient can take it.
     -- 'sending', then 'accepted', 'failed' (the recipient has nothing) or 'unknown' (it may have it); or 'waiting' for
     -- the project's next orchestrator. A row still 'sending' after 60 seconds counts as unconfirmed, for the reader to
     -- decide: a slow delivery may still complete it.
@@ -350,8 +359,13 @@ export function openMessages(db: DatabaseSync, session: Address, after = 0) {
   });
 }
 
-const sessionAddress = z.string().regex(/^(codex|claude|antigravity):[0-9a-fA-F-]{36}$/).transform(value => value.toLowerCase())
-  .describe("A session as provider:uuid, such as claude:<uuid>.");
+const sessionAddress = z.string().regex(/^((codex|claude|antigravity):[0-9a-fA-F-]{36}|opencode:ses_[0-9A-Za-z]{26})$/)
+  .transform((value, context) => {
+    const colon = value.indexOf(":");
+    try { return addressOf(value.slice(0, colon) as Provider, value.slice(colon + 1)); }
+    catch (error) { context.addIssue((error as Error).message); return z.NEVER; }
+  })
+  .describe("A session as provider:id, such as claude:<uuid>.");
 /** A session's own account of its work, with the limits every reader can rely on. */
 export const statusInput = z.strictObject({
   purpose: z.string().max(300).optional().describe("What this session is for."),

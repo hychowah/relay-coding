@@ -1,0 +1,214 @@
+// Messages of other sessions to OpenCode conversations (opencode-queue.ts, opencode-delivery.ts): none is lost or goes out
+// twice, the user goes first, and one that cannot go on stops in sight. The server is the stand-in, the database synthetic.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
+import { deliverToOpencode, listenForDeliveries, type MailboxMessage } from "../src/opencode/opencode-delivery.ts";
+import type { OpencodeDrive } from "../src/opencode/opencode-drive.ts";
+import { createOpencodeQueue } from "../src/opencode/opencode-queue.ts";
+import { OpencodeQueued } from "../src/store.ts";
+import { opencodeId } from "./fixture.ts";
+import { until, world } from "./opencode-world.ts";
+
+const mail = (text: string, more: Partial<MailboxMessage> = {}): MailboxMessage => ({ messageId: randomUUID(), from: `claude:${randomUUID()}`, text, resume: true, ...more });
+const says = (type: typeof RpcUnavailable | typeof RpcUnconfirmed, reason: RegExp) => (error: Error) => error instanceof type && reason.test(error.message);
+
+function queues(t: TestContext) {
+  const base = world(t), dataDir = join(base.dir, "data"), file = join(dataDir, "opencode-queued.json");
+  /** The queue over `drive`, whose conversations go by its own rules. A new one over the same folder is the app after a restart. */
+  const queue = (drive: OpencodeDrive = base.drive, waits: object = {}) => {
+    const made = createOpencodeQueue({ store: new OpencodeQueued(dataDir), drive, send: (id, message, yields) => drive.send(id, message, yields), waits: { again: 20, ...waits } });
+    return { ...made, press: (id: string, text: string) => made.first(id, () => drive.send(id, { text, requestId: randomUUID() }, () => {})) };
+  };
+  const busy = (id: string) => base.put({ status: { [id]: { type: "busy" } } }), idle = () => base.put({ status: {} });
+  return { ...base, dataDir, file, queue, busy, idle };
+}
+
+test("a message goes in at once, or when the turn ends, in order, and its text is kept no longer", async (t) => {
+  const { drive, queue, started, texts, busy, idle, file } = queues(t), id = await started(), { take, waiting } = queue();
+  assert.equal(await take(id, mail("Second")), "sent");
+  assert.deepEqual([texts(id), waiting(id)], [["First", "Second"], undefined]);
+  await busy(id);
+  await until(() => drive.live(id));
+  const third = mail("Third");
+  assert.deepEqual([await take(id, third), await take(id, mail("Fourth"))], ["queued", "queued"]);
+  assert.deepEqual([waiting(id)!.queued.map(({ text }) => text), waiting(id)!.queued[0]!.from, statSync(file).mode & 0o777], [["Third", "Fourth"], third.from, 0o600]);
+  assert.deepEqual(texts(id), ["First", "Second"]);
+  await idle();
+  await until(() => !waiting(id));
+  assert.deepEqual(texts(id), ["First", "Second", "Third", "Fourth"]);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /Second|Third|Fourth/);
+});
+
+test("the user goes first, also right after a restart, and is not refused because a message waits", async (t) => {
+  const { app, queue, started, texts, idle, dataDir, prompts } = queues(t), id = await started();
+  await idle();
+  new OpencodeQueued(dataDir).set(id, { queued: [mail("From a session")] });
+  // The queue has begun with its message when the user presses.
+  const { press, waiting } = queue(app());
+  assert.equal(waiting(id)!.sending, true);
+  await press(id, "From the user");
+  await until(() => !waiting(id));
+  assert.deepEqual([texts(id), prompts().length], [["First", "From the user", "From a session"], 3]);
+});
+
+test("a message that arrived before this app noted it is not sent again after a restart, not even once the user has sent", async (t) => {
+  const { drive, app, queue, started, texts, dataDir } = queues(t), id = await started();
+  for (const stopped of [undefined, { reason: "Held", at: 1 }]) {
+    const sent = mail(`Arrived, ${stopped ? "stopped" : "waiting"}`);
+    await drive.send(id, { text: sent.text, requestId: sent.messageId });
+    new OpencodeQueued(dataDir).set(id, { queued: [sent], ...(stopped ? { stopped } : {}) });
+    const { press, waiting, goOn } = queue(app());
+    await press(id, `User, ${stopped ? "stopped" : "waiting"}`);
+    goOn(id);
+    await until(() => !waiting(id));
+  }
+  assert.deepEqual(texts(id), ["First", "Arrived, waiting", "User, waiting", "Arrived, stopped", "User, stopped"]);
+});
+
+test("one that is stored late is found, and the user's next message does not make it go out twice", async (t) => {
+  const { app, queue, opencode, started, texts, prompts } = queues(t), id = await started(), { take, waiting, press } = queue(app(50), { again: 60_000 });
+  await opencode.put({ prompt: { after: 300 } });
+  assert.equal(await take(id, mail("Late")), "queued");
+  await opencode.put({ prompt: { after: 0 } });
+  await until(() => texts(id).length === 2);
+  await press(id, "User");
+  await until(() => !waiting(id));
+  assert.deepEqual([texts(id), prompts().length], [["First", "Late", "User"], 3]);
+});
+
+test("one that is not known to have arrived stops, and Go on only looks before a second press sends it", async (t) => {
+  const { app, queue, opencode, started, texts, prompts } = queues(t), id = await started(), { take, waiting, goOn } = queue(app(50), { unsure: 100 });
+  await opencode.put({ prompt: "never" });
+  const lost = mail("Lost");
+  assert.equal(await take(id, lost), "queued");
+  await until(() => waiting(id)?.stopped);
+  assert.match(waiting(id)!.stopped!.reason, /not known whether the first message arrived/);
+  assert.deepEqual([waiting(id)!.stopped!.about, prompts().length], [lost.messageId, 2]);
+  await assert.rejects(take(id, mail("Next")), says(RpcUnavailable, /stopped until the user lets them go on/));
+  const settled = () => until(() => !waiting(id)?.sending);
+  goOn(id);
+  await settled();
+  assert.deepEqual([waiting(id)!.stopped!.look, prompts().length], [true, 2]);
+  // Its server ends, so it can no longer arrive.
+  process.kill(opencode.starts().findLast(({ args }) => args[0] === "serve")!.pid);
+  await until(() => { if (!waiting(id)!.sending && waiting(id)!.stopped?.look) goOn(id); return /did not arrive/.test(waiting(id)!.stopped?.reason ?? ""); });
+  assert.deepEqual(texts(id), ["First"]);
+  goOn(id);
+  await until(() => !waiting(id));
+  assert.deepEqual(texts(id), ["First", "Lost"]);
+});
+
+test("a refusal reaches the sender once, or stops the queue once the sender was told it waits, without what OpenCode said", async (t) => {
+  const { drive, queue, opencode, started, texts, busy, idle, put } = queues(t), id = await started(), { take, waiting, remove } = queue();
+  await opencode.put({ prompt: { fails: "Refused: Second" } });
+  await assert.rejects(take(id, mail("Second")), (error: Error) => says(RpcUnavailable, /OpenCode refused the message/)(error) && !/Second/.test(error.message));
+  assert.equal(waiting(id), undefined);
+  await busy(id);
+  await until(() => drive.live(id));
+  const third = mail("Third"), fourth = mail("Fourth");
+  await take(id, third);
+  await take(id, fourth);
+  await idle();
+  await until(() => waiting(id)?.stopped);
+  assert.doesNotMatch(waiting(id)!.stopped!.reason, /Second|Third/);
+  // Taking out the one it was about lets the rest go on.
+  await put({ prompt: { after: 0 } });
+  assert.equal(remove(id, third.messageId), true);
+  assert.equal(remove(id, third.messageId), false);
+  await until(() => !waiting(id));
+  assert.deepEqual(texts(id), ["First", "Fourth"]);
+});
+
+test("what the user holds waits, also over a restart, until they let it go on", async (t) => {
+  const { drive, app, queue, started, texts, busy, idle } = queues(t), id = await started(), { take, waiting, hold, press } = queue();
+  hold(id);
+  assert.equal(waiting(id), undefined);
+  await busy(id);
+  await until(() => drive.live(id));
+  await take(id, mail("Second"));
+  hold(id);
+  await idle();
+  await until(() => !drive.live(id));
+  await press(id, "User");
+  assert.deepEqual([texts(id), waiting(id)!.queued.length], [["First", "User"], 1]);
+  const again = queue(app());
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual(texts(id), ["First", "User"]);
+  again.goOn(id);
+  await until(() => !again.waiting(id));
+  assert.deepEqual(texts(id), ["First", "User", "Second"]);
+});
+
+test("a choice another program overruled stops the queue instead of sending with another mode", async (t) => {
+  const { drive, queue, started, texts, busy, idle, store, rows } = queues(t), id = await started(), { take, waiting, goOn } = queue();
+  await busy(id);
+  await until(() => drive.live(id));
+  await take(id, mail("Second"));
+  assert.equal(drive.choose(id, { mode: "plan" }), "done");
+  store.write((database) => database.prepare("UPDATE session SET model = ? WHERE id = ?").run(JSON.stringify({ id: "other", providerID: "example" }), id));
+  await idle();
+  await until(() => waiting(id)?.stopped);
+  assert.match(waiting(id)!.stopped!.reason, /Another program changed the model, effort or mode/);
+  assert.deepEqual(texts(id), ["First"]);
+  goOn(id);
+  await until(() => !waiting(id));
+  assert.deepEqual([texts(id), rows("SELECT agent FROM session WHERE id = ?", id)[0]!.agent], [["First", "Second"], "build"]);
+});
+
+test("a message is refused when the queue is full, when it cannot be saved, or for live-only delivery with no server", async (t) => {
+  const { app, drive, queue, started, busy, prompts, dataDir } = queues(t), id = await started(), { take } = queue();
+  await busy(id);
+  await until(() => drive.live(id));
+  for (let count = 0; count < 20; count++) assert.equal(await take(id, mail(`Message ${count}`)), "queued");
+  await assert.rejects(take(id, mail("One more")), says(RpcUnavailable, /20 messages already wait/));
+  const other = opencodeId("ses", 7);
+  await assert.rejects(queue({ ...app(), awake: () => false }).take(other, mail("Live only", { resume: false })), says(RpcUnavailable, /sleeps/));
+  chmodSync(dataDir, 0o500);
+  await assert.rejects(take(other, mail("Unsaved")), says(RpcUnavailable, /could not save the message/)).finally(() => chmodSync(dataDir, 0o700));
+  assert.equal(prompts().length, 1);
+});
+
+test("the socket hands over one checked message and says what became of it", async (t) => {
+  const { dir } = world(t), folder = join(dir, "mail"), id = opencodeId("ses", 5), path = join(folder, "opencode.sock"), seen: unknown[] = [];
+  let take = async (to: string, message: MailboxMessage): Promise<"sent" | "queued"> => { seen.push([to, message]); return "queued"; };
+  const message = mail("Größe\nTwo lines"), send = () => deliverToOpencode(folder, id, message);
+  await assert.rejects(send(), says(RpcUnavailable, /app does not run/));
+  const first = await listenForDeliveries(folder, (to, given) => take(to, given));
+  t.after(() => first.close());
+  assert.deepEqual([await send(), seen, statSync(folder).mode & 0o777, statSync(path).mode & 0o777], ["queued", [[id, { id, ...message }]], 0o700, 0o600]);
+  take = async () => { throw new RpcUnavailable("20 messages already wait"); };
+  await assert.rejects(send(), says(RpcUnavailable, /already wait/));
+  // Another running app keeps its socket.
+  await assert.rejects(listenForDeliveries(folder, take), /Another running coding sessions app/);
+  assert.ok(existsSync(path));
+  // What is not such a message is not taken.
+  const raw = (line: string) => new Promise<string>((done) => { const socket = connect(path, () => socket.write(line)); let text = ""; socket.on("data", (part) => { text += part; }); socket.on("error", () => {}); socket.on("close", () => done(text)); });
+  seen.length = 0;
+  take = async (to, given) => { seen.push([to, given]); return "sent"; };
+  for (const wrong of ["no JSON", "null", { ...message, id: "ses_1" }, { ...message, id, messageId: "1" }, { ...message, id, text: " " }, { ...message, id, from: "x" }, { ...message, id, resume: 1 }])
+    assert.match(await raw(`${typeof wrong === "string" ? wrong : JSON.stringify(wrong)}\n`), /does not know this form/);
+  assert.equal(await raw("x".repeat(600 * 1024)), "");
+  assert.deepEqual(seen, []);
+  // A folder others can open is not used.
+  chmodSync(folder, 0o755);
+  await assert.rejects(send(), says(RpcUnavailable, /not private/));
+  chmodSync(folder, 0o700);
+});
+
+test("a hand-over that is cut off after the message was written is not known, and a left-over socket is replaced", async (t) => {
+  const { dir } = world(t), folder = join(dir, "data"), path = join(folder, "opencode.sock"), id = opencodeId("ses", 5);
+  const app = createServer((socket) => { socket.once("data", () => socket.destroy()); });
+  await new Promise<void>((done) => app.listen(path, done));
+  chmodSync(path, 0o600);
+  await assert.rejects(deliverToOpencode(folder, id, mail("Cut")), says(RpcUnconfirmed, /did not say/));
+  await new Promise((done) => app.close(done));
+  writeFileSync(path, "");
+  const again = await listenForDeliveries(folder, async () => "sent");
+  t.after(() => again.close());
+  assert.equal(await deliverToOpencode(folder, id, mail("Now")), "sent");
+});

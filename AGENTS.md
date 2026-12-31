@@ -132,8 +132,10 @@ hosts). The coding mailbox follows its own guide.
   on this app's screen, with that receiver named before the press and a line
   above the words saying which session they were for. The server decides the
   receiver again at the send (`meantFor`, checked in `src/server.ts`), and words
-  that may have reached one receiver never go to the other. Approvals, forms,
-  settings and Resume are never redirected.
+  that may have reached one receiver do not go to the other for 7 days, or longer
+  while a queue still holds them, also over a restart: each try is saved before
+  it goes out (`src/one-receiver.ts`), and nothing is sent when it cannot be.
+  Approvals, forms, settings and Resume are never redirected.
 - The screen's `/api/*` routes refuse any `Sec-Fetch-Site` other than
   `same-origin`, and their writes, like `/_relay/call`, accept only JSON. Never
   add CORS headers. Serve only this app's own host names. This app needs its

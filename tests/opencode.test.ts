@@ -239,7 +239,7 @@ test("a session works while its turn is open and it or a subagent wrote lately, 
 test("for an action, an open turn runs however quiet it is, and a session at rest may need the user", async (t) => {
   const { dir, store, repo } = await setUp(t), at = Date.now() - 20 * MINUTE;
   // Every question counts here; which ones do is reply-questions.ts's own rule.
-  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { live: () => undefined, sent: () => false } as any, { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} });
+  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { live: () => undefined, sent: () => false, finding: () => false } as any, { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} });
   for (const n of [1, 2, 3]) store.session(ses(n), { folder: repo, at });
   store.message(ses(1), 1, at, { role: "assistant", time: { created: at } }, [{ type: "text", text: "Working" }]);
   store.answer(ses(2), 2, at, [{ type: "text", text: "Shall I go on?" }]);

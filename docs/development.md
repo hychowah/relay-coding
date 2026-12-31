@@ -343,13 +343,12 @@ counting opened files over synthetic Codex rollouts in `tests/workspaces.test.ts
 (`codexSubagentLines`) is shaped after what `codex-transcript.ts` checks, not copied from a real one. A refresh
 still lists and stats every transcript: with 1,520 synthetic Codex rollouts and nothing changed, a workspace's
 listing took about 70 ms, against about 14 ms with only its own 8.
-OpenCode sessions are verified only against a synthetic database in `tests/fixture.ts` (`opencodeStore`), made from
+OpenCode sessions are tested against a synthetic database in `tests/fixture.ts` (`opencodeStore`), made from
 OpenCode's source at 1.18.32: the stored format, paging, undone messages, and a missing, locked, damaged, older or 2.x
-database in `tests/opencode-transcript.test.ts`; the listing, working and idle, Finish and the watch in `tests/opencode.test.ts`. From a real 1.18.32
-database only the tables' names were read, once (2026-12-30), and no session. That 2.x can be known by a table named
+database in `tests/opencode-transcript.test.ts`; the listing, working and idle, Finish and the watch in `tests/opencode.test.ts`. That 2.x can be known by a table named
 `session_v2` comes from its source; no 2.x database was seen.
-This app's own OpenCode server (`src/opencode/opencode-server.ts`) and its modes are verified only against a stand-in
-command (`tests/opencode-stand-in.ts`), made from the same source; no real `opencode` was run. `tests/opencode-server.test.ts`
+This app's own OpenCode server (`src/opencode/opencode-server.ts`) and its modes are tested against a stand-in
+command (`tests/opencode-stand-in.ts`), made from the same source. `tests/opencode-server.test.ts`
 covers the start, finding it again, the folder rule, the quiet stop, the outcome of each request and where the password
 must not show; `tests/opencode-modes.test.ts` decides with a copy of OpenCode's own rule that Ask first is never looser
 than the user's rules. `tests/opencode-drive.test.ts` drives conversations against the same stand-in, which then keeps
@@ -357,7 +356,19 @@ sessions and messages in the synthetic database: starts in each mode, what becom
 confirmed, the same press twice, restarts of this app, stops, and approvals and questions, a subagent's included. `tests/opencode.test.ts` drives the screen's routes over the same two
 stand-ins: starts, drafts, sends, answers, stops, what is refused, a session that another program works in, and an answer
 in For you that OpenCode cannot take; `tests/browser/opencode.test.ts` the **+** form, the message box and the graph's card.
-What no real OpenCode has shown is listed in `docs/plans/opencode/master-plan.md`.
+One run with the real OpenCode, on 2026-12-31 with the user's yes: a second copy of the app with its own data folder, driven
+through its routes with five short messages to the user's default model. It showed:
+
+- a start in OpenCode's own rules and one in Ask first, each with its answer on the page;
+- a turn that went on in its server while the copy restarted, was found again and ended, with its message there once;
+- a message stored about 10 and 50 ms after the send;
+- Approve and Deny of one shell command each, the whole command on the card while it waited, and an idle session after the Deny;
+- the 201 rules of the Ask first session unchanged by its second message, so what OpenCode gives back equals what was sent;
+- `opencode run` in the same folder shown as another program at work, a message to it refused, and the session free afterwards;
+- the server's own folder still empty, and the server gone after one stop signal. It was one process, not the npm wrapper.
+
+Not seen with a real OpenCode: one of the user's own older sessions, the npm wrapper, the stop after 10 quiet minutes, Stop during a turn, a question, a file
+edit's card, a subagent, a turn that ends in an error, OpenCode shortening a session by itself, Plan, and the screen itself.
 Antigravity conversations are verified only against the synthetic store in `tests/fixture.ts` (`antigravityStore`),
 built from one probe of agy 1.5.27's files after a short run by hand: the listing, titles, working and idle, history
 blocks and paging, the watch, and a missing or unreadable store. The summaries table's schema was

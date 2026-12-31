@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
 import { createOpencodeDrive } from "../src/opencode/opencode-drive.ts";
+import { createOpencodeConversations } from "../src/opencode/opencode-conversations.ts";
 import { matches, type OpencodeMode } from "../src/opencode/opencode-modes.ts";
 import { createOpencodeServer, type Rule } from "../src/opencode/opencode-server.ts";
 import { OpencodeSends } from "../src/store.ts";
@@ -29,8 +30,8 @@ function world(t: TestContext) {
   const store = opencodeStore(root), opencode = standInOpencode(t, dir, root);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   /** The app; another one over the same folders is the app after a restart. */
-  const app = (confirm = 5_000, lost = 300_000) => {
-    const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10 } });
+  const app = (confirm = 5_000, lost = 300_000, answer = 30_000) => {
+    const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10, answer } });
     const drive = createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
     return { ...drive, send: (id: string, message: { text: string; requestId: string }, free = () => {}) => drive.send(id, message, free) };
   };
@@ -214,6 +215,37 @@ test("a turn that runs shows, also after a restart; it takes no message until it
   assert.deepEqual(opencode.requests().filter(({ path }) => path.endsWith("/abort")).map(({ path }) => path), [id, child].map((session) => `/session/${session}/abort`));
   assert.deepEqual([drive.live(id), await drive.stop(id)], [undefined, "idle"]);
   await drive.send(id, { text: "Hello", requestId: "1" });
+});
+
+test("after a restart a turn of this app's is not idle before its server has said so, and not for ever when none does", async (t) => {
+  const { app, root, opencode, started, put, store } = world(t), id = await started(), foreign = opencodeId("ses", 902), old = Date.now() - 20 * 60_000;
+  await put({ status: { [id]: { type: "busy" } } });
+  store.session(foreign, { at: old });
+  store.message(foreign, 1, old, { role: "assistant", time: { created: old } });
+  /** The status at the first look after a restart, and once the server was asked; each change is told to the page. */
+  const restarted = async (answer?: number) => {
+    const drive = app(undefined, undefined, answer), { read } = createOpencodeConversations(root, drive, { mayAsk: () => false, of: () => ({}) });
+    const status = async (session: string) => (await read(session))!.listed.activity.status;
+    let told = 0;
+    drive.onChange(id, () => { told++; });
+    assert.deepEqual([drive.finding(), await status(id), await status(foreign)], [true, "running", "idle"]);
+    await until(() => !drive.finding());
+    assert.ok(told);
+    return status(id);
+  };
+  assert.equal(await restarted(), "running");
+  // Its first answer is lost.
+  await opencode.put({ mute: "/session/status" });
+  assert.equal(await restarted(), "running");
+  // A stop right after the restart waits for the answer too.
+  assert.equal(await app().stop(id), "stopped");
+  assert.equal(await restarted(), "idle");
+  // It runs and answers nothing.
+  const { pid } = opencode.starts().at(-1)!;
+  process.kill(pid, "SIGSTOP");
+  assert.equal(await restarted(200), "idle");
+  process.kill(pid, "SIGKILL");
+  assert.equal(await restarted(), "idle");
 });
 
 test("a session that was only opened has nothing live, and stopping it asks the server nothing", async (t) => {

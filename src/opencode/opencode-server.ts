@@ -2,7 +2,8 @@
 // every request to it, its events, and stopping it when nothing runs in it. Only this file in src/opencode/ starts a
 // process or opens a connection. It knows nothing of messages, modes or cards.
 //
-// Read from OpenCode's source at 1.18.32; tried only against the stand-in (tests/opencode-stand-in.ts):
+// Read from OpenCode's source at 1.18.32, and tested against a stand-in made from it (tests/opencode-stand-in.ts). What one run of the
+// real one showed (2026-12-31), and what it did not, is in docs/development.md:
 // - `serve` binds the port it is given, or ends, and prints "opencode server listening on <url>" only once it listens.
 //   With port 0 it would try 4096 first, where the user's own server would be. The user's settings can name another host,
 //   port and mDNS, so all three are given as arguments.
@@ -81,6 +82,9 @@ export interface OpencodeServer {
   use<T>(folder: string, work: (api: OpencodeApi) => Promise<T>): Promise<T>;
   /** The server when it runs, for reading the state of the folders it was used in. */
   current(): Pick<OpencodeApi, "state"> | undefined;
+  /** The folders of the server that still runs from before a restart of this app, once that is known; none without one, or
+      when it does not answer. */
+  readonly found: Promise<string[]>;
   onChange(listener: (change: ServerChange) => void): () => void;
 }
 
@@ -397,7 +401,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   };
 
   // A server from before a restart of this app: its turns and cards show again without the user's doing.
-  void alone(find).catch(() => { /* The next use says why. */ });
+  const found = alone(find).then((ours) => ours ? [...kept!.folders] : [], () => [] /* The next use says why. */);
 
   return {
     async use(folder, work) {
@@ -411,6 +415,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
       } finally { inHand--; heard = Date.now(); }
     },
     current: () => connected ? api : undefined,
+    found,
     onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
 }

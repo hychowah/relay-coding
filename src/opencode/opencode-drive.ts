@@ -2,7 +2,8 @@
 // what runs and waits in it now. It speaks through the app's own server (opencode-server.ts) and proves by OpenCode's
 // database (opencode-transcript.ts) that a message arrived. It knows no port, process or route, and nothing of the screen.
 //
-// Read from OpenCode's source at 1.18.32; tried only against the stand-in:
+// Read from OpenCode's source at 1.18.32, and tested against a stand-in made from it. What one run of the real one showed
+// (2026-12-31), and what it did not, is in docs/development.md:
 // - The server takes a message before it stores it. A failure before that comes only as an event, and the same id sent
 //   twice stores the text twice and runs the turn twice. So nothing is ever sent again but by the user's own press.
 // - A session's message ids must grow with time: OpenCode compares them to tell what is new.
@@ -47,6 +48,9 @@ export interface OpencodeDrive {
   reply(id: string, requestId: string, reply: { text: string } | { decline: true }): Promise<"done" | "gone" | { refused: string }>;
   /** Undefined when this app's server holds nothing for it, as for a session that was only opened. */
   live(id: string): OpencodeLive | undefined;
+  /** This app just started, and the server from before has not said yet what runs: `live` does not know either. It ends once
+      the server has answered for each of its folders, or is gone, or has not answered for a while. */
+  finding(): boolean;
   onChange(id: string, listener: () => void): () => void;
 }
 
@@ -90,7 +94,7 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
   const changed = (id: string) => { for (const listener of listeners.get(id) ?? []) listener(); };
 
   // What runs and waits, by folder, as the server last said.
-  const states = new Map<string, State>(), reads = new Map<string, { going: Promise<void>; next?: Promise<void> }>();
+  const states = new Map<string, State>(), reads = new Map<string, { going: Promise<boolean>; next?: Promise<boolean> }>();
   const firstSeen = new Map<string, number>(), answered = new Map<string, string[][]>(); // by request: when it came, and the answers to its first questions
   const parents = new Map<string, string | undefined>();
 
@@ -116,19 +120,21 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
     for (const id of about) changed(id);
   }
   let runs = 0; // how many servers were lost: an answer of one of them says nothing about the next
-  async function look(folder: string) {
+  /** Whether what runs there is known now: not when the server gave no answer, which is asked for again. */
+  async function look(folder: string): Promise<boolean> {
     const run = runs;
     try {
       const state = await server.current()?.state(folder);
       if (run === runs) take(folder, state);
     } catch (error) {
-      if (run !== runs) return;
-      if (error instanceof RpcUnconfirmed) setTimeout(() => void refresh(folder), waits.again).unref();
-      else take(folder, undefined);
+      if (run !== runs) return true;
+      if (error instanceof RpcUnconfirmed) { setTimeout(() => void refresh(folder), waits.again).unref(); return false; }
+      take(folder, undefined);
     }
+    return true;
   }
   /** Reads the folder's state, from now on: a read that began before does not count. */
-  function refresh(folder: string): Promise<void> {
+  function refresh(folder: string): Promise<boolean> {
     const read = reads.get(folder);
     if (read) return read.next ??= read.going.then(() => refresh(folder));
     const going = look(folder).finally(() => reads.delete(folder));
@@ -140,6 +146,10 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
     runs++;
     for (const folder of [...states.keys()]) take(folder, undefined);
   });
+  let finding = true;
+  const found = server.found.then((folders) => Promise.all(folders.map(async (folder) => {
+    for (const until = Date.now() + waits.confirm; !await refresh(folder) && Date.now() < until;) await pause(waits.again);
+  }))).catch(() => {}).then(() => { finding = false; for (const id of listeners.keys()) changed(id); });
 
   // Sending.
   const sending = new Map<string, { requestId: string; done: Promise<unknown> }>();
@@ -338,6 +348,7 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
 
     async stop(id) {
       await sending.get(id)?.done.catch(() => {}); // a message on its way would start its turn after the stop
+      await found;
       const folder = opencode.stored(root, id)?.folder;
       if (!folder || !server.current()) return "idle";
       if (reads.has(folder)) await refresh(folder);
@@ -393,6 +404,8 @@ export function createOpencodeDrive({ server, root, sends, waits: given = {} }: 
       }
       return running || preparing || requests.size ? { running, preparing, requests } : undefined;
     },
+
+    finding: () => finding,
 
     onChange(id, listener) {
       const all = listeners.get(id) ?? listeners.set(id, new Set()).get(id)!;

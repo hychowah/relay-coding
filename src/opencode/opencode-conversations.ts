@@ -43,12 +43,16 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
     if (turn === "between") return recent(lastWriteAt, NEXT_ANSWER);
     return recent(lastWriteAt, OPEN_TURN) || recent(opencode.subagentsWroteAt(root, id), OPEN_TURN);
   }
-  /** A held question waits and asks, a held approval waits; a message on its way, a turn here or another program's runs; else its latest reply may ask. */
-  function activityOf({ id, lastWriteAt }: opencode.Session, live: OpencodeLive | undefined, elsewhere: boolean, reply: LatestReply): SessionActivity {
-    const requests = [...live?.requests.values() ?? []];
+  /** A turn runs here or in another program, or a message is on its way. While the server is still asked after a restart of
+      this app, a turn of this app's that has not ended counts too. */
+  const works = (session: opencode.Session, live: OpencodeLive | undefined, elsewhere: boolean) =>
+    !!live || elsewhere || (drive.finding() && session.turn !== "ended" && !notOwn(session, live));
+  /** A held question waits and asks, a held approval waits; what `works` runs; else its latest reply may ask. */
+  function activityOf(session: opencode.Session, live: OpencodeLive | undefined, elsewhere: boolean, reply: LatestReply): SessionActivity {
+    const { id, lastWriteAt } = session, requests = [...live?.requests.values() ?? []];
     if (requests.some(({ followUp }) => followUp)) return { status: "waiting", asking: true };
     if (requests.length) return { status: "waiting" };
-    return live || elsewhere ? { status: "running" } : { status: "idle", ...questions.of("opencode", { id, lastWriteAt, reply }), needsFolder: true };
+    return works(session, live, elsewhere) ? { status: "running" } : { status: "idle", ...questions.of("opencode", { id, lastWriteAt, reply }), needsFolder: true };
   }
   const rowOf = ({ id, title, folder, startedAt, lastWriteAt }: opencode.Session, reply: LatestReply, activity: SessionActivity): Listed =>
     ({ id, title: oneLine(title || "OpenCode conversation", 200), folder, startedAt, lastWriteAt, ...reply, activity: { ...activity, running: activity.status !== "idle" } });
@@ -84,7 +88,7 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
         const live = drive.live(id);
         let elsewhere = false;
         try { elsewhere = otherProgram(session, live); } catch { /* Its subagents could not be read now, so nothing shows that it works. */ }
-        const working = !!live || elsewhere;
+        const working = works(session, live, elsewhere);
         if (!listed && !working && !questions.mayAsk("opencode", id, lastWriteAt)) return;
         const reply = !listed && working ? NO_REPLY : latestReply(session), row = rowOf(session, reply, activityOf(session, live, elsewhere, reply));
         return listed || working || row.activity.asking ? { row, listed, messages: { end: lastMessageAt,

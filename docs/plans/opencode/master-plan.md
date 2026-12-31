@@ -1,6 +1,6 @@
 # OpenCode as the fourth agent
 
-Status: agreed 2026-12-30; phase 1 merged, phase 2 in work
+Status: agreed 2026-12-30; phase 1 merged and live, phase 2 done, phase 3 next
 
 ## Outcome
 
@@ -93,6 +93,9 @@ The estimates are rough: product lines, without tests. Each phase also updates t
   - The user opens one of their OpenCode sessions on the running app.
 
 ### 2. Drive
+
+Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip passed every check.
+[docs/development.md](../../development.md) has what it showed.
 
 - Prerequisite: the terms of the model providers the user connects are checked for this use, and recorded here with the
   date.
@@ -187,8 +190,8 @@ Licence and terms, checked 2026-12-30: OpenCode's code is under the MIT licence.
 [terms](https://opencode.ai/legal/terms-of-service) (effective 2026-11-25) cover the hosted services, leave software the
 user runs to its own licence, and do not name third-party interfaces.
 
-Assumed until tried: that the server runs well in a process of its own and the app reconnects cleanly; and that the
-database shows reliably enough that a session is busy in another program.
+The real round trip (2026-12-31) confirmed that the server runs on in a process of its own, that the app finds it again after a
+restart, and that the database showed `opencode run` at work in the same folder.
 
 **The providers' terms**, read on 2026-12-31 on their own pages, for driving OpenCode from this app:
 
@@ -206,16 +209,9 @@ database shows reliably enough that a session is busy in another program.
 ## Next
 
 - Phase 1: after a deploy the user opens one of their sessions.
-- Phase 2 is built on one branch in steps: the server and the modes, then the driver, then the screen; it merges once, when
-  all of it stands. The real round trip needs the user's yes to the exact commands and to the use of their provider.
-  All of it is built against stand-ins.
-- Never observed with a real OpenCode, so the first real round trip looks at each:
-  - how long OpenCode takes to store a message after it accepts it;
-  - that a tool call's input is in the database while its approval waits;
-  - that the npm wrapper of `opencode` passes a stop signal on to the server;
-  - that the rules of a session come back equal to those sent, field by field, so that a later message sends none again;
-  - that the empty folder the server runs in stays empty.
-- New rules in `AGENTS.md`, changes to its rules and a `src/opencode/AGENTS.md` need the user's yes to the exact words.
-  What phase 2 touches there: the agents it names, UUID ids, who starts and stops a run (the app stops its own quiet
-  server), the exceptions to `execFile`, the commands that go through `inOwnScope`, the files never shown (the server's
-  password and output), the permission modes, when a draft returns to `draft`, and the stand-ins.
+- Phase 3 starts with its design. It is built against stand-ins; a real OpenCode runs only with a new yes from the user.
+- Not yet observed with a real OpenCode: the npm wrapper of `opencode` passing on a stop signal, the stop after 10 quiet
+  minutes, Stop during a turn, a question, a file edit's card, a subagent, a turn that ends in an error, OpenCode shortening
+  a session by itself, Plan, and the screen itself.
+- Changes to the guides need the user's yes to the exact words. Two corrections wait for it: when the app stops its server
+  (`src/opencode/AGENTS.md`), and why `opencode serve` is an exception to `execFile` (`AGENTS.md`).

@@ -3,7 +3,8 @@
 // queries here are fixed and name only `session`, `message` and `part`, and SQLite's own index for one table name.
 //
 // Read from OpenCode's source at 1.18.32, and the tables' names from one look at a real 1.18.32 store (2026-12-30).
-// No real session's rows were read, so what a row holds is known from the source only:
+// What a row holds is read from the source; what one run of the real one showed (2026-12-31) is in
+// docs/development.md:
 // - Ids are `ses_`, `msg_` and `prt_` with 12 hex digits and 14 base62 characters, and compare by case. OpenCode orders
 //   messages by time_created, then id, and a message's parts by id.
 // - `message.data` and `part.data` are JSON without the ids beside them. An assistant message is one step of a turn: it

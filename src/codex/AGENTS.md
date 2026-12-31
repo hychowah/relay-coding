@@ -6,7 +6,7 @@ for every file that touches this behaviour, not only the files in this folder.
 - A Codex conversation on this computer is reached only through Codex's shared app-server, in
   `src/codex/codex.ts` over `src/codex/codex-rpc.ts`, on a socket checked as this user's
   alone. Only the user's start, send, stop, answer or setting on the screen
-  connects to it, and only that starts the daemon (`codex app-server daemon
+  connects to it, and of these only a start, a send or a setting starts the daemon (`codex app-server daemon
   start`, in a systemd scope of its own where the user's systemd runs); this app never stops, restarts, updates
   or configures it. The one other connection is `src/codex/codex-delivery.ts`, for the coding mailbox, by the
   rules in [the mailbox's guide](../../packages/coding-mailbox/AGENTS.md). Codex's model list and account usage come from a short-lived
@@ -37,7 +37,7 @@ for every file that touches this behaviour, not only the files in this folder.
   sets it aside here.
 - A Codex conversation on a device (only where the device's `agents` allow `codex`) goes only through that
   device's private `codex app-server` in `src/codex/codex-remote.ts`, never the shared one: this app starts it
-  on the user's start, send, stop, answer or setting for a conversation there, in an empty folder of this
+  on the user's start, send or setting for a conversation there, in an empty folder of this
   app's own, with `CODEX_EXEC_SERVER_URL` naming a loopback bridge to the device's executor (its only
   environment) in the user's environment as their own programs get it (no setting of this app's, launcher
   marker or `CODEX_` variable but `CODEX_HOME`), and never while `$CODEX_HOME/environments.toml` exists.

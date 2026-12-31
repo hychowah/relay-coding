@@ -18,7 +18,7 @@ for every file that touches this behaviour, not only the files in this folder.
     without this app's own settings, the launcher markers `src/config.ts` lists and
     npm's `PATH` entries, `~/.local/bin` on `PATH`, and nothing set or removed for
     agy's sign-in.
-  - Only the user's start, send, stop or answer on the screen starts one. It closes
+  - Only the user's start or send on the screen starts one. It closes
     after 10 quiet minutes, once agy's list shows the conversation idle with nothing in
     the background, and a service restart ends it.
   - The server runs two other agy commands, and only these: the model list,

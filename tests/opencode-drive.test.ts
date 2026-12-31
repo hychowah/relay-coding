@@ -5,6 +5,7 @@ import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
+import type { OpencodeDrive } from "../src/opencode/opencode-drive.ts";
 import { createOpencodeConversations } from "../src/opencode/opencode-conversations.ts";
 import { matches, type OpencodeMode } from "../src/opencode/opencode-modes.ts";
 import type { Rule } from "../src/opencode/opencode-server.ts";
@@ -49,6 +50,8 @@ test("a message for a model OpenCode no longer offers is not sent, and a list th
 
 /** As OpenCode decides (permission/index.ts at 1.18.32): the last rule that matches, else ask. */
 const decide = (rules: Rule[], permission: string, pattern = "*") => rules.findLast((rule) => matches(permission, rule.permission) && matches(pattern, rule.pattern))?.action ?? "ask";
+/** Waits for the mode of the message just sent: OpenCode stores the message first, and then the rules that leave Ask first. */
+const inMode = (drive: Pick<OpencodeDrive, "next">, id: string, mode: OpencodeMode) => until(() => drive.next(id)!.mode === mode);
 const RM: Rule = { permission: "bash", pattern: "rm *", action: "deny" };
 
 test("the mode changes with the next message, in every direction, for the session and its subagents", async (t) => {
@@ -60,6 +63,7 @@ test("the mode changes with the next message, in every direction, for the sessio
     assert.equal(drive.choose(id, { mode: to }), "done");
     assert.deepEqual([drive.next(id)!.mode, drive.next(id)!.state, opencode.requests().filter(({ method }) => method !== "GET").length], [to, "waiting", before], where);
     await drive.send(id, { text: "Second", requestId: where });
+    await inMode(drive, id, to);
     const rules = JSON.parse(rows("SELECT permission FROM session WHERE id = ?", id)[0]!.permission as string ?? "[]") as Rule[], all = [...build, ...rules];
     // A subagent gets its parent's denies and folder rules.
     const child = [...build, ...rules.filter(({ permission, action }) => action === "deny" || permission === "external_directory")];
@@ -69,10 +73,10 @@ test("the mode changes with the next message, in every direction, for the sessio
     assert.deepEqual([all, child].map((list) => decide(list, "bash", "rm x")), ["deny", "deny"], where);
     // It stays so, and another change works again.
     await drive.send(id, { text: "Third", requestId: `${where} 3` });
-    assert.equal(drive.next(id)!.mode, to, where);
+    await inMode(drive, id, to);
     drive.choose(id, { mode: from });
     await drive.send(id, { text: "Fourth", requestId: `${where} 4` });
-    assert.equal(drive.next(id)!.mode, from, where);
+    await inMode(drive, id, from);
   }
 });
 
@@ -82,7 +86,7 @@ test("a session's own rules and metadata outlive Ask first, or it cannot be left
   const have = (rules: Rule[]) => store.write((database) => database.prepare("UPDATE session SET permission = ?, metadata = ? WHERE id = ?").run(JSON.stringify(rules), JSON.stringify({ theirs: 1 }), id));
   const kept = () => { const [row] = rows("SELECT permission, metadata FROM session WHERE id = ?", id); return { rules: JSON.parse(row!.permission as string) as Rule[], metadata: JSON.parse(row!.metadata as string) }; };
   let n = 0;
-  const go = async (mode: OpencodeMode) => { assert.equal(drive.choose(id, { mode }), "done"); await drive.send(id, { text: "On", requestId: `go ${n++}` }); assert.equal(drive.next(id)!.mode, mode); };
+  const go = async (mode: OpencodeMode) => { assert.equal(drive.choose(id, { mode }), "done"); await drive.send(id, { text: "On", requestId: `go ${n++}` }); await inMode(drive, id, mode); };
   have(run);
   await go("ask-first");
   assert.deepEqual([decide([...OWN, ...kept().rules], "question"), kept().metadata], ["deny", { theirs: 1, codingSessionsMode: "ask-first" }]);
@@ -120,7 +124,8 @@ test("when OpenCode keeps the rules of Ask first, the session stays in it and th
   await opencode.put({ keepsRules: false });
   drive.choose(id, { mode: "own-rules" });
   await drive.send(id, { text: "Third", requestId: "3" });
-  assert.deepEqual([drive.next(id)!.mode, drive.next(id)!.state], ["own-rules", undefined]);
+  await inMode(drive, id, "own-rules");
+  assert.equal(drive.next(id)!.state, undefined);
 });
 
 test("a choice outlives a restart, goes out once, and gives way when another program changed the session", async (t) => {

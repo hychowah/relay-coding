@@ -1,0 +1,56 @@
+# OpenCode rules
+
+These rules add to the [root guide](../../AGENTS.md), which applies here too. They hold
+for every file that touches this behaviour, not only the files in this folder.
+
+- **The database.** `opencode-transcript.ts` is the only file that opens OpenCode's
+  database, `opencode.db` in the user's own OpenCode data folder: read only, by fixed
+  queries on the tables `session`, `message` and `part`, and one look in `sqlite_master`
+  for the table name `session_v2`, which marks an unsupported version. Never name or
+  read its sign-in tables, never open `auth.json` and never list that folder. Never open
+  the data folders Relay gives its own OpenCode processes. This app never writes to the
+  database.
+- A database that is busy, damaged or of an unsupported version gives one plain sentence
+  and never holds up the other agents' sessions. Subagent and archived sessions do not
+  show.
+- **The server.** OpenCode is driven only through one `opencode serve` of this app's own
+  (`opencode-server.ts`, the only file here that starts a process or opens a
+  connection). It is spawned with an argument list, listens on this computer only, runs
+  in an empty folder of this app's own, and gets the service's environment without this
+  app's own settings and the launcher markers `src/config.ts` lists.
+  - Before every use the app proves that the process is the one it started. It never
+    talks to, stops or signals another OpenCode process: not the user's, not Relay's.
+  - The password is new at each start. It is in the server's environment and in one file
+    that only the user can read: never in an argument, a log, an answer or the code
+    browser. A command OpenCode runs inherits it, and **Ask first** says so on the
+    screen.
+  - The server outlives this app and is found again after a restart. The app stops it
+    only when nothing has run or waited in it for 10 minutes. When it runs but cannot be
+    reached, no second one is started: the screen names the process and the user ends
+    it.
+  - Naming a folder to the server loads that project's OpenCode settings and plugins,
+    which run code. Only the user's start, send, stop or answer, or an allowed start or
+    stop by another app, brings a folder in. Listing, opening and watching a session
+    never do.
+- **Sends.** Save the message's id before it goes out. It counts as sent only once the
+  database has it. The same press again only looks, and is written again only when it is
+  certain that nothing arrived. An error names only the session, so it counts as a
+  refusal only when the message is still missing 2 seconds later, and a stopped turn's
+  own error never does. Another message waits while the last one is not known, but at
+  most until 5 minutes have passed and nothing runs or waits in the session.
+- Nothing is sent into a session that runs or waits here, or that another program works
+  in. The database only hints at the second: an unfinished turn counts while the session
+  or a subagent of it wrote in the last 15 minutes, a prompt or a tool step with nothing
+  after it for one minute, and never a turn that this app's own message began. Read it
+  again right before the send.
+- **Modes** are data in `opencode-modes.ts`. Always send the agent. Ask first is built
+  from the user's resolved rules at the start and before each send: what the user denies
+  stays denied, nothing becomes looser than the user's own rules, and subagents and
+  unknown tools are off. When those rules cannot be read, nothing is sent.
+- **Approvals and questions.** Answer one only with the user's press: Approve is
+  OpenCode's `once`, never `always`. A card shows the whole request, or offers only
+  Deny. What a tool wrote about its request never replaces OpenCode's own words for it.
+  A subagent's request shows in the session the user opened.
+- A session takes no files, and its model, effort and mode cannot be changed here yet.
+  It has no coding mailbox yet: it holds no orchestrator role, asks no other project and
+  cannot be mentioned.

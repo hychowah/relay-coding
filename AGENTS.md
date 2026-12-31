@@ -1,6 +1,6 @@
 # Coding sessions app instructions
 
-This project connects Relay to Claude Code, Codex and Antigravity. Relay core holds no coding-specific code;
+This project connects Relay to Claude Code, Codex, Antigravity and OpenCode. Relay core holds no coding-specific code;
 keep all of it here. See `docs/` for settings, the screen and the protocol
 surface. It also holds the coding mailbox (`packages/coding-mailbox/`), which has
 rules of its own.
@@ -18,9 +18,10 @@ rules of its own.
   fixes in one area. The check's note about a large file is a reason to look.
 - Build the smallest thing a current requirement needs.
 - Test with a stand-in `claude` command, a stand-in Codex daemon
-  (`tests/codex-stand-in.ts`), a stand-in `agy acp` (`tests/agy-stand-in.ts`), a synthetic agy store (`antigravityStore` in `tests/fixture.ts`)
+  (`tests/codex-stand-in.ts`), a stand-in `agy acp` (`tests/agy-stand-in.ts`), a synthetic agy store (`antigravityStore` in `tests/fixture.ts`),
+  a stand-in `opencode` (`tests/opencode-stand-in.ts`), a synthetic OpenCode database (`opencodeStore` in `tests/fixture.ts`)
   and stand-in devices (`tests/remote-stand-in.ts`: `ssh`, Codex's executor and a device's private app-server).
-  Never point tests at a real Claude Code, Codex, agy, session, SSH host or device, and say which behaviour is verified only against
+  Never point tests at a real Claude Code, Codex, agy, OpenCode, session, SSH host or device, and say which behaviour is verified only against
   the stand-ins.
 - Keep the README for people on GitHub: what the app does, led by the graph, one
   worked example of orchestration, and a quick start. Its pictures come only from
@@ -46,6 +47,7 @@ several parts needs each of their guides.
 | Claude Code: starting, sending, resuming or stopping, the model and effort picker, **Keep running when idle**, permission requests, process records, the daemon control key | [src/claude/AGENTS.md](src/claude/AGENTS.md) |
 | Codex: the shared app-server, its model list and account usage, sends, approvals, questions, title requests, the page assistant's private app-server, conversations on a device | [src/codex/AGENTS.md](src/codex/AGENTS.md) |
 | Antigravity: agy's files, `agy acp`, models, usage, modes, queued messages, permission requests | [src/antigravity/AGENTS.md](src/antigravity/AGENTS.md) |
+| OpenCode: its database, this app's own `opencode serve`, modes, sends, approvals and questions, a session busy in another program | [src/opencode/AGENTS.md](src/opencode/AGENTS.md) |
 | Another device: `devices.json`, SSH, the executor, files and code browsing there | [src/remote/AGENTS.md](src/remote/AGENTS.md) |
 | The coding mailbox, any code that reads its log, and the two modules it delivers through (`src/claude/claude-delivery.ts` and `src/codex/codex-delivery.ts`) | [packages/coding-mailbox/AGENTS.md](packages/coding-mailbox/AGENTS.md) |
 
@@ -68,7 +70,8 @@ hosts). The coding mailbox follows its own guide.
   session in that workspace for something the user marked in that app, even
   hours later, and may stop a session it started. It never starts one in a mode
   that skips approvals, and it never sends a message, answers an approval or
-  changes a setting.
+  changes a setting. This app may by itself reconnect to the OpenCode server it
+  started, and stop that server when nothing runs or waits in it.
 - Pressing **Hand over** on this app's own screen lets the app ask that
   project's orchestrator for a handover, start one new session with the
   project's saved choices, and stop the old one once the mailbox shows that the
@@ -138,14 +141,16 @@ hosts). The coding mailbox follows its own guide.
 - Check the screen's input once, in `src/server.ts`: a workspace (a configured
   target or an added folder), for the folder browser an absolute path (it lists
   only subfolder names), for adding a folder an existing directory, resolved,
-  a conversation id that is a UUID, text that
+  a conversation id in its agent's form (`isConversationId` in `src/config.ts`, the
+  one rule; OpenCode's are case-sensitive), text that
   is not blank (optional on a follow-up with files) and, sent to a Claude Code
   conversation, does not start with `/` or `!`, sent to or starting an
   Antigravity one, does not start with `/` (and a send comes without a
   question to answer or a resume),
   for **+** and settings to an Antigravity conversation, a model from agy's list
   as split into models and efforts (for settings, or null for agy's own) and an
-  effort that model has, sent to agy only as one of agy's own entries; for
+  effort that model has, sent to agy only as one of agy's own entries;
+  for an OpenCode conversation no model, effort or files, for
   settings, one change at a time,
   for **+** and **Review changes** a
   worktree checked against a fresh `git worktree list` (for **+** in an added
@@ -155,7 +160,8 @@ hosts). The coding mailbox follows its own guide.
   fresh worktree (or added non-Git folder), normalized relative file/folder path
   and bounded search query here too, and the terminal that worktree, a size
   within bounds and keys as text. File reads and search never follow symlinks,
-  expose Git metadata or read Claude's daemon control key,
+  expose Git metadata or read Claude's daemon control key
+  or the password and output of this app's OpenCode server,
   including their hard links. Exclude their configured paths even when absent.
   The app's one write into a worktree is the user's **Save version** on this
   app's own screen, on this computer only. It creates `.design/` and
@@ -171,9 +177,10 @@ hosts). The coding mailbox follows its own guide.
 - A draft's Start and a new session from **+** share one start path, with its
   outcomes. Only a draft's Start updates the draft store. No await between its
   status check and the `starting` save, so a draft starts at most once. Return
-  a draft to `draft` only when Claude Code, Codex or Antigravity clearly started
+  a draft to `draft` only when Claude Code, Codex, Antigravity or OpenCode clearly started
   nothing (for Antigravity: no process started, agy created no conversation, or agy
-  refused the first message, its mode or its model, whose process then ends).
+  refused the first message, its mode or its model, whose process then ends; for OpenCode: no session was
+  made, or the empty one was deleted again).
 - Always send a permission mode explicitly. A Claude Code session always gets
   one, `auto` by default: the **+** form's choice, or for a draft its target's
   mode when Claude Code has that mode. Codex's own configuration may skip
@@ -187,8 +194,13 @@ hosts). The coding mailbox follows its own guide.
   target's mode when agy has that mode (Always proceed included), else
   `default`; a later send the mode this app recorded for it, the user's change
   on the screen included, else its workspace's agy mode unless that is Always
-  proceed, else `default`. A new orchestrator
-  gets the mode saved for its project, else its target's, for every agent.
+  proceed, else `default`. A new OpenCode conversation gets the **+** form's
+  choice (**+** without one is refused), or for a draft its target's mode when
+  OpenCode has that mode, else `own-rules`; a later send the mode OpenCode's own
+  data shows for it. `own-rules` and `plan` count as modes that skip approvals.
+  OpenCode holds no orchestrator role while it has no mailbox. A new
+  orchestrator gets the mode saved for its project, else its target's, for every
+  agent.
 - The embedded report form (`reportForm=1`, `src/view/report-form.js`) is
   this app's own screen. It shows the fixed `$deliver-change` request with
   placeholders for the report id and description, and names the attachments
@@ -202,7 +214,8 @@ hosts). The coding mailbox follows its own guide.
   without showing them in this form before Start.
   The form's view context carries only the request id, outcome and, on
   success, the new conversation's agent and id for Relay to save with
-  the report and reopen.
+  the report and reopen. It starts no OpenCode session while those take no
+  files, and says why.
 - Operations and their results carry no session data: no conversation id,
   title or folder. Outside the report form above, the view context carries
   only a workspace id, a draft id or
@@ -235,18 +248,18 @@ hosts). The coding mailbox follows its own guide.
   card shows under its heading. It never touches the composer's draft.
   After a failed send, only the user's **Add to draft** puts it there.
 - The transcript formats stay in
-  `src/claude/claude-transcript.ts`, `src/codex/codex-transcript.ts` and `src/antigravity/antigravity-transcript.ts`, Claude Code's command and daemon channel in
-  `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`, agy's ACP in `src/antigravity/antigravity-acp.ts`; the page draws only the server's snapshots. Run commands with
+  `src/claude/claude-transcript.ts`, `src/codex/codex-transcript.ts`, `src/antigravity/antigravity-transcript.ts` and `src/opencode/opencode-transcript.ts`, Claude Code's command and daemon channel in
+  `src/claude/claude.ts`, its picker in `src/claude/claude-picker.ts` and its permission hook's format in `src/claude/claude-permissions.ts`, Codex's app-server protocol in `src/codex/codex.ts` and `src/codex/codex-rpc.ts`, agy's ACP in `src/antigravity/antigravity-acp.ts`, OpenCode's server protocol in `src/opencode/opencode-server.ts`, its rule format in `src/opencode/opencode-modes.ts`; the page draws only the server's snapshots. Run commands with
   `execFile` and an argument list, never a shell; the user's text is one
   argument. The exceptions are the PTY hosts, each spawned with an argument
   list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
   own interactive login shell, and `src/claude/claude-picker.ts` spawns
   `src/claude/claude-picker-host.ts`, which starts `claude attach`, each with an
-  argument list; and `agy acp` (`src/antigravity/AGENTS.md`), a device's `ssh` connections to its executor and a device's or the
+  argument list; and `agy acp` (`src/antigravity/AGENTS.md`), this app's `opencode serve` (`src/opencode/AGENTS.md`), a device's `ssh` connections to its executor and a device's or the
   page assistant's private `codex app-server` (`src/codex/AGENTS.md`), each spawned with an argument list because a
   long-lived stream cannot go through `execFile`, which buffers its output.
   A command that may start an agent's daemon (Claude Code's `--bg`, with `stop`
-  through the same runner, and Codex's `daemon start`) goes through `inOwnScope`
+  through the same runner, Codex's `daemon start` and `opencode serve`) goes through `inOwnScope`
   (`src/config.ts`): in a
   systemd scope of its own where the user's systemd runs, so a restart of this
   service leaves that daemon and its sessions running.

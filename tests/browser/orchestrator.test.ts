@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test';
 import type { BrowserContextOptions } from 'playwright';
 import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { releaseRole } from '../../packages/coding-mailbox/src/roles.ts';
+import type { Target } from '../../src/config.ts';
 import { TEXTS } from '../../src/orchestrator.ts';
 import { claudeAgents, said, transcript } from '../fixture.ts';
 import { PHONE, closed, graphScene, overlay, tab } from './graph-scene.ts';
@@ -14,9 +15,9 @@ const minute = 60_000;
 
 let scenes = 0;
 /** The graph's scene with Repo's orchestrator, 62% full, and what moves its handover on. */
-async function scene(t: TestContext, options?: BrowserContextOptions) {
+async function scene(t: TestContext, options?: BrowserContextOptions, agents?: Target['agents']) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6_000 * ++scenes }); // past what the app keeps of Claude Code's list, also from the test before
-  const s = await graphScene(t, options), { page, dir, db, sides } = s, repo = join(dir, 'repo');
+  const s = await graphScene(t, options, false, { agents }), { page, dir, db, sides } = s, repo = join(dir, 'repo');
   const wrote = (side: string, title: string, used: number, reply = 'The merge order is written down.') => {
     const last: any = said('a1', 2, 'assistant', [{ type: 'text', text: reply }]);
     Object.assign(last.message, { model: 'claude-test', usage: { input_tokens: used * 100_000, output_tokens: 0, context_window: 100_000 } });
@@ -25,8 +26,17 @@ async function scene(t: TestContext, options?: BrowserContextOptions) {
   wrote(sides.lead, 'Repo orchestrator', .62);
   claudeAgents.ran();
   const listed = () => JSON.parse(readFileSync(claudeAgents.list, 'utf8'));
-  const section = overlay(page).locator('.orchestrator'), hub = page.locator('.hub', { hasText: 'Repo' });
-  return { ...s, repo, wrote, section, hub, button: (name: string) => section.getByRole('button', { name, exact: true }),
+  const section = overlay(page).locator('.orchestrator'), hub = page.locator('.hub', { hasText: 'Repo' }), menu = (label: string) => section.getByRole('button', { name: new RegExp(`^${label}: `) });
+  return { ...s, repo, wrote, section, hub, button: (name: string) => section.getByRole('button', { name, exact: true }), menu,
+    /** What the block says that a new session starts with. */
+    choices: () => section.locator('.next').evaluate((next) => [next.querySelector('[aria-pressed=true]')?.textContent, ...[...next.querySelectorAll('.menu-button')].map((one) => one.getAttribute('aria-label'))]),
+    /** Picks `option` in the menu called `label`, and waits until it is saved where the app saves it at once. */
+    async choose(label: string, option: string) {
+      await menu(label).click();
+      await section.getByRole('option', { name: option, exact: true }).click();
+      await section.getByRole('button', { name: `${label}: ${option}`, exact: true }).waitFor();
+      await section.getByRole('button', { name: 'Saving your choice…' }).waitFor({ state: 'detached' });
+    },
     /** The new sessions started since the last look, by their arguments, and how many were stopped. */
     ran() { const calls = claudeAgents.ran().map(({ args }) => args); return { started: calls.filter((args) => args[0] === '--bg'), stopped: calls.filter((args) => args[0] === 'stop').length }; },
     /** Every running session ends its turn. */
@@ -44,18 +54,26 @@ test('Hand over goes step by step in the panel, and a button that comes under th
   await s.openGraph();
   await hub.click();
   await section.getByText('Context is 62% full. This session has had the role since').waitFor();
-  await section.getByText('A new session starts as Claude Code, Accept edits.').waitFor();
+  // What a handover starts stands above its button, each choice by name, also on Default.
+  assert.deepEqual(await s.choices(), ['Claude Code', 'Model: Default', 'Thinking effort: Default', 'Permission: Accept Edits']);
+  const places = await Promise.all([section.locator('.context-bar'), section.getByRole('group', { name: 'Agent' }), s.menu('Model'), s.menu('Permission'), button('Hand over to a new session'), section.getByRole('checkbox')].map(async (part) => (await part.boundingBox())!.y));
+  assert.deepEqual(places, [...places].sort((a, b) => a - b));
   await section.getByText('What the app sends').click();
   await section.getByText(TEXTS.request).waitFor();
 
-  // Its choices are saved for this project. The form comes where the link was, so it settles too.
+  // A choice is saved for this project at once, the start message with its own button. Its form comes where the link was, so it settles too.
   await s.settled();
-  await button('Change').click();
+  await s.choose('Thinking effort', 'high');
+  await s.settled();
+  await button('Edit start message').click();
   assert.equal(await page.locator('.waiting-list').evaluate((list: HTMLElement) => list.style.pointerEvents), 'none');
-  await section.getByRole('combobox', { name: 'Effort' }).selectOption('high');
+  assert.equal(await button('Hand over to a new session').isDisabled(), true);
+  assert.equal(await section.getByRole('textbox', { name: 'Start message' }).evaluate((field) => field === document.activeElement), true);
   await section.getByRole('textbox', { name: 'Start message' }).fill('/lead this repository');
-  await button('Save').click();
-  await section.getByText('A new session starts as Claude Code, high, Accept edits.').waitFor();
+  await s.settled();
+  await button('Save message').click();
+  await section.getByText('Starts with “/lead this repository”').waitFor();
+  assert.deepEqual(await s.choices(), ['Claude Code', 'Model: Default', 'Thinking effort: high', 'Permission: Accept Edits']);
 
   await s.settled();
   await button('Hand over to a new session').click();
@@ -121,8 +139,10 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   await page.keyboard.press('Escape');
   await hub.click();
   assert.equal(await section.getByRole('textbox', { name: 'Start message' }).inputValue(), TEXTS.message);
-  await section.getByRole('combobox', { name: 'Permission' }).selectOption('auto');
-  await section.getByRole('combobox', { name: 'Effort' }).selectOption('high');
+  await s.choose('Permission', 'Yolo');
+  await button('Start orchestrator in Yolo').waitFor();
+  await s.choose('Permission', 'Auto');
+  await s.choose('Thinking effort', 'high');
   const last = async () => (await (await s.request('/api/choices/claude')).json()).last, before = await last();
   // The folder is not trusted yet: the user says so here.
   writeFileSync(join(repo, 'untrusted'), repo);
@@ -147,7 +167,7 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   await button('Hand over to a new session').waitFor();
   assert.match(await overlay(page).locator('.overlay-head').innerText(), /^Led one orchestrator[^]*\nOrchestrator · Claude Code/);
   // A reading without the mailbox knows no quiet projects, and what is typed here stays.
-  await button('Change').click();
+  await button('Edit start message').click();
   await section.getByRole('textbox', { name: 'Start message' }).fill('Lead it.');
   await page.route('**/api/graph', async (route) => route.fulfill({ json: { ...await (await s.request('/api/graph')).json(), incomplete: true, quiet: [], forYou: { decisions: [] } } }), { times: 1 });
   await page.waitForResponse('**/api/graph', { timeout: 20_000 }); // the graph's next reading
@@ -179,9 +199,8 @@ test('while a handover is under way its choices can change and automatic goes of
   await s.on();
   await hub.click();
   await section.getByText('It finishes its turn first.').waitFor();
-  await button('Change').click();
-  await section.getByRole('combobox', { name: 'Permission' }).selectOption('bypassPermissions');
-  await button('Save').click();
+  await s.settled();
+  await s.choose('Permission', 'Yolo');
   await section.getByText('so the app asks you before it hands over').waitFor();
   assert.equal(await automatic.isChecked(), true);
   await s.settled();
@@ -201,7 +220,7 @@ test('while a handover is under way its choices can change and automatic goes of
   await s.on();
   await hub.click();
   await section.getByRole('button', { name: /^Trust folder and start in Yolo$/ }).waitFor();
-  assert.deepEqual(await section.locator('.now .actions button').allInnerTexts(), ['Give the role back']);
+  assert.deepEqual(await section.locator('.actions button').allInnerTexts(), ['Give the role back']);
   assert.deepEqual(s.failures, []);
 });
 
@@ -234,10 +253,10 @@ test('unsaved changes hold the presses that start a session, and outlast a hando
   await page.clock.install();
   await s.openGraph();
   await hub.click();
-  await button('Change').click();
+  await button('Edit start message').click();
   await message.fill('Lead with care.');
   assert.equal(await button('Hand over to a new session').isDisabled(), true);
-  await section.getByText('Save or cancel your changes first.').waitFor();
+  await section.getByText('Save or cancel your start message first.').waitFor();
 
   await page.route('**/api/version', (route) => route.fulfill({ json: { version: 'a'.repeat(64) } }), { times: 1 });
   const reloaded = page.waitForEvent('load');
@@ -268,14 +287,14 @@ test('the first-start form stays while the mailbox cannot be read, and trusts a 
   await s.openGraph();
   await hub.click();
   await message.fill('Lead with care.');
-  await section.getByRole('combobox', { name: 'Permission' }).selectOption('auto');
+  await s.choose('Permission', 'Auto');
   await page.route('**/api/orchestrators?*', async (route) => {
     const response = await route.fetch({ url: s.local + new URL(route.request().url()).pathname + new URL(route.request().url()).search });
     await route.fulfill({ json: { ...await response.json(), role: { kind: 'unreadable' } } });
   }, { times: 1 });
   await page.clock.fastForward(16_000);
   await section.getByText('The coding mailbox could not be read just now').waitFor();
-  assert.deepEqual([await message.inputValue(), await section.getByRole('combobox', { name: 'Permission' }).inputValue(), await button('Start orchestrator').isDisabled()], ['Lead with care.', 'auto', true]);
+  assert.deepEqual([await message.inputValue(), await s.menu('Permission').getAttribute('aria-label'), await button('Start orchestrator').isDisabled()], ['Lead with care.', 'Permission: Auto', true]);
   await page.clock.fastForward(16_000);
   await section.getByText('The coding mailbox could not be read just now').waitFor({ state: 'detached' });
 
@@ -415,5 +434,94 @@ test('on a phone a late handover needs the user, and Start fresh names a mode th
   await fresh.tap();
   await section.getByText('The new session is starting').waitFor();
   assert.deepEqual(s.ran().started.map((args) => [args[2], args.at(-1)]), [['bypassPermissions', `Lead.\n\n${TEXTS.replace}`]]);
+  assert.deepEqual(s.failures, []);
+});
+
+test('a choice is saved at once, the button waits for it, and a refused one gives the old choice back', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t, undefined, ['claude', 'codex', 'antigravity', 'opencode']), { page, section, button, hub, repo } = s, hand = section.locator('.actions .primary');
+  const saved = async () => (await (await s.request(`/api/orchestrators?${new URLSearchParams({ project: repo })}`)).json()).choices;
+  await s.openGraph();
+  await hub.click();
+  await button('Hand over to a new session').waitFor();
+  // OpenCode cannot be an orchestrator yet.
+  assert.deepEqual(await section.getByRole('group', { name: 'Agent' }).getByRole('button').allInnerTexts(), ['Claude Code', 'Codex', 'Antigravity']);
+
+  // By the keyboard: the menu opens, moves and chooses, and the focus stays on its button while the choice is saved.
+  let open = () => {};
+  const gate = new Promise<void>((done) => { open = done; });
+  await page.route('**/api/orchestrators/settings', async (route) => { await gate; await route.fallback(); }, { times: 1 });
+  await s.settled();
+  await s.menu('Model').focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await button('Saving your choice…').waitFor();
+  assert.equal(await hand.isDisabled(), true);
+  assert.equal(await s.menu('Model').evaluate((menu) => menu === document.activeElement), true);
+  const model = (await s.menu('Model').getAttribute('aria-label'))!.slice('Model: '.length);
+  assert.notEqual(model, 'Default');
+  // One picked meanwhile is saved after it.
+  await s.menu('Thinking effort').click();
+  await section.getByRole('option', { name: 'high', exact: true }).click();
+  open();
+  await button('Hand over to a new session').waitFor();
+  assert.deepEqual([(await saved()).model, (await saved()).effort], [model, 'high']);
+  assert.deepEqual(await s.choices(), ['Claude Code', `Model: ${model}`, 'Thinking effort: high', 'Permission: Accept Edits']);
+
+  await page.route('**/api/orchestrators/settings', (route) => route.fulfill({ status: 500, json: { error: 'The choices could not be saved.' } }), { times: 1 });
+  await s.menu('Permission').click();
+  await section.getByRole('option', { name: 'Yolo', exact: true }).click();
+  await section.locator('.error').getByText('Your choice was not saved. The choices could not be saved.').waitFor();
+  await button('Hand over to a new session').waitFor();
+  assert.deepEqual([(await s.choices()).at(-1), (await saved()).permissionMode], ['Permission: Accept Edits', 'acceptEdits']);
+
+  // A start message that was refused stays in its field.
+  await s.settled();
+  await button('Edit start message').click();
+  await section.getByRole('textbox', { name: 'Start message' }).fill('Lead with care.');
+  await s.settled();
+  await page.route('**/api/orchestrators/settings', (route) => route.fulfill({ status: 500, json: { error: 'The choices could not be saved.' } }), { times: 1 });
+  await button('Save message').click();
+  await section.locator('.error').waitFor();
+  assert.equal(await section.getByRole('textbox', { name: 'Start message' }).inputValue(), 'Lead with care.');
+  await button('Cancel').click();
+  await section.getByText('Starts with “You are the orchestrator').waitFor();
+
+  // Another agent brings its own choices, and the handover starts what the block shows.
+  await s.settled();
+  await section.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).click();
+  await hand.getByText(/^Hand over to a new session/).waitFor();
+  await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('.orchestrator .actions .primary')!.disabled);
+  assert.deepEqual([(await saved()).agent, (await s.choices())[0]], ['codex', 'Codex']);
+  assert.equal(await section.locator('.error').count(), 0);
+  await s.settled();
+  const sent = page.waitForRequest('**/api/orchestrators/handover');
+  await hand.click();
+  assert.equal((await sent).postDataJSON().permissionMode, (await saved()).permissionMode);
+  await section.getByText('It finishes its turn first.').waitFor();
+  assert.deepEqual([(await s.choices())[0], await section.getByText('Starts with').count()], ['Codex', 1], 'they can still change');
+  assert.deepEqual(s.failures, []);
+});
+
+test('a saved model that the agent no longer lists shows by its name', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t), { page, button, hub } = s;
+  await page.route('**/api/orchestrators?*', async (route) => {
+    const url = new URL(route.request().url()), body = await (await route.fetch({ url: s.local + url.pathname + url.search })).json();
+    await route.fulfill({ json: { ...body, choices: { ...body.choices, model: 'retired-model' } } });
+  });
+  await s.openGraph();
+  await hub.click();
+  await button('Hand over to a new session').waitFor();
+  assert.equal((await s.choices())[1], 'Model: retired-model');
+  assert.deepEqual(s.failures, []);
+});
+
+test('on a phone the choices fit, and every control is large enough to tap', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t, PHONE), { page, section, button, hub } = s;
+  await s.openGraph();
+  await hub.click();
+  await button('Hand over to a new session').waitFor();
+  for (const item of await section.locator('.next button, .actions button').all()) assert.ok((await item.boundingBox())!.height >= 38, await item.innerText());
+  assert.equal(await page.evaluate(() => { const body = document.querySelector('.overlay-body')!; return body.scrollWidth <= body.clientWidth; }), true);
   assert.deepEqual(s.failures, []);
 });

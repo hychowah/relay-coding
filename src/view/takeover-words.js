@@ -1,6 +1,12 @@
 // The words of a takeover, the start or handover of a project's orchestrator: where it stands and what its buttons say.
 // Pure functions of the server's view of it (`TakeoverView`, src/orchestrator.ts), which decides every step and offer.
 
+/** The heading over it. */
+export function titleOf({ from, step, needsUser }) {
+  const what = from ? 'Handover' : 'New orchestrator';
+  return needsUser ? `${what} needs you` : step === 'keeping' ? 'Handover off' : `${what} under way`;
+}
+
 /** Where a takeover stands, in words. The reason the last action failed is `problem`, shown beside it. */
 export function saysOf({ step, from, session, late, reviewing, oldBusy, paused, problem, unknown, holder }) {
   if (unknown) return 'The coding mailbox cannot say who has the role now, so nothing more happens until it can.';

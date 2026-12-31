@@ -7,6 +7,7 @@ import { Undelivered, delivered, openLog, postStatus, record, type Address } fro
 import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
 import { standInSealedCodex } from '../sealed-codex-stand-in.ts';
+import type { Target } from '../../src/config.ts';
 import { answerFrom, servedPage } from './served-page.ts';
 
 const minute = 60_000;
@@ -34,9 +35,9 @@ export const message = (page: Page) => page.getByRole('textbox', { name: 'Messag
  * the user, one that waits for its orchestrator, one that stopped, one that works and one merged; Ledger, whose
  * orchestrator owes Repo's a reply; and Atlas, with no orchestrator. Its mailbox and agents are stand-ins.
  * `direct` opens the listener itself, for a test that needs a stream, such as a terminal's output. `awayFor`: the user
- * was last here that many minutes ago, at the session called `at`.
+ * was last here that many minutes ago, at the session called `at`. `agents`: those that Repo's workspace offers.
  */
-export async function graphScene(t: TestContext, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, direct = false, { awayFor, at }: { awayFor?: number; at?: string } = {}) {
+export async function graphScene(t: TestContext, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, direct = false, { awayFor, at, agents: offered = ['claude'] }: { awayFor?: number; at?: string; agents?: Target['agents'] } = {}) {
   // One id per title: the app keeps Claude Code's list for 5 s, also from the scene before this one.
   const idOf = (title: string) => {
     const hash = createHash('sha256').update(title).digest('hex');
@@ -49,7 +50,7 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
       writeFileSync(join(dir, 'data', 'visits.json'), JSON.stringify({ seenAt: Date.now() - awayFor * minute, ...(at ? { last: { conversation: { agent: 'claude', id: idOf(at) }, was: 'working' } } : {}) }));
     }
     sealed = standInSealedCodex(dir);
-    return [gitTarget(dir)];
+    return [{ ...gitTarget(dir), agents: offered }];
   }, { deviceCodexPath: () => sealed.command }), { dir } = app;
   const repo = join(dir, 'repo'), linked = join(dir, 'repo-fix-x'), config = join(dir, 'claude');
   const db = openLog(join(dir, 'mailbox'));

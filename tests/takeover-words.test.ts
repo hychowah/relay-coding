@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OFFERS, STEPS, startsOne } from "../src/orchestrator.ts";
 
-const { canStart, labelOf, saysOf } = await import(new URL("../src/view/takeover-words.js", import.meta.url).href);
+const { canStart, labelOf, saysOf, titleOf } = await import(new URL("../src/view/takeover-words.js", import.meta.url).href);
 
 test("each place a handover can stand in has its own words, and none says more than is known", () => {
   const from = "claude:old", session = "claude:new", says = (step: string, fields: object = {}) => saysOf({ step, from, ...fields });
@@ -42,4 +42,10 @@ test("a button says what it does, and one that starts a session names a mode tha
   for (const [offer, step] of [["retry", "asked"], ["cancel", "waiting"], ["stop", "stopping"], ["give-back", "ready"]]) assert.doesNotMatch(label(offer, step), /Yolo/);
   for (const offer of OFFERS) for (const step of STEPS) assert.equal(canStart(offer, { step }), startsOne(offer, { step }), `${offer} at ${step}, as the server has it`);
   assert.deepEqual(["stopping", "ended", "ready", "claiming"].map((step) => label("leave", step)), ["Leave it running", "Leave it running", "End the handover", "Stop waiting"]);
+});
+
+test("the heading says whether a takeover needs the user, goes on or is off", () => {
+  assert.deepEqual([{ from: "claude:a", step: "asked", needsUser: true }, { step: "claiming", needsUser: true }, { from: "claude:a", step: "asked", needsUser: false },
+    { step: "claiming", needsUser: false }, { from: "claude:a", step: "keeping", needsUser: false }].map(titleOf),
+  ["Handover needs you", "New orchestrator needs you", "Handover under way", "New orchestrator under way", "Handover off"]);
 });

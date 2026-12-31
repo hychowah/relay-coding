@@ -17,6 +17,7 @@ import { FinishedNotes } from './finish.js';
 import { HeldNotes, leftOf, useHeld } from './held-press.js';
 import { TalkSteps, marksOf, useTalk } from './talk.js';
 import { Ask, GraphNote, useNews, waitingWords } from './graph-note.js';
+import { titleOf } from './takeover-words.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
 const READ_LIMIT = 60_000; // a read that never settles must not hold up the next one
@@ -50,7 +51,7 @@ function saying(session, names, failed) {
   return report?.now || lastReply || (state === 'working' ? 'Working' : 'Idle');
 }
 function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
-  if (takeover) return takeover.needsUser ? (takeover.from ? 'Handover needs you' : 'New orchestrator needs you') : orchestrator?.state === 'asking' ? 'Asks you' : takeover.from ? 'Handing over' : 'Starting an orchestrator';
+  if (takeover) return takeover.needsUser ? titleOf(takeover) : orchestrator?.state === 'asking' ? 'Asks you' : takeover.from ? 'Handing over' : 'Starting an orchestrator';
   if (!orchestrator) return messagesWaiting ? `No orchestrator, ${messagesWaiting} message${messagesWaiting === 1 ? '' : 's'} waiting` : 'No orchestrator';
   const { state, since: at, report } = orchestrator;
   return state === 'asking' ? 'Asks you' : state === 'halted' ? `Stopped ${since(at)}, owes a reply` : state === 'working' ? report?.now || (reviews ? 'Dealing with a message' : 'Working')

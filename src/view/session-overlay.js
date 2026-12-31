@@ -141,7 +141,7 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, a
   // among them, so it stays here.
   const newest = snapshot?.blocks?.findLast((block) => block.kind === 'agent' || (block.kind === 'note' && ['error', 'event'].includes(block.type)));
   const replyAbove = !!session.asked && newest?.kind !== 'note' && own.some(({ kind }) => kind === 'reply');
-  return html`<div class="overlay-body">
+  return html`<div class="overlay-body summary">
     <${Facts} session=${session} account=${account} own=${own} incomplete=${graph.incomplete} />
     <${Deck} items=${own} sessions=${sessions} app=${app} stamp=${stamp} below=${below} told>
     ${featuresWith(graph.features, session.key).map((feature) => html`<button type="button" class="half shared" key=${feature.key} onClick=${() => app.pick({ kind: 'feature', key: feature.key, name: feature.name, from: session.key })}>
@@ -156,7 +156,7 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, a
     </section>`}
     ${project && html`<${OrchestratorSection} key=${project} project=${project} within=${`${session.conversation.agent}:${session.conversation.id}`} context=${orchestrates ? snapshot?.session.contextUsed : undefined} app=${app} stamp=${stamp} />`}
     </${Deck}>
-    ${report?.decided.length ? html`<section><h3>You decided</h3>${report.decided.map((text) => html`<p>${text}</p>`)}</section>` : ''}
+    ${report?.decided.length ? html`<section class="decided"><h3>You decided</h3>${report.decided.map((text) => html`<p>${text}</p>`)}</section>` : ''}
     ${lines.length > 0 && html`<section><h3>Latest with other sessions</h3>${lines.map(({ a, b, newest }) => html`<button type="button" class="latest" key=${`${a}|${b}`}
       onClick=${() => app.pick({ kind: 'pair', a, b })}><span>${KIND_LABELS[newest.kind]} ${newest.from === session.key ? `to ${names.get(newest.to)}` : `from ${names.get(newest.from)}`}</span>
       <span class="quiet">${time(newest.at)}</span>${deliveryNote(newest) && html`<small class=${newest.delivery === 'failed' ? 'error' : ''}>${deliveryNote(newest)}</small>`}</button>`)}</section>`}

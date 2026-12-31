@@ -161,7 +161,7 @@ for (const [size, options] of SIZES) test(`on ${size} a project at rest opens it
   assert.ok(options || (lines && wide! > .85), `${wide}`);
   assert.deepEqual(await overlay(page).locator('.overlay-head button').evaluateAll((all) => all.map((button) => button.getAttribute('aria-label') ?? button.textContent)),
     options ? ['Open in Workspace', 'New session', 'Summary', 'Chat', 'Close'] : ['Summary', 'Chat', 'Close', 'Open in Workspace', 'New session']);
-  await button('Change').click();
+  await button('Edit start message').click();
   const words = overlay(page).getByRole('textbox', { name: 'Start message' });
   await words.fill('Lead it.');
   await s.up();

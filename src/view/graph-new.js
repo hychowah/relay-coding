@@ -1,9 +1,8 @@
 // New session over the graph: the + form's start (session-start.js) in the style of the graph's panels, with a menu for the project.
-import { AGENT_NAMES, api, html, useEffect, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, html, useEffect, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
 import { OptionMenu, ProjectMenu } from './menus.js';
-import { ModelMenu } from './model-list.js';
 import { noAgent } from './session.js';
-import { TrustFolder } from './session-choices.js';
+import { AgentSwitch, ChoiceMenu, TrustFolder } from './session-choices.js';
 import { moveUnstarted, useSessionStart } from './session-start.js';
 
 /** The workspaces a session can start in, those with sessions on the graph first, each with how many. */
@@ -66,7 +65,7 @@ function Form({ app, place, project, close }) {
   const [more, setMore] = useState(!!name), field = (id) => fields.find((field) => field.id === id);
   // Seldom changed, so they wait behind the line that states the worktree. A name that is set shows.
   const worktree = selection && field('worktree'), named = selection?.agent === 'claude', extra = [worktree && 'worktree', named && 'name'].filter(Boolean).join(' and ');
-  const menu = (id, label) => { const shown = field(id); return shown?.list ? html`<${ModelMenu} key=${id} ...${shown} disabled=${starting} />` : html`<${OptionMenu} key=${id} ...${shown ?? { options: [{ id: '', label: 'Default' }], value: '' }} id=${`new-${id}`} label=${label} disabled=${starting || !shown} />`; };
+  const menu = (id, label) => html`<${ChoiceMenu} key=${id} id=${`new-${id}`} label=${label} field=${field(id)} disabled=${starting} />`;
   const inMode = skipsApprovals ? ` in ${skipsApprovals}` : '';
   return html`<${Head} close=${close}>${selection && html`<span>Runs in ${workspace.name}${workspace.device ? ` on ${workspace.device.name}` : ''} on ${branch}</span>
       ${extra && html`<button type="button" class="link" aria-expanded=${more} onClick=${() => setMore(!more)}>${`Change ${extra}`}</button>`}`}</${Head}>
@@ -77,8 +76,7 @@ function Form({ app, place, project, close }) {
       ${extra && (more || (named && name)) && html`<div class="new-extra">
         ${more && worktree && html`<${OptionMenu} ...${worktree} id="new-worktree" disabled=${starting} />`}
         ${named && html`<label class="new-name"><span class="menu-label">Name (optional)</span><input aria-label="Name" title="Other Claude Code sessions reach it by this name" value=${name} maxLength="200" onInput=${(event) => { setMore(true); setName(event.target.value); }} /></label>`}</div>`}
-      <section><h3>Agent</h3><div class="view-switch new-agent" role="group" aria-label="Agent">${agents.map((agent) => html`<button type="button" key=${agent} aria-pressed=${agent === selection.agent} disabled=${starting}
-        onClick=${() => { if (agent !== selection.agent) chooseAgent(agent); }}>${AGENT_NAMES[agent] ?? agent}</button>`)}</div></section>
+      <section><h3>Agent</h3><${AgentSwitch} agents=${agents} chosen=${selection.agent} choose=${chooseAgent} disabled=${starting} /></section>
       <div class="new-foot">
         <div class="new-settings">${menu('model', 'Model')}${menu('effort', 'Thinking effort')}${menu('permission', 'Permission')}</div>
         ${modelNote && html`<p class="quiet mode-note" role="status">${modelNote}</p>`}

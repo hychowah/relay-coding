@@ -358,10 +358,16 @@ its empty folder.
 
 A ring without an orchestrator, or a quiet project without one, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the
-session to take the role, shown under your message.
+session to take the role, shown under your message. A permission mode that skips approvals is named on the button.
 
-An orchestrator's **Summary** says how full its context is and since when it has the role. **Hand over to a new session**
-does this, step by step, and the panel says where it is:
+An orchestrator's **Summary** has a filled block, **Handover**. It says how full the context is and since when the session has the
+role. Under **The new session** stand the agent, model, thinking effort and permission mode that the next orchestrator starts
+with, also where they are on Default. Press one to change it. The app saves it at once for this project, for the button and for
+automatic handover alike, and **Hand over to a new session** waits until it is saved. If the save fails, the block says why and
+shows the choice from before. **Edit** changes the start message, which counts once you press **Save message**. A permission mode
+that skips approvals is named on the button. OpenCode cannot be an orchestrator yet, so it is not among the agents.
+
+**Hand over to a new session** does this, step by step, and the panel says where it is:
 
 1. The app waits until the session ends its turn and the review it has in hand (**Ask now** skips the review, and also an answer that its
    last reply asks of you). It checks that a new session with the saved choices can start, then asks the old one to write down what the next one must know and to give up the role.
@@ -369,7 +375,8 @@ does this, step by step, and the panel says where it is:
    messages that came meanwhile.
 3. Once the new session holds the role, the old one is stopped after its turn. **the session before** still opens it.
 
-While **Change** is open, save or cancel your changes before you hand over. If the saved permission mode was changed
+The choices stay in the block until the new session starts, so you can still change them during a handover. While you edit the
+start message, save or cancel it before you hand over. If the saved permission mode was changed
 elsewhere since you looked, a press that would start a session does nothing but show the new mode. The first **Hand over** saves the choices it shows for
 the project, so a later change of the workspace's own mode does not change them.
 

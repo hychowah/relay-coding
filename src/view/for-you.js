@@ -32,7 +32,7 @@ const SETTLE = PERMISSION_READ_TIME;
 // What a card's buttons stand in: its own row, an approval's, a grouped or follow-up answer's form, or a folder's trust.
 const FORMS = '.actions, .answers, .approval, .composer, .trust';
 // What gives a card its height: it moves the forms below when it comes or goes, also once its own form has gone.
-const PARTS = `.waiting-card, .answers, .asks, .shown-file, .why, .more, ${FORMS}`;
+const PARTS = `.waiting-card, .answers, .asks, .shown-file, .why, .more, .new-warning, ${FORMS}`;
 /**
  * The ref of the list. It watches the forms themselves, because a card may lose its own and stay. A form added after the
  * others moves none, except in the orchestrator's section, which has more below it and whose buttons come late. Give a form that something may appear above a key: typing must not make it a new one.

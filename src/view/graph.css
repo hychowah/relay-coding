@@ -239,7 +239,7 @@
 .steps .done::before { content: "✓"; color: var(--going); }
 .steps .now { color: var(--text); font-weight: 600; }
 .steps .now::before { content: "●"; color: var(--going); }
-.context-bar { height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.context-bar { height: 4px; border-radius: 2px; background: var(--surface); overflow: hidden; }
 .context-bar span { display: block; height: 100%; background: var(--resting); }
 .context-bar.full span { background: var(--waiting); }
 .overlay-body .actions, .quiet-projects { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -250,11 +250,29 @@
 .orchestrator label.check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
 .orchestrator label.message { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .orchestrator label.message textarea { color: var(--text); font-size: 14px; }
-.orchestrator .pills { padding-top: 0; border-top: 0; }
 .orchestrator summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .orchestrator details .receives { margin-top: 8px; }
-.orchestrator .now { padding: 14px 16px 16px; border-radius: 12px; background: var(--raised); display: flex; flex-direction: column; gap: 10px; }
-.orchestrator .now.needs > strong { color: var(--waiting); }
+.orchestrator .now { display: flex; flex-direction: column; gap: 10px; }
+.orchestrator :is(.now.needs > strong, .new-warning) { color: color-mix(in srgb, var(--waiting) 80%, var(--text)); }
+/* The one filled block of a panel: what the user can start from it. Its controls stand out from it, not from the panel. */
+.overlay-body .orchestrator { gap: 14px; margin-inline: -10px; padding: 16px; border-radius: 16px; background: var(--raised); }
+.orchestrator h3 { font-size: 16px; }
+.orchestrator .menu-button { background: var(--surface); }
+.orchestrator .actions button:not(.primary) { border-color: color-mix(in srgb, var(--text) 26%, var(--line)); }
+.orchestrator .actions .primary { flex: 1 1 auto; min-height: 40px; }
+@media (hover: hover) { .orchestrator button:enabled:not(.primary, .link):hover { background-color: color-mix(in srgb, var(--text) 10%, var(--raised)); } }
+.next { display: flex; flex-direction: column; gap: 10px; }
+.next h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.next .new-agent button { padding-inline: 4px; }
+.next-menus { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.next-menus > :last-child { grid-column: 1 / -1; }
+.starts-with { display: flex; gap: 10px; font-size: 13px; color: var(--muted); }
+.starts-with span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A session's Summary: a line above each part and a quiet heading, so that no heading reads as text. */
+.summary > section, .summary > .waiting-list > section:not(.orchestrator) { padding-top: 16px; border-top: 1px solid var(--line); }
+.summary > section > h3, .summary > .waiting-list > section:not(.orchestrator) > h3 { font-size: 13px; color: var(--muted); }
+.summary > .waiting-list:has(> .orchestrator:last-child) + section { padding-top: 0; border-top: 0; }
+.summary .decided p { padding-left: 12px; border-left: 2px solid var(--line); }
 .halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .half { display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; min-width: 0; padding: 14px 16px; border: 0; border-radius: 12px; background: var(--raised); text-align: left; overflow-wrap: anywhere; }
 @media (hover: hover) { button.half:hover { background: color-mix(in srgb, var(--raised) 92%, var(--text)); } }
@@ -407,7 +425,8 @@
   .ask-choices button, .message-all button { padding-block: 11px; }
   .ask-project { max-height: 32dvh; }
   .orchestrator .actions button, .orchestrator .trust button, .quiet-projects button { padding-block: 11px; }
-  .orchestrator .pill { height: 44px; }
+  .orchestrator .link { padding-block: 10px; margin-block: -10px; }
+  .orchestrator label.check, .orchestrator summary { padding-block: 10px; margin-block: -6px; }
   .chat-cards { padding-inline: 12px; }
   /* A card in Chat takes the room it needs, but some of the conversation always shows. Its buttons stay in
      sight while it scrolls, also over a keyboard. The folded composer's button has a row of its own below, clear of the card. */

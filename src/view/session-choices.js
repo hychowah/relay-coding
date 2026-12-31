@@ -2,6 +2,7 @@ import { AGENT_NAMES, AgentMark, api, html, useEffect, useState } from './ui.js'
 import { agentTarget, recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
 import { ModelMenu } from './model-list.js';
+import { OptionMenu } from './menus.js';
 
 /** `inMode` names the permission mode on the button where nothing beside it does. */
 export function TrustFolder({ directory, inMode = '', disabled, approve }) {
@@ -12,13 +13,21 @@ export function TrustFolder({ directory, inMode = '', disabled, approve }) {
   </div>`;
 }
 
+/** The agents as one switch, in the graph's panels. */
+export const AgentSwitch = ({ agents, chosen, choose, disabled }) => html`<div class="view-switch new-agent" role="group" aria-label="Agent">${agents.map((agent) => html`<button type="button" key=${agent} aria-pressed=${agent === chosen} disabled=${disabled}
+  onClick=${() => { if (agent !== chosen) choose(agent); }}>${AGENT_NAMES[agent] ?? agent}</button>`)}</div>`;
+/** One of the form's `fields` as a menu of the graph's panels. Without the field there is nothing to choose, and it says Default. */
+export const ChoiceMenu = ({ id, label, field, disabled }) => field?.list ? html`<${ModelMenu} ...${field} disabled=${disabled} />`
+  : html`<${OptionMenu} ...${field ?? { options: [{ id: '', label: 'Default' }], value: '' }} id=${id} label=${label} disabled=${disabled || !field} />`;
+
 // The +, report, orchestrator and assistant forms submit exactly the choices they show. The orchestrator's and the
 // assistant's are kept by the server (orchestrator.js, assistant.js), and never here. The
 // assistant's is `bare`: no permission mode, and another agent begins at Default instead of the server's last. For the others only a confirmed start remembers them: the server keeps
 // each agent's model and effort for every workspace and browser (`last` in its choices), and this browser keeps the
 // workspace's worktree, agent and permission mode. `settings` holds a model or effort only once the user changes it
 // here, '' for Default; until then the form shows the server's. `own` holds them for a form whose choices are kept
-// elsewhere (session-start.js); a caller always or never gives it.
+// elsewhere: a new session's (session-start.js), and the next orchestrator's (orchestrator.js), which are the server's saved ones or those
+// being saved. A caller always or never gives it.
 const storageKey = (targetId) => `coding-sessions:new-session:${targetId}`;
 /** What this browser keeps for the workspace: the worktree, agent and permission mode last started with. */
 export function rememberedSettings(targetId) {

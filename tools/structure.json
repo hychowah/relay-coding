@@ -157,11 +157,32 @@
         "src/opencode/opencode-drive.ts",
         "src/opencode/opencode-models.ts",
         "src/opencode/opencode-modes.ts",
+        "src/opencode/opencode-queue.ts",
         "src/opencode/opencode-transcript.ts"
       ],
       "forbid": "[\"'](?:node:)?(?:child_process|cluster|worker_threads|net|http|https|http2|tls|dgram)[\"']|\\b(?:fetch|WebSocket|EventSource)\\s*\\(",
       "why": "One module proves that the server is this app's own, holds its password and keeps requests to the folders the user acted in.",
       "fix": "Add the request to OpencodeApi in src/opencode/opencode-server.ts and call it through use or current.",
+      "allow": []
+    },
+    {
+      "name": "OpenCode's delivery module opens only the socket between the mailbox and this app",
+      "files": [
+        "src/opencode/opencode-delivery.ts"
+      ],
+      "forbid": "[\"'](?:node:)?(?:child_process|cluster|worker_threads|http|https|http2|tls|dgram)[\"']|\\b(?:fetch|WebSocket|EventSource)\\s*\\(|[\"']\\./",
+      "why": "It also runs in every agent's mailbox process, which must learn no port, password or database of OpenCode; the app stays the only sender.",
+      "fix": "Pass the message over the socket and let src/opencode/opencode-queue.ts send it.",
+      "allow": []
+    },
+    {
+      "name": "The mailbox's OpenCode plugin imports only Node's own modules",
+      "files": [
+        "packages/coding-mailbox/src/opencode-plugin.ts"
+      ],
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?!node:)",
+      "why": "It runs inside OpenCode's own program, which no test here can run, in every OpenCode session of the user; it only passes calls to the mailbox process.",
+      "fix": "Decide in packages/coding-mailbox/src/mailbox-mcp.ts and keep the plugin to Node's own modules.",
       "allow": []
     },
     {
@@ -179,9 +200,9 @@
       "files": [
         "packages/coding-mailbox/src/**/*.ts"
       ],
-      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"']\\.\\./(?!\\.\\./\\.\\./src/(?:claude/claude-delivery|codex/codex-delivery)\\.ts[\"'])",
-      "why": "The mailbox runs in each agent's own process, outside the app's queue and checks; the delivery modules hold the one way a message reaches a Claude Code or Codex conversation, so a change there reaches both.",
-      "fix": "Import ../../../src/claude/claude-delivery.ts or ../../../src/codex/codex-delivery.ts, and export what the mailbox needs from there.",
+      "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"']\\.\\./(?!\\.\\./\\.\\./src/(?:claude/claude-delivery|codex/codex-delivery|opencode/opencode-delivery)\\.ts[\"'])",
+      "why": "The mailbox runs in each agent's own process, outside the app's queue and checks; the delivery modules hold the one way a message reaches a Claude Code, Codex or OpenCode conversation, so a change there reaches both.",
+      "fix": "Import ../../../src/claude/claude-delivery.ts, ../../../src/codex/codex-delivery.ts or ../../../src/opencode/opencode-delivery.ts, and export what the mailbox needs from there.",
       "allow": []
     },
     {

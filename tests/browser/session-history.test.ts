@@ -67,6 +67,21 @@ test("sent messages stay inset and the agent is identified after a tool step", a
   }
 });
 
+test("finished steps of one kind fold into one line that opens to show each", async (t) => {
+  const files = ["one.txt", "two.txt", "three.txt"];
+  const { page } = await openHistory(t, [message(1), ...files.flatMap((file, index) => [
+    tool(2 + index * 2, "assistant", { type: "tool_use", id: `read-${index}`, name: "Read", input: { file_path: file } }),
+    tool(3 + index * 2, "user", { type: "tool_result", tool_use_id: `read-${index}`, content: `Contents of ${file}` })]), message(9)]);
+  const steps = page.locator(".conversation .step"), details = steps.locator(".detail");
+  await steps.first().waitFor();
+  assert.deepEqual(await details.allTextContents(), ["one.txt and 2 more"]);
+  await steps.first().locator(".step-line").click();
+  await steps.nth(3).waitFor();
+  assert.deepEqual(await details.allTextContents(), ["one.txt and 2 more", ...files]);
+  await steps.nth(2).locator(".step-line").click();
+  await steps.nth(2).getByText("Contents of two.txt", { exact: true }).waitFor();
+});
+
 test("scrolling to the top loads older messages in place", { timeout: 30_000 }, async (t) => {
   const lines = Array.from({ length: 405 }, (_, index) => message(index + 1));
   lines[205] = tool(206, "assistant", { type: "tool_use", name: "Read", id: "history-tool", input: { file_path: "older.txt" } });

@@ -983,9 +983,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   function message(c: Context, input: Record<string, unknown>): Response | { text: string; files: MessageFile[] } {
     const text = typed(input.text);
     // A page from before 8 December 2026 sends one `file`, and would otherwise send its caption without it. Such a page
-    // cannot reload while it holds a file. Keep this: the user asked for the warning on 2026-12-31.
+    // does not reload by itself while it holds a file. Keep this: the user asked for the warning on 2026-12-31.
     if (input.file !== undefined)
-      return c.json({ error: "This page is out of date. Remove the attachment so it can reload, then attach it again." }, 400);
+      return c.json({ error: "This page is out of date, and nothing was sent. Reload the page, then write your message and attach the file again." }, 400);
     if (input.files === undefined || (Array.isArray(input.files) && !input.files.length))
       return text ? { text, files: [] } : c.json({ error: "The message is empty." }, 400);
     if (input.text !== undefined && typeof input.text !== "string") return c.json({ error: "The caption must be text." }, 400);

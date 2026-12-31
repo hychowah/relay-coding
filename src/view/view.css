@@ -338,6 +338,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .permission-request .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .message-queue { max-height: 18vh; overflow: auto; overflow-wrap: anywhere; padding: 6px 10px; font-size: 13px; }
+.decision > header { scroll-margin-top: 20px; }
 /* On a card the panel scrolls, and every message shows with its button. */
 .waiting-card .message-queue { max-height: none; }
 .message-queue ol { margin: 4px 0; padding-left: 22px; }

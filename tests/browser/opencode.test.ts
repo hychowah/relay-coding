@@ -266,7 +266,11 @@ test('messages to a session that was archived stand on a card of their own, each
   await page.waitForTimeout(11_000);
   await s.openGraph();
   await page.getByRole('button', { name: /^You, / }).click();
+  // Pressed far down in the panel, it opens at the top, in sight.
+  await page.setViewportSize({ width: 1440, height: 560 });
+  await page.locator('.decision-lines').evaluate((lines) => lines.scrollIntoView({ block: 'start' }));
   const card = await decide(page, '2 messages cannot reach “Trail notes”, which is archived in OpenCode');
+  assert.ok(await card.locator('header').evaluate((header) => header.getBoundingClientRect().top >= header.closest('.overlay-body')!.getBoundingClientRect().top), 'its start is in sight');
   await card.getByText('Check the <b>first</b> map.').waitFor();
   assert.equal(await card.getByText('From the Repo orchestrator').count(), 2);
   assert.deepEqual(await card.getByRole('button').allTextContents(), ['Remove', 'Remove']);

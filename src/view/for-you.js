@@ -315,8 +315,9 @@ export function Deck({ items, sessions, takeovers, app, stamp, see, below, told,
   const open = cards.find(({ item }) => matterOf(item) === current.current) ?? cards.find(({ item }) => !item.answering) ?? cards[0];
   current.current = open ? matterOf(open.item) : null;
   useLayoutEffect(() => { opens?.(open?.item); }, [open?.item.id]);
-  const pick = (item) => { current.current = matterOf(item); draw((count) => count + 1); };
-  const box = useSettling();
+  const box = useSettling(), picked = useRef(false), pick = (item) => { current.current = matterOf(item); picked.current = true; draw((count) => count + 1); };
+  // The picked one opens at the top of the list, which may be out of sight above the line that was pressed.
+  useLayoutEffect(() => { if (picked.current) box.current?.querySelector('.decision > header')?.scrollIntoView({ block: 'nearest' }); picked.current = false; });
   // A keyboard that opens leaves the cards less room: the field it writes in stays in sight.
   useEffect(() => {
     const keep = () => { if (box.current?.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' }); };

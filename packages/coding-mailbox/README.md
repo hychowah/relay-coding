@@ -1,6 +1,6 @@
 # Coding mailbox
 
-A local MCP server that sends messages directly into Codex, Claude Code, Antigravity and OpenCode conversations by provider and session ID. Codex, Claude Code and Antigravity sessions can be a worker or an orchestrator; OpenCode sessions only receive messages so far. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator, the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
+A local MCP server that sends messages directly into Codex, Claude Code, Antigravity and OpenCode conversations by provider and session ID. Codex, Claude Code and Antigravity sessions can be a worker or an orchestrator; an OpenCode session can use the mailbox once you add its plugin. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator, the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
 
 ## Install for your user account
 
@@ -20,9 +20,25 @@ agy mcp add coding-mailbox "$node_bin" "$server" "$mailbox" antigravity codex
 
 From another directory, run `claude mcp get coding-mailbox` and `codex mcp get coding-mailbox` to inspect the registrations. Open fresh provider sessions to pick up the tools.
 
+### OpenCode
+
+OpenCode does not tell an MCP server which session calls it, so there the mailbox is a small plugin, which starts the same server. You add it yourself. In the same shell as above, print its entry:
+
+```sh
+node -p 'JSON.stringify([url.pathToFileURL("src/opencode-plugin.ts").href, { command: [...process.argv.slice(1), "opencode", "claude"] }], null, 2)' "$node_bin" "$server" "$mailbox"
+```
+
+Put what it prints into the `plugin` list of `~/.config/opencode/opencode.json`, so that the file has `"plugin": [` the entry `]`, beside plugins you already have. Do not also add the mailbox under `mcp`: there it cannot know the session and refuses every call. Then open OpenCode again. The coding sessions app’s own OpenCode server takes the plugin when it next starts: it stops by itself after 10 minutes in which nothing ran or waited, and starts again with your next message.
+
+With a plugin in its settings, OpenCode first downloads a package of its own, `@opencode-ai/plugin`, and waits for it. Without internet that first start can take over a minute.
+
+**Check it.** Ask a new OpenCode session “Post your status to the coding mailbox.” The status shows in the coding sessions app’s graph. When the session says that it has no such tool, the mailbox did not start. OpenCode goes on without it and does not say so on its screen. Run `opencode --print-logs` and look for `coding-mailbox` or `opencode-plugin.ts` in what it prints: the line gives the reason, such as a wrong path to Node.
+
+The tools carry the names `coding-mailbox_send_to_session` and so on, and OpenCode’s `permission` settings apply to them by these names. A subagent cannot use them, and an OpenCode session cannot be an orchestrator yet. The plugin was tried inside OpenCode 1.18.32 in a closed box, with stand-ins for the model and the mailbox, and not yet in OpenCode’s terminal screen.
+
 ## Send a message to a session
 
-In any of the three agents, ask “Send the review to Claude session `<uuid>`” or “Reply to Codex session `<uuid>`.” All three registrations expose `send_to_session`. Pass the recipient’s provider, full session ID and the text. Existing calls that omit `provider` address Codex.
+In any of these agents, ask “Send the review to Claude session `<uuid>`” or “Reply to Codex session `<uuid>`.” All of them have `send_to_session`. Pass the recipient’s provider, full session ID and the text. Existing calls that omit `provider` address Codex.
 
 ```json
 {"provider":"claude","sessionId":"<worker UUID>","body":"Please review the empty state."}
@@ -97,7 +113,7 @@ One session can be the orchestrator of a repository. The others do one change ea
 
 **Showing a file.** `show_file` takes a full `path` and a `title`, and `ask_user` takes the same in `files`. The mailbox copies the file at once into its private folder, so later changes to the original do not matter. It accepts PDF, PNG, JPEG, GIF and WebP up to 32 MiB, HTML up to 8 MiB, and Markdown (`.md`, `.markdown`) and text (`.txt`, `.log`) up to 512 KiB, when the contents agree with the name. The file must be in a worktree of the session’s repository, reached without a symbolic link. For any other file, the refusal names a private folder of the session’s own to copy it to. Pass an earlier file’s ID as `replaces` to put a corrected one in its place.
 
-The user can open a file for one day. With a question, that day starts when the session closes the question. The mailbox deletes its copy then, at its next hourly check, while any session’s mailbox runs. A question that is never closed, because its session never came back, keeps its files and their share of the 2 GiB. It never deletes the original, also not one copied to the session’s own folder. A session holds up to 30 files and 256 MiB, and all sessions 2 GiB. When these are full, a new file is refused and none is dropped. The rule of place keeps a session from naming a private file directly. It does not stop an agent that copies one to an accepted place first. Codex and Antigravity do not tell the mailbox which folder a session works in, so there the repository is the one the mailbox process was started in.
+The user can open a file for one day. With a question, that day starts when the session closes the question. The mailbox deletes its copy then, at its next hourly check, while any session’s mailbox runs. A question that is never closed, because its session never came back, keeps its files and their share of the 2 GiB. It never deletes the original, also not one copied to the session’s own folder. A session holds up to 30 files and 256 MiB, and all sessions 2 GiB. When these are full, a new file is refused and none is dropped. The rule of place keeps a session from naming a private file directly. It does not stop an agent that copies one to an accepted place first. Codex, Antigravity and OpenCode do not tell the mailbox which folder a session works in, so there the repository is the one the mailbox process was started in.
 
 **The orchestrator’s address.** Send to `orchestrator:<project>` instead of a session UUID, and the message reaches whoever holds the role. `<project>` is the repository’s folder name, or its full path when two projects share a name, or for another repository that never had an orchestrator. A linked worktree counts as its main repository. A repository that keeps its Git data in a separate folder goes by its working folder, where git can tell which that is. The working folder’s full path always reaches it, and the path or name of the Git folder still reaches it. A message from an orchestrator gives this address for the reply, so a reply after a handover reaches the next one. While nobody holds the role, the receipt says `waiting` and the next orchestrator finds the message, if it claims the role within the 30 days. A role belongs to the repository that the session was started in.
 
@@ -133,4 +149,4 @@ All sessions configured with the same role can read that role’s incoming messa
 
 ## Checks
 
-From `packages/coding-mailbox`, `npm test` launches separate MCP clients against a temporary mailbox and verifies delivery, retries, isolation, pagination and input checks. It checks Claude delivery through the Relay app's own code against the repository's stand-in `claude` command and daemon, Codex delivery against its stand-in app-server, and exercises two Antigravity workers with a stand-in CLI, including a lost acknowledgement. It also checks the log, the orchestrator role, session starts, statuses, questions and the files shown to the user, with Claude Code sessions on the same stand-ins. `npm run check` runs TypeScript over the package and the app code it imports. The repository's root `npm test` and `npm run check` run both. With Codex installed, `CODEX_MAILBOX_LIVE=1 npm test` also starts an isolated app server on a private Unix socket, opens two independent conversations, calls the MCP tool from each client and verifies receipt, correlated reply, unreachable IDs, live-only delivery and automatic resume. This test needs no model credentials.
+From `packages/coding-mailbox`, `npm test` launches separate MCP clients against a temporary mailbox and verifies delivery, retries, isolation, pagination and input checks. It checks Claude delivery through the Relay app's own code against the repository's stand-in `claude` command and daemon, Codex delivery against its stand-in app-server, and exercises two Antigravity workers with a stand-in CLI, including a lost acknowledgement. It also checks the log, the orchestrator role, session starts, statuses, questions and the files shown to the user, with Claude Code sessions on the same stand-ins, and OpenCode’s plugin in Node against the real mailbox process. `npm run check` runs TypeScript over the package and the app code it imports. The repository's root `npm test` and `npm run check` run both. With Codex installed, `CODEX_MAILBOX_LIVE=1 npm test` also starts an isolated app server on a private Unix socket, opens two independent conversations, calls the MCP tool from each client and verifies receipt, correlated reply, unreachable IDs, live-only delivery and automatic resume. This test needs no model credentials.

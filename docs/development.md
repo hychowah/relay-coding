@@ -291,6 +291,25 @@ sender's session variables (the list is `SESSION_MARKERS` in the mailbox's `sess
 runs them is assumed from the service, which never has them; a real Claude Code was asked only for the starts and
 messages below. The mailbox's live Codex test (`CODEX_MAILBOX_LIVE=1`) has not run since the mailbox checks the socket and loads in the recorded policy.
 
+The mailbox's plugin for OpenCode is tested in Node, with a stand-in for OpenCode's plugin interface and the real mailbox
+process (`packages/coding-mailbox/tests/opencode-plugin.test.ts`). On 2026-12-31, with the user's yes, the same file also ran
+once inside the real OpenCode 1.18.32 (Bun 1.3.14), in a closed box without network, home folder or sign-ins, with a stand-in
+for the model and for the mailbox behind it. In `opencode serve` it showed:
+
+- the plugin loaded with its options, its tool was listed, and each call carried the id of its session;
+- the model got the mailbox's schema, with the optional field optional;
+- a subagent's call was refused and did not reach the mailbox;
+- a rule that asks held the call and carried its whole input, and a rule that denies took the tool from the model;
+- a turn stopped while its call waited: OpenCode still took the later approval, and the plugin sent nothing;
+- an answer with U+2028 in it came back;
+- a mailbox program that does not exist: the folder loaded without the tools, and the log gave the reason;
+- the mailbox's process ended with the folder and with the server.
+
+With `opencode run` a session's call arrived, a subagent's did not, and the process ended with the command. Not seen: OpenCode's
+terminal screen, the real mailbox behind the plugin, the user's own settings and other plugins, a mailbox that ends and is started
+again, and one that never answers. That OpenCode waits for the download of its own package before it loads a plugin is read from
+its source; a run without network that did not skip the download took over 20 seconds to load a folder.
+
 The mailbox's record is verified the same way, for all three senders. The orchestrator role, session starts, statuses
 and questions are verified as Claude Code sessions use them, each with a mailbox process of its own. Once, on 2026-12-28
 with Claude Code 2.1.358, the app's `start` ran against the real Claude Code with the environment a mailbox process has:

@@ -545,6 +545,7 @@ test("changes show as diffs, other requests with their input, and one not known 
   const patch = (from: string) => `--- ${from}\n+++ ${from}\n@@ -1 +1 @@\n-a\n+b\n`, file = join(folder, "a.txt");
   const there = join(folder, "there.txt"), files = (one: object) => ({ files: [{ patch: patch(file), filePath: file, ...one }] });
   writeFileSync(there, "kept");
+  const SEND = "coding-mailbox_send_to_session", brief = (body: string) => ({ provider: "claude", sessionId: "11111111-1111-4111-8111-111111111111", body });
   const cards = [
     approval("per_1", id, call(id, 501, "edit", { filePath: file }).tool, "edit", { filepath: file, diff: patch(file) }),
     approval("per_2", id, call(id, 502, "apply_patch", {}).tool, "edit", { files: [{ filePath: file, movePath: `${file}.old`, type: "move", patch: patch(file) }] }),
@@ -559,6 +560,10 @@ test("changes show as diffs, other requests with their input, and one not known 
     approval("per_a", id, call(id, 510, "deploy", { to: "live" }).tool, "deploy", { permission: "read", patterns: ["a.txt"], input: "nothing" }),
     { ...approval("per_b", id, {}, "deploy", { input: "nothing" }), tool: undefined },
     approval("per_c", id, call(id, 511, "apply_patch", {}).tool, "edit", files({ type: "add", filePath: "there.txt" })),
+    // The coding mailbox's tools name their input themselves (its opencode-plugin.ts): shown once, whole or not at all.
+    approval("per_e", id, call(id, 513, SEND, brief("Check it.")).tool, SEND, { input: brief("Check it.") }),
+    approval("per_f", id, call(id, 514, SEND, brief("x".repeat(4_000))).tool, SEND, { input: brief("x".repeat(4_000)) }),
+    approval("per_g", id, call(id, 515, SEND, undefined).tool, SEND, { input: brief("Check it.") }),
     approval("per_d", id, call(id, 512, "apply_patch", {}).tool, "edit", files({ filePath: ["a.txt"] })),
   ];
   await put({ status: { [id]: { type: "busy" } }, permission: cards });
@@ -568,7 +573,8 @@ test("changes show as diffs, other requests with their input, and one not known 
   assert.deepEqual(JSON.parse(card(3).asks), { permission: "github_issue", patterns: ["*"], input: { title: "Hi" } });
   assert.deepEqual(JSON.parse(card("a").asks), { permission: "deploy", patterns: ["*"], metadata: { permission: "read", patterns: ["a.txt"], input: "nothing" }, input: { to: "live" } });
   assert.deepEqual(JSON.parse(card("b").asks), { permission: "deploy", patterns: ["*"], metadata: { input: "nothing" } });
-  for (const n of [4, 5, 6, 7, 8, "c", "d"]) assert.deepEqual([typeof card(n).unreadable, typeof (await drive.answer(id, `per_${n}`, "approve") as any).unreadable], ["string", "string"]);
+  assert.deepEqual(JSON.parse(card("e").asks), { permission: SEND, patterns: ["*"], input: brief("Check it.") });
+  for (const n of [4, 5, 6, 7, 8, "c", "d", "f", "g"]) assert.deepEqual([typeof card(n).unreadable, typeof (await drive.answer(id, `per_${n}`, "approve") as any).unreadable], ["string", "string"]);
   assert.equal(await drive.answer(id, "per_4", "deny"), "done");
   assert.deepEqual(opencode.requests().filter(({ path }) => path.startsWith("/permission/")).map(({ body }) => body), [{ reply: "reject" }]);
   assert.equal(drive.live(id)!.requests.size, 0); // a refusal takes the session's others with it

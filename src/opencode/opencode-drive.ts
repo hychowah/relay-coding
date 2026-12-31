@@ -12,6 +12,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { cardOf, CHANGES_UNSHOWN, REQUEST_SHOWN, type Asks, type Request } from "../blocks.ts";
 import { needFolder, phraseOf, type StartOutcome } from "../config.ts";
 import { fromPatch } from "../diff.ts";
@@ -341,8 +342,10 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     const input: any = step?.input;
     if (permission === "bash" && typeof metadata.command === "string" && input?.command === metadata.command)
       return { command: metadata.command, folder: resolve(folder, typeof input.workdir === "string" ? input.workdir : "") };
-    // The tool wrote the metadata, so it stands under a name of its own and hides none of OpenCode's.
-    return { input: { permission, patterns, ...(Object.keys(metadata).length ? { metadata } : {}), ...(step ? { input } : {}) } };
+    // The tool wrote the metadata, so it stands under a name of its own and hides none of OpenCode's. The coding mailbox's
+    // tools repeat their input there, which shows once.
+    const repeats = step && isDeepStrictEqual(metadata, { input });
+    return { input: { permission, patterns, ...(Object.keys(metadata).length && !repeats ? { metadata } : {}), ...(step ? { input } : {}) } };
   }
 
   /** The step on the conversation's page that a request is about: its own call, or the one that runs the subagent. */

@@ -40,8 +40,8 @@ const script = fileURLToPath(import.meta.url);
  * sender's session; the app's service, whose commands these are, never has them.
  */
 const SESSION_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID",
-  // OpenCode's, with the password of the server it runs in and its account's token, which no other program may have.
-  "AGENT", "OPENCODE", "OPENCODE_PID", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME", "OPENCODE_CONSOLE_TOKEN"];
+  // OpenCode's, with the password of the server it runs in its account's token and its sign-ins, which no other program may have.
+  "AGENT", "OPENCODE", "OPENCODE_PID", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME", "OPENCODE_CONSOLE_TOKEN", "OPENCODE_AUTH_CONTENT"];
 export function prepareMailboxEnvironment() {
   for (const name of SESSION_MARKERS) delete process.env[name];
 

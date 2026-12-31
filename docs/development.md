@@ -430,8 +430,8 @@ records and row statuses, and no conversation text:
   process this app signals was not looked into.
 - The service journal had no error or warning line from the restart to 04:15, and no warning about agy's list.
 
-The user's own words: "Send fine", and "I think just fine. I don't want to be a tester". Phase 2 closed on that word, not
-on the plan's full round trip. Everything else the driver does is verified only against the stand-in, and its shapes are
+The user's own words: "Send fine", and "I think just fine. I don't want to be a tester". Driving Antigravity was accepted on that word, not
+on a full round trip. Everything else the driver does is verified only against the stand-in, and its shapes are
 assumed from hapi's recordings (agy 1.5.2 and 1.5.3) and code, as the header of
 `src/antigravity/antigravity-acp.ts` lists under Assumed: an approval (the request's shape, the card, Approve with the
 one-time option, Deny), a question's answer (one real question showed its card, item 7 below), Stop's 10-second hard stop and its cancelling of held requests (the one Stop seen
@@ -653,3 +653,30 @@ Not verified: Claude Code after its daemon restarts. A known limit: only one ses
 stopped blocks a new one, also after a change of agent, until `assistant.json` is moved out of the data folder. What the app cannot prevent: someone who resumes the
 assistant's conversation from their own terminal or Codex runs it with what that program gives it. The coding mailbox refuses it, by the
 originator in its Codex rollout (`relay_coding_sessions_assistant`; the live check named its client `live_check`, so the app's own name was not part of it) or the flags in its Claude Code saved job.
+
+## Odd behavior that tests hold
+
+The tests hold these as they are. None is a decision, so each is a candidate for a fix of its own, which then changes
+its test.
+
+- A Codex conversation with open follow-up questions waits and asks, but its snapshot sets no `asked`, so the screen does
+  not offer **Not waiting** there; a follow-up question has its own dismissal. The same holds for a followed Codex
+  conversation that Codex says is asking (`tests/conversation-snapshot.test.ts`).
+- A Codex row that this app's connection follows stays active however long it has been quiet, also while Codex says it is
+  idle (`tests/workspaces.test.ts`).
+- Claude Code's settings route checks the model before it looks the conversation up: for an unknown conversation a bad
+  model answers 400 and a good one 404 (`tests/claude-conversations.test.ts`).
+- When Codex cannot list its models, the snapshot offers no models, but the **+** form's choices answer 502 with Codex's
+  reason (`tests/conversation-snapshot.test.ts`, `tests/drafts.test.ts`).
+
+## Decisions about Antigravity
+
+- Two menus, **Model** and **Effort**, as Claude Code and Codex have, not one menu of agy's own entries (the user,
+  2026-12-12). When the model changes, the effort stays if the new model has it, else the first effort agy lists for that
+  model applies.
+- Terms, read on 2026-12-11 in Antigravity's terms (clause 6) and FAQ: a third-party interface may run the unmodified
+  harness through ACP, and `agy -p` may run without a screen. Using Antigravity's credentials or OAuth tokens directly in
+  other software is not allowed, so this app never reads agy's sign-in.
+- This app's server owns `agy acp`, with no host process of its own (the user, 2026-12-11), so a restart ends a running
+  turn.
+- Left out: a message into a running turn, `/swarm`, and agy's older stream-json transport.

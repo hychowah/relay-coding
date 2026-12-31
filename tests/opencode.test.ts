@@ -139,7 +139,7 @@ test("a choice on the screen waits for the next message, and a start takes a mod
 });
 
 test("the models load on the user's press only, and stay after a restart", async (t) => {
-  const { json, say, request, opencode, started, restart } = await setUp(t), press = () => say("/api/choices/opencode/models", {});
+  const { json, say, request, opencode, restart } = await setUp(t), press = () => say("/api/choices/opencode/models", {});
   assert.deepEqual([(await json("/api/choices/opencode")).models, opencode.starts().length], [[], 0]);
   assert.deepEqual(await press(), [502, { error: "OpenCode's models could not be listed: OpenCode answered in a form this app does not know." }]);
   // The next press starts the server again, which is at rest, so what the user connected since is there.

@@ -362,7 +362,7 @@ test('a press in a mode that was changed elsewhere starts nothing, and its error
 });
 
 test('a handover waits for the answer to a sleeping orchestrator, whose question Summary shows once', { timeout: 60_000 }, async (t) => {
-  const s = await scene(t), { page, section, button, hub, repo, db, sides } = s, question = overlay(page).getByText('Shall I merge the first?');
+  const s = await scene(t), { page, section, button, hub, db, sides } = s, question = overlay(page).getByText('Shall I merge the first?');
   s.wrote(sides.lead, 'Repo orchestrator', .62, 'Both branches are ready.\n\nShall I merge the first?');
   writeFileSync(claudeAgents.list, JSON.stringify(JSON.parse(readFileSync(claudeAgents.list, 'utf8')).filter(({ sessionId }: any) => `claude:${sessionId}` !== sides.lead)));
   db.prepare('DELETE FROM session_statuses WHERE session = ?').run(sides.lead);

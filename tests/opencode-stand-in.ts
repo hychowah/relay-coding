@@ -6,9 +6,9 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** `prompt`: what becomes of the next messages: stored (the default, `works`: and its turn runs until it is stopped), refused by an event (with `after`, the error was another turn's and the message is stored later), never
+/** `prompt`: what becomes of the next messages: stored (the default), refused by an event (with `after`, the error was another turn's and the message is stored later), never
     stored, or the server ends first. `keepsRules`: a message's `tools` no longer replace the session's. `providers`: the answer about the models, whole, a text as it is; without it, none this app knows. `mute`: the path whose next request gets no answer. */
-export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; keepsRules?: boolean; providers?: unknown; refuse?: Record<string, [number, object]> }
+export interface StandInState { prompt?: "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; keepsRules?: boolean; providers?: unknown; refuse?: Record<string, [number, object]> }
 export interface SeenRequest { method: string; path: string; folder?: string; loads?: string; body?: any }
 export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid: number; env: Record<string, string> }
 
@@ -65,7 +65,6 @@ require("node:http").createServer(async (request, response) => {
     response.writeHead(204); response.end();
     if (fate?.fails) { say(kept, "session.error", { sessionID: session, error: { name: fate.name ?? "UnknownError", data: { message: fate.fails } } }); if (!fate.after) return; }
     if (fate === "never" || !kept) return;
-    if (fate === "works") state = { ...state, status: { ...state.status, [session]: { type: "busy" } } };
     if (fate?.after) await new Promise((done) => setTimeout(done, fate.after));
     // The message's own, else the agent's from the user's settings, else the session's; an effort only from the first two.
     const own = JSON.parse(row.model ?? "null"), agent = (state.agent ?? []).find(({ name }) => name === body.agent);
@@ -74,7 +73,7 @@ require("node:http").createServer(async (request, response) => {
     write("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)", body.messageID, [session], { role: "user", agent: body.agent, model: { ...model, variant } });
     write("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)", "prt_" + body.messageID.slice(4), [body.messageID, session], body.parts[0]);
     if (body.tools && !state.keepsRules) inStore((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify(Object.entries(body.tools).map(([permission, on]) => ({ permission, action: on ? "allow" : "deny", pattern: "*" }))), session));
-    return say(kept, "session.status", { sessionID: session, status: { type: fate === "works" ? "busy" : "idle" } });
+    return say(kept, "session.status", { sessionID: session, status: { type: "idle" } });
   }
   if (action === "abort") {
     // Without an event, as OpenCode drops a stopped turn's requests.

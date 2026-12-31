@@ -132,7 +132,7 @@ test("missing or invalid title samples never retry the first turn or change its 
 });
 
 test("a send loads a conversation no Codex program has in the given mode, joins it once, and delivers the files by path", async (t) => {
-  const { daemon, codex, sent } = await setUp(t);
+  const { codex, sent } = await setUp(t);
   await codex.send(ID, { text: "One", files: [], requestId: "r1" }, policy("read-only"));
   await codex.send(ID, { text: "Two", files: [{ filename: "a.png", mimeType: "image/png", content: "aGk=", size: 2 }], requestId: "r2" }, policy("read-only"));
   assert.deepEqual(sent("thread/resume"), [{ threadId: ID, excludeTurns: true, approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" }]);

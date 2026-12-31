@@ -111,7 +111,7 @@ test("a handover wakes a sleeping orchestrator, and the new one gets its text an
 });
 
 test("a handover waits for the review its status names, unless that change moved on", async (t) => {
-  const { begin, act, read, claim, db, old, daemon, check, repo, press } = await led(t);
+  const { begin, read, claim, db, old, daemon, check, repo, press } = await led(t);
   await claim(old);
   const worker = `claude:${randomUUID()}` as Address;
   record(db, { id: randomUUID(), from: worker, role: repo, to: old, kind: "hand-back", body: "Done." });
@@ -153,7 +153,7 @@ test("automatic hands over a full orchestrator, and does nothing while Claude Co
 });
 
 test("Start fresh replaces an orchestrator that does not answer", async (t) => {
-  const { begin, act, read, claim, wrote, old, oldId, check, later, ran, press, idle } = await led(t);
+  const { begin, read, claim, wrote, old, oldId, check, later, ran, press, idle } = await led(t);
   await claim(old);
   await begin(old);
   later(10 * minute);
@@ -168,7 +168,7 @@ test("Start fresh replaces an orchestrator that does not answer", async (t) => {
 });
 
 test("an unclear start is never repeated, also after a restart", async (t) => {
-  const { begin, act, read, claim, db, old, check, ran, restart, later } = await led(t);
+  const { begin, read, claim, db, old, check, ran, restart, later } = await led(t);
   await claim(old);
   await begin(old);
   releaseRole(db, old, "Go on.");
@@ -218,7 +218,7 @@ test("a Codex orchestrator hands over to a Codex session, and nothing of it is s
 });
 
 test("a turn that was left open long ago still counts, so nothing is sent into it", async (t) => {
-  const { begin, act, read, codex, agy, hold, dir, repo, check, press } = await led(t), long = Date.now() - 40 * minute;
+  const { begin, read, codex, agy, hold, dir, repo, check, press } = await led(t), long = Date.now() - 40 * minute;
   const codexId = "019f0000-0000-7000-8000-00000000abcd", agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   const lines = codexLines(codexId).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line);
   const ended = { timestamp: at(4), type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } };
@@ -243,7 +243,7 @@ test("a turn that was left open long ago still counts, so nothing is sent into i
 });
 
 test("a handover waits for the answer to a sleeping orchestrator's question, and Ask now skips it", async (t) => {
-  const { begin, act, read, codex, agy, daemon, hold, wrote, oldId, dir, repo, check, press } = await led(t), asked = Date.now() - 40 * minute, question = "Shall I merge the first?";
+  const { begin, read, codex, agy, daemon, hold, wrote, oldId, dir, repo, check, press } = await led(t), asked = Date.now() - 40 * minute, question = "Shall I merge the first?";
   const codexId = "019f0000-0000-7000-8000-00000000abce", agyId = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   wrote(oldId, .5, question);
   transcript(dir, "codex", codexId, [...codexLines(codexId).map((line) => line.type === "session_meta" ? { ...line, payload: { ...line.payload, cwd: repo } } : line),
@@ -289,7 +289,7 @@ test("a handover goes on once the question is marked as not waiting, and waits f
 });
 
 test("a request that waits in an Antigravity session's queue is not taken for sent", async (t) => {
-  const { begin, act, read, agy, hold, dir, repo, press, later } = await led(t), id = randomUUID(), old = `antigravity:${id}` as Address, store = antigravityStore(join(dir, "antigravity"));
+  const { begin, read, agy, hold, dir, repo, press, later } = await led(t), id = randomUUID(), old = `antigravity:${id}` as Address, store = antigravityStore(join(dir, "antigravity"));
   store.conversation(id, { workspace: repo });
   store.steps(id, agyLines());
   hold(old);
@@ -318,7 +318,7 @@ test("choices the agent does not have are refused when they are saved", async (t
 });
 
 test("a handover of a project no workspace lists any more asks nothing, and can still be ended and turned off", async (t) => {
-  const { act, read, claim, old, daemon, check, press, wrote, oldId, repo, later, post, dir } = await led(t);
+  const { act, read, claim, old, daemon, check, press, wrote, oldId, later, post, dir } = await led(t);
   await claim(old);
   wrote(oldId, .9);
   await act("settings", { auto: true });
@@ -337,7 +337,7 @@ test("a handover of a project no workspace lists any more asks nothing, and can 
 });
 
 test("a stop the app makes by itself leaves a turn that began since its last look", async (t) => {
-  const { begin, act, read, claim, db, old, oldId, check, idle, ran, wrote, listed } = await led(t);
+  const { begin, read, claim, db, old, oldId, check, idle, ran, wrote, listed } = await led(t);
   await claim(old);
   await begin(old);
   releaseRole(db, old, "Go on.");
@@ -357,7 +357,7 @@ test("a stop the app makes by itself leaves a turn that began since its last loo
 });
 
 test("an orchestrator that is just waking, listed without a process for a moment, counts as running", async (t) => {
-  const { begin, act, read, claim, db, old, oldId, check, ran, wrote, listed, repo, request, idle } = await led(t);
+  const { begin, read, claim, db, old, oldId, check, ran, wrote, listed, repo, request, idle } = await led(t);
   await claim(old);
   await begin(old);
   releaseRole(db, old, "Go on.");
@@ -379,7 +379,7 @@ test("an orchestrator that is just waking, listed without a process for a moment
 });
 
 test("a saved permission mode the agent does not have counts as one that skips approvals, and starts nothing", async (t) => {
-  const { begin, act, read, claim, old, daemon, dir, repo, restart } = await led(t);
+  const { begin, read, claim, old, daemon, dir, repo, restart } = await led(t);
   await claim(old);
   writeFileSync(join(dir, "data", "orchestrators.json"), JSON.stringify({ [repo]: { choices: { agent: "claude", permissionMode: "gone", message: "Lead." } } }));
   restart();
@@ -390,7 +390,7 @@ test("a saved permission mode the agent does not have counts as one that skips a
 });
 
 test("a repository whose Git data is in a folder of its own works in its working folder, with the role and records of that folder's path", async (t) => {
-  const { request, post, act, begin, read, hold, wrote, claim, check, ran, restart, db, old, repo, project, dir } = await led(t, ".git-local");
+  const { request, post, act, begin, read, hold, wrote, claim, check, restart, db, old, repo, project, dir } = await led(t, ".git-local");
   assert.equal((await request("/api/orchestrators")).status, 400, "no project named");
   // As they stand from before: the role, the saved choices and the hidden choice all by the Git folder's path.
   hold(old);

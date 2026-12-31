@@ -23,7 +23,7 @@ function lifecycle(t: TestContext) {
   t.mock.method(console, "warn", () => {});
   const world = {
     usual: choices,     role: { kind: "held", by: OLD, since: 1 } as Role, old: { folder: PROJECT, runs: "process", needsUser: false } as ConversationNow | undefined,
-    reviewing: false as boolean | undefined, did: [] as string[], start: started as StartOutcome, startFails: false, tell: { kind: "sent" } as { kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string },
+    reviewing: false as boolean | undefined, did: [] as string[], start: started as StartOutcome, tell: { kind: "sent" } as { kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string },
     stopFails: false, cannot: "", turnBegan: false, preparing: (() => {}) as () => unknown, looking: () => {}, crash: "" as "" | "tell" | "start" | "stop", during: () => {},
   };
   const never = new Promise<never>(() => {});
@@ -264,7 +264,7 @@ test("a failed stop is not repeated by itself", async (t) => {
 });
 
 test("a restart at every step goes on, and one handover starts one session", async (t) => {
-  const { world, handOver, did, check, cut, view, release, hold, pass, restart } = lifecycle(t);
+  const { world, handOver, did, check, cut, view, release, pass, restart } = lifecycle(t);
   world.old!.runs = "turn";
   await handOver();
   restart();

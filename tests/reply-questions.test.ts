@@ -14,7 +14,7 @@ import { CodexTitles, DismissedFollowUps, DismissedQuestions, SessionCleanup } f
 import { NO_REPLY } from "../src/transcripts.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { openLog } from "../packages/coding-mailbox/src/message-log.ts";
-import { agyStep, antigravityStore, at, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, said, setup, transcript } from "./fixture.ts";
+import { agyStep, antigravityStore, at, claudeAgents, claudeLines, codexItem, gitTarget, said, setup, transcript } from "./fixture.ts";
 
 test("a reply asks when its closing paragraph ends with a question, and not when it only looks like one", () => {
   for (const text of ["Shall I?", "Done.\n\nShall I go on?\n", "One line,\nand shall I go on?", "**Shall I go on?**", "_Shall I?_ ", "He asked “why?”", "(Or both?)",

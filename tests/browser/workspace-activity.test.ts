@@ -93,7 +93,7 @@ test('the picker follows session writes without changing selection and removes c
 
 test('the workspace menu shows which workspaces have an agent working or waiting, and the others\' folders', { timeout: 30_000 }, async (t) => {
   const long = 'a-folder-name-too-long-for-the-sidebar';
-  const { frame, dir, added: { added, [long]: wide }, failures, picker, choose } = await openScreen(t, ['added', long]);
+  const { frame, dir, added: { added, [long]: wide }, failures, choose } = await openScreen(t, ['added', long]);
   working(dir, join(dir, 'repo'));
   working(dir, join(dir, 'repo-fix-x'));
   asking(dir, added.folder);

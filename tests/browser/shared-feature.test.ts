@@ -4,7 +4,6 @@ import type { BrowserContextOptions } from 'playwright';
 import { postStatus } from '../../packages/coding-mailbox/src/message-log.ts';
 import { graphScene, overlay, PHONE } from './graph-scene.ts';
 
-const REFUSED = { ok: false, error: 'not now', code: 'EBUSY' };
 
 /** The scene where Repo's import and Ledger's schema are one feature, and with `three` also Atlas's map. */
 async function shared(t: TestContext, three = false, options?: BrowserContextOptions) {

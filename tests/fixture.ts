@@ -225,7 +225,7 @@ export const agyLines = (prompt = "List the files.") => [
 
 /**
  * A synthetic Antigravity data folder at `root`, in agy's own layout: its conversation list (conversation_summaries.db
- * in WAL mode, with the columns the probe found, under the table and id names hapi's reader uses) and each conversation's full transcript. `conversation` writes a row;
+ * in WAL mode, with the columns the probe found) and each conversation's full transcript. `conversation` writes a row;
  * `workspace` is a folder, or the raw `workspace_uris` text; `background` keeps `not_fully_idle` at 1 (by default it
  * follows `working`). `steps` writes a transcript, with its mtime when given; `typed` appends a typed request to one.
  */
@@ -235,8 +235,7 @@ export function antigravityStore(root: string) {
   const created = database();
   created.exec(`PRAGMA journal_mode = WAL;
     CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, workspace_uris TEXT,
-      parent_conversation_id TEXT, status TEXT, not_fully_idle INTEGER, killed INTEGER, last_modified_time TEXT, last_user_input_time TEXT);
-    CREATE TABLE conversation_parents (conversation_id TEXT, parent_conversation_id TEXT);`);
+      parent_conversation_id TEXT, status TEXT, not_fully_idle INTEGER, killed INTEGER, last_modified_time TEXT, last_user_input_time TEXT);`);
   created.close();
   const conversation = (id: string, { title = "", preview = "", workspace = "/srv/example/notes", parent = "", working = false, background = working, modified = Date.now() }:
     { title?: string; preview?: string; workspace?: string; parent?: string; working?: boolean; background?: boolean; modified?: number } = {}) => {

@@ -142,7 +142,7 @@ test('the + form picks its agent from cards, and only Claude Code takes a name',
   await page.locator('#session-sidebar').getByText('Add regression coverage', { exact: true }).waitFor();
 });
 
-test('the + form attaches files for all three agents and sends them with the request', { timeout: 20_000 }, async (t) => {
+test('the + form keeps attached files when the agent changes and sends them with the request', { timeout: 20_000 }, async (t) => {
   const { app, dir } = await setup(t, (dir) => [{ ...gitTarget(dir), agents: ['claude', 'codex', 'antigravity'] }]);
   const { page, local: origin } = await servedPage(t, app, { viewport: { width: 1000, height: 800 } });
   page.setDefaultTimeout(7_000);

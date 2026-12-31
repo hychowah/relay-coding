@@ -307,9 +307,12 @@ for the model and for the mailbox behind it. In `opencode serve` it showed:
 - a mailbox program that does not exist: the folder loaded without the tools, and the log gave the reason;
 - the mailbox's process ended with the folder and with the server.
 
-With `opencode run` a session's call arrived, a subagent's did not, and the process ended with the command. Not seen: OpenCode's
-terminal screen, the real mailbox behind the plugin, the user's own settings and other plugins, a mailbox that ends and is started
-again, and one that never answers. That OpenCode waits for the download of its own package before it loads a plugin is read from
+With `opencode run` a session's call arrived, a subagent's did not, and the process ended with the command.
+
+On the same day one real message went each way, with the plugin in the user's own settings and the real mailbox behind it: a real
+OpenCode session wrote to a Claude Code session under its own id, and the reply reached it through this app. The user
+confirmed it. Whether that session ran in OpenCode's terminal or in this app was not looked at. Not seen with a real OpenCode: a subagent's
+refusal with the real mailbox, a mailbox that ends and is started again, and one that never answers. That OpenCode waits for the download of its own package before it loads a plugin is read from
 its source; a run without network that did not skip the download took over 20 seconds to load a folder.
 
 The mailbox's record is verified the same way, for all three senders. The orchestrator role, session starts, statuses
@@ -380,10 +383,10 @@ confirmed, the same press twice, the model and effort a later message names, a m
 stand-ins: starts, drafts, sends, answers, stops, what is refused, a session that another program works in, and an answer
 in For you that OpenCode cannot take; `tests/browser/opencode.test.ts` the **+** form, the message box, the graph's card, and the list of models with its search, in the message box (also on a phone), **+** and the graph's **New session**.
 `tests/opencode-queue.test.ts` covers other sessions' messages over the same stand-ins: order, restarts while one waits and after it arrived, the user's message first, one that is stored late, never or
-refused, Hold, Go on and Remove, and the socket to the mailbox. No real OpenCode got a message this way.
+refused, Hold, Go on and Remove, and the socket to the mailbox. One message reached a real OpenCode session this way (2026-12-31, above); the waiting, Hold, Go on and Remove are seen only here.
 An OpenCode orchestrator (`tests/orchestrator-routes.test.ts`, one case in `tests/browser/orchestrator.test.ts`) starts and hands over, to
 OpenCode and to Claude Code, against the stand-ins only. That OpenCode's list names the plugin's tools, and leaves them out where the mailbox
-did not start, was seen in the real 1.18.32 in the closed box. No real OpenCode session held the role.
+did not start, was seen in the real 1.18.32 in the closed box. No real OpenCode session held the role, handed it over or started a worker.
 One run with the real OpenCode, on 2026-12-31 with the user's yes: a second copy of the app with its own data folder, driven
 through its routes with five short messages to the user's default model. It showed:
 
@@ -706,3 +709,25 @@ its test.
 - This app's server owns `agy acp`, with no host process of its own (the user, 2026-12-11), so a restart ends a running
   turn.
 - Left out: a message into a running turn, `/swarm`, and agy's older stream-json transport.
+
+## Decisions about OpenCode
+
+The user's, 2026-12-30 and 2026-12-31, unless it says otherwise.
+
+- The sidebar lists every session whose folder matches a workspace, wherever it was started. A new one runs by OpenCode's own rules,
+  as in its terminal, unless the user picks another mode; Ask first is a choice, with subagents off.
+- This app runs one private `opencode serve`, which survives a restart of this app. `opencode acp` was not used, because it forwards no
+  questions (its source at 1.18.32).
+- A changed model, effort or mode goes out with the next message. The model list is read only on a press, once for all projects,
+  because the user's providers are global.
+- The mailbox comes in through a small plugin that the user adds, because OpenCode does not tell an MCP server which session calls it. A
+  message wakes a sleeping session and waits while it is busy. In Ask first only starting a worker asks. Another plugin or
+  tool server that uses exactly such a name on its own runs without asking too: "Keep trusting tools by name for now."
+- The providers' terms, read on their own pages on 2026-12-31 for driving OpenCode from this app. Allowed: the user's own API keys
+  (Anthropic, OpenAI, Google), signing in with ChatGPT, GitHub Copilot, Google AI Ultra through OpenCode's own option (a pilot
+  until 2027-01-09), and OpenCode Zen and Go. Not allowed: a Claude Pro or Max login held by OpenCode, and an Antigravity login used in
+  OpenCode. No page says clearly whether one local app may drive another; OpenCode's terms for its hosted services (from 2026-11-25) bar
+  processes that run while the user is not logged in to them.
+- Left out until the user asks: other devices, files, OpenCode 2.x (it keeps sessions in other tables and runs a shared
+  background service, so it needs a plan of its own) and OpenCode workers started by an orchestrator. Not
+  planned: account usage, which the user's providers bill, and OpenCode as the page assistant.

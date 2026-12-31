@@ -34,7 +34,7 @@ With a plugin in its settings, OpenCode first downloads a package of its own, `@
 
 **Check it.** Ask a new OpenCode session “Post your status to the coding mailbox.” The status shows in the coding sessions app’s graph. When the session says that it has no such tool, the mailbox did not start. OpenCode goes on without it and does not say so on its screen. Run `opencode --print-logs` and look for `coding-mailbox` or `opencode-plugin.ts` in what it prints: the line gives the reason, such as a wrong path to Node.
 
-The tools carry the names `coding-mailbox_send_to_session` and so on, and OpenCode’s `permission` settings apply to them by these names. A subagent cannot use them. The plugin was tried inside OpenCode 1.18.32 in a closed box, with stand-ins for the model and the mailbox, and not yet in OpenCode’s terminal screen.
+The tools carry the names `coding-mailbox_send_to_session` and so on, and OpenCode’s `permission` settings apply to them by these names. A subagent cannot use them. It was tried with OpenCode 1.18.32: on 2026-12-31 one real message went each way between an OpenCode session and a Claude Code session. An OpenCode orchestrator was tried only with stand-ins.
 
 ## Send a message to a session
 

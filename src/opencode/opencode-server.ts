@@ -96,6 +96,9 @@ export interface OpencodeServer {
       under way in it; `old`: something did, and the list is that run's. It names no folder, so OpenCode loads the server's
       own empty one, and no project's settings but those it looks for in the folders above that one. */
   models(): Promise<{ models: OpencodeModel[]; old: boolean }>;
+  /** Ends the server when nothing runs, waits or is under way in it, so that the next use reads the user's settings as they
+      are then. False when something did, or that could not be told. Starts nothing. */
+  rest(): Promise<boolean>;
   /** The server when it runs, for reading the state of the folders it was used in. */
   current(): Pick<OpencodeApi, "state"> | undefined;
   /** The folders of the server that still runs from before a restart of this app, once that is known; none without one, or
@@ -466,6 +469,10 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
         });
         return { models: await models(), old };
       } finally { inHand--; }
+    },
+    async rest() {
+      await pause(waits.rest - (Date.now() - used));
+      return alone(async () => !await find() || await end()).catch(() => false);
     },
     current: () => connected ? api : undefined,
     found,

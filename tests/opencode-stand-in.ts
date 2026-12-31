@@ -14,7 +14,7 @@ export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid
 
 export function standInOpencode(t: { after: (fn: () => unknown) => void }, dir: string, store = "") {
   const log = (name: string) => join(dir, `opencode-${name}.log`), config = join(dir, "opencode-stand-in.json"), command = join(dir, "opencode-stand-in");
-  const behave = (how: { version?: string; serve?: "ends" | "silent" | "open"; dispose?: "ends" | "fails"; providers?: unknown }) => writeFileSync(config, JSON.stringify({ version: "1.18.32", ...how }));
+  const behave = (how: { version?: string; serve?: "ends" | "silent" | "open"; dispose?: "ends" | "fails"; providers?: unknown; tools?: string[]; agent?: object[] }) => writeFileSync(config, JSON.stringify({ version: "1.18.32", ...how }));
   behave({});
   writeFileSync(command, `#!/usr/bin/env node
 const { appendFileSync, readdirSync, readFileSync } = require("node:fs");
@@ -25,7 +25,7 @@ if (args[0] === "--version") { console.log(how.version); process.exit(0); }
 if (how.serve === "ends") { console.error("Error: listen EADDRINUSE"); process.exit(1); }
 const port = Number(args.find((arg) => arg.startsWith("--port=")).slice(7)), password = process.env.OPENCODE_SERVER_PASSWORD;
 const right = "Basic " + Buffer.from(process.env.OPENCODE_SERVER_USERNAME + ":" + password).toString("base64");
-let state = { providers: how.providers }, made = 0; const streams = new Set();
+let state = { providers: how.providers, tools: how.tools, agent: how.agent }, made = 0; const streams = new Set();
 const say = (directory, type, properties) => { for (const stream of streams) stream.write("event: message\\ndata: " + JSON.stringify({ directory, payload: { type, properties } }) + "\\n\\n"); };
 const inStore = (run) => { const { DatabaseSync } = require("node:sqlite"), database = new DatabaseSync(require("node:path").join(${JSON.stringify(store)}, "opencode.db"), { timeout: 2000 }); try { return run(database); } finally { database.close(); } };
 require("node:http").createServer(async (request, response) => {

@@ -7,7 +7,7 @@ import { openLog, openMessages, postStatus, record, type Address } from "../pack
 import { claimRole, releaseRole } from "../packages/coding-mailbox/src/roles.ts";
 import { TEXTS } from "../src/orchestrator.ts";
 import { HOLD } from "./agy-stand-in.ts";
-import { agyLines, agyStep, agyTyped, antigravityStore, at, claudeAgents, codexItem, codexLines, gitTarget, said, setup, standInDaemon, transcript } from "./fixture.ts";
+import { agyLines, agyStep, agyTyped, antigravityStore, at, claudeAgents, codexItem, codexLines, gitTarget, opencodeId, opencodeStore, said, setup, standInDaemon, transcript } from "./fixture.ts";
 import { separate } from "./repositories.ts";
 
 const minute = 60_000;
@@ -54,9 +54,8 @@ test("Start orchestrator starts one session with the project's own choices, and 
   const first = await read();
   assert.deepEqual([first.role.kind, first.auto, first.choices, first.workspace.worktrees], ["never", false, { agent: "claude", permissionMode: "acceptEdits", message: TEXTS.message }, []]);
   const choices = { agent: "claude", model: "opus", effort: "high", permissionMode: "auto", message: "/lead this repository" };
-  // An OpenCode session cannot hold the role yet.
-  assert.deepEqual(first.workspace.agents, ["claude", "codex", "antigravity"]);
-  for (const wrong of [{ agent: "other" }, { agent: "opencode", permissionMode: "ask-first" }, { message: " " }, { permissionMode: "read-only" }, { model: 5 }, { trustDirectory: "x" }, { agent: "antigravity", permissionMode: "default" }, { project: "/srv/example/notes" }, { project: 5 }])
+  assert.deepEqual(first.workspace.agents, ["claude", "codex", "antigravity", "opencode"]);
+  for (const wrong of [{ agent: "other" }, { agent: "opencode", permissionMode: "auto" }, { agent: "opencode", permissionMode: "ask-first" }, { message: " " }, { permissionMode: "read-only" }, { model: 5 }, { trustDirectory: "x" }, { agent: "antigravity", permissionMode: "default" }, { project: "/srv/example/notes" }, { project: 5 }])
     assert.equal((await act("start", { ...choices, ...wrong })).status, 400, JSON.stringify(wrong));
   assert.equal((await act("start", choices, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.deepEqual(ran().started, []);
@@ -302,6 +301,119 @@ test("a request that waits in an Antigravity session's queue is not taken for se
   const { takeover } = await read();
   assert.equal(takeover.step, "asked");
   assert.match(takeover.problem, /queue/);
+});
+
+const CLAIM_TOOL = "coding-mailbox_claim_orchestrator";
+/** `led`, with an OpenCode session at rest that holds the role and this app's OpenCode server, whose tools are `tools`. */
+async function ledByOpencode(t: TestContext, tools: string[] = [CLAIM_TOOL]) {
+  const app = await led(t), { opencode, dir, repo, hold, act } = app, store = opencodeStore(join(dir, "opencode")), id = opencodeId("ses", 1), old = `opencode:${id}` as Address;
+  store.session(id, { title: "Lead", folder: repo, at: Date.now() - minute });
+  store.prompt(id, 1, Date.now() - minute, "Lead.");
+  store.answer(id, 2, Date.now() - minute, [{ type: "text", text: "I lead." }]);
+  hold(old);
+  opencode.behave({ tools, agent: [{ name: "build", permission: [] }] });
+  assert.equal((await act("settings", { agent: "opencode", permissionMode: "ask-first", message: "Lead." })).status, 200);
+  const sent = () => opencode.requests().filter(({ path }) => path.endsWith("/prompt_async")).map(({ path, body }) => [path.split("/")[2], body.parts[0].text]);
+  const made = () => opencode.requests().filter(({ method, path }) => method === "POST" && path === "/session").length;
+  return { ...app, store, old, id, sent, made, starts: () => opencode.starts().filter(({ args }) => args[0] === "serve").length };
+}
+
+test("an OpenCode orchestrator hands over to an OpenCode session, which goes on to one of Claude Code, and nothing is stopped at rest", async (t) => {
+  const { begin, act, read, hold, db, id, old, sent, check, opencode, ran, store, wrote, claim } = await ledByOpencode(t);
+  assert.equal((await begin(old)).status, 200);
+  assert.deepEqual([(await read()).takeover.problem, sent()], [undefined, [[id, TEXTS.request]]]);
+  await check();
+  assert.equal((await read()).takeover.step, "asked", "the role is still its own");
+  releaseRole(db, old, "Go on.");
+  await check();
+  const { takeover } = await read(), successor = takeover.session as Address, newId = successor.slice("opencode:".length);
+  assert.deepEqual([takeover.step, sent()[1]], ["claiming", [newId, `Lead.\n\n${TEXTS.claim}`]]);
+  hold(successor);
+  // A turn of the old one is not cut off.
+  store.prompt(id, 900, Date.now(), "One more thing.");
+  await opencode.put({ status: { [id]: { type: "busy" } } });
+  await opencode.event((await read()).workspace.folder, "session.status");
+  await new Promise((next) => setTimeout(next, 100));
+  await check();
+  assert.deepEqual([(await read()).takeover.step, (await read()).takeover.oldBusy], ["stopping", "working"]);
+  store.answer(id, 901, Date.now(), [{ type: "text", text: "Done." }]);
+  await opencode.put({ status: {} });
+  await opencode.event((await read()).workspace.folder, "session.status");
+  await new Promise((next) => setTimeout(next, 100));
+  await check();
+  assert.deepEqual([(await read()).previous, (await read()).takeover], [old, undefined]);
+  assert.deepEqual(opencode.requests().filter(({ path }) => path.endsWith("/abort")), []);
+
+  assert.equal((await act("settings", { agent: "claude", permissionMode: "auto", message: "Lead." })).status, 200);
+  store.answer(newId, 950, Date.now(), [{ type: "text", text: "I lead." }]);
+  assert.equal((await begin(successor)).status, 200);
+  assert.deepEqual([(await read()).takeover.problem, sent()[2]], [undefined, [newId, TEXTS.request]]);
+  releaseRole(db, successor, "Go on again.");
+  await check();
+  assert.equal(ran().started.length, 1);
+  await claim(wrote((await read()).takeover.session.slice("claude:".length)));
+  await check();
+  assert.equal((await read()).previous, successor);
+});
+
+test("without the mailbox's plugin nothing is asked or started, and it is looked for once for each press", async (t) => {
+  const { begin, act, read, old, press, sent, made, check, restart, opencode, hold, db, project, starts, later } = await ledByOpencode(t, []);
+  const looks = () => opencode.requests().filter(({ path }) => path === "/experimental/tool/ids").length;
+  assert.equal((await begin(old)).status, 200);
+  const { takeover } = await read();
+  assert.deepEqual([takeover.step, takeover.offers, takeover.needsUser, sent(), made()], ["waiting", ["retry", "cancel"], true, [], 0]);
+  assert.match(takeover.problem, /does not have the coding mailbox’s plugin.*README\.md.*\.$/);
+  const [first, ran] = [looks(), starts()];
+  for (let n = 0; n < 3; n++) { later(20 * minute); await check(); }
+  restart();
+  await check();
+  assert.deepEqual([looks(), starts(), (await read()).takeover.step, (await read()).role.by], [first, ran, "waiting", old]);
+
+  // Not known is not missing.
+  await opencode.put({ mute: "/experimental/tool/ids" });
+  assert.equal((await press("retry")).status, 200);
+  assert.match((await read()).takeover.problem, /could not see whether/);
+  assert.deepEqual([sent(), made()], [[], 0]);
+  await opencode.put({ tools: [CLAIM_TOOL] });
+  await press("retry");
+  assert.deepEqual([(await read()).takeover.step, sent().length], ["asked", 1]);
+
+  // It goes while the old one writes its handover: the start is refused, and the old one can have the role back.
+  await opencode.put({ tools: [] });
+  releaseRole(db, old, "Go on.");
+  await check();
+  assert.deepEqual([(await read()).takeover.step, (await read()).takeover.offers, made()], ["ready", ["retry", "give-back"], 0]);
+  hold(old);
+  await check();
+  await press("dismiss");
+
+  // A first start: nothing is made and nothing stays.
+  db.prepare("UPDATE orchestrators SET session = NULL WHERE project = ?").run(project);
+  const refused = await act("start", { agent: "opencode", permissionMode: "ask-first", message: "Lead." });
+  assert.deepEqual([refused.status, /plugin/.test((await refused.json()).error), made(), (await read()).takeover], [502, true, 0, undefined]);
+  await opencode.put({ tools: [CLAIM_TOOL] });
+  const started = await act("start", { agent: "opencode", permissionMode: "ask-first", message: "Lead." });
+  assert.deepEqual([started.status, (await started.json()).agent, made(), sent().at(-1)![1]], [200, "opencode", 1, `Lead.\n\n${TEXTS.claim}`]);
+});
+
+test("automatic asks the user before an OpenCode session starts in its own rules or Plan, and looks for the plugin once", async (t) => {
+  const { act, read, claim, wrote, check, sent, made, starts, opencode, later, press, daemon } = await ledByOpencode(t, []), full = wrote(randomUUID(), .9);
+  await claim(full, true);
+  for (const permissionMode of ["own-rules", "plan"]) {
+    await act("settings", { agent: "opencode", permissionMode, message: "Lead." });
+    await act("settings", { auto: true });
+    await check();
+    assert.deepEqual([(await read()).takeover.paused, (await read()).takeover.offers, starts()], ["mode", ["continue", "cancel"], 0], permissionMode);
+    await press("cancel");
+  }
+  await act("settings", { agent: "opencode", permissionMode: "ask-first", message: "Lead." });
+  await act("settings", { auto: true });
+  await check();
+  assert.match((await read()).takeover.problem, /plugin/);
+  const looks = () => opencode.requests().filter(({ path }) => path === "/experimental/tool/ids").length, first = looks();
+  later(20 * minute);
+  await check();
+  assert.deepEqual([looks(), first > 0, (await read()).takeover.needsUser, sent(), made(), daemon.requests.length], [first, true, true, [], 0, 0]);
 });
 
 test("choices the agent does not have are refused when they are saved", async (t) => {

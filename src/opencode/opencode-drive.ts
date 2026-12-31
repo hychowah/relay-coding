@@ -18,7 +18,7 @@ import { needFolder, phraseOf, type StartOutcome } from "../config.ts";
 import { fromPatch } from "../diff.ts";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../json-rpc.ts";
 import type { OpencodeChoices, OpencodeSend, OpencodeSends, OpencodeSettings } from "../store.ts";
-import { ASK_FIRST_METADATA, askFirstRules, canAskFirst, leaving, modeOf, MODES, ownRules, type OpencodeMode } from "./opencode-modes.ts";
+import { ASK_FIRST_METADATA, askFirstRules, canAskFirst, CLAIM_ROLE, leaving, matches, modeOf, MODES, ownRules, START_WORKER, type OpencodeMode } from "./opencode-modes.ts";
 import type { Approval, OpencodeApi, OpencodeServer, Question, Rule } from "./opencode-server.ts";
 import * as opencode from "./opencode-transcript.ts";
 
@@ -37,6 +37,9 @@ export interface OpencodeDrive {
   /** A new session in `folder`, in `mode`, with the user's first message; without a `model`, in OpenCode's own. Refused:
       nothing is left behind. Unknown: a session may exist, or the text may have arrived. */
   start(folder: string, text: string, mode: OpencodeMode, model?: { model: string; effort?: string }): Promise<StartOutcome>;
+  /** Why a new session in `folder` with these choices could not start or take the orchestrator role, a phrase: OpenCode has no
+      mailbox plugin there, its rules turn the role's tool off, it cannot start in this mode or model, or it does not say. Only for a start the user asked for: it may start the server, again when that rests, and makes no session. */
+  cannotLead(folder: string, mode: OpencodeMode, model?: { model: string; effort?: string }): Promise<string | undefined>;
   /** Undefined for a session OpenCode does not have. Throws when its database cannot be read. */
   next(id: string): OpencodeNext | undefined;
   /** Saves the user's choice for the next message, and starts nothing. A model comes with its effort, none for its default. */
@@ -77,6 +80,8 @@ export class NotNow extends RpcUnavailable {}
 // `late`: how long a message can still be stored after an error, which may be the turn's before it. `lost`: after this an
 // open message no longer holds back the next one.
 const WAITS = { confirm: 30_000, late: 2_000, lost: 5 * 60_000, look: 100, again: 1_000 }; // ms
+const NO_PLUGIN = "OpenCode does not have the coding mailbox’s plugin in this project, so a new session could not take the role. packages/coding-mailbox/README.md in this app’s folder says how to add it, under OpenCode";
+const ROLE_OFF = `The rules OpenCode has for this project turn the tool ${CLAIM_ROLE} off, so a new session could not take the role`;
 const SENDING = "A message is already on its way in this conversation";
 const BUSY = "OpenCode is still working in this conversation. Wait for it, or stop it, before sending another message";
 const HELD = "OpenCode is waiting for an answer in this conversation. Answer it before sending another message";
@@ -322,14 +327,14 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     return { ...common, followUp: { id: requestId, text: text.slice(0, REQUEST_SHOWN), options: optionsOf(asked.options) } };
   }
 
-  const isPath = (path: unknown): path is string => typeof path === "string" && !!path;
+  const isFilled = (text: unknown): text is string => typeof text === "string" && !!text;
   const isAt = (path: string) => !!lstatSync(path, { throwIfNoEntry: false });
   /** What an approval asks, whole: OpenCode's own words for it, and the input of its tool call, which only the database has. */
   function asksOf({ permission, patterns, metadata, tool }: Approval, folder: string): Asks {
     if (permission === "edit" && (Array.isArray(metadata.files) || typeof metadata.diff === "string")) try {
       // OpenCode's diffs leave out the indentation that all their lines share.
       const files = Array.isArray(metadata.files) ? metadata.files : [{ filePath: metadata.filepath, patch: metadata.diff }];
-      if (!files.every(({ filePath, movePath }: any) => isPath(filePath) && (movePath === undefined || isPath(movePath)))) return { unknown: CHANGES_UNSHOWN };
+      if (!files.every(({ filePath, movePath }: any) => isFilled(filePath) && (movePath === undefined || isFilled(movePath)))) return { unknown: CHANGES_UNSHOWN };
       // A patch that adds a file, or moves one, replaces what is at that path, and its diff does not say so.
       const at = (path: string) => resolve(folder, path);
       if (files.some(({ type, filePath, movePath }: any) => (type === "add" && isAt(at(filePath))) || (movePath && at(movePath) !== at(filePath) && isAt(at(movePath))))) return { unknown: REPLACES };
@@ -342,6 +347,14 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     const input: any = step?.input;
     if (permission === "bash" && typeof metadata.command === "string" && input?.command === metadata.command)
       return { command: metadata.command, folder: resolve(folder, typeof input.workdir === "string" ? input.workdir : "") };
+    // A brief is for reading, and longer than other requests: its text shows as it is. Input this app does not know shows as any other.
+    if (permission === START_WORKER && step?.tool === permission && input) {
+      const { name, folder: place, request, brief, ...rest } = input;
+      // A line break in one of the lines above the brief could pass for the next line.
+      const isLine = (value: unknown) => isFilled(value) && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+      if (isLine(name) && isLine(place) && (request === undefined || isLine(request)) && isFilled(brief) && !Object.keys(rest).length && isDeepStrictEqual(metadata, { input }))
+        return { brief: [`Name: ${name}`, `Folder: ${place}`, ...(request === undefined ? [] : [`Answers the request: ${request}`]), "", brief].join("\n") };
+    }
     // The tool wrote the metadata, so it stands under a name of its own and hides none of OpenCode's. The coding mailbox's
     // tools repeat their input there, which shows once.
     const repeats = step && isDeepStrictEqual(metadata, { input });
@@ -388,6 +401,28 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
           } finally { void refresh(made.folder); }
         });
       } catch (error) { return { kind: "refused", reason: phraseOf(error) }; }
+    },
+
+    async cannotLead(folder, mode, model) {
+      const look = (real: string) => server.use(real, async (api) => {
+        const { agents, tools } = await api.rules(real), own = agents.get(MODES[mode].agent);
+        if (!tools.includes(CLAIM_ROLE)) return NO_PLUGIN;
+        if (mode === "ask-first" && !own) return NO_BUILD;
+        const rules = mode === "ask-first" ? askFirstRules(own!, tools) : own ?? [];
+        if (rules.findLast(({ permission, pattern }) => pattern === "*" && matches(CLAIM_ROLE, permission))?.action === "deny") return ROLE_OFF;
+        try { if (model) await needOffer(api, real, model, IN_FORM); } catch (error) { return phraseOf(error); }
+        return undefined;
+      });
+      try {
+        await needFolder(folder);
+        await server.found;
+        const real = await realpath(folder), ran = !!server.current();
+        const why = await look(real);
+        if (why !== NO_PLUGIN || !ran) return why;
+        // A server that ran already has the user's settings of before.
+        const old = !await server.rest();
+        return old ? `${NO_PLUGIN}. If you just added it, wait until OpenCode’s sessions here are at rest, then try again` : await look(real);
+      } catch (error) { return `This app could not see whether OpenCode has the coding mailbox’s plugin, so it started no session: ${phraseOf(error)}`; }
     },
 
     next(id) {

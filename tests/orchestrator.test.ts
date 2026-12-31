@@ -77,6 +77,21 @@ test("a handover by click asks, starts one session, and stops the old one only o
   assert.equal((await app().read(PROJECT)).previous, undefined);
 });
 
+test("a refused look at the new session is not repeated by itself, also when the old one began a turn meanwhile", async (t) => {
+  const { world, handOver, did, check, restart, press, view } = lifecycle(t);
+  let looks = 0;
+  Object.assign(world, { cannot: "It lacks something", preparing: () => { looks++; world.old!.runs = "turn"; } });
+  await handOver();
+  world.old!.runs = "process";
+  await check();
+  restart();
+  await check();
+  assert.deepEqual([looks, did(), (await view())!.step, (await view())!.problem, (await view())!.offers], [1, [], "waiting", "It lacks something.", ["retry", "cancel"]]);
+  Object.assign(world, { cannot: "", preparing: () => { looks++; } });
+  await press("retry");
+  assert.deepEqual([looks, did()], [2, ["ask old"]]);
+});
+
 test("a review in hand is waited for until the user says not to, and so is an answer of theirs", async (t) => {
   const { world, handOver, did, check, press, view } = lifecycle(t);
   world.reviewing = true;

@@ -9,7 +9,7 @@ import { USUAL, type AssistantRecord } from "./assistant.ts";
 import { NO_NOTES } from "./assistant-notes.ts";
 import type { Side } from "./mailbox-log.ts";
 import type { VisitRecord } from "./visits.ts";
-import { AGENTS, isOrchestratorAgent, type Agent, type SessionSettings, type Target } from "./config.ts";
+import { AGENTS, isAgent, type Agent, type SessionSettings, type Target } from "./config.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
@@ -265,7 +265,7 @@ export class OrchestratorStore {
       const text = (value: unknown) => typeof value === "string", textOrNone = (value: unknown) => value === undefined || text(value);
       const takeover = (value: unknown) => value === undefined || (plain(value) && text(value.id) && Number.isSafeInteger(value.rev) && Number.isFinite(value.at)
         && STEPS.includes(value.step as Step) && (value.by === "user" || value.by === "auto") && textOrNone(value.from) && textOrNone(value.session));
-      const choices = (value: unknown) => value === undefined || (plain(value) && isOrchestratorAgent(value.agent) && text(value.permissionMode) && text(value.message) && textOrNone(value.model) && textOrNone(value.effort));
+      const choices = (value: unknown) => value === undefined || (plain(value) && isAgent(value.agent) && text(value.permissionMode) && text(value.message) && textOrNone(value.model) && textOrNone(value.effort));
       if (!plain(saved) || !Object.values(saved).every((record) => plain(record) && takeover(record.takeover) && choices(record.choices))) throw new Error("Not the orchestrators' records.");
       this.records = saved as Record<string, OrchestratorRecord>;
     } catch { this.unreadable = true; }

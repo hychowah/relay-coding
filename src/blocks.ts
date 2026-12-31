@@ -19,6 +19,8 @@ export type Block =
 const OUTPUT_SHOWN = 4000;
 /** The longest request text an approval card shows; a longer one cannot be approved here. */
 export const REQUEST_SHOWN = 4000;
+/** The longest text of a request to start a worker, which shows whole: the mailbox takes a brief of 32,000 characters. */
+const BRIEF_SHOWN = 40_000;
 
 /**
  * An approval on a step. While it is pending, the card shows what is asked in full: `asks`, as text, or else the
@@ -29,10 +31,10 @@ export interface Approval { requestId: string; state: string; followUp?: FollowU
 
 /**
  * What a pending approval asks, as the host that holds it states it: a command (and the folder it runs in, when it
- * names one), file changes, or the whole of a request that has neither form. `unknown` says why what it asks is not
+ * names one), file changes, a worker to start with its `brief` as one text, or the whole of a request that has neither form. `unknown` says why what it asks is not
  * known here.
  */
-export type Asks = { command: string; folder?: string } | { diffs: Diff[] } | { input: unknown } | { unknown: string };
+export type Asks = { command: string; folder?: string } | { diffs: Diff[] } | { brief: string } | { input: unknown } | { unknown: string };
 
 /** What an approval card shows of what is asked: text or diffs, whole, or why it cannot. */
 export type Card = { asks: string } | { diffs: Diff[] } | { unreadable: string };
@@ -42,15 +44,16 @@ export const ASKS_UNSTATED = "It does not say here what it asks to do.";
 
 /**
  * The one check of whether what a request asks can be shown, and so approved: its text not empty and at most
- * REQUEST_SHOWN characters, its diffs all complete (one too large to compare has its counts but no lines). The host
+ * REQUEST_SHOWN characters (BRIEF_SHOWN for a worker's brief), its diffs all complete (one too large to compare has its counts but no lines). The host
  * that holds a request decides with this when it holds it, and refuses to approve an unreadable one.
  */
 export function cardOf(asks: Asks): Card {
   if ("unknown" in asks) return { unreadable: asks.unknown };
   if ("diffs" in asks) return asks.diffs.length && asks.diffs.every(complete) ? { diffs: asks.diffs } : { unreadable: CHANGES_UNSHOWN };
-  const text = "command" in asks ? asks.command + (asks.command && asks.folder ? `\n\nin ${asks.folder}` : "") : JSON.stringify(asks.input ?? {}, null, 2) ?? "";
+  const limit = "brief" in asks ? BRIEF_SHOWN : REQUEST_SHOWN;
+  const text = "brief" in asks ? asks.brief : "command" in asks ? asks.command + (asks.command && asks.folder ? `\n\nin ${asks.folder}` : "") : JSON.stringify(asks.input ?? {}, null, 2) ?? "";
   if (!text.trim() || text === "{}") return { unreadable: ASKS_UNSTATED };
-  return text.length > REQUEST_SHOWN ? { unreadable: `What it asks is longer than the ${REQUEST_SHOWN.toLocaleString("en")} characters shown here.` } : { asks: text };
+  return text.length > limit ? { unreadable: `What it asks is longer than the ${limit.toLocaleString("en")} characters shown here.` } : { asks: text };
 }
 
 // A diff that holds every changed line: one too large to compare has its counts but no hunks.

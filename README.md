@@ -119,7 +119,8 @@ click, which also wakes a stopped session, and an orchestrator can start Claude 
 
 Claude Code sessions run as its own background sessions, Codex conversations through Codex's shared app-server, and
 Antigravity conversations through `agy acp`. OpenCode sessions run in a private `opencode serve` that this app starts;
-they cannot write to other sessions, take files or be an orchestrator yet.
+they take no files, and write to other sessions or lead a project only with
+[the coding mailbox's plugin](packages/coding-mailbox/README.md#opencode).
 
 ## Quick start
 

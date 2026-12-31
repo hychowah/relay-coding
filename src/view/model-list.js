@@ -73,7 +73,7 @@ export function ModelList({ list, value, own = false, choose, close, loaded }) {
 /** The button of a form that starts a session, as a `pill` or as the graph's menus, with the list under it. */
 export function ModelMenu({ label, value, list, choose, loaded, disabled, pill = false }) {
   const [open, setOpen] = useState(false), box = useRef(null), button = useRef(null);
-  const name = list.models.find(({ id }) => id === value)?.label ?? 'Default';
+  const name = list.models.find(({ id }) => id === value)?.label ?? (value || 'Default');
   const close = () => { setOpen(false); button.current.focus({ preventScroll: true }); };
   usePressOutside(open, box, () => setOpen(false));
   useLayoutEffect(() => { if (open) begin(box.current); }, [open]); // the popup shows only after the list in it is drawn

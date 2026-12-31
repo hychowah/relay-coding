@@ -15,13 +15,13 @@
 // not known moves nothing. This module knows no agent: server.ts gives it what it may do to sessions.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { phraseOf, type OrchestratorAgent, type StartOutcome } from "./config.ts";
+import { phraseOf, type Agent, type StartOutcome } from "./config.ts";
 import type { ConversationNow } from "./agent-conversations.ts";
 import type { Role, Side } from "./mailbox-log.ts";
 import type { OrchestratorStore } from "./store.ts";
 
 /** What a project's new orchestrators start with. `model` and `effort` as the form names them; none is the agent's own. */
-export interface OrchestratorChoices { agent: OrchestratorAgent; model?: string; effort?: string; permissionMode: string; message: string }
+export interface OrchestratorChoices { agent: Agent; model?: string; effort?: string; permissionMode: string; message: string }
 
 /**
  * `waiting`: nothing was sent; the old session is still at something. `asked`: the request to hand over went out, or may have.
@@ -54,7 +54,7 @@ export interface OrchestratorSessions {
   /** Reads one, starting nothing. Undefined when it has no transcript here; throws when that cannot be told now. */
   look(session: Side): Promise<ConversationNow | undefined>;
   /** Whether a session with these choices can start for the project now, in `folder` while that is one of its worktrees,
-      else in its main one: `refused` with the reason, or the start itself, which looks up nothing more of this app's. Starts nothing. */
+      else in its main one: `refused` with the reason, or the start itself, which looks up nothing more of this app's. Starts no session; for OpenCode it may start this app's server. */
   prepare(project: string, folder: string | undefined, choices: OrchestratorChoices): Promise<{ refused: string } | { start(text: string, trustDirectory?: string): Promise<StartOutcome> }>;
   /** Sends one message, first waking a session that sleeps. `refused`: it has nothing of it. `unconfirmed`: it may have,
       or the message waits in this app's own queue, which a restart clears. */
@@ -271,7 +271,11 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
     if (!stands(project, takeover)) return;
     // The role, the session or automatic may have changed meanwhile.
     if (pressed) { if (facts.role.kind !== "held" || facts.role.by !== takeover.from) return; }
-    else { const then = next(takeover, facts); if (then.kind !== "act" || then.act !== "ask") return; }
+    else {
+      const then = next(takeover, facts);
+      // A refusal counts also when a turn began meanwhile: the look can start an agent's server, so it is not repeated unasked.
+      if (then.kind === "wait" ? !("refused" in ready) : then.kind !== "act" || then.act !== "ask") return;
+    }
     if ("refused" in ready) return void change(project, takeover, { problem: ready.refused });
     // Once a request went out, a refused repeat does not make it unsent.
     const first = takeover.step === "waiting", asked = toStep(project, takeover, "asked");

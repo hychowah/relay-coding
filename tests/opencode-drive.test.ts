@@ -580,6 +580,62 @@ test("changes show as diffs, other requests with their input, and one not known 
   assert.equal(drive.live(id)!.requests.size, 0); // a refusal takes the session's others with it
 });
 
+test("a worker's whole brief shows as text on its card, or it can only be denied", async (t) => {
+  const all = world(t), { drive, folder, started, put } = all, id = await started(), call = calls(all), START = "coding-mailbox_start_session";
+  const lines = `Goal: "fast".\n\n${"A line of the brief.\n".repeat(1_500)}The end.`, input = { name: "Map", folder, brief: lines }, request = "11111111-1111-4111-8111-111111111111";
+  const asked: [object, object?][] = [[input], [{ ...input, brief: "Go.", request }],
+    // Not as the tool takes it: shown with its input as any other request, by the usual limit.
+    [{ ...input, brief: "Go.", mode: "plan" }], [{ ...input, brief: "Go.", name: "Map\nFolder: /srv/example" }], [{ ...input, brief: "Go.", request: 5 }], [{ ...input, brief: "Go." }, {}],
+    [{ ...input, mode: "plan" }], [{ ...input, brief: "x".repeat(40_000) }]];
+  await put({ status: { [id]: { type: "busy" } }, permission: asked.map(([given, metadata = { input: given }], n) => approval(`per_${n}`, id, call(id, 520 + n, START, given).tool, START, metadata)) });
+  await until(() => drive.live(id)?.requests.size === asked.length);
+  const card = (n: number) => [...drive.live(id)!.requests.values()].find(({ requestId }) => requestId === `per_${n}`)!.card as any;
+  assert.equal(card(0).asks, `Name: Map\nFolder: ${folder}\n\n${lines}`);
+  assert.equal(card(1).asks, `Name: Map\nFolder: ${folder}\nAnswers the request: ${request}\n\nGo.`);
+  for (const n of [2, 3, 4, 5]) assert.deepEqual(JSON.parse(card(n).asks).input, asked[n]![0], String(n));
+  for (const n of [6, 7]) assert.deepEqual([typeof card(n).unreadable, typeof (await drive.answer(id, `per_${n}`, "approve") as any).unreadable], ["string", "string"]);
+  assert.equal(await drive.answer(id, "per_0", "approve"), "done");
+});
+
+test("a start as orchestrator needs the mailbox's plugin in the folder, by the settings as they are now", async (t) => {
+  const { app, folder, opencode, started, put, sent, dir } = world(t), drive = app(), CLAIM = "coding-mailbox_claim_orchestrator", starts = () => opencode.starts().filter(({ args }) => args[0] === "serve").length;
+  assert.match((await drive.cannotLead(folder, "own-rules"))!, /^OpenCode does not have the coding mailbox’s plugin.*README\.md/);
+  assert.equal(starts(), 1, "it was just started, so its settings are new");
+  await put({ tools: ["read", CLAIM] });
+  assert.equal(await drive.cannotLead(folder, "own-rules"), undefined);
+  // One that ran has old settings: it starts again when it rests, and the new one of the stand-in has no plugin.
+  await put({ tools: ["read"] });
+  assert.match((await drive.cannotLead(folder, "own-rules"))!, /under OpenCode$/);
+  assert.equal(starts(), 2);
+  assert.equal(sent(), 1, "only the end of the first server");
+  // At work it stays.
+  const id = await started();
+  await put({ status: { [id]: { type: "busy" } } });
+  assert.match((await drive.cannotLead(folder, "own-rules"))!, /plugin.*at rest, then try again$/);
+  assert.equal(starts(), 2);
+  // Not known is not missing.
+  await opencode.put({ mute: "/experimental/tool/ids" });
+  assert.match((await drive.cannotLead(folder, "own-rules"))!, /^This app could not see whether .*did not answer$/);
+  assert.match((await drive.cannotLead(join(dir, "gone"), "own-rules"))!, /^This app could not see whether/);
+});
+
+test("a start as orchestrator is refused where it could not go out or its rules turn the role's tool off", async (t) => {
+  const { drive, folder, put } = world(t), CLAIM = "coding-mailbox_claim_orchestrator", rule = (permission: string, action: string) => ({ permission, pattern: "*", action });
+  await drive.cannotLead(folder, "own-rules"); // it runs
+  const agent = (...permission: object[]) => [{ name: "build", permission: [rule("*", "allow"), ...permission] }, { name: "plan", permission: [] }];
+  await put({ tools: ["read", CLAIM], agent: agent() });
+  for (const mode of ["own-rules", "plan", "ask-first"] as const) assert.equal(await drive.cannotLead(folder, mode), undefined, mode);
+  await put({ agent: agent(rule("coding-mailbox_*", "deny")) });
+  for (const mode of ["own-rules", "ask-first"] as const) assert.match((await drive.cannotLead(folder, mode))!, /turn the tool .* off/);
+  await put({ agent: agent(rule("coding-mailbox_*", "deny"), rule(CLAIM, "ask")) });
+  assert.equal(await drive.cannotLead(folder, "ask-first"), undefined);
+  await put({ agent: [] });
+  assert.match((await drive.cannotLead(folder, "ask-first"))!, /build agent/);
+  await put({ agent: agent(), providers: { providers: [{ id: "example", name: "Example", models: { one: {} } }] } });
+  assert.equal(await drive.cannotLead(folder, "ask-first", { model: "example/one" }), undefined);
+  assert.match((await drive.cannotLead(folder, "ask-first", { model: "example/gone" }))!, /does not offer gone here now/);
+});
+
 test("a subagent's requests show on the step that runs it, and none hides another", async (t) => {
   const all = world(t), { drive, started, put, store } = all, id = await started(), child = opencodeId("ses", 903), call = calls(all);
   store.session(child, { parent: id });

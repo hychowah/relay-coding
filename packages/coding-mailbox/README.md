@@ -1,6 +1,6 @@
 # Coding mailbox
 
-A local MCP server that sends messages directly into Codex, Claude Code, Antigravity and OpenCode conversations by provider and session ID. Codex, Claude Code and Antigravity sessions can be a worker or an orchestrator; an OpenCode session can use the mailbox once you add its plugin. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator, the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
+A local MCP server that sends messages directly into Codex, Claude Code, Antigravity and OpenCode conversations by provider and session ID. Any of these sessions can be a worker or an orchestrator, an OpenCode session once you add its plugin. Each client launches a stdio process. All of them share one private SQLite mailbox. It logs the messages between sessions, and holds each session’s status, its open questions to the user, each repository’s orchestrator, the files its sessions showed the user, and the clients’ asynchronous notes. Once the user registers the server, a session can post or check its inbox from any working directory.
 
 ## Install for your user account
 
@@ -28,13 +28,13 @@ OpenCode does not tell an MCP server which session calls it, so there the mailbo
 node -p 'JSON.stringify([url.pathToFileURL("src/opencode-plugin.ts").href, { command: [...process.argv.slice(1), "opencode", "claude"] }], null, 2)' "$node_bin" "$server" "$mailbox"
 ```
 
-Put what it prints into the `plugin` list of `~/.config/opencode/opencode.json`, so that the file has `"plugin": [` the entry `]`, beside plugins you already have. Do not also add the mailbox under `mcp`: there it cannot know the session and refuses every call. Then open OpenCode again. The coding sessions app’s own OpenCode server takes the plugin when it next starts: it stops by itself after 10 minutes in which nothing ran or waited, and starts again with your next message.
+Put what it prints into the `plugin` list of `~/.config/opencode/opencode.json`, so that the file has `"plugin": [` the entry `]`, beside plugins you already have. Do not also add the mailbox under `mcp`: there it cannot know the session and refuses every call. Then open OpenCode again. The coding sessions app’s own OpenCode server takes the plugin when it next starts: it stops by itself after 10 minutes in which nothing ran or waited, and starts again with your next message. When you start an OpenCode orchestrator there and the plugin is missing, the app restarts a server at rest and looks again.
 
 With a plugin in its settings, OpenCode first downloads a package of its own, `@opencode-ai/plugin`, and waits for it. Without internet that first start can take over a minute.
 
 **Check it.** Ask a new OpenCode session “Post your status to the coding mailbox.” The status shows in the coding sessions app’s graph. When the session says that it has no such tool, the mailbox did not start. OpenCode goes on without it and does not say so on its screen. Run `opencode --print-logs` and look for `coding-mailbox` or `opencode-plugin.ts` in what it prints: the line gives the reason, such as a wrong path to Node.
 
-The tools carry the names `coding-mailbox_send_to_session` and so on, and OpenCode’s `permission` settings apply to them by these names. A subagent cannot use them, and an OpenCode session cannot be an orchestrator yet. The plugin was tried inside OpenCode 1.18.32 in a closed box, with stand-ins for the model and the mailbox, and not yet in OpenCode’s terminal screen.
+The tools carry the names `coding-mailbox_send_to_session` and so on, and OpenCode’s `permission` settings apply to them by these names. A subagent cannot use them. The plugin was tried inside OpenCode 1.18.32 in a closed box, with stand-ins for the model and the mailbox, and not yet in OpenCode’s terminal screen.
 
 ## Send a message to a session
 
@@ -97,7 +97,7 @@ The helper takes the sender ID from the provider environment. When a nested shel
 
 ## Coordinate the sessions of a repository
 
-One session can be the orchestrator of a repository. The others do one change each and hand it back. The tools work in any session of the three agents, except that `start_session` always starts Claude Code.
+One session can be the orchestrator of a repository. The others do one change each and hand it back. The tools work in any session of the four agents (OpenCode with its plugin), except that `start_session` always starts Claude Code.
 
 | Tool | What it does |
 | --- | --- |

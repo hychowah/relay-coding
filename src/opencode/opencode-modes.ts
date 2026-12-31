@@ -12,7 +12,7 @@ export const MODES = {
   "own-rules": { label: "OpenCode's own rules", agent: "build", skipsPermissions: true, note: "OpenCode asks only where your OpenCode settings say so, as in its terminal." },
   plan: { label: "Plan", agent: "plan", skipsPermissions: true, note: "OpenCode plans with its file editing off. It can still run commands without asking." },
   "ask-first": { label: "Ask first", agent: "build", skipsPermissions: false, note: "OpenCode asks before it changes a file or runs a command, and what your OpenCode settings deny stays denied. "
-    + "Subagents and tools of plugins are off, except the coding mailbox’s, which run without asking but cannot start a session. Two gaps stay. A shell line without a command, such as “> file”, runs without asking and can empty a file. "
+    + "Subagents and tools of plugins are off, except the coding mailbox’s, which run without asking; only starting a worker asks. Two gaps stay. A shell line without a command, such as “> file”, runs without asking and can empty a file. "
     + "And a command you approve can reach the password of this app’s OpenCode server, so it could answer later approvals itself." },
 } as const satisfies Record<string, { label: string; agent: string; skipsPermissions: boolean; note: string }>;
 export type OpencodeMode = keyof typeof MODES;
@@ -63,8 +63,10 @@ const BUILT_IN = new Set(["invalid", "question", "bash", "read", "glob", "grep",
     name says that a tool is the mailbox's: one of a plugin or MCP server that has such a name alone runs without a question too. */
 export const MAILBOX_TOOLS = ["send_to_session", "read_open_messages", "post_status", "ask_user", "show_file", "remove_file", "close_question", "claim_orchestrator", "release_orchestrator", "post_message", "read_inbox"]
   .map((name) => `coding-mailbox_${name}`);
-/** The user wants a question for this one. Only an orchestrator can use it, which no OpenCode session is yet. */
-const START_WORKER = "coding-mailbox_start_session";
+/** Without it a session cannot take the orchestrator role. */
+export const CLAIM_ROLE = "coding-mailbox_claim_orchestrator";
+/** The user wants a question for this one. */
+export const START_WORKER = "coding-mailbox_start_session";
 /** OpenCode turns these off by the name `edit`. */
 const EDITS = new Set(["edit", "write", "apply_patch"]);
 

@@ -9,11 +9,8 @@ import { LOCAL_DEVICE, parseDevices, type Device } from "./devices.ts";
 /** The agents this app starts, sends to and stops, the one list the targets file, the Relay draft operation and added folders take them from. */
 export const AGENTS = ["claude", "codex", "antigravity", "opencode"] as const;
 export type Agent = typeof AGENTS[number];
-const isAgent = (agent: unknown): agent is Agent => (AGENTS as readonly unknown[]).includes(agent);
+export const isAgent = (agent: unknown): agent is Agent => (AGENTS as readonly unknown[]).includes(agent);
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode" };
-/** The agents that can hold a project's orchestrator role. OpenCode sessions do not yet. */
-export type OrchestratorAgent = Exclude<Agent, "opencode">;
-export const isOrchestratorAgent = (agent: unknown): agent is OrchestratorAgent => isAgent(agent) && agent !== "opencode";
 /** A UUID in lower case: the app's own request, question and file ids, and three agents' conversation ids. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CONVERSATION_IDS: Record<Agent, RegExp> = { claude: UUID, codex: UUID, antigravity: UUID, opencode: /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/ };

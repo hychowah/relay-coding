@@ -35,7 +35,7 @@ import { catalogOf, createAntigravityModels, type AgyCatalog, type AntigravityMo
 import { listenForClaudePermissions, type ClaudePermissions } from "./claude/claude-permissions.ts";
 import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
-import { agentNames, AGENTS, isConversationId, isOrchestratorAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type OrchestratorAgent, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
+import { agentNames, AGENTS, isConversationId, isAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
@@ -1454,7 +1454,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // An orchestrator's saved choices as its start takes them now. They are used hours later and without the form, so what
   // the agent's own list or levels do not have is refused here, for all of them. Claude Code's model is any name, as in +;
   // Codex's list, when it cannot be read, refuses nothing.
-  async function asSaved(agent: OrchestratorAgent, choice: SessionSettings): Promise<SessionSettings | Refused> {
+  async function asSaved(agent: Agent, choice: SessionSettings): Promise<SessionSettings | Refused> {
     const { model, effort } = choice;
     if (agent === "claude" && effort !== undefined && !claudeCode.EFFORT_LEVELS.includes(effort)) return { refused: "Not one of Claude Code's effort levels", why: "choice" };
     if (agent === "codex" && (model !== undefined || effort !== undefined)) {
@@ -1467,11 +1467,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   // The orchestrators this app starts and hands over (orchestrator.ts), by the same starts, sends and stops as the
   // screen's. A project is a Git repository on this computer that a workspace of the menu lists (`projectIn`).
-  const leadOf = (side: string) => { const { agent, id } = conversationOf(side); return isOrchestratorAgent(agent) ? { agent, id } : undefined; };
   const orchestrators = createOrchestrators({ store: new OrchestratorStore(dataDir), mailbox,
     reviewing: graph.hasReview,
     async defaults(project) {
-      const target = (await workspaces.orchestratorSpace(project))?.target, agent = target?.agents.find(isOrchestratorAgent);
+      const target = (await workspaces.orchestratorSpace(project))?.target, agent = target?.agents[0];
       return target && agent && { agent, permissionMode: modeOf(target, agent), message: ORCHESTRATOR_TEXTS.message };
     },
     skipsApprovals: ({ agent, permissionMode }) => MODES[agent].skipsApprovals(permissionMode),
@@ -1490,37 +1489,37 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (!main || projectIn(trees) !== project) return { refused: "Git does not list this project's main worktree" };
         const sent = await asSaved(agent, choice);
         if ("refused" in sent) return { refused: sent.refused };
-        return { start: (text, trustDirectory) => start(target, agent, trees.some((tree) => tree.folder === folder) ? folder! : main, text, { ...sent, acceptedDirectory: agent === "claude" ? trustDirectory : undefined })
+        const place = trees.some((tree) => tree.folder === folder) ? folder! : main;
+        // The old session gives the role up only for one that can take it.
+        const refused = agent === "opencode" ? await opencode.cannotLead(place, sent.permissionMode as OpencodeMode, sent.model ? { model: sent.model, effort: sent.effort } : undefined) : undefined;
+        if (refused) return { refused };
+        return { start: (text, trustDirectory) => start(target, agent, place, text, { ...sent, acceptedDirectory: agent === "claude" ? trustDirectory : undefined })
           .catch((error) => ({ kind: "unknown" as const, reason: phraseOf(error) })) };
       },
       async tell(side, text) {
-        const to = leadOf(side);
-        if (!to) return { kind: "refused", reason: "This app does not send to this agent" };
-        const sent = await deliverTo(to.agent, to.id, { text, files: [], requestId: randomUUID(), resume: "if-stopped" });
+        const { agent, id } = conversationOf(side), sent = await deliverTo(agent, id, { text, files: [], requestId: randomUUID(), resume: "if-stopped" });
         if (sent.kind === "sent") return { kind: "sent" };
         if (sent.kind === "queued") return { kind: "unconfirmed", reason: "The message waits in the session’s queue, which a restart of this app clears" };
         return { kind: sent.kind, reason: sent.why === "stale-claim" ? `${sent.reason}. Open the session and resume it, then try again` : sent.reason };
       },
       async stop(side) {
-        const to = leadOf(side);
-        if (!to) throw new Error("This app does not stop this agent's sessions");
-        await stopSession(to.agent, to.id);
+        const { agent, id } = conversationOf(side);
+        await stopSession(agent, id);
       },
       async stopIdle(side) {
-        const to = leadOf(side);
-        if (!to) throw new Error("This app does not stop this agent's sessions");
-        switch (to.agent) {
-          case "claude": return claudeConversations.stop(to.id, true);
-          case "codex": case "antigravity": return "working"; // their stop ends a turn and nothing else
-          default: return noCase(to.agent);
+        const { agent, id } = conversationOf(side);
+        switch (agent) {
+          case "claude": return claudeConversations.stop(id, true);
+          case "codex": case "antigravity": case "opencode": return "working"; // their stop ends a turn and nothing else
+          default: return noCase(agent);
         }
       },
     } });
   const orchestratorRefused = (c: Context, { refused, why }: OrchestratorRefusal) => c.json({ error: refused }, why === "stale" ? 409 : 502);
   // The choices the user gives a project's orchestrators, checked but for what only the agent's own list can say.
   function orchestratorChoices(target: Target, input: Record<string, unknown>): OrchestratorChoices | Refused {
-    const { agent } = input, message = typed(input.message), allowed = target.agents.filter(isOrchestratorAgent);
-    if (!isOrchestratorAgent(agent) || !allowed.includes(agent)) return { refused: `An orchestrator of ${target.name} runs in ${allowed.join(" or ") || "none of its agents"}`, why: "choice" };
+    const { agent } = input, message = typed(input.message);
+    if (!isAgent(agent) || !target.agents.includes(agent)) return { refused: `An orchestrator of ${target.name} runs in ${target.agents.join(" or ")}`, why: "choice" };
     if (!message) return { refused: "The start message is empty", why: "choice" };
     if (agyCommand(agent, message)) return { refused: AGY_COMMAND, why: "choice" };
     const choice = chosenFor(agent, input);
@@ -1538,7 +1537,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // Without a workspace there is nothing to start in.
       ...(space && choices ? { choices, skipsApprovals: MODES[choices.agent].skipsApprovals(choices.permissionMode),
         permissionLabel: MODES[choices.agent].choices.find(({ id }) => id === choices.permissionMode)?.label ?? choices.permissionMode,
-        workspace: { ...entry(space.target), agents: space.target.agents.filter(isOrchestratorAgent), folder: space.trees[0]!.folder, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
+        workspace: { ...entry(space.target), folder: space.trees[0]!.folder, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });
   });
   app.post("/api/orchestrators/:action{start|settings|handover}", async (c) => {
     const input = await body(c), { project, trustDirectory } = input, action = c.req.param("action");

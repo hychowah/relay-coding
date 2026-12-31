@@ -8,7 +8,7 @@ import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { releaseRole } from '../../packages/coding-mailbox/src/roles.ts';
 import type { Target } from '../../src/config.ts';
 import { TEXTS } from '../../src/orchestrator.ts';
-import { claudeAgents, said, transcript } from '../fixture.ts';
+import { claudeAgents, opencodeId, opencodeStore, said, transcript } from '../fixture.ts';
 import { PHONE, closed, graphScene, overlay, tab } from './graph-scene.ts';
 
 const minute = 60_000;
@@ -443,8 +443,7 @@ test('a choice is saved at once, the button waits for it, and a refused one give
   await s.openGraph();
   await hub.click();
   await button('Hand over to a new session').waitFor();
-  // OpenCode cannot be an orchestrator yet.
-  assert.deepEqual(await section.getByRole('group', { name: 'Agent' }).getByRole('button').allInnerTexts(), ['Claude Code', 'Codex', 'Antigravity']);
+  assert.deepEqual(await section.getByRole('group', { name: 'Agent' }).getByRole('button').allInnerTexts(), ['Claude Code', 'Codex', 'Antigravity', 'OpenCode']);
 
   // By the keyboard: the menu opens, moves and chooses, and the focus stays on its button while the choice is saved.
   let open = () => {};
@@ -503,16 +502,55 @@ test('a choice is saved at once, the button waits for it, and a refused one give
   assert.deepEqual(s.failures, []);
 });
 
+test('OpenCode can take the role: its mode is named, a missing plugin shows, and automatic cannot count for it', { timeout: 60_000 }, async (t) => {
+  const s = await scene(t, undefined, ['claude', 'opencode']), { page, dir, repo, section, button, hub, opencode } = s, id = opencodeId('ses', 1), store = opencodeStore(join(dir, 'opencode'));
+  store.session(id, { title: 'OpenCode lead', folder: repo, at: Date.now() - minute });
+  store.prompt(id, 1, Date.now() - minute, 'Lead.');
+  store.answer(id, 2, Date.now() - minute, [{ type: 'text', text: 'I lead.' }]);
+  s.rest();
+  s.later(6_000);
+  await s.openGraph();
+  await hub.click();
+  await button('Hand over to a new session').waitFor();
+  await s.settled();
+  await section.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
+  await button('Hand over to a new session in OpenCode\'s own rules').waitFor();
+  await s.choose('Permission', 'Ask first');
+  await s.settled();
+  await button('Hand over to a new session').click();
+  await s.settled();
+  await button('Ask now').click();
+  await section.getByText('The app has not asked for the handover.').waitFor();
+  await section.getByText('OpenCode does not have the coding mailbox’s plugin in this project').waitFor();
+  assert.deepEqual([await section.locator('.actions button').allInnerTexts(), opencode.requests().filter(({ method }) => method === 'POST')], [['Try again', 'Cancel handover'], []]);
+  await s.settled();
+  await button('Cancel handover').click();
+  await button('Hand over to a new session').waitFor();
+
+  s.hold(`opencode:${id}`);
+  await s.on();
+  await hub.click();
+  await section.getByText('The app cannot tell how full an OpenCode session’s context is, so this cannot work for it.').waitFor();
+  assert.equal(await section.getByRole('checkbox').isDisabled(), true);
+  assert.deepEqual(s.failures, []);
+});
+
 test('a saved model that the agent no longer lists shows by its name', { timeout: 60_000 }, async (t) => {
-  const s = await scene(t), { page, button, hub } = s;
+  const s = await scene(t, undefined, ['claude', 'opencode']), { page, section, button, hub } = s;
+  let agent = 'claude';
   await page.route('**/api/orchestrators?*', async (route) => {
     const url = new URL(route.request().url()), body = await (await route.fetch({ url: s.local + url.pathname + url.search })).json();
-    await route.fulfill({ json: { ...body, choices: { ...body.choices, model: 'retired-model' } } });
+    await route.fulfill({ json: { ...body, choices: { ...body.choices, agent, model: agent === 'claude' ? 'retired-model' : 'example/retired' } } });
   });
   await s.openGraph();
   await hub.click();
   await button('Hand over to a new session').waitFor();
   assert.equal((await s.choices())[1], 'Model: retired-model');
+  agent = 'opencode';
+  await page.reload();
+  await hub.click();
+  await section.getByRole('button', { name: 'OpenCode', pressed: true }).waitFor();
+  assert.equal((await s.choices())[1], 'Model: example/retired');
   assert.deepEqual(s.failures, []);
 });
 

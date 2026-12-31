@@ -369,7 +369,9 @@ role. Under **The new session** stand the agent, model, thinking effort and perm
 with, also where they are on Default. Press one to change it. The app saves it at once for this project, for the button and for
 automatic handover alike, and **Hand over to a new session** waits until it is saved. If the save fails, the block says why and
 shows the choice from before. **Edit** changes the start message, which counts once you press **Save message**. A permission mode
-that skips approvals is named on the button. OpenCode cannot be an orchestrator yet, so it is not among the agents.
+that skips approvals is named on the button. **OpenCode** can lead only with
+[the coding mailbox's plugin](../packages/coding-mailbox/README.md#opencode) in its settings. Before the app asks the old session to hand over, and
+again before it starts the new one, it looks whether OpenCode has the plugin in this project, lets the session use it, and offers the chosen model. That starts the app's OpenCode server, and starts a resting one that lacks the plugin again.
 
 **Hand over to a new session** does this, step by step, and the panel says where it is:
 
@@ -384,12 +386,13 @@ start message, save or cancel it before you hand over. If the saved permission m
 elsewhere since you looked, a press that would start a session does nothing but show the new mode. The first **Hand over** saves the choices it shows for
 the project, so a later change of the workspace's own mode does not change them.
 
-**Cancel handover** works until the old session gave up the role; one that was already asked is told to keep it.
+**Cancel handover** works until the old session gave up the role; one that was already asked is told to keep it. An OpenCode
+session takes no message while it works, so the panel then says that it was not told, and **Try again** tells it once its turn has ended.
 **What the app sends** shows every text. **Hand over by itself when the context is 80% full** does the same without a press,
 for that project only. It asks you first each time when the saved permission mode skips approvals, and after a handover
 that you cancelled or that failed it leaves that session alone until you turn the setting on again. Turning it off stops
-it before the next step that starts or stops a session. Antigravity does not say how full its context is, so you cannot
-turn the setting on for an Antigravity orchestrator. If it was on already, it stays on and does nothing until another agent
+it before the next step that starts or stops a session. The app cannot tell how full the context of an Antigravity or OpenCode
+session is, so you cannot turn the setting on for such an orchestrator. If it was on already, it stays on and does nothing until another agent
 has the role.
 
 When a step fails, the panel says why, and nothing is done twice by itself:
@@ -398,6 +401,7 @@ When a step fails, the panel says why, and nothing is done twice by itself:
 |---|---|
 | After 10 minutes the old session is still in a turn, or the app cannot read what it does | Wait, or **Start fresh** if it no longer works on anything |
 | No handover after 10 minutes | **Try again**, or **Start fresh**: a new session takes the role without a handover |
+| OpenCode does not have the mailbox's plugin here, or the app could not see whether it has | Nothing was asked or started. Add the plugin and **Try again**, choose another agent, or cancel |
 | The new session did not start | **Try again**, trust its folder, or **Give the role back** to the old one |
 | It has not taken the role after 5 minutes | **Ask it again**, **Give the role back** or **Stop waiting** |
 | Nobody can say whether it started | Look for it among the project's sessions. The app starts no other one for this handover |
@@ -1163,7 +1167,7 @@ A message whose answer did not come back is not sent again: check the conversati
 - **OpenCode sessions** (1.x, from 1.18.32), started here or in a terminal on this computer. The sidebar lists each one whose
   folder matches, under OpenCode's own title, and opening one shows its messages, thinking, replies and tool steps from
   OpenCode's own database, read without starting or attaching anything. Pin, Rename, Finish and Not waiting work as for the other agents.
-  - **Your OpenCode settings run.** A start, a message, an answer or a stop here, and a message another session sends to one,
+  - **Your OpenCode settings run.** A start, a message, an answer or a stop here, the look for the mailbox's plugin before an OpenCode orchestrator starts, and a message another session sends to one,
     loads the folder's own OpenCode settings and plugins, and those can run code. This happens as it does in the terminal, and **without a trust question**, because
     OpenCode has none. So start OpenCode only in a folder whose files you trust.
   - **Starting and sending.** **+** and a draft's **Start** start one, and **Send** continues one, also one from the terminal. Without
@@ -1187,7 +1191,8 @@ A message whose answer did not come back is not sent again: check the conversati
   - **Modes.** **OpenCode's own rules** (the default) asks only where your OpenCode settings say so, which is seldom unless you
     set it. **Plan** turns OpenCode's file editing off, but it can still run commands without asking. **Ask first** asks before
     OpenCode changes a file or runs a command, keeps what your settings deny, and turns subagents and the tools of plugins off, except
-    the coding mailbox's: those run without asking where your settings allow them, but cannot start a session. The app knows
+    the coding mailbox's: those run without asking where your settings allow them, but an orchestrator that starts a worker asks you.
+    That card shows the worker's name, its folder and the whole brief, up to 32,000 characters, in a box that scrolls. The app knows
     them only by their names, so another tool that alone has such a name (`coding-mailbox_…`) runs without asking too.
   - **What Ask first cannot do.** A shell line without a command, such as `> file`, runs without asking and can empty a file:
     OpenCode finds no command in it to ask about. A command that you approve can read the password of this app's OpenCode server, and
@@ -1216,7 +1221,7 @@ A message whose answer did not come back is not sent again: check the conversati
     the reason and **Remove**. When an archived session is back in OpenCode's list, its messages wait there again.
   - **Its own mailbox.** An OpenCode session writes to other sessions, posts its status and asks you questions only once you
     [add the coding mailbox's plugin](../packages/coding-mailbox/README.md#opencode) to OpenCode's settings. Without it, it still gets messages, but cannot answer an
-    @ mention or another project. It cannot be an orchestrator yet.
+    @ mention or another project, nor be an orchestrator.
   - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.
   - OpenCode's database does not say what runs. A session shows Working while its answer is unfinished and it, or a
     subagent of it, wrote in the last 15 minutes, and for a minute after a prompt or a tool step that an answer should

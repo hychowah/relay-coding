@@ -59,9 +59,9 @@ export function OrchestratorSection({ project, context, within, app, stamp }) {
 
   const { role, choices, workspace, takeover, auto, previous, texts, skipsApprovals, permissionLabel, unavailable } = state;
   const inMode = skipsApprovals ? ` in ${permissionLabel}` : '';
-  // Antigravity does not say how full its context is, so automatic has nothing to go by.
-  const counts = !role.by?.startsWith('antigravity:');
-  const automatic = html`<label class="check"><input type="checkbox" checked=${auto} disabled=${busy || (!counts && !auto)} onChange=${(event) => send('settings', { auto: event.target.checked }, 'orchestrator.automatic', event.target.checked ? 'on' : 'off')} />
+  // How full these agents' context is cannot be told, so automatic has nothing to go by.
+  const uncounted = role.kind === 'held' && ['antigravity', 'opencode'].find((agent) => role.by.startsWith(`${agent}:`));
+  const automatic = html`<label class="check"><input type="checkbox" checked=${auto} disabled=${busy || (uncounted && !auto)} onChange=${(event) => send('settings', { auto: event.target.checked }, 'orchestrator.automatic', event.target.checked ? 'on' : 'off')} />
     <span>Hand over by itself when the context is 80% full</span></label>`;
   // The choices stand at one place, so that what was typed outlives a change of state: a start message being edited any,
   // the first start's form a reading without the mailbox.
@@ -117,7 +117,7 @@ export function OrchestratorSection({ project, context, within, app, stamp }) {
         onClick=${() => send('handover', { session: role.by, permissionMode: choices.permissionMode }, 'orchestrator.handover', 'begin')}>${saving ? 'Saving your choice…' : `Hand over to a new session${inMode}`}</button></div>
       ${saveFirst}
       ${automatic}
-      ${!counts ? html`<p class="quiet">Antigravity does not say how full its context is, so this ${auto ? 'waits for the next orchestrator' : 'cannot work for it'}.</p>`
+      ${uncounted ? html`<p class="quiet">${uncounted === 'opencode' ? 'The app cannot tell how full an OpenCode session’s context is' : 'Antigravity does not say how full its context is'}, so this ${auto ? 'waits for the next orchestrator' : 'cannot work for it'}.</p>`
         : skipsApprovals && html`<p class="quiet">The saved permission mode skips approvals, so the app asks you each time before it hands over.</p>`}`;
     after = workspace && html`<details><summary>What the app sends</summary><div class="receives"><span>To this session:</span><pre>${texts.request}</pre></div>
       <div class="receives"><span>To the new one:</span><pre>${`${choices.message}\n\n${texts.claim}`}</pre></div>
@@ -183,7 +183,7 @@ function EditMessage({ project, message, claim, busy, cancel, submit }) {
 // `off`: it cannot be sent now, and what was typed stays. `trust`: the folder the last start needs the user to trust; the section keeps it, because this form goes while a start is tried.
 function FirstStart({ project, state: { choices, workspace, texts }, busy, off, trust, submit }) {
   const { model = '', effort = '', agent, permissionMode, message } = choices;
-  const { selection, agents, chooseAgent, fields, skipsApprovals, modeNote, retry, ready } = useSessionChoices(`orchestrator:${project}`, workspace, { settings: { agent, model, effort, permissionMode } });
+  const { selection, agents, chooseAgent, fields, skipsApprovals, modeNote, modelNote, retry, ready } = useSessionChoices(`orchestrator:${project}`, workspace, { settings: { agent, model, effort, permissionMode } });
   const [text, setText] = useReloadState(`orchestrator:${project}:message`, () => message);
   const blocked = busy || off || !ready || !text.trim(), inMode = skipsApprovals ? ` in ${skipsApprovals}` : '';
   const send = (trustDirectory) => {
@@ -192,6 +192,7 @@ function FirstStart({ project, state: { choices, workspace, texts }, busy, off, 
   };
   return html`<div class="next" role="group" aria-label="The new session"><h4>The new session</h4>
       <${Choices} agents=${agents} agent=${selection.agent} chooseAgent=${chooseAgent} fieldOf=${(id) => fields.find((field) => field.id === id)} skips=${skipsApprovals} modeNote=${modeNote} retry=${retry} disabled=${busy} />
+      ${modelNote && html`<p class="quiet" role="status">${modelNote}</p>`}
       <${Message} text=${text} setText=${setText} busy=${busy} claim=${texts.claim} /></div>
     <p class="quiet">The new session starts in the project’s main worktree and then takes the role.</p>
     ${trust && selection.agent === 'claude' ? html`<${TrustFolder} directory=${trust} inMode=${inMode} disabled=${blocked} approve=${() => send(trust)} />` : ''}

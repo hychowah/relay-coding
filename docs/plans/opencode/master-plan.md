@@ -140,6 +140,9 @@ Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip p
   plugin's tools. Decided with the user (2026-12-31): a small plugin that the user adds; a message wakes a sleeping session
   and waits while it is busy; the mailbox's tools are on in Ask first, without asking, but for
   starting a worker, which asks.
+- OpenCode's list of tools names a plugin's too, so an OpenCode session is not started as an orchestrator, and no
+  session is asked to hand over to one, where the plugin is missing. Automatic handover from an OpenCode session does
+  not begin, because the app does not read how full its context is.
 - Three slices: another session's message reaches an OpenCode session; an OpenCode session uses the mailbox itself; it
   holds the orchestrator role.
 - Outcome: an OpenCode session sends and receives mailbox messages, posts its status, asks the user questions, holds

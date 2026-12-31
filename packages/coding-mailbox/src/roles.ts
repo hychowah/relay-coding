@@ -70,8 +70,6 @@ export async function callerProject(caller: Address) {
  * undone, so a claim is refused when `repository`, where the caller says it works, is not the project found for it.
  */
 export async function claimRole(db: DatabaseSync, caller: Address, { repository, replace }: { repository: string; replace: boolean }) {
-  // The app cannot start one as an orchestrator or hand the role over to it yet.
-  if (caller.startsWith("opencode:")) throw new Error("Nothing was claimed: an OpenCode session cannot be an orchestrator yet. Tell the user.");
   const { project, main } = await callerProject(caller), meant = await projectOf(repository);
   if (meant.project !== project) throw new Error(`Nothing was claimed: the mailbox finds this session in ${main}, not in ${meant.main}. Tell the user.`);
   const { other, ...claimed } = atomically(db, () => {

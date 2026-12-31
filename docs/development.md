@@ -381,6 +381,9 @@ stand-ins: starts, drafts, sends, answers, stops, what is refused, a session tha
 in For you that OpenCode cannot take; `tests/browser/opencode.test.ts` the **+** form, the message box, the graph's card, and the list of models with its search, in the message box (also on a phone), **+** and the graph's **New session**.
 `tests/opencode-queue.test.ts` covers other sessions' messages over the same stand-ins: order, restarts while one waits and after it arrived, the user's message first, one that is stored late, never or
 refused, Hold, Go on and Remove, and the socket to the mailbox. No real OpenCode got a message this way.
+An OpenCode orchestrator (`tests/orchestrator-routes.test.ts`, one case in `tests/browser/orchestrator.test.ts`) starts and hands over, to
+OpenCode and to Claude Code, against the stand-ins only. That OpenCode's list names the plugin's tools, and leaves them out where the mailbox
+did not start, was seen in the real 1.18.32 in the closed box. No real OpenCode session held the role.
 One run with the real OpenCode, on 2026-12-31 with the user's yes: a second copy of the app with its own data folder, driven
 through its routes with five short messages to the user's default model. It showed:
 

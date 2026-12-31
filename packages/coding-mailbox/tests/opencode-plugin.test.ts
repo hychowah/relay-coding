@@ -49,14 +49,18 @@ test("a session shows a file of its worktree", async t => {
   assert.ok((await call(hooks, "show_file", { path: join(folder, "notes.md"), title: "Notes" })).fileId);
 });
 
-test("a session cannot be an orchestrator yet, so what waits for the next one does not reach it", async t => {
+test("a session takes the orchestrator role with what waits for the next one, and passes it on", async t => {
   const { repository, session, rows, start, call } = await opencode(t), { folder } = repository("atlas"), hooks = await start(undefined, folder), lead = await session(folder);
   await lead.call("claim_orchestrator", { repository: folder });
   const { messageId } = await lead.call("release_orchestrator", { handover: "The map is next." });
-  for (const replace of [false, true]) await assert.rejects(call(hooks, "claim_orchestrator", { repository: folder, replace }), /cannot be an orchestrator yet/);
-  await assert.rejects(call(hooks, "release_orchestrator", { handover: "Nothing." }), /not an orchestrator/);
-  assert.deepEqual((await call(hooks, "read_open_messages")).messages, []);
-  assert.deepEqual(rows("SELECT session, handover FROM orchestrators").map((row) => ({ ...row })), [{ session: null, handover: messageId }]);
+  await assert.rejects(call(hooks, "claim_orchestrator", { repository: folder }, child), /subagent cannot use/);
+  await call(hooks, "claim_orchestrator", { repository: folder });
+  assert.deepEqual(rows("SELECT session FROM orchestrators").map((row) => ({ ...row })), [{ session: `opencode:${top}` }]);
+  assert.deepEqual((await call(hooks, "read_open_messages")).messages.map(({ id, body }: any) => [id, body]), [[messageId, "The map is next."]]);
+  await assert.rejects(lead.call("claim_orchestrator", { repository: folder }), /is the orchestrator of/);
+  await call(hooks, "release_orchestrator", { handover: "The key is next." });
+  await lead.call("claim_orchestrator", { repository: folder });
+  assert.ok((await lead.call("read_open_messages")).messages.some(({ body }: any) => body === "The key is next."));
 });
 
 test("the user's rules get the whole input to ask about", async t => {

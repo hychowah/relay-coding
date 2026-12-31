@@ -2,10 +2,11 @@
 // stand-in server (opencode-stand-in.ts); no real OpenCode runs and no real database is opened.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { openLog } from "../packages/coding-mailbox/src/message-log.ts";
 import { agentNames, isConversationId, type Agent } from "../src/config.ts";
 import { createOpencodeConversations } from "../src/opencode/opencode-conversations.ts";
 import { OpencodeQueued } from "../src/store.ts";
@@ -86,8 +87,6 @@ test("a session opens with its history, and what cannot be done with it is refus
   for (const body of [{ files: file }, { permissionMode: undefined }, { permissionMode: "yolo" }, { model: "x" }, { effort: "high" }, { name: "Mine" }]) assert.equal((await start(body))[0], 400, JSON.stringify(body));
   // Another app never starts it in a mode that acts without asking.
   for (const permissionMode of ["own-rules", "plan"]) assert.match((await start({ caller: "cards", permissionMode }))[1].error, /skips approvals/);
-  const projectAsk = { id: randomUUID(), rev: 0, step: "ask", session: `opencode:${ses(1)}`, own: { project: repo, why: "x" } };
-  assert.match((await say(`${url(1)}/messages`, { text: "Hi.", requestId, projectAsk }))[1].error, /no coding mailbox/);
   // Nothing ran here, so nothing waits and nothing stops.
   assert.deepEqual([(await say(`${url(1)}/approvals/per_1`, { decision: "approve" }))[0], (await say(`${url(1)}/questions/que_1`, { text: "x" }))[0], (await say(`${url(1)}/stop`, {}))[0]], [409, 409, 502]);
   assert.deepEqual(opencode.runs(), []);
@@ -151,6 +150,23 @@ test("the models load on the user's press only, and stay after a restart", async
   const kept = await json("/api/choices/opencode");
   assert.deepEqual([kept.models, kept.modelsAt], [models, modelsAt]);
   assert.equal((await request("/api/choices/opencode/models", { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" }, body: "{}" })).status, 403);
+});
+
+test("the user asks another project for a session, and then tells the session, each once", async (t) => {
+  const { store, repo, dir, say, texts, request, put } = await setUp(t), at = Date.now() - 60 * MINUTE, ledger = join(dir, "ledger"), db = openLog(join(dir, "mailbox"));
+  t.after(() => db.close());
+  mkdirSync(ledger);
+  store.session(ses(1), { title: "Notes", folder: repo, at });
+  store.session(ses(2), { title: "Ledger lead", folder: ledger, at });
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(ledger, `opencode:${ses(2)}`);
+  assert.deepEqual((await (await request(`${url(1)}/asks`)).json()).projects.filter(({ project }: any) => project.name === "ledger").map(({ problem }: any) => problem), [undefined]);
+  const press = (n: number, text: string, projectAsk: object) => say(`${url(n)}/messages`, { text, requestId: randomUUID(), projectAsk: { session: `opencode:${ses(1)}`, ...projectAsk } }), id = randomUUID();
+  const [code, { ask }] = await press(2, "Will you change the schema?", { id, rev: 0, step: "ask", own: { project: ledger, why: "Its schema must change." } });
+  assert.deepEqual([code, ask.step, ask.how, await texts(url(2))], [200, "tell", "open", ["Will you change the schema?"]]);
+  await put({ status: {} });
+  const [told, answer] = await press(1, "The ledger was asked.", { id, rev: ask.rev, step: "tell" });
+  assert.deepEqual([told, answer.ask.how, await texts(url(1)), await texts(url(2))], [200, "done", ["The ledger was asked."], ["Will you change the schema?"]]);
+  assert.equal((await press(1, "The ledger was asked.", { id, rev: ask.rev, step: "tell" }))[0], 409);
 });
 
 test("the user starts a session in a mode, sends to it, and a second press sends nothing more", async (t) => {

@@ -11,7 +11,7 @@ export const AGENTS = ["claude", "codex", "antigravity", "opencode"] as const;
 export type Agent = typeof AGENTS[number];
 const isAgent = (agent: unknown): agent is Agent => (AGENTS as readonly unknown[]).includes(agent);
 export const agentNames: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode" };
-/** The agents that can hold a project's orchestrator role. OpenCode has no coding mailbox yet, through which the role is held. */
+/** The agents that can hold a project's orchestrator role. OpenCode sessions do not yet. */
 export type OrchestratorAgent = Exclude<Agent, "opencode">;
 export const isOrchestratorAgent = (agent: unknown): agent is OrchestratorAgent => isAgent(agent) && agent !== "opencode";
 /** A UUID in lower case: the app's own request, question and file ids, and three agents' conversation ids. */

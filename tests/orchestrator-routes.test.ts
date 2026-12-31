@@ -54,7 +54,7 @@ test("Start orchestrator starts one session with the project's own choices, and 
   const first = await read();
   assert.deepEqual([first.role.kind, first.auto, first.choices, first.workspace.worktrees], ["never", false, { agent: "claude", permissionMode: "acceptEdits", message: TEXTS.message }, []]);
   const choices = { agent: "claude", model: "opus", effort: "high", permissionMode: "auto", message: "/lead this repository" };
-  // OpenCode has no coding mailbox to hold the role through.
+  // An OpenCode session cannot hold the role yet.
   assert.deepEqual(first.workspace.agents, ["claude", "codex", "antigravity"]);
   for (const wrong of [{ agent: "other" }, { agent: "opencode", permissionMode: "ask-first" }, { message: " " }, { permissionMode: "read-only" }, { model: 5 }, { trustDirectory: "x" }, { agent: "antigravity", permissionMode: "default" }, { project: "/srv/example/notes" }, { project: 5 }])
     assert.equal((await act("start", { ...choices, ...wrong })).status, 400, JSON.stringify(wrong));

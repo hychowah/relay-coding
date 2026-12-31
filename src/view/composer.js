@@ -218,8 +218,8 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
   // Sessions named with @: the message a send carries adds their references under the typed text (mentions.js).
   const mentions = useMentions({ path, session, app, text, setText: edit, textarea: message, disabled: sending });
   const waits = to ? '' : waitsFor(session), filled = !!files.length || !!text.trim(), canSend = filled && !lost && !waits;
-  // Another project's orchestrator, asked with the message as written. A session on another device, or an OpenCode one, has no mailbox to answer with, and one that gets no message cannot go on with the answer.
-  const canAsk = !session.device && session.conversation?.agent !== 'opencode' && !instead && !files.length, [asking, setAsking] = useState(false);
+  // Another project's orchestrator, asked with the message as written. A session on another device has no mailbox to answer with, and one that gets no message cannot go on with the answer.
+  const canAsk = !session.device && !instead && !files.length, [asking, setAsking] = useState(false);
   // The draft and files stay as they are. The refreshed snapshot shows Send once Claude Code lists the worker.
   const resume = async () => {
     if (resuming || sending) return;
@@ -310,7 +310,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${(!lost || filled) && html`<textarea ref=${message} rows=${panel ? 1 : 2} value=${text} readOnly=${lost || (sending && !!files.length)}
         onPaste=${attachments.onPaste} onFocus=${() => panel && setOpen(true)} onInput=${(event) => { edit(event.target.value); mentions.track(); }} onKeyDown=${onKeyDown}
         onKeyUp=${mentions.track} onClick=${mentions.track} onBlur=${mentions.onBlur} ...${mentions.textareaProps}
-        placeholder=${files.length ? 'Add a caption (optional)…' : to ? `Write to ${to.title}…` : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : session.conversation?.agent === 'opencode' ? 'Give OpenCode a follow-up task…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
+        placeholder=${files.length ? 'Add a caption (optional)…' : to ? `Write to ${to.title}…` : panel ? panel.placeholder : replyTo ? 'Choose an option or type your reply…' : queueAgy ? 'Queue a follow-up for the next turn…' : `Give ${session.agentName} a follow-up task, or ${mentions.available ? 'type @ to mention a session' : 'steer the current run'}…`}
         aria-label="Message"></textarea>`}
       ${mentions.block}
       <div class="composer-row">

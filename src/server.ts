@@ -1140,7 +1140,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (input.projectAsk !== undefined) {
       const { step, ...press } = askPress(input.projectAsk, `${meant.agent}:${meant.id}`) ?? {};
       if (!step || !SENDS.includes(step as AskStep) || files.length || decision !== undefined || input.answerTo !== undefined) return c.json({ error: "Invalid ask of another project." }, 400);
-      if (step === "ask" && meant.agent === "opencode") return c.json({ error: "Another project cannot answer an OpenCode session yet, because it has no coding mailbox." }, 400);
       const pressed = await asks.press(press as AskPress, step as AskStep, `${agent}:${id}`, send, !!instead);
       return "refused" in pressed ? askRefused(c, pressed) : answer(pressed.sent, { ask: pressed.ask });
     }

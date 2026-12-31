@@ -7,7 +7,7 @@ import { chooseWorkspace, claudeLines, gitTarget, opencodeId, opencodeStore, par
 import { decide, graphScene, tab } from './graph-scene.ts';
 import { servedPage } from './served-page.ts';
 
-test('an OpenCode session starts in a mode that says what it does, takes messages when it rests, and cannot be mentioned in another session', async (t) => {
+test('an OpenCode session starts in a mode that says what it does, takes messages when it rests, and can be mentioned in another session and mention one', async (t) => {
   const { app, dir, opencode } = await setup(t, (root) => [{ ...gitTarget(root), agents: ['claude', 'opencode'] }]), repo = join(dir, 'repo'), at = Date.now() - 3_600_000;
   const store = opencodeStore(join(dir, 'opencode')), id = opencodeId('ses', 1);
   store.session(id, { title: 'Trail notes', folder: repo, at });
@@ -24,7 +24,8 @@ test('an OpenCode session starts in a mode that says what it does, takes message
   assert.equal(await page.locator('.agent strong', { hasText: 'trails' }).count(), 1);
   const box = page.getByRole('textbox', { name: 'Message', exact: true });
   await box.fill('Yes, sort them.');
-  for (const name of ['Attach', 'Ask a project']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+  assert.equal(await page.getByRole('button', { name: 'Attach', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Ask a project', exact: true }).count(), 1);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await page.locator('.user').filter({ hasText: 'Yes, sort them.' }).waitFor();
   assert.equal(await box.inputValue(), '');
@@ -36,16 +37,19 @@ test('an OpenCode session starts in a mode that says what it does, takes message
   assert.equal(await page.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
   await box.press('Enter');
   assert.equal(await box.inputValue(), 'And the maps.');
-  // In another session's message box it is listed, but cannot be chosen.
+  // It can name another session, and another session can name it.
+  await box.fill('');
+  await box.pressSequentially('Ask @');
+  await page.locator('.mention-option').first().click();
+  await page.getByText(/= claude:99999999-9999-4999-8999-999999999999/).waitFor();
+  await box.fill('');
   await page.locator('.session-row .session').filter({ hasNotText: 'Trail notes' }).click();
   await page.getByText('OpenCode takes the next message once this turn ends.').waitFor({ state: 'detached' });
   await box.pressSequentially('Ask @Trail');
   const option = page.getByRole('option').filter({ hasText: 'Trail notes' });
-  await option.getByText('It cannot answer through the mailbox yet').waitFor();
-  assert.equal(await option.getAttribute('aria-disabled'), 'true');
-  await option.click({ force: true });
-  assert.equal(await box.inputValue(), 'Ask @Trail');
-  await page.keyboard.press('Escape');
+  await option.click();
+  await page.getByText(new RegExp(`= opencode:${id}`)).waitFor();
+  await box.fill('');
   // + starts with OpenCode's own model, takes no file, and says what the mode does.
   await page.locator('#session-sidebar').getByRole('button', { name: 'New session', exact: true }).click();
   await page.getByRole('button', { name: 'OpenCode', exact: true }).click();

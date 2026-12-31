@@ -1211,8 +1211,9 @@ A message whose answer did not come back is not sent again: check the conversati
     The sender has already been told that its message was accepted, so it does not hear that it stopped or that you removed it.
     When the session is archived or deleted while messages wait, **For you** says so with a card of its own: who sent each one,
     the reason and **Remove**. When an archived session is back in OpenCode's list, its messages wait there again.
-  - **No mailbox of its own yet.** An OpenCode session cannot write to another session, ask another project or be an orchestrator, and an
-    @ mention cannot choose it.
+  - **Its own mailbox.** An OpenCode session writes to other sessions, posts its status and asks you questions only once you
+    [add the coding mailbox's plugin](../packages/coding-mailbox/README.md#opencode) to OpenCode's settings. Without it, it still gets messages, but cannot answer an
+    @ mention or another project. It cannot be an orchestrator yet.
   - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.
   - OpenCode's database does not say what runs. A session shows Working while its answer is unfinished and it, or a
     subagent of it, wrote in the last 15 minutes, and for a minute after a prompt or a tool step that an answer should

@@ -215,7 +215,6 @@ restart, and that the database showed `opencode run` at work in the same folder.
 ## Open decisions
 
 - In phase 4: whether starting a new worker still asks in Ask first.
-- Until an OpenCode session has the mailbox, the server refuses to ask another project in its name (`projectAsk`, step `ask`).
 
 ## Next
 

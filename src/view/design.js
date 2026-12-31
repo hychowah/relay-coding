@@ -140,33 +140,35 @@ const recentDesigns = (discovery) => [...(discovery?.files ?? [])]
 
 // The Design button's full-screen mode: the most recent working design on both boards, with the
 // pane's other tools in its file menu. Choosing another file or HTML preview spends an unsent note,
-// so the menu waits until the comment is sent or cancelled.
-export function DesignMode({ browser, canAsk, onAsk, openVersions, close, leave }) {
+// so the menu waits until the comment is sent or cancelled. `savedDesigns` draws
+// around the brief what design-versions.js owns: other version trees and New design.
+export function DesignMode({ browser, canAsk, onAsk, openVersions, savedDesigns, close, leave }) {
   const files = recentDesigns(browser.discovery);
   const [choice, setChoice] = useState(files[0]);
   const file = files.includes(choice) ? choice : files[0];
   useLayoutEffect(() => { if (!file) leave(); }, [file]);
   if (!file) return null;
-  return html`<${DesignModeFile} key=${file} ...${{ browser, file, files, choose: setChoice, canAsk, onAsk, openVersions, close, leave }} />`;
+  return html`<${DesignModeFile} key=${file} ...${{ browser, file, files, choose: setChoice, canAsk, onAsk, openVersions, savedDesigns, close, leave }} />`;
 }
 
-function DesignModeFile({ browser, file, files, choose, canAsk, onAsk, openVersions, close, leave }) {
+function DesignModeFile({ browser, file, files, choose, canAsk, onAsk, openVersions, savedDesigns, close, leave }) {
   const doc = useDesignText(browser, file);
   const text = typeof doc?.text === 'string' ? doc.text : undefined;
   const preview = useMemo(() => text === undefined ? null : preparePreview(text, true), [text]);
   const status = !preview && designStatus(doc ?? undefined);
   const others = otherHtml(browser);
   const local = !onDevice(browser.root.folder);
+  const addBrief = (busy) => canAsk && html`<button type="button" disabled=${busy} onClick=${() => leave(() => onAsk(brief))}>Add design brief to draft</button>`;
   const menu = (busy) => html`<details class="canvas-files">
       <summary title=${file} aria-label=${`Design file: ${file}`}><strong>${file.split('/').pop()}</strong><span aria-hidden="true">▾</span></summary>
       <div class="canvas-files-menu">
-        ${busy && html`<p class="quiet">Send or cancel your comment to change files.</p>`}
+        ${busy && html`<p class="quiet">Send or cancel your comment to change files${local && ' or start a new design'}.</p>`}
         <ul aria-label="Designs">${files.map((name) => html`<li key=${name}><button type="button" disabled=${busy}
           aria-current=${name === file ? 'true' : undefined} onClick=${(event) => { event.currentTarget.closest('details').open = false; choose(name); }}>
           <span>${name.replace(/^\.design\//, '')}</span>${modified(browser.discovery, name) ? html`<small>${ago(modified(browser.discovery, name))}</small>` : ''}</button></li>`)}</ul>
         ${others.length > 0 && html`<h3>Open and changed HTML</h3><ul>${others.map((name) => html`<li key=${name}><button type="button" disabled=${busy}
           onClick=${() => leave(() => browser.open(name, undefined, 'preview'))}><code>${name}</code></button></li>`)}</ul>`}
-        ${canAsk && html`<button type="button" disabled=${busy} onClick=${() => leave(() => onAsk(brief))}>Add design brief to draft</button>`}
+        ${local ? savedDesigns(busy, addBrief(busy)) : addBrief(busy)}
       </div>
     </details>
     ${local && html`<button type="button" disabled=${busy || text === undefined || doc.previewOnly} onClick=${() => leave(() => openVersions(file, text))}>Versions</button>`}

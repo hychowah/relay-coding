@@ -496,8 +496,12 @@ the folder. Press **Design** to open the most recently changed design full scree
 on a desktop and a phone screen side by side (see **Compare desktop and phone**).
 Its file name opens a menu of the other designs, the open or changed HTML files
 elsewhere in the worktree and, in a matching session, **Add design brief to draft**,
-which asks the agent for a new file under `.design/`. **Versions** and **Source**
-beside it leave the canvas for the version editor or the read-only HTML. With no
+which asks the agent for a new file under `.design/`. On this computer the menu
+also lists **Other saved versions**: designs with saved versions but no working file
+in `.design/`, such as one you deleted or started with **New design**. Choose one to open
+its version tree. On local Linux and WSL the menu has **New design** (see **Branch a
+design**). **Versions** and **Source**
+beside the file name leave the canvas for the version editor or the read-only HTML. With no
 design files, **Design** shows the Design pane in **Code only** instead, with the
 brief, the latest saved version and other HTML files.
 On a phone, expand the session header first.
@@ -606,8 +610,10 @@ from the latest available version of that file. **Parent** changes the branch
 without replacing your draft. **Use open file** brings back the captured HTML
 after you inspect a different version.
 
-To start from scratch, enter a name under **Version trees** and choose **New
-design**. The name identifies a tree under `.design/` and the screen adds
+To start from scratch, open the canvas's file menu, enter a name and choose **New
+design**. This leaves the canvas for the version editor. If you have an unsent
+comment, send or cancel it first. In a worktree with no design files, the same
+field is under **Version trees** in the Design pane. The name identifies a tree under `.design/` and the screen adds
 `.html` if needed. Write or paste HTML, choose **Preview**, name the version and
 save it. This creates a snapshot only. **Copy HTML** lets you take it elsewhere.
 

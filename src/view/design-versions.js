@@ -6,12 +6,12 @@ import { DesignPreview } from './design.js';
 
 const endpoint = (root) => `/api/workspaces/${encodeURIComponent(root.targetId)}/designs?` + new URLSearchParams({ worktree: root.folder });
 
-export function SavedDesigns({ root, latest, openVersions, editingDesign }) {
+// The worktree's version trees, and whether this host saves versions. A `paused` list keeps its last answer.
+function useSavedDesigns(root, latest, paused) {
   const [writable, setWritable] = useState(false);
   const [list, setList] = useState([]), [error, setError] = useState('');
-  const [name, setName] = useState('');
   useEffect(() => {
-    if (editingDesign) return;
+    if (paused) return;
     let closed = false;
     api(endpoint(root)).then(({ ok, body }) => {
       if (closed) return;
@@ -19,22 +19,47 @@ export function SavedDesigns({ root, latest, openVersions, editingDesign }) {
       setError(ok ? '' : body.error);
     });
     return () => { closed = true; };
-  }, [root.folder, root.targetId, editingDesign, latest]);
+  }, [root.folder, root.targetId, paused, latest]);
+  return { writable, list, error };
+}
+
+function NewDesign({ busy, openVersions }) {
+  const [name, setName] = useState('');
   const create = () => {
     const file = /\.html?$/i.test(name.trim()) ? name.trim() : name.trim() + '.html';
     openVersions(file.startsWith('.design/') ? file : '.design/' + file);
     setName('');
   };
+  // Closing the canvas gives the keyboard back to its Design button, which the rest of this key press would press.
+  const enter = (e) => { if (e.key === 'Enter' && name.trim()) { e.preventDefault(); create(); } };
+  return html`<div class="design-new">
+    <input aria-label="Design filename" placeholder="New design, e.g. checkout.html" value=${name} disabled=${busy}
+      onInput=${(e) => setName(e.target.value)} onKeyDown=${enter} />
+    <button type="button" disabled=${busy || !name.trim()} onClick=${create}>New design</button>
+  </div>`;
+}
+
+// The canvas's file menu: the version trees whose HTML the canvas does not list, as when it was deleted or never
+// existed, and New design on a host that saves versions.
+export function CanvasSavedDesigns({ root, files, busy, openVersions, children }) {
+  const { writable, list, error } = useSavedDesigns(root);
+  const others = list.filter(({ file }) => !files?.includes(file));
+  return html`${others.length > 0 && html`<h3>Other saved versions</h3><ul aria-label="Other saved versions">${others.map(({ file, count }) => html`<li key=${file}>
+      <button type="button" disabled=${busy} title=${file} onClick=${() => openVersions(file)}>
+        <span>${file.replace(/^\.design\//, '')}</span><small>${count} ${count === 1 ? 'version' : 'versions'}</small></button></li>`)}</ul>`}
+    ${children}
+    ${error && html`<p class="error" role="status">${error}</p>`}
+    ${writable && html`<${NewDesign} busy=${busy} openVersions=${openVersions} />`}`;
+}
+
+export function SavedDesigns({ root, latest, openVersions, editingDesign }) {
+  const { writable, list, error } = useSavedDesigns(root, latest, editingDesign);
   const recent = latest && list.find((entry) => entry.latest === latest);
   return html`<section>
     ${recent && html`<${SavedPreview} key=${recent.latest} root=${root} recent=${recent} openVersions=${openVersions} />`}
     <h3>Version trees</h3>
     <p class="quiet">Snapshots live in <code>.design/.versions/</code> in this worktree. Saves never overwrite the original HTML.</p>
-    ${writable ? html`<div class="design-new">
-      <input aria-label="Design filename" placeholder="New design, e.g. checkout.html" value=${name}
-        onInput=${(e) => setName(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter' && name.trim()) create(); }} />
-      <button type="button" disabled=${!name.trim()} onClick=${create}>New design</button>
-    </div>` : !error && html`<p class="quiet">Preview only</p>`}
+    ${writable ? html`<${NewDesign} openVersions=${openVersions} />` : !error && html`<p class="quiet">Preview only</p>`}
     ${error && html`<p class="error" role="status">${error}</p>`}
     ${list.map(({ file, count }) => html`<button class="design-file" key=${file} type="button" onClick=${() => openVersions(file)}>
       <code>${file}</code><span>${count} ${count === 1 ? 'version' : 'versions'} →</span></button>`)}

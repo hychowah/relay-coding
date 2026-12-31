@@ -3,7 +3,7 @@
 import { html, lazy, onDevice, pathOf, useEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { useReloadState } from './refresh.js';
-import { VersionDialog } from './design-versions.js';
+import { CanvasSavedDesigns, VersionDialog } from './design-versions.js';
 import { CanvasIcon, DesignSessions } from './design-canvas.js';
 import { DesignMode } from './design.js';
 import { CodePane } from './code-browser.js';
@@ -134,7 +134,9 @@ export function Workbench({ browser, session, children, special, app, barOpen, m
       </section>
     </div>
     ${canvas === browser.id && html`<${DesignSessions.Provider} value=${designSessions}><${DesignMode} browser=${browser} canAsk=${canAsk}
-      onAsk=${onAsk} openVersions=${openVersions} close=${() => leave()} leave=${leave} /></${DesignSessions.Provider}>`}
+      onAsk=${onAsk} openVersions=${openVersions} close=${() => leave()} leave=${leave}
+      savedDesigns=${(busy, brief) => html`<${CanvasSavedDesigns} root=${root} files=${browser.discovery?.files} busy=${busy}
+        openVersions=${(file) => leave(() => openVersions(file))}>${brief}</${CanvasSavedDesigns}>`} /></${DesignSessions.Provider}>`}
     ${design && html`<${VersionDialog} ...${design} close=${() => setDesign(null)} />`}
   </div>`;
 }

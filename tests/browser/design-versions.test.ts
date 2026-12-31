@@ -139,6 +139,90 @@ test('a missing save response and a concurrent first save both keep the design d
   await page.getByText('My version', { exact: true }).waitFor();
 });
 
+test('the canvas file menu starts a new design and opens saved versions without a file, and waits for an unsent comment', async (t) => {
+  const { app, post, dir } = await setup(t, (dir) => [gitTarget(dir)]);
+  const folder = join(dir, 'repo', '.design');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'basket.html'), '<h1>Your basket</h1>');
+  const { page, local } = await servedPage(t, app, { viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(5_000);
+  await page.goto(`${local}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`);
+  await chooseWorkspace(page, 'Repo');
+  const design = page.getByRole('button', { name: 'Design', exact: true });
+  const canvas = page.getByRole('dialog', { name: 'Design canvas' });
+  const versions = page.getByRole('dialog', { name: 'Design versions' });
+  const menu = canvas.getByLabel('Design file: .design/basket.html');
+  const name = canvas.getByLabel('Design filename'), start = canvas.getByRole('button', { name: 'New design', exact: true });
+  await design.locator('.count').filter({ hasText: '1' }).waitFor();
+  await design.click();
+
+  await canvas.getByRole('button', { name: 'Comment' }).click();
+  const heading = await canvas.frameLocator('[title="Desktop design"]').getByText('Your basket').boundingBox();
+  assert.ok(heading);
+  await page.mouse.click(heading.x + 10, heading.y + heading.height / 2);
+  const note = canvas.getByRole('textbox', { name: 'Comment' });
+  await note.fill('Larger prices');
+  await menu.click();
+  await canvas.getByText('Send or cancel your comment to change files or start a new design.').waitFor();
+  assert.ok(await name.isDisabled());
+  assert.ok(await start.isDisabled());
+  assert.equal(await note.inputValue(), 'Larger prices');
+  await menu.click();
+  await canvas.getByRole('button', { name: 'Cancel comment' }).click();
+
+  await menu.click();
+  assert.ok(await start.isDisabled());
+  await name.fill('gift-card');
+  await start.click();
+  await canvas.waitFor({ state: 'hidden' });
+  await versions.getByText('.design/gift-card.html').waitFor();
+  assert.equal(await versions.getByLabel('Design HTML').inputValue(), '');
+  assert.equal(existsSync(join(folder, '.versions')), false);
+  await versions.getByLabel('Design HTML').fill('<h1>Gift card</h1>');
+  await versions.getByLabel('Version name').fill('First');
+  await versions.getByRole('button', { name: 'Save version' }).click();
+  await versions.getByRole('navigation', { name: 'Version tree' }).getByText('First').waitFor();
+  assert.equal(existsSync(join(folder, 'gift-card.html')), false);
+  assert.equal(readFileSync(join(folder, 'basket.html'), 'utf8'), '<h1>Your basket</h1>');
+  await versions.getByRole('button', { name: 'Close' }).click();
+
+  // A tree without a working file, never created or deleted since, opens from the menu; one with its file is not repeated.
+  const root = encodeURIComponent(join(dir, 'repo'));
+  for (const file of ['basket', 'old-banner']) assert.equal((await post(`/api/workspaces/repo/designs?worktree=${root}`,
+    { file: `.design/${file}.html`, title: 'Saved', parent: null, source: `<h1>Saved ${file}</h1>` })).status, 201);
+  await design.click();
+  await menu.click();
+  const others = canvas.getByRole('list', { name: 'Other saved versions' });
+  await others.getByRole('button', { name: /old-banner\.html/ }).waitFor();
+  assert.deepEqual(await others.locator('button span').allInnerTexts(), ['gift-card.html', 'old-banner.html']);
+  await others.getByRole('button', { name: /old-banner\.html/ }).click();
+  await canvas.waitFor({ state: 'hidden' });
+  await versions.frameLocator('iframe').getByText('Saved old-banner').waitFor();
+  await versions.getByRole('button', { name: 'Close' }).click();
+
+  // On a phone the field stays inside the menu, and Enter starts the design.
+  await design.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await menu.click();
+  const field = await name.boundingBox(), button = await start.boundingBox();
+  assert.ok(field && button && field.width > 120 && button.x + button.width <= 390);
+  assert.ok(await canvas.locator('.canvas-files-menu').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await name.fill('receipt.htm');
+  await name.press('Enter');
+  await versions.getByText('.design/receipt.htm', { exact: true }).waitFor();
+  await versions.getByRole('button', { name: 'Close' }).click();
+
+  // A host that saves no versions offers none.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route('**/repo/designs?worktree=*', (route) => route.fulfill({ json: { designs: [], writable: false } }));
+  const listed = page.waitForResponse('**/repo/designs?worktree=*');
+  await design.click();
+  await (await listed).finished();
+  await menu.click();
+  await canvas.getByRole('list', { name: 'Designs' }).waitFor();
+  assert.equal(await start.count(), 0);
+});
+
 test('Design discovers and previews ignored HTML automatically as it appears and changes', async (t) => {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]);
   const root = join(dir, 'repo'), designs = join(root, '.design');

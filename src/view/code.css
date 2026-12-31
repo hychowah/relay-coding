@@ -296,6 +296,10 @@
 .canvas-files-menu button span, .canvas-files-menu code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .design-canvas .canvas-files-menu button[aria-current] { background: var(--wash); color: var(--ink); }
 .canvas-files-menu small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.canvas-files-menu .design-new { flex-wrap: nowrap; gap: 6px; margin: 0; padding: 8px 4px 4px; border-top: 1px solid var(--border); }
+.canvas-files-menu .design-new input { border-color: var(--border); border-radius: 8px; font-size: 13px; }
+.canvas-files-menu .design-new input:disabled { opacity: .5; }
+.design-canvas .canvas-files-menu .design-new button { width: auto; flex: none; border: 1px solid var(--border); }
 .canvas-open-tag { padding: 0 6px; border-radius: 6px; background: var(--wash); color: var(--ink); font-weight: 600; }
 /* Pinch, wheel and drag belong to the canvas; a board in Interact mode keeps its own scrolling. */
 .canvas-area { display: flex; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: none; }
@@ -368,7 +372,7 @@
   .canvas-toolbar .canvas-files { max-width: calc(100% - 40px); }
   .canvas-toolbar strong { font-size: 13px; }
   .canvas-comment { max-height: 75%; left: 50%; transform: translateX(-50%); bottom: 12px; top: auto; }
-  .canvas-comment textarea { font-size: 16px; }
+  .canvas-comment textarea, .canvas-files-menu .design-new input { font-size: 16px; }
   .canvas-controls { padding: 6px 4px 12px; }
   .canvas-dock button { min-width: 28px; }
   .canvas-dock, .canvas-dock [role=group] { gap: 0; }

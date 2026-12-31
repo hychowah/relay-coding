@@ -20,11 +20,38 @@ export const isMode = (mode: unknown): mode is OpencodeMode => typeof mode === "
 /** As a form offers them. `note`: what the user must know of the mode before they start in it. */
 export const MODE_CHOICES = Object.entries(MODES).map(([id, { label, note }]) => ({ id, label, note }));
 
-/** What an Ask first session carries in OpenCode's own data, so its mode needs no record here. */
+/** What an Ask first session carries in OpenCode's own data, with its rules, so its mode needs no record here. */
 export const ASK_FIRST_METADATA = { codingSessionsMode: "ask-first" } as const;
-/** The mode of a session, from its metadata and the agent its last message used. */
-export const modeOf = ({ metadata, agent }: { metadata?: Record<string, unknown> | null; agent?: string | null }): OpencodeMode =>
-  metadata?.codingSessionsMode === ASK_FIRST_METADATA.codingSessionsMode ? "ask-first" : agent === MODES.plan.agent ? "plan" : "own-rules";
+/** What a session that left Ask first keeps as its last rule: a deny for a tool nobody has. OpenCode's rules only grow, but
+    for a message's deprecated `tools` field, which replaces them all when it is not empty. A copy of the user's rules at
+    the end instead would keep subagents and plugin tools closed, because a subagent inherits every deny in the list. */
+const LEFT = "coding-sessions-own-rules";
+const ASK_ALL: Rule = { permission: "*", pattern: "*", action: "ask" }; // how the rules of Ask first begin
+const isAskAll = (rule: unknown) => { const { permission, pattern, action } = (rule ?? {}) as Partial<Rule>; return permission === ASK_ALL.permission && pattern === ASK_ALL.pattern && action === ASK_ALL.action; };
+
+/** The mode of a session, from its metadata, its rules and the agent its last message used. It says Ask first only while
+    those rules stand: a fork in the terminal copies the metadata without them. */
+export function modeOf({ metadata, agent, rules = [] }: { metadata?: Record<string, unknown> | null; agent?: string | null; rules?: unknown[] }): OpencodeMode {
+  const left = rules.findLastIndex((rule) => (rule as Partial<Rule> | null)?.permission === LEFT);
+  if (metadata?.codingSessionsMode === ASK_FIRST_METADATA.codingSessionsMode && rules.slice(left + 1).some(isAskAll)) return "ask-first";
+  return agent === MODES.plan.agent ? "plan" : "own-rules";
+}
+
+/** Whether a session that is not in Ask first can enter it: with an ask-all of its own, its rules could not be told from
+    this app's afterwards, and what it denies would be lost. */
+export const canAskFirst = (rules: unknown[]) => !rules.some(isAskAll);
+/** The rules a session had of its own before Ask first, as those `opencode run` gives it. */
+export const ownRules = (rules: unknown[]): Rule[] => {
+  const first = rules.findIndex(isAskAll);
+  return (first < 0 ? rules : rules.slice(0, first)).filter((rule): rule is Rule => !!rule && (rule as Rule).permission !== LEFT);
+};
+/** The `tools` of the message that leaves Ask first: the session's own rules again, then the mark. Nothing when `tools`
+    cannot say one of them: it knows only whole tools, on or off. */
+export function leaving(rules: unknown[]): Record<string, boolean> | undefined {
+  const own = ownRules(rules);
+  if (own.some(({ pattern, action }) => pattern !== "*" || action === "ask") || new Set(own.map(({ permission }) => permission)).size !== own.length) return undefined;
+  return Object.fromEntries([...own.map(({ permission, action }) => [permission, action === "allow"]), [LEFT, false]]);
+}
 
 /** The permissions that stay without a question where the user allows them: they read, search, keep a to-do list, load a
     skill or ask the user. `external_directory` only opens a folder; what is done there asks for itself. */
@@ -43,7 +70,8 @@ export function matches(input: string, pattern: string): boolean {
 }
 
 /**
- * The session rules of Ask first, from the rules OpenCode resolved for the user's `build` agent and its list of tool ids.
+ * The session rules of Ask first, from the rules OpenCode resolved for the user's `build` agent, then the session's own, and
+ * its list of tool ids.
  *
  * The invariant: for every permission and pattern, what the user denies stays denied, and nothing becomes looser than the
  * user's own rules. It holds because the user's list is copied whole, in its order: a deny or an ask stays as it is, and
@@ -56,7 +84,7 @@ export function askFirstRules(build: Rule[], tools: string[]): Rule[] {
   const deny = (permission: string): Rule => ({ permission, pattern: "*", action: "deny" });
   const foreign = new Set(tools.filter((tool, index) => !BUILT_IN.has(tool) || tools.indexOf(tool) !== index).map((tool) => EDITS.has(tool) ? "edit" : tool));
   return [
-    { permission: "*", pattern: "*", action: "ask" },
+    ASK_ALL,
     ...build.flatMap((rule): Rule[] => rule.action !== "allow" ? [rule] : [{ ...rule, action: "ask" },
       ...QUIET.filter((name) => matches(name, rule.permission)).map((permission): Rule => ({ permission, pattern: rule.pattern, action: "allow" }))]),
     ...[...foreign].map(deny), deny("task"),

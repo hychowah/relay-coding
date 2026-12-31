@@ -10,7 +10,7 @@ import type { FrameLocator, Page } from "playwright";
 import { parseTargets, type Target } from "../src/config.ts";
 import { createCodingApp } from "../src/server.ts";
 import { listenForClaudePermissions } from "../src/claude/claude-permissions.ts";
-import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore, OpencodeSends, UsageLog } from "../src/store.ts";
+import { AntigravityKept, AntigravityRuns, ConversationNames, ConversationPins, DraftStore, FolderStore, OpencodeChoices, OpencodeSends, UsageLog } from "../src/store.ts";
 import { createCodex, sharedRuntime } from "../src/codex/codex.ts";
 import { createAntigravityAcp } from "../src/antigravity/antigravity-acp.ts";
 import { createAntigravityModels } from "../src/antigravity/antigravity-models.ts";
@@ -94,7 +94,7 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   const antigravityModels = createAntigravityModels({ command: agyModels.command, kept: new AntigravityKept(join(dir, "data")) });
   // This app's OpenCode server, as that stand-in over the synthetic store (opencodeStore); it runs once a test starts or sends.
   const opencodeServer = createOpencodeServer({ command: opencode.command, dataDir: join(dir, "data"), waits: { again: 10 } });
-  const opencodeDrive = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(join(dir, "data")), waits: { confirm: 5000, late: 300, look: 10, again: 10, ...options.opencodeWaits }, server: opencodeServer });
+  const opencodeDrive = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(join(dir, "data")), choices: new OpencodeChoices(join(dir, "data")), waits: { confirm: 5000, late: 300, look: 10, again: 10, ...options.opencodeWaits }, server: opencodeServer });
   // Other devices, when a test gives them (tests/remote-stand-in.ts), each Codex conversation there through the stand-in
   // for Codex's private app-server the test names; else none.
   const build = () => {

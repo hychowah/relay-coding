@@ -71,7 +71,7 @@ test("a session opens with its history, and what cannot be done with it is refus
   for (let n = 1; n <= 250; n++) store.prompt(ses(1), n, at + n, `m${n}`);
   const { session, blocks, before } = await json(url(1));
   assert.deepEqual([session.title, session.agentName, session.status, session.cannotSend, session.instead, session.model, session.effort, session.permissionMode, session.worktree, session.attachmentLimits],
-    ["Notes", "OpenCode", "idle", undefined, undefined, "example-model", "high", "own-rules", repo, undefined]);
+    ["Notes", "OpenCode", "idle", undefined, undefined, "example/example-model", "high", "own-rules", repo, undefined]);
   assert.deepEqual([blocks.length, blocks[0].text, blocks.at(-1).text], [200, "m51", "m250"]);
   const older = await json(`${url(1)}/history?before=${before}`);
   assert.deepEqual([older.blocks.length, older.blocks.at(-1).text, older.before], [50, "m50", null]);
@@ -80,7 +80,8 @@ test("a session opens with its history, and what cannot be done with it is refus
   const file = [{ filename: "a.txt", mimeType: "text/plain", content: "YQ==" }], requestId = randomUUID();
   for (const body of [{ files: file }, { answerTo: "x" }, { resume: true }, { clearStaleClaim: true }, { text: " " }]) assert.equal((await say(`${url(1)}/messages`, { text: "Hi.", requestId, ...body }))[0], 400, JSON.stringify(body));
   assert.match((await say(`${url(1)}/messages`, { text: "Hi.", requestId, files: file }))[1].error, /takes? no files/);
-  assert.match((await say(`${url(1)}/settings`, { model: "x" }))[1].error, /cannot be changed here yet/);
+  for (const body of [{}, { model: "x" }, { effort: "high" }, { permissionMode: "yolo" }, { model: null }, { effort: null, permissionMode: "plan" }]) assert.equal((await say(`${url(1)}/settings`, body))[0], 400, JSON.stringify(body));
+  assert.equal((await say(`${url(9)}/settings`, { permissionMode: "plan" }))[0], 404);
   for (const body of [{ files: file }, { permissionMode: undefined }, { permissionMode: "yolo" }, { model: "x" }, { effort: "high" }, { name: "Mine" }]) assert.equal((await start(body))[0], 400, JSON.stringify(body));
   // Another app never starts it in a mode that acts without asking.
   for (const permissionMode of ["own-rules", "plan"]) assert.match((await start({ caller: "cards", permissionMode }))[1].error, /skips approvals/);
@@ -96,11 +97,43 @@ test("a session opens with its history, and what cannot be done with it is refus
   assert.ok(seen.every((answer) => !answer.includes(OPENCODE_SECRET)));
 });
 
+test("a choice on the screen waits for the next message, and a start takes a model from the list", async (t) => {
+  const { json, say, started, start, opencode, until, put } = await setUp(t), path = await started();
+  await until(path, ({ status }: any) => status === "idle");
+  const offer = { providers: [{ id: "example", name: "Example", models: { "default-model": { variants: { low: {}, high: {} } }, "team/other": { variants: { high: {} } } } }] };
+  const set = (body: object) => say(`${path}/settings`, body), of = async () => { const { model, effort, permissionMode, choices, settingsWaiting = false } = (await json(path)).session; return [model, effort, permissionMode, choices.efforts, settingsWaiting]; };
+  assert.deepEqual(await of(), ["example/default-model", null, "own-rules", [], false]);
+  assert.match((await set({ model: "example/team/other" }))[1].error, /Load the models again/);
+  await opencode.put({ providers: offer, agent: [{ name: "build", permission: [] }] });
+  await say("/api/choices/opencode/models", {});
+  assert.equal((await set({ effort: "max" }))[0], 400);
+  assert.equal((await set({ effort: "high" }))[0], 200);
+  // A new model keeps the effort it has.
+  assert.equal((await set({ model: "example/team/other" }))[0], 200);
+  assert.deepEqual(await of(), ["example/team/other", "high", "own-rules", ["high"], true]);
+  assert.equal((await set({ effort: null }))[0], 200);
+  assert.equal((await set({ permissionMode: "plan" }))[0], 200);
+  assert.match((await json(path)).session.settingsNote, /goes out with your next message here/);
+  await say(`${path}/messages`, { text: "Second.", requestId: randomUUID() });
+  assert.deepEqual(await of(), ["example/team/other", null, "plan", ["high"], false]);
+  const { body } = opencode.requests().findLast(({ path }) => path.endsWith("/prompt_async"))!;
+  assert.deepEqual([body.agent, body.model, body.variant], ["plan", { providerID: "example", modelID: "team/other" }, "default"]);
+  // Not while it works.
+  await put({ status: { [path.split("/").at(-1)!]: { type: "busy" } } });
+  await until(path, ({ settingsUnavailable }: any) => settingsUnavailable === "Wait until OpenCode ends its turn.");
+  assert.deepEqual(await set({ permissionMode: "own-rules" }), [409, { error: "The setting was not changed: Wait until OpenCode ends its turn." }]);
+  // +
+  for (const body of [{ effort: "high" }, { model: "example/gone" }, { model: "example/team/other", effort: "low" }]) assert.equal((await start(body))[0], 400, JSON.stringify(body));
+  const other = await started({ model: "example/team/other", effort: "high" }), { session } = await json(other);
+  assert.deepEqual([session.model, session.effort, (await json("/api/choices/opencode")).last], ["example/team/other", "high", { model: "example/team/other", effort: "high" }]);
+});
+
 test("the models load on the user's press only, and stay after a restart", async (t) => {
   const { json, say, request, opencode, started, restart } = await setUp(t), press = () => say("/api/choices/opencode/models", {});
   assert.deepEqual([(await json("/api/choices/opencode")).models, opencode.starts().length], [[], 0]);
   assert.deepEqual(await press(), [502, { error: "OpenCode's models could not be listed: OpenCode answered in a form this app does not know." }]);
-  await opencode.put({ providers: { providers: [{ id: "example", name: "Example", key: "k", models: { small: { name: "Small", variants: { high: {} } } } }] } });
+  // The next press starts the server again, which is at rest, so what the user connected since is there.
+  opencode.behave({ providers: { providers: [{ id: "example", name: "Example", key: "k", models: { small: { name: "Small", variants: { high: {} } } } }] } });
   const [code, { models, modelsAt }] = await press();
   assert.deepEqual([code, models], [200, [{ id: "example/small", label: "Small", provider: "Example", efforts: ["high"] }]]);
   restart();
@@ -252,7 +285,7 @@ test("a session works while its turn is open and it or a subagent wrote lately, 
 test("for an action, an open turn runs however quiet it is, and a session at rest may need the user", async (t) => {
   const { dir, store, repo } = await setUp(t), at = Date.now() - 20 * MINUTE;
   // Every question counts here; which ones do is reply-questions.ts's own rule.
-  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { live: () => undefined, sent: () => false, finding: () => false } as any, { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} });
+  const { read, now } = createOpencodeConversations(join(dir, "opencode"), { live: () => undefined, sent: () => false, finding: () => false, next: () => undefined } as any, { kept: () => undefined }, { mayAsk: () => true, of: (_agent, { reply }) => reply.endsAsking ? { asking: true } : {} });
   for (const n of [1, 2, 3]) store.session(ses(n), { folder: repo, at });
   store.message(ses(1), 1, at, { role: "assistant", time: { created: at } }, [{ type: "text", text: "Working" }]);
   store.answer(ses(2), 2, at, [{ type: "text", text: "Shall I go on?" }]);

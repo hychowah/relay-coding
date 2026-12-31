@@ -2,19 +2,19 @@
 // the password from its environment as OpenCode does, answers the routes the app calls from a state the test sets (`put`),
 // sends events (`event`), and writes down every start and request. Given a synthetic store's folder, it keeps sessions and
 // messages there as OpenCode does: the session's real folder, a message first and its text after it, both after its answer,
-// and the model and effort of each message, which become the session's.
+// and the model and effort of each message, which become the session's, and its `tools`, which replace the session's rules.
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** `prompt`: what becomes of the next messages: stored (the default, `works`: and its turn runs until it is stopped), refused by an event (with `after`, the error was another turn's and the message is stored later), never
-    stored, or the server ends first. `providers`: the answer about the models, whole, a text as it is; without it, none this app knows. `mute`: the path whose next request gets no answer. */
-export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; providers?: unknown; refuse?: Record<string, [number, object]> }
+    stored, or the server ends first. `keepsRules`: a message's `tools` no longer replace the session's. `providers`: the answer about the models, whole, a text as it is; without it, none this app knows. `mute`: the path whose next request gets no answer. */
+export interface StandInState { prompt?: "works" | "never" | "ends" | { fails: string; name?: string; after?: number } | { after: number }; status?: object; permission?: object[]; question?: object[]; agent?: object[]; tools?: string[]; directory?: string; mute?: string; keepsRules?: boolean; providers?: unknown; refuse?: Record<string, [number, object]> }
 export interface SeenRequest { method: string; path: string; folder?: string; loads?: string; body?: any }
 export interface SeenStart { args: string[]; cwd: string; entries: string[]; pid: number; env: Record<string, string> }
 
 export function standInOpencode(t: { after: (fn: () => unknown) => void }, dir: string, store = "") {
   const log = (name: string) => join(dir, `opencode-${name}.log`), config = join(dir, "opencode-stand-in.json"), command = join(dir, "opencode-stand-in");
-  const behave = (how: { version?: string; serve?: "ends" | "silent" | "open"; dispose?: "ends" | "fails" }) => writeFileSync(config, JSON.stringify({ version: "1.18.32", ...how }));
+  const behave = (how: { version?: string; serve?: "ends" | "silent" | "open"; dispose?: "ends" | "fails"; providers?: unknown }) => writeFileSync(config, JSON.stringify({ version: "1.18.32", ...how }));
   behave({});
   writeFileSync(command, `#!/usr/bin/env node
 const { appendFileSync, readdirSync, readFileSync } = require("node:fs");
@@ -25,7 +25,7 @@ if (args[0] === "--version") { console.log(how.version); process.exit(0); }
 if (how.serve === "ends") { console.error("Error: listen EADDRINUSE"); process.exit(1); }
 const port = Number(args.find((arg) => arg.startsWith("--port=")).slice(7)), password = process.env.OPENCODE_SERVER_PASSWORD;
 const right = "Basic " + Buffer.from(process.env.OPENCODE_SERVER_USERNAME + ":" + password).toString("base64");
-let state = {}, made = 0; const streams = new Set();
+let state = { providers: how.providers }, made = 0; const streams = new Set();
 const say = (directory, type, properties) => { for (const stream of streams) stream.write("event: message\\ndata: " + JSON.stringify({ directory, payload: { type, properties } }) + "\\n\\n"); };
 const inStore = (run) => { const { DatabaseSync } = require("node:sqlite"), database = new DatabaseSync(require("node:path").join(${JSON.stringify(store)}, "opencode.db"), { timeout: 2000 }); try { return run(database); } finally { database.close(); } };
 require("node:http").createServer(async (request, response) => {
@@ -73,6 +73,7 @@ require("node:http").createServer(async (request, response) => {
     inStore((database) => database.prepare("UPDATE session SET agent = ?, model = ? WHERE id = ?").run(body.agent, JSON.stringify({ id: model.modelID, providerID: model.providerID, variant: variant ?? "default" }), session));
     write("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)", body.messageID, [session], { role: "user", agent: body.agent, model: { ...model, variant } });
     write("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)", "prt_" + body.messageID.slice(4), [body.messageID, session], body.parts[0]);
+    if (body.tools && !state.keepsRules) inStore((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify(Object.entries(body.tools).map(([permission, on]) => ({ permission, action: on ? "allow" : "deny", pattern: "*" }))), session));
     return say(kept, "session.status", { sessionID: session, status: { type: fate === "works" ? "busy" : "idle" } });
   }
   if (action === "abort") {
@@ -83,6 +84,7 @@ require("node:http").createServer(async (request, response) => {
   }
   if (row && request.method === "DELETE") { inStore((database) => database.prepare("DELETE FROM session WHERE id = ?").run(session)); return answer(true); }
   if (row && request.method === "PATCH") {
+    if (body.metadata) inStore((database) => database.prepare("UPDATE session SET metadata = ? WHERE id = ?").run(JSON.stringify(body.metadata), session));
     inStore((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify([...JSON.parse(row.permission ?? "[]"), ...body.permission.map(({ permission, pattern, action }) => ({ action, pattern, permission }))]), session));
     return answer(true);
   }

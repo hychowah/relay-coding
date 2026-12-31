@@ -11,7 +11,7 @@ import { createOpencodeDrive } from "../src/opencode/opencode-drive.ts";
 import { createOpencodeConversations } from "../src/opencode/opencode-conversations.ts";
 import { matches, type OpencodeMode } from "../src/opencode/opencode-modes.ts";
 import { createOpencodeServer, type Rule } from "../src/opencode/opencode-server.ts";
-import { OpencodeSends } from "../src/store.ts";
+import { OpencodeChoices, OpencodeSends } from "../src/store.ts";
 import { opencodeId, opencodeStore } from "./fixture.ts";
 import { standInOpencode } from "./opencode-stand-in.ts";
 
@@ -32,7 +32,7 @@ function world(t: TestContext) {
   /** The app; another one over the same folders is the app after a restart. */
   const app = (confirm = 5_000, lost = 300_000, answer = 30_000) => {
     const server = createOpencodeServer({ command: opencode.command, dataDir, waits: { again: 10, answer } });
-    const drive = createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
+    const drive = createOpencodeDrive({ server, root, sends: new OpencodeSends(dataDir), choices: new OpencodeChoices(dataDir), waits: { confirm, late: 300, lost, look: 10, again: 10 } });
     return { ...drive, send: (id: string, message: { text: string; requestId: string }, free = () => {}) => drive.send(id, message, free) };
   };
   const rows = (query: string, ...values: string[]) => { const database = new DatabaseSync(join(root, "opencode.db"), { readOnly: true }); try { return database.prepare(query).all(...values); } finally { database.close(); } };
@@ -69,7 +69,7 @@ test("a message for a model OpenCode no longer offers is not sent, and a list th
   const offer = (...models: string[]) => opencode.put({ providers: { providers: [{ id: "example", models: Object.fromEntries(models.map((model) => [model, {}])) }] } });
   await offer("another-model");
   const before = sent();
-  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && /does not offer default-model here now.*Nothing was sent/.test(error.message));
+  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && /does not offer default-model here now\. Choose another model here.*Nothing was sent/.test(error.message));
   assert.equal(sent(), before);
   assert.equal(opencode.requests().findLast(({ path }) => path === "/config/providers")!.folder, folder);
   // The same press goes out once the model is back.
@@ -80,6 +80,195 @@ test("a message for a model OpenCode no longer offers is not sent, and a list th
   await opencode.put({ refuse: {}, mute: "/config/providers" });
   await drive.send(id, { text: "Fourth", requestId: "4" });
   assert.deepEqual([texts(id), prompts().length], [["First", "Second", "Third", "Fourth"], 4]);
+});
+
+/** As OpenCode decides (permission/index.ts at 1.18.32): the last rule that matches, else ask. */
+const decide = (rules: Rule[], permission: string, pattern = "*") => rules.findLast((rule) => matches(permission, rule.permission) && matches(pattern, rule.pattern))?.action ?? "ask";
+const RM: Rule = { permission: "bash", pattern: "rm *", action: "deny" };
+
+test("the mode changes with the next message, in every direction, for the session and its subagents", async (t) => {
+  const { drive, opencode, rows, started, prompts } = world(t), build = [...OWN, RM], modes: OpencodeMode[] = ["own-rules", "plan", "ask-first"];
+  await started();
+  await opencode.put({ agent: [{ name: "build", permission: build }], tools: ["bash", "deploy"] });
+  for (const from of modes) for (const to of modes.filter((mode) => mode !== from)) {
+    const id = await started(from), where = `${from} to ${to}`, before = opencode.requests().filter(({ method }) => method !== "GET").length;
+    assert.equal(drive.choose(id, { mode: to }), "done");
+    assert.deepEqual([drive.next(id)!.mode, drive.next(id)!.state, opencode.requests().filter(({ method }) => method !== "GET").length], [to, "waiting", before], where);
+    await drive.send(id, { text: "Second", requestId: where });
+    const rules = JSON.parse(rows("SELECT permission FROM session WHERE id = ?", id)[0]!.permission as string ?? "[]") as Rule[], all = [...build, ...rules];
+    // A subagent gets its parent's denies and folder rules.
+    const child = [...build, ...rules.filter(({ permission, action }) => action === "deny" || permission === "external_directory")];
+    assert.deepEqual([drive.next(id), prompts().at(-1)!.body.agent], [{ mode: to, model: "example/default-model", effort: undefined }, to === "plan" ? "plan" : "build"], where);
+    const open = to === "ask-first" ? ["ask", "deny", "deny"] : ["allow", "allow", "allow"];
+    assert.deepEqual([decide(all, "bash", "ls"), decide(all, "task"), decide(child, "deploy")], open, where);
+    assert.deepEqual([all, child].map((list) => decide(list, "bash", "rm x")), ["deny", "deny"], where);
+    // It stays so, and another change works again.
+    await drive.send(id, { text: "Third", requestId: `${where} 3` });
+    assert.equal(drive.next(id)!.mode, to, where);
+    drive.choose(id, { mode: from });
+    await drive.send(id, { text: "Fourth", requestId: `${where} 4` });
+    assert.equal(drive.next(id)!.mode, from, where);
+  }
+});
+
+test("a session's own rules and metadata outlive Ask first, or it cannot be left", async (t) => {
+  const { drive, opencode, rows, store, started } = world(t), run = ["question", "plan_enter", "plan_exit"].map((permission): Rule => ({ permission, action: "deny", pattern: "*" })), id = await started();
+  await opencode.put({ agent: [{ name: "build", permission: OWN }] });
+  const have = (rules: Rule[]) => store.write((database) => database.prepare("UPDATE session SET permission = ?, metadata = ? WHERE id = ?").run(JSON.stringify(rules), JSON.stringify({ theirs: 1 }), id));
+  const kept = () => { const [row] = rows("SELECT permission, metadata FROM session WHERE id = ?", id); return { rules: JSON.parse(row!.permission as string) as Rule[], metadata: JSON.parse(row!.metadata as string) }; };
+  let n = 0;
+  const go = async (mode: OpencodeMode) => { assert.equal(drive.choose(id, { mode }), "done"); await drive.send(id, { text: "On", requestId: `go ${n++}` }); assert.equal(drive.next(id)!.mode, mode); };
+  have(run);
+  await go("ask-first");
+  assert.deepEqual([decide([...OWN, ...kept().rules], "question"), kept().metadata], ["deny", { theirs: 1, codingSessionsMode: "ask-first" }]);
+  await go("own-rules");
+  assert.deepEqual(kept().rules.slice(0, -1).map((rule) => ({ ...rule })), run);
+  await go("ask-first");
+  await go("plan");
+  assert.equal(kept().rules.length, 4);
+  // The message field that leaves Ask first knows only whole tools.
+  have([RM]);
+  await go("ask-first");
+  assert.deepEqual(drive.choose(id, { mode: "plan" }), { refused: "This session has rules of its own that would be lost. Start a new session for another mode" });
+  assert.equal(drive.next(id)!.state, undefined);
+});
+
+test("a fork of an Ask first session, which OpenCode makes without its rules, does not count as one", async (t) => {
+  const { drive, opencode, store, started } = world(t);
+  await started();
+  await opencode.put({ agent: [{ name: "build", permission: OWN }] });
+  const id = await started("ask-first");
+  store.write((database) => database.prepare("UPDATE session SET permission = NULL WHERE id = ?").run(id));
+  assert.equal(drive.next(id)!.mode, "own-rules");
+});
+
+test("when OpenCode keeps the rules of Ask first, the session stays in it and the reason shows", async (t) => {
+  const { drive, app, opencode, started, texts } = world(t);
+  await started();
+  await opencode.put({ agent: [{ name: "build", permission: OWN }], keepsRules: true });
+  const id = await started("ask-first");
+  drive.choose(id, { mode: "own-rules" });
+  await drive.send(id, { text: "Second", requestId: "2" });
+  await until(() => drive.next(id)!.state === "stuck");
+  assert.deepEqual([texts(id), drive.next(id)!.mode, app().next(id)!.state], [["First", "Second"], "ask-first", "stuck"]);
+  // It may be tried again.
+  await opencode.put({ keepsRules: false });
+  drive.choose(id, { mode: "own-rules" });
+  await drive.send(id, { text: "Third", requestId: "3" });
+  assert.deepEqual([drive.next(id)!.mode, drive.next(id)!.state], ["own-rules", undefined]);
+});
+
+test("a choice outlives a restart, goes out once, and gives way when another program changed the session", async (t) => {
+  const { drive, app, store, started, prompts, texts, opencode } = world(t), id = await started(), use = (model: string, variant = "default") =>
+    store.write((database) => database.prepare("UPDATE session SET model = ? WHERE id = ?").run(JSON.stringify({ id: model, providerID: "example", variant }), id));
+  drive.choose(id, { model: "example/large/v1", effort: "high" });
+  const again = app();
+  assert.deepEqual(again.next(id), { mode: "own-rules", model: "example/large/v1", effort: "high", state: "waiting" });
+  await again.send(id, { text: "Second", requestId: "2" });
+  assert.deepEqual([prompts().at(-1)!.body.model, prompts().at(-1)!.body.variant], [{ providerID: "example", modelID: "large/v1" }, "high"]);
+  // The session is back to what it had when they chose: the choice is spent.
+  use("default-model");
+  assert.deepEqual(again.next(id), { mode: "own-rules", model: "example/default-model", effort: undefined });
+  // Choosing what it has is no choice.
+  again.choose(id, { mode: "plan" }); again.choose(id, { mode: "own-rules" });
+  assert.equal(again.next(id)!.state, undefined);
+  // The terminal goes on with another model: a send says so once, before anything goes out.
+  again.choose(id, { mode: "ask-first" });
+  use("terminals-model", "low");
+  assert.deepEqual(again.next(id), { mode: "own-rules", model: "example/terminals-model", effort: "low", state: "dropped" });
+  await assert.rejects(again.send(id, { text: "Third", requestId: "3" }), (error: Error) => error instanceof RpcUnavailable && /your choice was dropped/.test(error.message));
+  assert.deepEqual(texts(id), ["First", "Second"]);
+  await again.send(id, { text: "Third", requestId: "3" });
+  assert.deepEqual([texts(id).length, prompts().at(-1)!.body.model.modelID, prompts().at(-1)!.body.variant], [3, "terminals-model", "low"]);
+  // An effort they chose that is gone since is refused; the session's own is not looked up.
+  await opencode.put({ providers: { providers: [{ id: "example", models: { "terminals-model": { name: "Small", variants: { high: {} } } } }] } });
+  await again.send(id, { text: "Fourth", requestId: "4" });
+  again.choose(id, { effort: "max" });
+  await assert.rejects(again.send(id, { text: "Fifth", requestId: "5" }), /does not offer the effort max for Small here now/);
+  assert.equal(again.next(id)!.state, "waiting");
+});
+
+test("what was chosen beside Ask first still waits when the message is refused", async (t) => {
+  const { drive, opencode, started } = world(t), id = await started();
+  await opencode.put({ agent: [{ name: "build", permission: OWN }], prompt: { fails: "No credit" } });
+  drive.choose(id, { mode: "ask-first" }); drive.choose(id, { model: "example/other" });
+  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), RpcRefused);
+  assert.deepEqual(drive.next(id), { mode: "ask-first", model: "example/other", effort: undefined, state: "waiting" });
+});
+
+test("a choice made after a message that arrives late waits for the next one", async (t) => {
+  const { app, opencode, started, texts } = world(t), drive = app(150), id = await started();
+  drive.choose(id, { mode: "plan" });
+  await opencode.put({ prompt: { after: 400 } });
+  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), RpcUnconfirmed);
+  await until(() => texts(id).length === 2);
+  assert.deepEqual(drive.next(id), { mode: "plan", model: "example/default-model", effort: undefined }); // it went out with it
+  drive.choose(id, { mode: "own-rules" });
+  await drive.send(id, { text: "Second", requestId: "2" }); // the same press only looks
+  assert.deepEqual([drive.next(id)!.mode, drive.next(id)!.state], ["own-rules", "waiting"]);
+});
+
+test("a dropped choice stays dropped when the terminal changes the session back", async (t) => {
+  const { drive, app, store, started } = world(t), id = await started(), use = (model: string) =>
+    store.write((database) => database.prepare("UPDATE session SET model = ? WHERE id = ?").run(JSON.stringify({ id: model, providerID: "example", variant: "default" }), id));
+  drive.choose(id, { model: "example/large/v1" });
+  use("other");
+  assert.equal(drive.next(id)!.state, "dropped");
+  use("default-model");
+  assert.equal(app().next(id)!.state, "dropped");
+  // One that already holds is no choice any more.
+  drive.choose(id, { model: "example/large/v1" });
+  use("large/v1");
+  assert.equal(drive.next(id)!.state, undefined);
+  use("default-model");
+  assert.equal(drive.next(id)!.state, undefined);
+});
+
+test("nothing is chosen while a message that may change the settings is not known to have arrived", async (t) => {
+  const { app, opencode, started, texts } = world(t), drive = app(100);
+  await started();
+  await opencode.put({ agent: [{ name: "build", permission: OWN }] });
+  const id = await started("ask-first");
+  drive.choose(id, { mode: "own-rules" });
+  await opencode.put({ keepsRules: true, prompt: { after: 500 } });
+  await assert.rejects(drive.send(id, { text: "Second", requestId: "2" }), RpcUnconfirmed);
+  const outcome = drive.choose(id, { mode: "ask-first" });
+  assert.ok(outcome !== "done" && /not known yet/.test(outcome.refused));
+  await until(() => texts(id).length === 2);
+  // It arrived late, and its rules are read back all the same.
+  await until(() => drive.next(id)!.state === "stuck");
+  assert.equal(drive.choose(id, { mode: "own-rules" }), "done");
+});
+
+test("a session whose own rules begin like Ask first does not enter it, so it keeps what it denies", async (t) => {
+  const { drive, store, started } = world(t), id = await started();
+  store.write((database) => database.prepare("UPDATE session SET permission = ? WHERE id = ?").run(JSON.stringify([{ permission: "*", pattern: "*", action: "ask" }, { permission: "webfetch", pattern: "*", action: "deny" }]), id));
+  const outcome = drive.choose(id, { mode: "ask-first" });
+  assert.ok(outcome !== "done" && /would be lost/.test(outcome.refused));
+  assert.equal(drive.next(id)!.mode, "own-rules");
+});
+
+test("a change of the mode alone keeps an effort the model no longer lists", async (t) => {
+  const { drive, store, opencode, started, texts } = world(t), id = await started();
+  store.write((database) => database.prepare("UPDATE session SET model = ? WHERE id = ?").run(JSON.stringify({ id: "default-model", providerID: "example", variant: "max" }), id));
+  await opencode.put({ providers: { providers: [{ id: "example", models: { "default-model": {} } }] } });
+  drive.choose(id, { mode: "plan" });
+  await drive.send(id, { text: "Second", requestId: "2" });
+  assert.equal(texts(id).length, 2);
+});
+
+test("a start takes a model, unless OpenCode no longer offers it", async (t) => {
+  const { drive, folder, opencode, prompts, rows, started } = world(t);
+  await started();
+  await opencode.put({ providers: { providers: [{ id: "example", models: { "large/v1": { variants: { high: {} } } } }] } });
+  const count = () => rows("SELECT id FROM session").length, before = count();
+  for (const model of [{ model: "example/gone" }, { model: "example/large/v1", effort: "max" }]) {
+    const outcome = await drive.start(folder, "Text", "own-rules", model);
+    assert.ok(outcome.kind === "refused" && /does not offer.*Nothing was sent/.test(outcome.reason));
+  }
+  assert.equal(count(), before);
+  assert.equal((await drive.start(folder, "Text", "own-rules", { model: "example/large/v1", effort: "high" })).kind, "started");
+  assert.deepEqual([prompts().at(-1)!.body.model.modelID, prompts().at(-1)!.body.variant], ["large/v1", "high"]);
 });
 
 test("a message goes on with what another program left while it was prepared", async (t) => {
@@ -251,7 +440,7 @@ test("after a restart a turn of this app's is not idle before its server has sai
   store.message(foreign, 1, old, { role: "assistant", time: { created: old } });
   /** The status at the first look after a restart, and once the server was asked; each change is told to the page. */
   const restarted = async (answer?: number) => {
-    const drive = app(undefined, undefined, answer), { read } = createOpencodeConversations(root, drive, { mayAsk: () => false, of: () => ({}) });
+    const drive = app(undefined, undefined, answer), { read } = createOpencodeConversations(root, drive, { kept: () => undefined }, { mayAsk: () => false, of: () => ({}) });
     const status = async (session: string) => (await read(session))!.listed.activity.status;
     let told = 0;
     drive.onChange(id, () => { told++; });

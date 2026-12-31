@@ -127,9 +127,11 @@ Done 2026-12-31: merged at ee69b5f, live the same day, and the real round trip p
 - Agreed with the user on 2026-12-31: a choice goes out with the next message; Ask first can be left during a conversation,
   and the app checks each time that OpenCode's rules really changed; the model list is read only on a press of **Load
   models**, once for all projects, because the user's providers are global.
-- Done: the model and effort in every message, the list, and the check for a model that is gone. Known limits: OpenCode
-  works its list out once for each run of its server, and leaves out a model whose data it finds invalid (a plugin can add
-  one), which still runs in the terminal and is refused here.
+  The same day: that press may restart the app's own server when nothing runs or waits in it, because OpenCode works its list
+  out once for each start.
+- Done: the model and effort in every message, the list, the check for a model that is gone, and changes of effort and mode.
+  Known limit: OpenCode leaves a model out of its list when it finds its data invalid (a plugin can add one). It still runs in
+  the terminal and is refused here.
 
 ### 4. Mailbox and handover
 
@@ -215,9 +217,10 @@ restart, and that the database showed `opencode run` at work in the same folder.
 ## Next
 
 - Phase 1: after a deploy the user opens one of their sessions.
-- Phase 3: the saved choice and the modes, then the screen, then a search in the list, after a mockup.
+- Phase 3: the Model menu with **Load models** and a search, inside the settings menu (the user's choice of two mockups).
 - A real OpenCode runs only with a new yes from the user.
 - Not yet observed with a real OpenCode: the npm wrapper of `opencode` passing on a stop signal, the stop after 10 quiet
   minutes, Stop during a turn, a question, a file edit's card, a subagent's request, a turn that ends in an error, OpenCode
-  shortening a session by itself, Plan, a model that is gone, and the screen itself.
+  shortening a session by itself, Plan, a model that is gone, a mode change by the app itself, the server's new start for the
+  model list, and the screen itself.
 - Changes to the guides need the user's yes to the exact words.

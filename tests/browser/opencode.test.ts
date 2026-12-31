@@ -56,7 +56,16 @@ test('an OpenCode session starts in a mode that says what it does, takes message
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await page.locator('.user').filter({ hasText: 'Draw the map.' }).waitFor();
   await page.getByRole('button', { name: /OpenCode · .*Ask first/ }).click();
-  await page.getByText('cannot be changed here yet').waitFor();
+  // A change waits for the next message, and the closed menu says so too.
+  const mode = page.getByLabel('Permission mode');
+  await mode.selectOption('plan');
+  await page.getByText('Your choice goes out with your next message here').waitFor();
+  await page.getByRole('button', { name: /OpenCode · .*Plan · from your next message/ }).click();
+  await box.fill('And the legend.');
+  await box.press('Enter');
+  await page.locator('.user').filter({ hasText: 'And the legend.' }).waitFor();
+  await page.getByRole('button', { name: /OpenCode · .*Plan ⌄/ }).waitFor();
+  assert.equal(opencode.requests().findLast(({ path }) => path.endsWith('/prompt_async'))!.body.agent, 'plan');
 });
 
 test("the graph's card for an OpenCode session that asks sends the user's answer", { timeout: 60_000 }, async (t) => {

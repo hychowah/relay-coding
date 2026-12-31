@@ -71,5 +71,5 @@ test("a pattern matches as OpenCode matches it", () => {
 });
 
 test("a session's mode comes from OpenCode's own data", () => {
-  assert.deepEqual([{ metadata: ASK_FIRST_METADATA, agent: "plan" }, { agent: "plan" }, { agent: "build" }, { metadata: null, agent: "reviewer" }, {}].map(modeOf), ["ask-first", "plan", "own-rules", "own-rules", "own-rules"]);
+  assert.deepEqual([{ metadata: ASK_FIRST_METADATA, agent: "plan", rules: askFirstRules([], []) }, { agent: "plan" }, { agent: "build" }, { metadata: null, agent: "reviewer" }, {}].map(modeOf), ["ask-first", "plan", "own-rules", "own-rules", "own-rules"]);
 });

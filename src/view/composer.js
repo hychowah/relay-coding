@@ -377,7 +377,7 @@ function SettingsMenu({ session, app, onStaleClaim }) {
       ${options.map((option) => html`<option value=${option.id}>${option.label}</option>`)}
     </select></label>` : '';
   const mode = permissionLabel(session);
-  const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : '')].filter(Boolean).join(' · ');
+  const summary = [session.model, session.effort, mode || (permissionModes.length ? 'Permissions' : ''), session.settingsWaiting && 'from your next message'].filter(Boolean).join(' · ');
   const note = saving ? 'Applying setting…' : session.settingsUnavailable || session.settingsNote
     || (resumes ? 'Changing model or effort resumes Claude Code without sending a message.' : '');
   return html`<div class="settings">
@@ -385,7 +385,7 @@ function SettingsMenu({ session, app, onStaleClaim }) {
       <${AgentMark} agent=${session.agent} /> ${session.agentName}${summary ? ` · ${summary}` : ''} ⌄</button>
     <div class="settings-menu" hidden=${!open} inert=${!open}>
       ${select('Model', 'model', session.model, modelOptions)}
-      ${select('Effort', 'effort', session.effort, efforts.map((effort) => ({ id: effort, label: effort })))}
+      ${select('Effort', 'effort', session.effort, [...session.agent === 'opencode' && efforts.length ? [{ id: '', label: 'Default' }] : [], ...efforts.map((effort) => ({ id: effort, label: effort }))])}
       ${select('Permission mode', 'permissionMode', session.permissionMode, permissionModes)}
       ${(retainable || retentionNote) && html`<label class="retention-choice">
         <input type="checkbox" checked=${saving?.key === 'keepRunningWhenIdle' ? saving.value : !!session.keepRunningWhenIdle} disabled=${!!saving || !retainable}

@@ -664,6 +664,8 @@ export class OpencodeSends {
   }
 
   get(id: string): OpencodeSend | undefined { return this.sends[id]; }
+  /** Whether it is still open for a message sent after `since` (ms) what became of it. */
+  open(since: number): boolean { return Object.values(this.sends).some(({ state, at }) => state === "open" && at > since); }
 
   set(id: string, send: OpencodeSend) {
     const { [id]: _, ...others } = this.sends, settled = Object.keys(others).filter((key) => others[key]!.state !== "open");
@@ -671,6 +673,36 @@ export class OpencodeSends {
     const sends = { ...others, [id]: send };
     save(this.file, sends);
     this.sends = sends;
+  }
+}
+
+/** What a message in an OpenCode conversation runs with. `model` is "provider/model"; without an effort the model's default. */
+export interface OpencodeSettings { model?: string; effort?: string; mode: "own-rules" | "plan" | "ask-first" }
+/** The user's choice for a conversation's next message, made at `at` (ms): `want`, over what the session had then. `dropped`:
+    another program changed the session since, which stays true when it changes back. `stuck`: no choice, but a message
+    that should have left Ask first and did not. */
+export interface OpencodeChoice { at: number; over: OpencodeSettings; want: OpencodeSettings; dropped?: true; stuck?: true }
+
+/** The choices that still wait for their message, saved before the screen shows them, so that a restart loses no Ask first. */
+export class OpencodeChoices {
+  private readonly file: string;
+  private choices: Record<string, OpencodeChoice>;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "opencode-choices.json");
+    this.choices = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+  }
+
+  get(id: string): OpencodeChoice | undefined { return this.choices[id]; }
+
+  /** Without a choice, forgets it. */
+  set(id: string, choice?: OpencodeChoice) {
+    const { [id]: last, ...others } = this.choices;
+    if (!last && !choice) return;
+    const choices = choice ? { ...others, [id]: choice } : others;
+    save(this.file, choices);
+    this.choices = choices;
   }
 }
 

@@ -37,7 +37,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isOrchestratorAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type OrchestratorAgent, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeChoices, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -280,7 +280,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       case "codex": outcome = await codex.start(directory, text, { model: choice.model, effort: choice.effort, permissionMode: permissionMode as CodexMode, files,
         onTitle: choice.suggestTitle ? (id, title) => codexTitles.set("codex", id, title) : undefined }); break;
       case "antigravity": outcome = await antigravity.start(directory, text, { mode: permissionMode as AgyMode, model: choice.model, files }); break;
-      case "opencode": outcome = await opencode.start(directory, text, permissionMode as OpencodeMode); break;
+      case "opencode": outcome = await opencode.start(directory, text, permissionMode as OpencodeMode, choice.model ? { model: choice.model, effort: choice.effort } : undefined); break;
       default: return noCase(agent);
     }
     if (outcome.kind === "refused") return { ...outcome, reason: `The session was not created: ${outcome.reason}` };
@@ -299,6 +299,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // `choice`: the agent does not have what was chosen; `unread`: its list, which would say, could not be read.
   type Refused = { refused: string; why: "choice" | "unread" };
   const refusedChoice = (c: Context, { refused, why }: Refused) => c.json({ error: `${refused}.` }, why === "choice" ? 400 : 502);
+  // OpenCode's models as the user last loaded them. The folder's own list is asked right before anything is sent there.
+  const NOT_OFFERED = "Not in OpenCode's model list as it was last loaded. Load the models again";
+  const opencodeModel = (id: string | undefined, effort?: string) => opencodeModels.kept()?.models.find((model) => model.id === id && (effort === undefined || model.efforts.includes(effort)));
   async function agyCatalog(): Promise<AgyCatalog | Refused> {
     try { return catalogOf(await antigravityModels.list()); }
     catch { return { refused: "Antigravity's models could not be listed", why: "unread" }; }
@@ -347,7 +350,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       }
       case "opencode":
         if (choice.permissionMode === undefined) return { refused: "Choose an OpenCode permission mode", why: "choice" };
-        return choice.model === undefined && choice.effort === undefined ? choice : { refused: "OpenCode uses its own model here", why: "choice" };
+        if (choice.model === undefined) return choice.effort === undefined ? choice : { refused: "Choose an OpenCode model for this effort", why: "choice" };
+        return opencodeModel(choice.model, choice.effort) ? choice : { refused: NOT_OFFERED, why: "choice" };
       default: return noCase(agent);
     }
   }
@@ -459,7 +463,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
   const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels, replyQuestions, workspaces.permissionModeFor);
-  const opencodeConversations = createOpencodeConversations(opencodeRoot, opencode, replyQuestions);
+  const opencodeConversations = createOpencodeConversations(opencodeRoot, opencode, opencodeModels, replyQuestions);
   // Each agent's own conversations: the only place that picks an agent's listing, snapshot, history or watch.
   const agents = { claude: claudeConversations, codex: codexConversations,
     antigravity: antigravityConversations, opencode: opencodeConversations } satisfies Record<Agent, AgentConversations>;
@@ -815,13 +819,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return c.json({ models: catalogOf(models).models, efforts: [], permissionMode: MODES.antigravity.default, ...common });
       }
       // The models as last read, which starts nothing. It takes no files, so it has no limits for them.
-      case "opencode": return c.json({ models: opencodeModels.kept()?.models ?? [], modelsAt: opencodeModels.kept()?.at, efforts: [], permissionMode: MODES.opencode.default, permissionModes: common.permissionModes, last: common.last });
+      case "opencode": return c.json({ models: opencodeModels.kept()?.models ?? [], modelsAt: opencodeModels.kept()?.at, modelsOld: opencodeModels.kept()?.old, efforts: [], permissionMode: MODES.opencode.default, permissionModes: common.permissionModes, last: common.last });
       default: return noCase(agent);
     }
   });
-  // The user's press on Load models. It may start this app's OpenCode server.
+  // The user's press on Load models. It starts this app's OpenCode server, again when that is at rest.
   app.post("/api/choices/opencode/models", async (c) => {
-    try { const { at, models } = await opencodeModels.read(); return c.json({ models, modelsAt: at }); }
+    try { const { at, models, old } = await opencodeModels.read(); return c.json({ models, modelsAt: at, modelsOld: old }); }
     catch (error) { return c.json(failed("OpenCode's models could not be listed", error), 502); }
   });
 
@@ -1367,7 +1371,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // model. It is taken here, before the shared check, which takes text only, and it skips agy's list: it is the way
     // out when agy refuses the recorded model and cannot list its models.
     const ownModel = agent === "antigravity" && input.model === null;
-    const settings = chosen(ownModel ? { ...input, model: undefined } : input, ["model", "effort", "permissionMode"]);
+    // OpenCode only: an effort of null is the model's default.
+    const ownEffort = agent === "opencode" && input.effort === null;
+    const settings = chosen({ ...input, ...(ownModel ? { model: undefined } : {}), ...(ownEffort ? { effort: undefined } : {}) }, ["model", "effort", "permissionMode"]);
     if (!settings) return c.json({ error: "Not a model, effort or permission mode." }, 400);
     switch (agent) {
       case "claude": {
@@ -1416,7 +1422,23 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           return c.json(failed("The setting was not changed", error), 502);
         }
       }
-      case "opencode": return c.json({ error: "The model, effort and permission mode of an OpenCode session cannot be changed here yet." }, 400);
+      case "opencode": {
+        const { model, effort, permissionMode } = settings;
+        if ([model, ownEffort ? null : effort, permissionMode].filter((value) => value !== undefined).length !== 1)
+          return c.json({ error: "Choose an OpenCode model, effort or permission mode." }, 400);
+        if (permissionMode !== undefined && !isOpencodeMode(permissionMode)) return c.json({ error: "Not one of OpenCode's permission modes." }, 400);
+        try {
+          const next = opencode.next(id);
+          if (!next) return c.json({ error: "This conversation has no transcript here." }, 404);
+          if ((model ?? effort) !== undefined && !opencodeModel(model ?? next.model, effort)) return c.json({ error: `${NOT_OFFERED}.` }, 400);
+          // A new model keeps the effort when it has it.
+          const result = opencodeConversations.setSettings(id, permissionMode !== undefined ? { mode: permissionMode }
+            : model !== undefined ? { model, effort: next.effort !== undefined && opencodeModel(model, next.effort) ? next.effort : undefined } : { effort });
+          if (result === "missing") return c.json({ error: "This conversation has no transcript here." }, 404);
+          if (result !== "done") return c.json(failed("The setting was not changed", new Error(result.refused)), 409);
+          return c.json({ ok: true });
+        } catch (error) { return c.json(failed("The setting was not changed", error), 502); }
+      }
       default: return noCase(agent);
     }
   });
@@ -1722,7 +1744,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // Its `opencode serve` starts only for the user's start or send on the screen, or a start by an app `startApps` lists. One that
   // still runs from before a restart is found again now, so the driver must listen from the same turn on.
   const opencodeServer = createOpencodeServer({ command: settings.opencodePath, dataDir: settings.dataDir });
-  const opencode = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(settings.dataDir), server: opencodeServer });
+  const opencode = createOpencodeDrive({ root: opencodeRoot, sends: new OpencodeSends(settings.dataDir), choices: new OpencodeChoices(settings.dataDir), server: opencodeServer });
   const opencodeModels = createOpencodeModels({ server: opencodeServer, dataDir: settings.dataDir });
   // A process starts only on a user's start or send on the screen, or a start by an app `startApps` lists.
   const antigravity = createAntigravityAcp({ command: settings.agyPath, root: antigravityRoot,

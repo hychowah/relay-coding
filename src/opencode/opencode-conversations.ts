@@ -1,6 +1,6 @@
 // OpenCode conversations as this app shows and acts on them: listing, snapshot, history and watch from OpenCode's own
-// store (opencode-transcript.ts) with what this app's OpenCode server holds (opencode-drive.ts), and the send, which is
-// refused while another program works in the session. The store does not say what runs, so whether another program works
+// store (opencode-transcript.ts) with what this app's OpenCode server holds (opencode-drive.ts), and the send and a change of
+// the settings, which are refused while another program works in the session. The store does not say what runs, so whether another program works
 // is worked out from how the newest messages stand and when they were last written. server.ts routes start, stop and
 // answers to the driver.
 import { uptime } from "node:os";
@@ -11,13 +11,16 @@ import { isConversationId } from "../config.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import type { ReplyQuestions } from "../reply-questions.ts";
 import { NO_REPLY, replyTracker, watchTranscript, type LatestReply } from "../transcripts.ts";
-import type { OpencodeDrive, OpencodeLive } from "./opencode-drive.ts";
-import { MODE_CHOICES, modeOf } from "./opencode-modes.ts";
+import type { OpencodeDrive, OpencodeLive, OpencodeNext } from "./opencode-drive.ts";
+import type { OpencodeModels } from "./opencode-models.ts";
+import { MODE_CHOICES } from "./opencode-modes.ts";
 import * as opencode from "./opencode-transcript.ts";
 
 export interface OpencodeConversations extends AgentConversations {
   /** The user's message, refused while another program works in the session; see OpencodeDrive.send for what each failure means. */
   send(id: string, message: { text: string; requestId: string }): Promise<void>;
+  /** Saves the user's choice for the next message; see OpencodeDrive.choose. Refused while the session works. */
+  setSettings(id: string, change: Parameters<OpencodeDrive["choose"]>[1]): "done" | "missing" | { refused: string };
 }
 
 // An answer that is not finished counts as working only this long after the session or a subagent of it last wrote: an
@@ -26,12 +29,19 @@ const OPEN_TURN = 15 * 60_000;
 // After a prompt or a step's tool calls the next answer follows at once. A denied approval ends a turn there, so this is short.
 const NEXT_ANSWER = 60_000;
 const OTHER_PROGRAM = "OpenCode is working on this session in another program. Send to it or stop it there.";
-const SETTINGS = "The model, effort and permission mode of an OpenCode session cannot be changed here yet.";
+// OpenCode takes a model, an effort or a mode only with a message.
+const WORKS = "Wait until OpenCode ends its turn.";
+const NOTES: Record<NonNullable<OpencodeNext["state"]> | "none", string> = {
+  none: "A change goes out with your next message here. Until then the session keeps what it has, also in the terminal.",
+  waiting: "Your choice goes out with your next message here. Until then the session keeps what it had, also in the terminal.",
+  dropped: "Another program changed this session after you chose here, so your choice was dropped.",
+  stuck: "OpenCode did not leave Ask first, so this session still asks. For another mode, start a new session.",
+};
 // Messages first read for a row's latest reply; the whole page only when none of them holds one.
 const REPLY_WITHIN = 10;
 
 /** OpenCode conversations in the store under OpenCode's data folder `root`, for the agents table (agent-conversations.ts), with `drive`'s live state. */
-export function createOpencodeConversations(root: string, drive: OpencodeDrive, questions: ReplyQuestions): OpencodeConversations {
+export function createOpencodeConversations(root: string, drive: OpencodeDrive, models: Pick<OpencodeModels, "kept">, questions: ReplyQuestions): OpencodeConversations {
   // Nothing written before this computer started still runs.
   const recent = (at: number, within: number) => Date.now() - at < Math.min(within, uptime() * 1000);
   /** The turn is not this app's: that one runs in its server, or ended with it. */
@@ -101,10 +111,12 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
     async read(id) {
       const session = opencode.session(root, id);
       if (!session) return;
-      const live = drive.live(id), elsewhere = otherProgram(session, live), { entries, before } = opencode.page(root, id), reply = replyOf(entries);
+      const live = drive.live(id), elsewhere = otherProgram(session, live), { entries, before } = opencode.page(root, id), reply = replyOf(entries), next = drive.next(id);
       const shown: ConversationPage = { blocks: pageBlocks(entries, session.folder, live?.requests).blocks, ...(elsewhere ? { cannotSend: OTHER_PROGRAM } : {}),
-        model: session.model ?? null, effort: session.effort ?? null, permissionMode: modeOf(opencode.stored(root, id) ?? {}),
-        choices: { models: [], efforts: [], permissionModes: MODE_CHOICES.map(({ id, label }) => ({ id, label })) }, own: { settingsUnavailable: SETTINGS } };
+        model: next?.model ?? null, effort: next?.effort ?? null, permissionMode: next?.mode ?? null,
+        // The list itself comes from /api/choices: it is long, and a page is read again at every change.
+        choices: { models: [], efforts: models.kept()?.models.find((model) => model.id === next?.model)?.efforts ?? [], permissionModes: MODE_CHOICES.map(({ id, label }) => ({ id, label })) },
+        own: { ...(works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : {}) } };
       return { listed: rowOf(session, reply, activityOf(session, live, elsewhere, reply)), before, page: shown };
     },
 
@@ -134,6 +146,12 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
         onChange();
       };
       return watchAll([() => drive.onChange(id, onChange), ...opencode.databaseFiles(root).map((path) => () => watchTranscript(async () => path, look))]);
+    },
+
+    setSettings(id, change) {
+      const session = opencode.session(root, id), live = drive.live(id);
+      if (!session) return "missing";
+      return works(session, live, otherProgram(session, live)) ? { refused: WORKS.slice(0, -1) } : drive.choose(id, change);
     },
 
     send: (id, message) => drive.send(id, message, () => {

@@ -58,12 +58,13 @@ export interface OpencodeApi {
   rules(folder: string): Promise<{ agents: Map<string, Rule[]>; tools: string[] }>;
   /** The models a message in this folder can run with, those of the project's own settings included. */
   models(folder: string): Promise<OpencodeModel[]>;
-  /** Adds rules after the session's own. */
-  addRules(folder: string, id: string, rules: Rule[]): Promise<void>;
+  /** Adds rules after the session's own, and replaces its metadata. */
+  addRules(folder: string, id: string, rules: Rule[], metadata: Record<string, unknown>): Promise<void>;
   /** OpenCode answers before it stores the message, so this proves only that it took the request. A message without a
       `model` gets the one the user's settings give the agent, else the session's, and none of the session's effort. A
-      `model` without an effort runs at its default, also where those settings give the agent one. */
-  prompt(folder: string, id: string, message: { messageId: string; agent: string; model?: { provider: string; id: string; effort?: string }; text: string }): Promise<void>;
+      `model` without an effort runs at its default, also where those settings give the agent one. `tools`, once the
+      message is stored and before its turn, replace all rules of the session: each closes or opens one whole tool. */
+  prompt(folder: string, id: string, message: { messageId: string; agent: string; model?: { provider: string; id: string; effort?: string }; tools?: Record<string, boolean>; text: string }): Promise<void>;
   abort(folder: string, id: string): Promise<void>;
   /** The sessions at work, and what waits for the user, in this folder. */
   state(folder: string): Promise<{ running: string[]; approvals: Approval[]; questions: Question[] }>;
@@ -90,17 +91,19 @@ export interface OpencodeServer {
   /** Runs `work` with the server, which is started when none runs. Only for the user's start, send, stop or answer, in
       `folder`. The server is not stopped while `work` runs. Throws RpcUnavailable, with the reason, when it cannot run. */
   use<T>(folder: string, work: (api: OpencodeApi) => Promise<T>): Promise<T>;
-  /** The models that the user's global OpenCode settings and sign-ins offer. Only for the user's press: it starts the
-      server when none runs. It names no folder, so OpenCode loads the server's own empty one, and no project's settings
-      but those it looks for in the folders above that one. OpenCode works the list out once for each run of its server, so
-      a provider added since shows only after the next quiet stop, which this does not put off. */
-  models(): Promise<OpencodeModel[]>;
+  /** The models that the user's global OpenCode settings and sign-ins offer. Only for the user's press. OpenCode works the
+      list out once for each run of its server, so this starts the server, again when it runs and nothing runs, waits or is
+      under way in it; `old`: something did, and the list is that run's. It names no folder, so OpenCode loads the server's
+      own empty one, and no project's settings but those it looks for in the folders above that one. */
+  models(): Promise<{ models: OpencodeModel[]; old: boolean }>;
   /** The server when it runs, for reading the state of the folders it was used in. */
   current(): Pick<OpencodeApi, "state"> | undefined;
   /** The folders of the server that still runs from before a restart of this app, once that is known; none without one, or
       when it does not answer. */
   readonly found: Promise<string[]>;
   onChange(listener: (change: ServerChange) => void): () => void;
+  /** Keeps the server for as long as `check` says so: a message it took may not be stored yet, and nothing it says shows that. */
+  keepWhile(check: () => boolean): void;
 }
 
 /** Holds the server's password and nothing else. */
@@ -110,7 +113,7 @@ export const passwordFile = (dataDir: string) => join(resolve(dataDir), "opencod
 export const privateFiles = (dataDir: string) => [passwordFile(dataDir), join(resolve(dataDir), "opencode-server.log")];
 
 const LEAST = [1, 18, 32]; // the oldest version whose routes and database this app knows
-const WAITS = { start: 30_000, answer: 30_000, models: 15_000, quiet: 10 * 60_000, look: 60_000, stop: 10_000, silence: 35_000, again: 1_000 }; // ms
+const WAITS = { start: 30_000, answer: 30_000, models: 15_000, quiet: 10 * 60_000, look: 60_000, stop: 10_000, silence: 35_000, again: 1_000, rest: 2_000 }; // ms
 const ABORTED = "MessageAbortedError"; // a turn that was stopped, which says nothing of a message sent since
 const EVENTS = /^(session\.(status|idle|error)|permission\.|question\.)/;
 
@@ -152,7 +155,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   const waits = { ...WAITS, ...given }, root = resolve(dataDir);
   const keptFile = join(root, "opencode-server.json"), [keyFile, logFile] = privateFiles(dataDir) as [string, string], workFolder = join(root, "opencode");
   const listeners = new Set<(change: ServerChange) => void>();
-  let kept: Kept | undefined, password = "", connected = false, inHand = 0, heard = Date.now();
+  let kept: Kept | undefined, password = "", connected = false, inHand = 0, heard = Date.now(), used = 0, needed = () => false;
 
   const tell = (change: ServerChange) => { for (const listener of listeners) listener(change); };
   const isOurs = async (server: Kept) => await startOf(server.pid) === server.started;
@@ -338,16 +341,24 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   // The next use starts the version that is installed then, with the settings as they are then.
   async function stopQuiet() {
     if (!connected || inHand || Date.now() - heard < waits.quiet) return;
-    if (!await isQuiet()) { heard = Date.now(); return; }
+    if (!await end()) heard = Date.now();
+  }
+  /** Ends the server when nothing runs, waits or is under way in it, and says whether it did. Only inside `alone`, so a use that
+      comes meanwhile has asked nothing of it yet, and gets the next one. `mine`: the uses in hand that are the caller's own. */
+  async function end(mine = 0): Promise<boolean> {
+    const last = heard, server = kept!;
+    // A message that was just stored has a turn that may not show yet.
+    if (inHand > mine || Date.now() - used < waits.rest || needed() || !await isQuiet()) return false;
     // Something may have come while it was asked.
-    if (inHand || Date.now() - heard < waits.quiet || !await isOurs(kept!)) return;
-    const server = kept!;
+    if (inHand > mine || heard !== last || !await isOurs(server)) return false;
     await request("POST", "/global/dispose");
     // It may have ended by itself meanwhile, and its number may be another program's now.
-    if (!await isOurs(server)) return forget();
+    if (!await isOurs(server)) { forget(); return true; }
     process.kill(server.pid, "SIGTERM");
     for (const until = Date.now() + waits.stop; await isOurs(server) && Date.now() < until;) await pause(50);
-    if (kept === server && !await isOurs(server)) forget();
+    if (kept !== server || await isOurs(server)) return false;
+    forget();
+    return true;
   }
   setInterval(() => void alone(stopQuiet).catch(() => {}), waits.look).unref();
 
@@ -421,9 +432,9 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
       return { agents: new Map(agents.map((agent) => [agent.name as string, rulesOf(agent.permission)])), tools };
     },
     models: async (folder) => models(loaded(folder)),
-    addRules: (folder, id, permission) => ask("PATCH", inSession(id), folder, { permission }),
-    prompt: (folder, id, { messageId: messageID, agent, model, text }) => ask("POST", `${inSession(id)}/prompt_async`, folder, { messageID, agent,
-      ...(model ? { model: { providerID: model.provider, modelID: model.id }, variant: model.effort ?? "default" } : {}), parts: [{ type: "text", text }] }),
+    addRules: (folder, id, permission, metadata) => ask("PATCH", inSession(id), folder, { permission, metadata }),
+    prompt: (folder, id, { messageId: messageID, agent, model, tools, text }) => ask("POST", `${inSession(id)}/prompt_async`, folder, { messageID, agent,
+      ...(model ? { model: { providerID: model.provider, modelID: model.id }, variant: model.effort ?? "default" } : {}), ...(tools ? { tools } : {}), parts: [{ type: "text", text }] }),
     abort: (folder, id) => ask("POST", `${inSession(id)}/abort`, folder),
     approve: (folder, id) => settle(`/permission/${encodeURIComponent(id)}/reply`, folder, { reply: "once" }),
     deny: (folder, id) => settle(`/permission/${encodeURIComponent(id)}/reply`, folder, { reply: "reject" }),
@@ -434,24 +445,32 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   // A server from before a restart of this app: its turns and cards show again without the user's doing.
   const found = alone(find).then((ours) => ours ? [...kept!.folders] : [], () => [] /* The next use says why. */);
 
-  /** Runs `work` with the server, which does not stop meanwhile. */
-  async function held<T>(work: () => Promise<T>, folder?: string): Promise<T> {
-    inHand++;
-    try {
-      await alone(async () => {
-        if (!await find()) await launch();
-        if (folder) brought(folder);
-      });
-      return await work();
-    } finally { inHand--; if (folder) heard = Date.now(); }
-  }
-
   return {
-    use: (folder, work) => held(() => work(api), folder),
-    models: () => held(() => models()),
+    async use(folder, work) {
+      inHand++;
+      try {
+        await alone(async () => {
+          if (!await find()) await launch();
+          brought(folder);
+        });
+        return await work(api);
+      } finally { inHand--; heard = used = Date.now(); }
+    },
+    async models() {
+      inHand++;
+      try {
+        const old = await alone(async () => {
+          const runs = await find() && !await end(1).catch(() => false);
+          if (!await find()) { await launch(); return false; }
+          return runs;
+        });
+        return { models: await models(), old };
+      } finally { inHand--; }
+    },
     current: () => connected ? api : undefined,
     found,
     onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    keepWhile(check) { needed = check; },
   };
 }
 

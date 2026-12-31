@@ -247,11 +247,11 @@ test("each request says how it ended, and an approval is only ever for once", as
     const rules = [{ permission: "bash", pattern: "*", action: "ask" as const }];
     await opencode.put({ agent: [{ name: "build", mode: "primary", permission: rules }], tools: ["bash", "deploy"] });
     assert.deepEqual(await api.rules(folder), { agents: new Map([["build", rules]]), tools: ["bash", "deploy"] });
-    await api.addRules(folder, id, rules);
+    await api.addRules(folder, id, rules, { mine: 1 });
     await api.prompt(folder, id, { messageId: "msg_1", agent: "plan", text: "Look at /this" });
     assert.deepEqual([await api.approve(folder, "per_1"), await api.deny(folder, "per_2"), await api.reply(folder, "que_1", [["A"]]), await api.decline(folder, "que_2")], ["done", "done", "done", "done"]);
     await api.remove(folder, id);
-    assert.deepEqual(opencode.requests().filter(({ method, path }) => method !== "GET" && !path.startsWith("/global/")).map(({ method, path, body }) => [method, path, body]), [["POST", "/session", { agent: "build" }], ["PATCH", `/session/${id}`, { permission: rules }],
+    assert.deepEqual(opencode.requests().filter(({ method, path }) => method !== "GET" && !path.startsWith("/global/")).map(({ method, path, body }) => [method, path, body]), [["POST", "/session", { agent: "build" }], ["PATCH", `/session/${id}`, { permission: rules, metadata: { mine: 1 } }],
       ["POST", `/session/${id}/prompt_async`, { messageID: "msg_1", agent: "plan", parts: [{ type: "text", text: "Look at /this" }] }],
       ["POST", "/permission/per_1/reply", { reply: "once" }], ["POST", "/permission/per_2/reply", { reply: "reject" }], ["POST", "/question/que_1/reply", { answers: [["A"]] }], ["POST", "/question/que_2/reject", undefined], ["DELETE", `/session/${id}`, undefined]]);
     await opencode.put({ refuse: { "/permission/per_1/reply": [404, { message: "not found" }], [`/session/${id}/abort`]: [400, { data: { message: "Not now" } }] }, agent: [{ name: "build", permission: [{ permission: "*", pattern: "*", action: "maybe" }] }] });
@@ -333,8 +333,10 @@ test("the models come as names only, without naming a folder, and the user's key
   await opencode.put({ providers: { providers, default: { example: KEY } } });
   const models = createOpencodeModels({ server, dataDir }), names = [{ id: "example/large/v1", label: "Large", provider: "Example Inc.", efforts: ["low", "max"] }, { id: "example/plain", label: "plain", provider: "Example Inc.", efforts: [] }];
   assert.equal(models.kept(), undefined);
+  // The server is at work, so it does not start again for the list.
+  await opencode.put({ status: { ses_a: { type: "busy" } } });
   const [read, twice] = await Promise.all([models.read(), models.read()]);
-  assert.deepEqual([read.models, twice], [names, read]);
+  assert.deepEqual([read.models, read.old, twice], [names, true, read]);
   const asked = () => opencode.requests().filter(({ path }) => path === "/config/providers");
   assert.deepEqual(asked().map(({ folder }) => folder), [folder, undefined]); // the two presses read it once
   assert.deepEqual(server.current() && await server.use(folder, (api) => api.models(folder)), names);
@@ -360,4 +362,41 @@ test("a press for the models starts the server, brings no folder in, and does no
   await assert.rejects(server.models(), /a form this app does not know/);
   assert.deepEqual([opencode.starts().length, kept().folders], [1, []]);
   await until(() => server.changes.includes("lost"));
+});
+
+test("a press for the models starts the server again only when nothing runs, waits or is under way in it", async (t) => {
+  const { folder, opencode, app } = world(t), server = app({ rest: 50 }), offer = () => opencode.put({ providers: { providers: [] } });
+  const rest = () => new Promise((done) => setTimeout(done, 60)), running = () => opencode.starts().map(({ pid }) => isRunning(pid));
+  await server.use(folder, offer);
+  assert.deepEqual([(await server.models()).old, running()], [true, [true]]); // a use ended just now
+  let needed = true;
+  server.keepWhile(() => needed);
+  await rest();
+  assert.deepEqual([(await server.models()).old, running()], [true, [true]]); // a message it took may not be stored yet
+  needed = false;
+  for (const state of [{ status: { ses_a: { type: "busy" } } }, { status: {}, permission: [{ id: "per_1", sessionID: "ses_a", permission: "bash", patterns: [], metadata: {} }] }]) {
+    await opencode.put(state); await rest();
+    assert.deepEqual([(await server.models()).old, running()], [true, [true]]);
+  }
+  await opencode.put({ permission: [] });
+  let done!: () => void;
+  const use = server.use(folder, () => new Promise<void>((end) => { done = end; }));
+  await rest();
+  assert.deepEqual([(await server.models()).old, running()], [true, [true]]); // one is in hand
+  done(); await use; await rest();
+  // A use that comes while it looks is a reason to leave it on.
+  const looks = server.models(), started = server.use(folder, async (api) => api.server);
+  assert.deepEqual([(await looks).old, (await started).startsWith(`${opencode.starts()[0]!.pid} `), running()], [true, true, [true]]);
+  await rest();
+  // At rest it starts again, and a use that comes once it stops gets the new one.
+  opencode.behave({ providers: { providers: [{ id: "new", models: { one: {} } }] } });
+  const press = server.models();
+  await until(() => opencode.requests().some(({ path }) => path === "/global/dispose"));
+  const name = await server.use(folder, async (api) => api.server), { models, old } = await press;
+  assert.deepEqual([models.map(({ id }) => id), old], [["new/one"], false]);
+  assert.deepEqual([running(), server.changes.includes("lost")], [[false, true], true]);
+  assert.ok(name.startsWith(`${opencode.starts()[1]!.pid} `));
+  // One that cannot be stopped is asked as it is.
+  await offer(); await opencode.put({ refuse: { "/global/dispose": [500, {}] } }); await rest();
+  assert.deepEqual([(await server.models()).old, running()], [true, [false, true]]);
 });

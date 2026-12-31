@@ -710,6 +710,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const setAsideAfter: typeof setNotWaiting = (conversation, asked) => { try { setNotWaiting(conversation, asked); } catch { console.warn("That an answered reply no longer waits could not be saved."); } };
   // The user's one list of what needs them (for-you.ts), with the graph the screen draws.
   const choices = new ForYouChoices(dataDir), forYou = createForYou({ graph: graph.read, read: ({ agent, id }) => agents[agent].read(id), mailbox, decisions: questions, store: choices,
+    undelivered: () => opencodeConversations.undelivered().map(({ id, title, queued, ...rest }) => ({ ...rest, session: sideOf({ agent: "opencode", id }), title: names.get("opencode", id) ?? title,
+      queued: queued.map(({ messageId, from, text }) => ({ requestId: messageId, from: from as Side, text })) })),
     notWaiting: setNotWaiting, answered: setAsideAfter,
     dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"),
     notes: () => assistant.notes(), settle: (matters) => assistant.settle(matters) });

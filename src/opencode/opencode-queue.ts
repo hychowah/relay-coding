@@ -24,8 +24,9 @@ export interface OpencodeQueue {
   hold(id: string): void;
   /** The user lets it go on. A message that may have arrived is only looked for; it is never sent again by this. */
   goOn(id: string): void;
-  /** The user takes a message out, unsent. False when it is on its way or gone. Throws when it cannot be saved, as `goOn`. */
-  remove(id: string, messageId: string): boolean;
+  /** The user takes a message out, unsent. False when it is on its way or gone. Throws when it cannot be saved, as `goOn`.
+      With `rest`, what a stop for that message held back stays stopped, for this reason. */
+  remove(id: string, messageId: string, rest?: string): boolean;
   onChange(id: string, listener: () => void): () => void;
 }
 
@@ -70,9 +71,9 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
     catch { console.warn("That messages to an OpenCode session stopped could not be saved."); }
   }
   /** Takes a message out, with its text, and what stopped the queue when that was about it. Throws when it cannot be saved. */
-  function drop(id: string, messageId: string) {
+  function drop(id: string, messageId: string, rest?: string) {
     const { stopped, queued } = store.get(id)!;
-    keep(id, { queued: queued.filter((one) => one.messageId !== messageId), ...(stopped && stopped.about !== messageId ? { stopped } : {}) });
+    keep(id, { queued: queued.filter((one) => one.messageId !== messageId), ...(!stopped ? {} : stopped.about !== messageId ? { stopped } : rest ? { stopped: { reason: rest, at: stopped.at } } : {}) });
     unsureSince.delete(messageId);
   }
   /** The message's fate is known. When that cannot be saved it is found again at the next try, by its id. */
@@ -180,10 +181,10 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
       keep(id, { queued });
       void go(id);
     },
-    remove(id, messageId) {
+    remove(id, messageId, rest) {
       const kept = store.get(id);
       if (!kept?.queued.some((one) => one.messageId === messageId) || (going.has(id) && kept.queued[0]!.messageId === messageId)) return false;
-      drop(id, messageId);
+      drop(id, messageId, rest);
       void go(id);
       return true;
     },

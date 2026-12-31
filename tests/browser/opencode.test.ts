@@ -255,3 +255,25 @@ test('messages of other sessions wait at the message box, and one that is held a
   await queue.waitFor({ state: 'detached' });
   assert.deepEqual([sent(), s.failures], [['Check the first map.', 'Check the <b>second</b> map.'], []]);
 });
+
+test('messages to a session that was archived stand on a card of their own, each with its sender and only Remove', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, at = Date.now() - 1_000, id = opencodeId('ses', 1), store = opencodeStore(join(s.dir, 'opencode')), session = { title: 'Trail notes', folder: join(s.dir, 'repo'), at };
+  store.session(id, session);
+  store.message(id, 1, at, { role: 'assistant', time: { created: at } }, [{ type: 'text', text: 'Working' }]);
+  for (const text of ['Check the <b>first</b> map.', 'Check the second map.']) assert.equal(await s.take(id, { messageId: randomUUID(), from: s.sides.lead, text, resume: true }), 'queued');
+  store.session(id, { ...session, archived: at });
+  // It stops at its next try, without the user.
+  await page.waitForTimeout(11_000);
+  await s.openGraph();
+  await page.getByRole('button', { name: /^You, / }).click();
+  const card = await decide(page, '2 messages cannot reach “Trail notes”, which is archived in OpenCode');
+  await card.getByText('Check the <b>first</b> map.').waitFor();
+  assert.equal(await card.getByText('From the Repo orchestrator').count(), 2);
+  assert.deepEqual(await card.getByRole('button').allTextContents(), ['Remove', 'Remove']);
+  if (process.env.SHOTS) await card.screenshot({ path: join(process.env.SHOTS, 'mail-archived.png') });
+  await card.getByRole('button', { name: 'Remove' }).first().click();
+  const left = await decide(page, 'A message cannot reach “Trail notes”, which is archived in OpenCode');
+  await left.getByRole('button', { name: 'Remove' }).click();
+  await left.waitFor({ state: 'detached' });
+  assert.deepEqual(s.failures, []);
+});

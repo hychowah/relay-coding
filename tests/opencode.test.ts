@@ -429,6 +429,46 @@ test("another session's message waits for a terminal's turn without starting a s
   assert.deepEqual([await texts(url(1)), opencode.starts().length > 0], [["After it."], true]);
 });
 
+test("messages that wait for a session that was archived or deleted ask the user, with the sender and the reason, and can only be removed", async (t) => {
+  const { dir, repo, store, json, say, take, listing } = await setUp(t), at = Date.now(), sender = randomUUID();
+  transcript(dir, "claude", sender, claudeLines.map((line) => ({ ...line, cwd: repo })));
+  const mail = (text: string) => ({ messageId: randomUUID(), from: `claude:${sender}`, text, resume: true }), first = mail("Look at the map."), second = mail("And the list.");
+  store.session(ses(1), { title: "Trail notes", folder: repo, at });
+  store.message(ses(1), 1, at, { role: "assistant", time: { created: at } }, [{ type: "text", text: "Working" }]);
+  for (const one of [first, second]) assert.equal(await take(ses(1), one), "queued");
+  assert.deepEqual(await say(`${url(1)}/queue`, { hold: true }), [200, { ok: true }]);
+  const cards = async () => (await json("/api/graph")).forYou.decisions.filter(({ session }: any) => session === `opencode:${ses(1)}`);
+  assert.deepEqual((await cards()).map(({ kind }: any) => kind), ["held"]);
+
+  store.session(ses(1), { title: "Trail notes", folder: repo, at, archived: at });
+  const [card, ...others] = await cards();
+  assert.deepEqual([card.kind, card.says, others], ["undelivered", "2 messages cannot reach “Trail notes”, which is archived in OpenCode", []]);
+  assert.match(card.reason, /^The session is archived, so it takes no messages\. /);
+  assert.deepEqual(card.queued.map(({ requestId, text }: any) => [requestId, text]), [first, second].map(({ messageId, text }) => [messageId, text]));
+  for (const { sender } of card.queued) assert.match(sender, /^(“.+”|a Claude Code session)$/);
+  assert.equal((await json("/api/graph")).forYou.count, 1);
+  // Off the list it would keep the texts out of sight.
+  assert.equal((await say("/api/for-you/dismiss", { id: card.id }))[0], 409);
+  // Let go on, they stop at the first one. Without that one the other is on the same card at once, and no try was made.
+  assert.equal((await say(`${url(1)}/queue`, { hold: false }))[0], 200);
+  for (let tries = 0; tries < 100 && (await cards())[0]?.at === card.at; tries++) await new Promise((done) => setTimeout(done, 20));
+  const { at: since } = (await cards())[0];
+  assert.notEqual(since, card.at);
+  assert.equal((await say(`${url(1)}/withdraw`, { requestId: first.messageId }))[0], 200);
+  const [left] = await cards();
+  assert.deepEqual([left.id, left.at, left.says, left.queued.length], [card.id, since, "A message cannot reach “Trail notes”, which is archived in OpenCode", 1]);
+
+  // Back in OpenCode's list, the messages wait there again.
+  store.session(ses(1), { title: "Trail notes", folder: repo, at });
+  assert.deepEqual([(await cards()).map(({ kind }: any) => kind), (await listing()).sessions.some(({ held }: any) => held)], [["held"], true]);
+  assert.match((await json(url(1))).session.messageQueue.error, /^This session was archived or deleted while they waited/);
+  store.write((database) => database.prepare("DELETE FROM session WHERE id = ?").run(ses(1)));
+  const [gone] = await cards();
+  assert.deepEqual([gone.kind, gone.says], ["undelivered", "A message cannot reach an OpenCode session, which is no longer in OpenCode"]);
+  assert.equal((await say(`${url(1)}/withdraw`, { requestId: second.messageId }))[0], 200);
+  assert.deepEqual(await cards(), []);
+});
+
 test("another session's message waits while OpenCode waits for the user's approval", async (t) => {
   const { started, put, until, texts, take, say } = await setUp(t), path = await started(), id = path.split("/").at(-1)!;
   await put({ status: { [id]: { type: "busy" } }, permission: [{ id: "per_1", sessionID: id, permission: "webfetch", patterns: ["https://example.org"], metadata: {}, always: [] }] });

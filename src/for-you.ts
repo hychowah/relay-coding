@@ -1,6 +1,7 @@
 // The user's one list, For you: everything that needs them, each matter once, in the order to deal with it. The screen's
 // list, the number on You, the one on Graph and a hidden workspace's all come from here. What waits comes from the graph
-// (session-graph.ts) and from each asking session's own snapshot (session-asks.ts), and what the page assistant said of it
+// (session-graph.ts), from each asking session's own snapshot (session-asks.ts) and, for messages to a session that no list
+// has any more, from OpenCode's queue, and what the page assistant said of it
 // or found besides, from its notes (assistant-notes.ts). Whether an answer may go is decided when it is sent, through
 // decisions.ts.
 import type { Opened } from "./agent-conversations.ts";
@@ -26,6 +27,8 @@ type What =
   | { kind: "handover" }
   /** With `instead` it cannot go on, and the user can only put it away: nobody else can go on for it. */
   | { kind: "stopped"; replyRevision: number }
+  /** Messages of other sessions whose session is gone. They can only be removed, with the queue's own `withdraw`. */
+  | { kind: "undelivered"; name: string; reason: string; queued: { requestId: string; sender: string; text: string }[] }
   /** What the assistant found: `quote` is in `text`, which the session wrote. Its answers are the assistant's (`explained`), and `about` has every session it is about. */
   | { kind: "found"; source: string; quote: string; text: string; about: Side[] };
 /** One matter that needs the user. */
@@ -48,6 +51,10 @@ export interface ForYou { decisions: Decision[]; count?: number }
     `tells`: a new decision shows on the graph by itself. */
 export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"> & { workspaces: (GraphWorkspace & { waiting?: number })[]; forYou: ForYou; catchUp?: CatchUp; asks?: true; tells: boolean };
 
+/** Messages that wait for a session that no list has any more, since `at`. `archived`: its agent still has it.
+    `unsure`: the first may have arrived before. */
+export interface Undelivered { session: Side; at: number; title?: string; archived: boolean; unsure: boolean; queued: { requestId: string; from: Side; text: string }[] }
+
 /** What one asking session's snapshot says; none when it could not be read. */
 export type Asking = ReturnType<typeof asksIn>;
 interface Facts {
@@ -59,6 +66,7 @@ interface Facts {
   justAnswered: Decisions["justAnswered"];
   saved: Pick<ForYouChoices, "later" | "dismissed">;
   notes: ShownNotes;
+  undelivered: Undelivered[];
 }
 /** `covers`: by a decision's id, what the assistant found that is the same matter, and so is not listed. */
 interface Listed { decisions: Decision[]; covers: Map<string, Quoted[]> }
@@ -108,7 +116,7 @@ const SPOKEN: What["kind"][] = ["question", "reply", "project", "stopped", "foun
 const stoppedAnswers = ({ session, instead }: Pick<Decision, "session" | "instead">) => [...(instead ? [] : ["Continue"]), session.startsWith("orchestrator:") ? "Close" : "Mark as finished"];
 
 /** The list those facts make, for some of the graph's `waiting`. */
-export function forYouOf({ waiting, graph, asking, questions, stands, justAnswered, saved, notes }: Facts): Listed {
+export function forYouOf({ waiting, graph, asking, questions, stands, justAnswered, saved, notes, undelivered }: Facts): Listed {
   const blocking = blockers(graph.projects), isLost = (kind: What["kind"], session: Side) => { const instead = insteadIn(graph.projects, { kind, session }); return !!instead && !instead.to; };
   const found: Decision[] = [];
   const add = (decision: Decision) => {
@@ -146,6 +154,9 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
     }
   }
   requests.forEach(add);
+  for (const { session, at, title, archived, unsure, queued } of undelivered) add({ kind: "undelivered", id: `${session}:undelivered`, session, at, name: title ?? "OpenCode session",
+    reason: `${archived ? "The session is archived, so it takes no messages." : "OpenCode does not have the session any more."}${unsure ? " The first message may have arrived before that." : ""} Remove deletes a message here. Its sender is not told.`,
+    says: `${queued.length === 1 ? "A message" : `${queued.length} messages`} cannot reach ${title ? `“${short(title)}”` : "an OpenCode session"}, which is ${archived ? "archived" : "no longer"} in OpenCode`, queued: queued.map(({ requestId, from, text }) => ({ requestId, sender: senderIn(graph, from), text })) });
   // What the assistant found shows only while it is no matter that is here already, or that the user settled: its text is
   // the one that asks, or the words are the same, also as in another of its own. Two sessions never share a matter. Once the user wrote to the session, the next check says whether it still holds.
   const covers = new Map<string, Quoted[]>(), present = new Map(graph.projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).map(({ key, conversation }) => [key, conversation]));
@@ -195,8 +206,8 @@ export type NotDone = { refused: Refusal | "moved" } | { ask: AskRefusal };
  * `dismissAsk` ends a need of another project. `notes` are the assistant's, without what is of a hidden project, and
  * `settle` keeps what it says of these words off the list for good. Listing starts and sends nothing.
  */
-export function createForYou({ graph, read, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk, notes, settle }: {
-  graph: () => Promise<Graph>; read: (conversation: Conversation) => Promise<Pick<Opened, "listed" | "page"> | undefined>; mailbox: Pick<MailboxLog, "read">;
+export function createForYou({ graph, read, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk, notes, settle }: {
+  graph: () => Promise<Graph>; read: (conversation: Conversation) => Promise<Pick<Opened, "listed" | "page"> | undefined>; undelivered: () => Undelivered[]; mailbox: Pick<MailboxLog, "read">;
   decisions: Decisions; store: ForYouChoices;
   notWaiting: (conversation: Conversation, asked: string) => void; answered: (conversation: Conversation, asked: string) => void; dismissFollowUp: (conversation: Conversation, requestId: string) => Promise<void>;
   dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>;
@@ -215,10 +226,10 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
       if (opened) asking.set(session, asksIn(opened, agentNames[conversation.agent]));
     }));
     const facts = { graph: shown, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
-    const { decisions: listed, covers } = forYouOf({ ...facts, waiting, notes: said });
+    const { decisions: listed, covers } = forYouOf({ ...facts, waiting, notes: said, undelivered: undelivered() });
     const catchUp = catchUpOf(shown, listed, said);
     const answer: ScreenGraph = { ...shown, ...(catchUp ? { catchUp } : {}), ...(said.on ? { asks: said.on } : {}), tells: store.tells, forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
-      workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [], notes: NONE }).decisions); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
+      workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [], notes: NONE, undelivered: [] }).decisions); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
     return { answer, asking, conversations, covers };
   }
   /** The decision as it stands now, or why there is none. */
@@ -260,6 +271,7 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
         const ask = await dismissAsk({ id: decision.ask.id, rev: decision.ask.rev, session: `${conversation!.agent}:${conversation!.id}` });
         return ask && { ask };
       }
+      case "undelivered": return { refused: "gone" }; // off the list it would keep its texts for good, out of sight
       // Only Codex's question can be set aside with nothing said; Antigravity waits for its own.
       case "follow-up": if (conversation!.agent === "codex") { await dismissFollowUp(conversation!, decision.requestId); return; } break;
     }
@@ -271,7 +283,7 @@ export function createForYou({ graph, read, mailbox, decisions, store, notWaitin
     /** The graph and the decisions this app knows by itself, for the assistant. */
     async known(): Promise<Known> {
       const { answer: { forYou, ...graph }, asking } = await look(async () => NONE);
-      return { graph, decisions: forYou.decisions.flatMap((decision) => decision.kind === "handover" ? [] : [knownOf(decision, asking.get(decision.session))]) };
+      return { graph, decisions: forYou.decisions.flatMap((decision) => decision.kind === "handover" || decision.kind === "undelivered" ? [] : [knownOf(decision, asking.get(decision.session))]) };
     },
     /** To the end of the list. Throws when that cannot be saved. */
     async later(id: string): Promise<NotDone | undefined> {

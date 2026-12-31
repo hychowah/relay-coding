@@ -25,6 +25,9 @@ export interface OpencodeConversations extends AgentConversations {
   setSettings(id: string, change: Parameters<OpencodeDrive["choose"]>[1]): "done" | "missing" | { refused: string };
   /** The messages of other sessions, which go by the same rules. */
   queue: Omit<OpencodeQueue, "waiting" | "first" | "onChange">;
+  /** The messages that stopped because OpenCode shows their session no more: no list and no page has it, so only this does.
+      `archived`: OpenCode still has it, with that `title`. `unsure`: the first message may have arrived before. */
+  undelivered(): { id: string; at: number; archived: boolean; title?: string; unsure: boolean; queued: { messageId: string; from: string; text: string }[] }[];
 }
 
 // An answer that is not finished counts as working only this long after the session or a subagent of it last wrote: an
@@ -42,6 +45,7 @@ const NOTES: Record<NonNullable<OpencodeNext["state"]> | "none", string> = {
   dropped: "Another program changed this session after you chose here, so your choice was dropped.",
   stuck: "OpenCode did not leave Ask first, so this session still asks. For another mode, start a new session.",
 };
+const WAS_GONE = "This session was archived or deleted while they waited. They wait until you choose Go on";
 // Messages first read for a row's latest reply; the whole page only when none of them holds one.
 const REPLY_WITHIN = 10;
 
@@ -174,6 +178,19 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
     },
 
     send: (id, message) => queue.first(id, () => send(id, message)),
-    queue,
+    queue: { ...queue, remove(id, messageId) {
+      let gone = false;
+      try { gone = !opencode.session(root, id); } catch { /* The next try says why it cannot be read. */ }
+      return queue.remove(id, messageId, gone ? WAS_GONE : undefined);
+    } },
+    undelivered: () => queued.ids().flatMap((id) => {
+      const waiting = queue.waiting(id);
+      if (!waiting?.stopped) return [];
+      try {
+        if (opencode.session(root, id)) return [];
+        const title = opencode.archivedTitle(root, id);
+        return [{ id, at: waiting.stopped.at, archived: title !== undefined, ...(title ? { title: oneLine(title, 200) } : {}), unsure: !!waiting.stopped.look, queued: waiting.queued }];
+      } catch { return []; } // nobody can say now whether it is gone
+    }),
   };
 }

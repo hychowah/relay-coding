@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Block } from "../src/blocks.ts";
 import { createDecisions } from "../src/decisions.ts";
-import { createForYou } from "../src/for-you.ts";
+import { createForYou, type Undelivered } from "../src/for-you.ts";
 import type { ShownNotes } from "../src/assistant-notes.ts";
 import type { Explained, Quoted } from "../src/assistant-report.ts";
 import type { AskedQuestion } from "../src/mailbox-log.ts";
@@ -23,21 +23,22 @@ function world(t: TestContext) {
   const waiting: GraphWaiting[] = [], away: GraphWaiting[] = [], questions: AskedQuestion[] = [], pages = new Map<string, any>(), waitsFor = new Map<string, string>();
   const state = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [], present: string[] = [], matters: Quoted[] = [];
   const stands = new Map<string, object>(), cut = new Map<string, Instead>(); // a session's state and title, and which cannot get a message
-  const lead: { id?: string } = {}, unsaved = { settle: false };
+  const undelivered: Undelivered[] = [], lead: { id?: string } = {}, unsaved = { settle: false };
   const notes: ShownNotes = { projects: {}, accounts: {}, explained: {}, found: [] };
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
     mailbox: { question: (id) => questions.find((question) => question.id === id) } });
   const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys(), ...present])].filter((key) => !key.startsWith("orchestrator:"));
-  const list = (store = new ForYouChoices(dir)) => createForYou({ decisions, store,
+  const list = (store = new ForYouChoices(dir)) => createForYou({ decisions, store, undelivered: () => undelivered,
     graph: async () => ({ ...(state.incomplete ? { incomplete: true } : {}), waiting: waiting.filter(({ kind, ...item }) => kind !== "question" || decisions.stands((item as any).id) !== "settled"), waitingHidden: new Map([["orchestrator:/srv/hidden", away]]),
       projects: [{ key: "orchestrator:/srv/one", name: "One", ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id }, status: "idle", instead: cut.get("orchestrator:/srv/one") } } : {}), sessions: known().map((key) => ({ key, ...stands.get(key), instead: cut.get(key), conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
+      quiet: [],
       workspaces: [{ key: "orchestrator:/srv/one" }, { key: "orchestrator:/srv/hidden", hidden: true }] }) as any,
     read: async ({ agent, id }) => pages.get(`${agent}:${id}`), mailbox: { read: () => ({ questions }) as any },
     notWaiting: (_, id) => { aside.push(id); }, answered: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; },
     notes: async () => ({ ...notes, found: notes.found.filter(({ quote }) => !matters.some((one) => one.quote === quote)) }), settle: (some) => { if (unsaved.settle) throw new Error("The disk is full"); matters.push(...some); } });
   const forYou = list();
   const of = (key: string) => ({ agent: key.split(":")[0] as "claude", id: key.split(":")[1]! });
-  return { stands, cut, lead, unsaved, notes, matters, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
+  return { stands, cut, undelivered, lead, unsaved, notes, matters, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
     session: (agent = "claude") => `${agent}:${randomUUID()}`,
     question(session: string, at: number, text: string) {
       const id = randomUUID();
@@ -455,4 +456,13 @@ test("an orchestrator that is cut off can only be closed", async (t) => {
   w.cut.set(role, { why: "folder-gone" });
   w.stop(role, 20);
   assert.deepEqual((await w.forYou.known()).decisions.map(({ answers }) => answers), [["Close"]]);
+});
+
+test("messages for a session that is gone are one matter, which says when the first may have arrived and cannot be dismissed", async (t) => {
+  const { undelivered, forYou } = world(t), from = "claude:11111111-1111-4111-8111-111111111111";
+  undelivered.push({ session: "opencode:ses_1", at: 5, archived: false, unsure: true, queued: [{ requestId: "m1", from, text: "Look." }] });
+  const { decisions: [card, ...others], count } = (await forYou.read()).forYou;
+  assert.deepEqual([card!.kind, card!.at, card!.says, others, count], ["undelivered", 5, "A message cannot reach an OpenCode session, which is no longer in OpenCode", [], 1]);
+  assert.match((card as { reason: string }).reason, /The first message may have arrived before that\./);
+  assert.deepEqual([await forYou.dismiss(card!.id), (await forYou.read()).forYou.count, (await forYou.known()).decisions], [{ refused: "gone" }, 1, []]);
 });

@@ -42,7 +42,7 @@ export function waitingWords({ forYou: { count, decisions }, workspaces }) {
 
 /** `news` is what useNews gave. `sessions` has each session with its name, by key. */
 export function GraphNote({ graph, news: { item, clear, close }, sessions, app, stamp }) {
-  const { count, decisions } = graph.forYou, found = item && sessions.get(item.session), project = item && !found && graph.projects.find(({ key }) => key === item.session);
+  const { count, decisions } = graph.forYou, found = item && (item.kind === 'undelivered' ? { name: item.name } : sessions.get(item.session)), project = item && !found && graph.projects.find(({ key }) => key === item.session);
   const see = (open) => { clear(); app.pick({ kind: 'you', ...(open ? { open } : {}) }); };
   if (found || project) return html`<${Brief} key=${item.id} item=${item} session=${found?.session} name=${found?.name ?? project.name} from=${found?.project ?? project.name} orchestrates=${found?.orchestrates} app=${app} stamp=${stamp}
     all=${decisions.length > 1 && `See all ${decisions.length}`} see=${() => see()} open=${() => see(matterOf(item))} close=${close} />`;

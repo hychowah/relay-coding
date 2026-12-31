@@ -110,7 +110,7 @@ export function FollowUp({ approval, session, app, dismissed, hold, failed }) {
 }
 
 /** The messages that wait to go into a conversation, or that stopped, and why. OpenCode's come from other sessions, so the
-    user can make them wait (`canHold`), which lets the user's own message go first. */
+    user can make them wait (`canHold`), which lets the user's own message go first. `sender`: who wrote one, where the card does not say it. */
 export function MessageQueue({ queue, path, refresh }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const post = async (action, input) => {
@@ -125,10 +125,10 @@ export function MessageQueue({ queue, path, refresh }) {
     ${queue.canHold && html`<button type="button" class=${queue.error ? 'primary' : 'ghost'} disabled=${busy || (!!queue.error && !!queue.sending)}
       title=${queue.error ? '' : 'Keep these messages until you choose Go on, so that yours can go first'} onClick=${() => post('queue', { hold: !queue.error })}>${queue.error ? 'Go on' : 'Hold'}</button>`}
     ${queue.error && html`<span class="error"> ${queue.error}</span>`}
-    <ol>${queue.queued.map(({ requestId, text }) => html`<li key=${requestId}>
+    <ol>${queue.queued.map(({ requestId, sender, text }) => html`<li key=${requestId}>
       <button class="ghost" type="button" disabled=${busy || queue.sending === requestId}
         onClick=${() => post('withdraw', { requestId })}>${queue.sending === requestId ? 'Sending…' : 'Remove'}</button>
-      <span>${text}</span></li>`)}</ol>
+      <span>${sender && html`<small class="quiet">From ${sender}</small><br />`}${text}</span></li>`)}</ol>
     ${error && html`<p class="error" role="alert">${error}</p>`}
   </div>`;
 }

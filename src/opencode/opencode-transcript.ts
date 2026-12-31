@@ -126,6 +126,12 @@ export const session = (root: string, id: string): Session | undefined => read(r
   return row && sessionOf(database, row);
 });
 
+/** The title of an archived session, empty without one; nothing when OpenCode has no archived session of that id. */
+export const archivedTitle = (root: string, id: string): string | undefined => read(root, undefined, (database) => {
+  const row = database.prepare("SELECT title FROM session WHERE id = ? AND time_archived IS NOT NULL").get(id);
+  return row && str(row.title);
+});
+
 /** When a direct subagent of the session last wrote (ms), or 0. */
 export const subagentsWroteAt = (root: string, id: string): number => read(root, 0, (database) =>
   database.prepare(`${SESSIONS} WHERE s.parent_id = ?`).all(id).reduce((last, row) => Math.max(last, sessionOf(database, row)?.lastWriteAt ?? 0), 0));

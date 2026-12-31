@@ -215,7 +215,11 @@ function Request({ item, session, name, app, stamp, below, hold, failed, writing
 const Handover = ({ takeover, see }) => html`<p>${saysOf(takeover)}</p>${takeover.problem && html`<p class="asked">${takeover.problem}</p>`}
   <div class="actions" key="actions"><button type="button" class="primary" onClick=${see}>See what it needs</button></div>`;
 
-const BODIES = { question: Question, found: Found, project: Project, stopped: Stopped, handover: Handover };
+// Messages of other sessions whose session is gone: nothing goes on, so each has only Remove.
+const Undelivered = ({ item: { session: key, at, reason, queued }, app }) => html`<p class="when">Since ${time(at)}</p>
+  <${MessageQueue} queue=${{ queued, error: reason }} path=${pathOf({ conversation: { agent: 'opencode', id: key.slice(key.indexOf(':') + 1) } })} refresh=${app.reloadBar} />`;
+
+const BODIES = { undelivered: Undelivered, question: Question, found: Found, project: Project, stopped: Stopped, handover: Handover };
 const LONG = 140; // characters of a heading that still reads as one
 
 // What the assistant says of an approval stands under the request and its buttons, folded on a phone, so it can neither hide them nor pass for them.
@@ -248,7 +252,7 @@ function Decision({ item, place, where, see, session, app, told, ...own }) {
   const says = headOf(item), other = !isLost(item) && ((item.kind === 'question' && item.choices.length > 0) || (item.kind === 'reply' && !!item.explained?.answers) || (item.kind === 'stopped' && !item.instead) || item.kind === 'found');
   const { explained, what } = item, approval = item.kind === 'approval';
   return html`<article class="waiting-card decision" aria-label=${approval || !explained ? item.says : explained.ask}>
-    <header><span class="from" title=${where}>${where ?? ''}</span>${see && item.kind !== 'handover' && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>
+    <header><span class="from" title=${where}>${where ?? ''}</span>${see && item.kind !== 'handover' && item.kind !== 'undelivered' && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>
     <h4 class=${says.length > LONG ? 'long' : ''}>${says}</h4>
     ${!approval && (explained ? html`<p class="why">${explained.why}</p>` : what && !told && html`<p class="why quiet">${what}</p>`)}
     ${!approval && explained && more && html`<${More} item=${item} />`}
@@ -256,7 +260,7 @@ function Decision({ item, place, where, see, session, app, told, ...own }) {
     <${BODIES[item.kind] ?? Request} item=${item} session=${session} app=${app} hold=${hold} failed=${!!returned} writing=${writing} more=${more} see=${see} ...${own} />
     ${approval && explained && html`<${OnApproval} explained=${explained} phone=${app.phone} />`}
     ${failure && html`<p class="error" role="status">${failure}</p>`}
-    ${!item.answering && html`<footer>${explained && !approval && html`<button type="button" class="ghost" aria-expanded=${more} onClick=${() => setMore(!more)}>${more ? 'Explain less' : 'Explain more'}</button>`}${other && html`<button type="button" class="ghost" aria-pressed=${writing} onClick=${() => setWriting(!writing)}>Other answer</button>`}<span class="spacer"></span>
+    ${!item.answering && item.kind !== 'undelivered' && html`<footer>${explained && !approval && html`<button type="button" class="ghost" aria-expanded=${more} onClick=${() => setMore(!more)}>${more ? 'Explain less' : 'Explain more'}</button>`}${other && html`<button type="button" class="ghost" aria-pressed=${writing} onClick=${() => setWriting(!writing)}>Other answer</button>`}<span class="spacer"></span>
       ${own.moveOn && html`<button type="button" class="ghost" disabled=${busy} title="Put it at the end of the list" onClick=${() => put('later')}>Later</button>`}
       <button type="button" class="ghost" disabled=${busy} title="Take this off your list for good. The session gets no message." onClick=${() => put('dismiss')}>Dismiss</button></footer>`}
   </article>`;
@@ -302,7 +306,7 @@ export function Brief({ item, session, name, from, orchestrates, app, stamp, all
  */
 export function Deck({ items, sessions, takeovers, app, stamp, see, below, told, first = null, opens, children }) {
   const cards = items.flatMap((item) => {
-    const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : sessions.get(item.session);
+    const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : item.kind === 'undelivered' ? { name: item.name } : sessions.get(item.session);
     return found && (item.kind !== 'handover' || takeover) ? [{ item, found, takeover: takeover?.takeover }] : [];
   });
   const { back, returned } = useHeld(), [, draw] = useState(0), current = useRef(first), seen = useRef(returned);

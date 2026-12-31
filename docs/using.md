@@ -243,7 +243,8 @@ off your list for good and sends nothing; a new question of that session comes a
   both sessions are told, or when the session takes the need out of its status before you asked. A project without an
   orchestrator has **Start orchestrator** instead, and a name the app cannot match to one project cannot be asked.
 - **Messages that wait**: what other sessions wrote to an OpenCode session does not go on without you. The card names who sent the
-  first message and why it stopped. **Go on** and **Remove** act at once.
+  first message and why it stopped. **Go on** and **Remove** act at once. When that session was archived or deleted, the card
+  names the sender of each message and has only **Remove**, without **Later** and **Dismiss**.
 - **An approval, a prompt or a reply that asks**, with the same controls as in the conversation. An approval shows the whole
   request. Two requests of one session are two decisions.
 - **A handover** or **a new orchestrator needs you**: a handover or start (below) that goes no further without you.
@@ -1206,6 +1207,8 @@ A message whose answer did not come back is not sent again: check the conversati
     then says **Messages wait for you**, and **For you** shows who sent the first one, the reason, **Go on** and **Remove**.
     When nobody can say whether a message arrived, **Go on** only looks for it; only when it did not arrive does another press send it.
     The sender has already been told that its message was accepted, so it does not hear that it stopped or that you removed it.
+    When the session is archived or deleted while messages wait, **For you** says so with a card of its own: who sent each one,
+    the reason and **Remove**. When an archived session is back in OpenCode's list, its messages wait there again.
   - **No mailbox of its own yet.** An OpenCode session cannot write to another session, ask another project or be an orchestrator, and an
     @ mention cannot choose it.
   - Subagents' and archived sessions do not show, nor do messages you undid in OpenCode.

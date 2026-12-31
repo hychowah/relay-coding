@@ -698,6 +698,39 @@ test("an answer for a session that is cut off reaches the orchestrator once, set
   assert.deepEqual(daemon.requests.map(({ short }) => short), [lead, next].map(({ id }) => id.slice(0, 8)));
 });
 
+test("a message that may have reached one orchestrator goes to no other after a restart, also one that was under way, and nothing goes without the record", async (t) => {
+  const { one, lead, next, leads, daemon, dir, send, remove, runs, restart, request } = await cutOff(t), file = join(dir, "data", "message-tries.json"), redirected = (text: string) => ({ meantFor: one.side, text: `This is for the session “One”:\n\n${text}` });
+  const role = ({ side, id }: typeof lead) => { leads(side); runs(id); };
+  role(lead);
+  remove();
+  daemon.answer(null);
+  assert.equal((await send(lead.path, redirected("Go on."))).body.unconfirmed, true);
+  restart();
+  role(next);
+  // The app ends once the daemon has the words, and its page never hears.
+  daemon.answer(() => { restart(); return { ok: true, op: "reply" }; });
+  assert.match((await send(next.path, redirected("Go on."))).body.error, /may have reached another session/);
+  assert.deepEqual(await send(next.path, redirected("Stop.")), { status: 200, body: { status: "sent" } });
+  role(lead);
+  daemon.answer({ ok: true, op: "reply" });
+  const refused = await send(lead.path, redirected("Stop."));
+  assert.deepEqual([refused.status, /may have reached another session/.test(refused.body.error)], [409, true]);
+  assert.equal((await send(lead.path, redirected("Something else."))).status, 200);
+  assert.equal(daemon.requests.length, 3);
+
+  mkdirSync(`${file}.tmp`);
+  assert.deepEqual(await send(lead.path, { text: "Your own." }), { status: 502, body: { error: "The app could not save its record of this message, so nothing was sent." } });
+  rmSync(`${file}.tmp`, { recursive: true });
+  writeFileSync(file, "{");
+  restart();
+  assert.equal((await request("/api/sessions")).status, 200);
+  const unread = await send(lead.path, { text: "Your own." });
+  assert.deepEqual([unread.status, /could not read its record.*nothing was sent\. Repair or remove message-tries\.json/.test(unread.body.error)], [502, true]);
+  assert.equal(daemon.requests.length, 3);
+  rmSync(file);
+  assert.equal((await send(lead.path, { text: "Your own." })).status, 200);
+});
+
 test("an Antigravity session whose folder is gone still gets its messages while this app keeps its process", async (t) => {
   const { dir, linked, post, request } = await graphed(t), kept = randomUUID(), rests = randomUUID(), store = antigravityStore(join(dir, "antigravity"));
   for (const id of [kept, rests]) { store.conversation(id, { title: "Third", workspace: linked }); store.steps(id, agyLines(), Date.now() - hour); }

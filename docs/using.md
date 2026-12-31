@@ -264,8 +264,11 @@ get it changes before the message goes, nothing is sent and the form says so. Wh
 the session is the orchestrator itself, the form says that nobody can get the message and has nothing to send. A draft in
 the message box stays. While a
 worker still runs in the removed folder, or when the app cannot tell, messages go to the session as always. A message that
-may have arrived in one place does not go to the other: the app tells you to look in the chat first. It remembers that
-until its server restarts. Approvals, forms, settings and comments on a design never go to the orchestrator. The message
+may have arrived in one place does not go to the other: the app tells you to look in the chat first. This holds for 7 days
+from the last try, and longer while the message still waits in a queue, also when the app's server restarts or stops in the middle of a send. A message that waited in Antigravity's queue at a
+restart counts as one that may have arrived. What you write in the
+orchestrator's own chat is a message for the orchestrator, so this does not hold it back. If the app cannot save or read its record of these
+tries, it sends none of your messages except **Ask a project**, and says why. Approvals, forms, settings and comments on a design never go to the orchestrator. The message
 box has no **Resume** then, because a session without its folder cannot run again.
 
 **Ask a project** in any session's message box does the same with what you wrote there: choose the project, read both

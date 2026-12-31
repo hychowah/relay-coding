@@ -36,7 +36,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isOrchestratorAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type OrchestratorAgent, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -691,7 +691,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
   };
-  const oneReceiver = createOneReceiver();
+  const oneReceiver = createOneReceiver(new MessageTries(dataDir));
   const questions = createDecisions({ mailbox, settled: new SettledQuestions(dataDir), queued: inQueue });
   // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.
   const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await workspaces.places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
@@ -1110,7 +1110,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const deliver = (there: () => void) => deliverTo(agent, id, { text, files, requestId: request, ...options }, there);
       if (input.projectAsk !== undefined) return deliver(delivered); // the ask keeps what may have arrived (project-asks.ts)
       const sent = await oneReceiver.send(words, request, (over) => deliver(() => { over(); delivered(); }));
-      return sent === "elsewhere" ? { kind: "refused", why: "question-closed", reason: "An earlier try may have reached another session, so this did not go to a second one. Look in the chats first" } : sent;
+      switch (sent) {
+        case "elsewhere": return { kind: "refused", why: "question-closed", reason: "An earlier try may have reached another session, so this did not go to a second one. Look in the chats first" };
+        case "unsaved": return { kind: "refused", reason: "The app could not save its record of this message, so nothing was sent" };
+        case "unreadable": return { kind: "refused", reason: "The app could not read its record of messages that may have arrived, so nothing was sent. Repair or remove message-tries.json in this app’s data folder, then send again" };
+        default: return sent;
+      }
     };
     // Who gets the words is decided again at the send. For a decision in For you its list says it (forYou.answer).
     // An answer to a session's own form is only for that session, which refuses it itself when nothing runs it.

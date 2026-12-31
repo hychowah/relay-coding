@@ -7,6 +7,7 @@ import { HOWS, SENDS, type AskRecord } from "./project-asks.ts";
 import { placeOf } from "./devices.ts";
 import { USUAL, type AssistantRecord } from "./assistant.ts";
 import { NO_NOTES } from "./assistant-notes.ts";
+import type { Side } from "./mailbox-log.ts";
 import type { VisitRecord } from "./visits.ts";
 import { AGENTS, isOrchestratorAgent, type Agent, type SessionSettings, type Target } from "./config.ts";
 
@@ -545,6 +546,55 @@ export class ProjectAsks {
   keep(record: AskRecord) {
     this.records.set(record.id, record);
     try { this.set(record); } catch { console.warn("How far an ask of another project is could not be saved."); }
+  }
+}
+
+/** One try to send the user's words (one-receiver.ts): the session they are for (`meant`), who gets them (`to`), and when.
+    `words` and `decision` are hashes, and gone once the words arrived. */
+export interface MessageTry { requestId: string; meant: Side; to: Side; at: number; words?: string[]; decision?: string }
+/** The tries that may have arrived or did. A message may be out, so a file that is there but cannot be read, or holds
+    something else, is not taken for empty: `unreadable` is then true, nothing is saved over it, and so nothing sent. */
+export class MessageTries {
+  private readonly file: string;
+  private tries: readonly MessageTry[] = [];
+  private damaged = false;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.file = join(dataDir, "message-tries.json");
+    this.load();
+  }
+
+  private load() {
+    this.damaged = false;
+    if (!existsSync(this.file)) return;
+    try {
+      const saved = JSON.parse(readFileSync(this.file, "utf8")) as MessageTry[], text = (value: unknown) => typeof value === "string";
+      if (!Array.isArray(saved) || !saved.every((one) => [one?.requestId, one?.meant, one?.to].every(text) && Number.isFinite(one.at)
+        && (one.words === undefined || (Array.isArray(one.words) && one.words.length > 0 && one.words.every(text))) && (one.decision === undefined || text(one.decision)))) throw new Error("Not the tries.");
+      this.tries = saved;
+    } catch { this.damaged = true; }
+  }
+
+  /** It looks again, so a repaired or removed file counts at once. */
+  get unreadable() {
+    if (this.damaged) this.load();
+    return this.damaged;
+  }
+
+  all() { return this.tries; }
+
+  /** Throws, with nothing changed, when it cannot be saved. */
+  set(tries: readonly MessageTry[]) {
+    if (this.damaged) throw new Error("message-tries.json could not be read"); // without a look, whose tries these would replace
+    save(this.file, tries);
+    this.tries = tries;
+  }
+
+  /** What became of a try that went, which no failed save undoes. The next save writes it too. */
+  keep(tries: readonly MessageTry[]) {
+    this.tries = tries;
+    try { this.set(tries); } catch { console.warn("What became of a message could not be saved."); }
   }
 }
 

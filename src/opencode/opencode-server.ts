@@ -14,13 +14,14 @@
 // - What runs, and which approvals and questions wait, is only in its memory, one list for each folder.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { oneLine } from "../agent-shared.ts";
 import { agentEnvironment, folderGone, inOwnScope, isConversationId, PRIVATE_PREFIX, userEnvironment } from "../config.ts";
+import { readRecord, replaceRecord } from "../saved-record.ts";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../json-rpc.ts";
 
 const run = promisify(execFile);
@@ -123,6 +124,13 @@ const EVENTS = /^(session\.(status|idle|error)|permission\.|question\.)/;
 /** What this app keeps of its server, besides the password. `started` tells its process from a later one with the same number. */
 interface Kept { port: number; pid: number; started: string; folders: string[] }
 
+function keptOf(saved: unknown): Kept {
+  if (!isTable(saved) || !Number.isInteger(saved.port) || !Number.isInteger(saved.pid) || !isText(saved.started) || !isTexts(saved.folders)) throw new Error("Not a record");
+  return saved as unknown as Kept;
+}
+// Nothing tells the user which of the OpenCode servers on this computer is this app's, so it names the one safe way to end it.
+const LOST = "This app could not read which OpenCode server it started, and that one may still run, so it starts no other. Restart the computer, which ends it, then remove opencode-server.json from this app’s data folder";
+
 /**
  * When a process started, as a text that no other process with that number has; nothing when it does not run. On Linux
  * it is the kernel's own count since the start of the computer: `ps` works a clock time out of it, which moves when the
@@ -163,8 +171,7 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
   const tell = (change: ServerChange) => { for (const listener of listeners) listener(change); };
   const isOurs = async (server: Kept) => await startOf(server.pid) === server.started;
   function save() {
-    writeFileSync(keptFile + ".tmp", JSON.stringify(kept), { mode: 0o600 });
-    renameSync(keptFile + ".tmp", keptFile);
+    replaceRecord(keptFile, kept);
   }
 
   // Finding, starting and stopping the server, one at a time.
@@ -221,16 +228,15 @@ export function createOpencodeServer({ command, dataDir, waits: given = {} }: { 
     if (had) tell("lost");
   }
 
-  /** The server this app started before, if it still runs. One that runs and does not answer is not replaced: two servers
-      could then work in one session. */
+  /** The server this app started before, if it still runs. One that runs and does not answer is not replaced, and neither is
+      one whose record is damaged: two servers could then work in one session. */
   async function find(): Promise<boolean> {
     if (connected && await isOurs(kept!)) return true;
     if (!kept) {
-      try {
-        const read = JSON.parse(readFileSync(keptFile, "utf8"));
-        if (!isTable(read) || !Number.isInteger(read.port) || !Number.isInteger(read.pid) || !isText(read.started) || !isTexts(read.folders)) throw new Error("Not a record");
-        kept = read as unknown as Kept;
-      } catch { return false; }
+      const read = readRecord(keptFile, keptOf);
+      if (read === "missing") return false;
+      if (read === "damaged") throw new RpcUnavailable(LOST);
+      kept = read.value;
       try { password = readFileSync(keyFile, "utf8"); } catch { password = ""; /* It fits no server, so ours counts as one that does not answer. */ }
     }
     if (!await isOurs(kept)) { forget(); return false; }

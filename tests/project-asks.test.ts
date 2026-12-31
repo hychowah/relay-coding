@@ -103,7 +103,7 @@ test("a stop of the app during a send leaves its outcome unknown, and nothing go
   assert.equal(JSON.parse(readFileSync(it.file, "utf8")).length, 1);
   writeFileSync(it.file, "{");
   it.start();
-  assert.deepEqual([await it.press("ask", it.lead), it.sent.length], [{ refused: "This could not be saved, so nothing was sent.", why: "unsaved" }, 1]);
+  assert.deepEqual([await it.press("ask", it.lead), it.sent.length], [{ refused: "The saved requests to other projects could not be read. Repair or remove project-asks.json in this app’s data folder. Nothing was sent.", why: "unsaved" }, 1]);
   assert.equal(readFileSync(it.file, "utf8"), "{");
 });
 

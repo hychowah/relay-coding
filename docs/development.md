@@ -359,6 +359,9 @@ That a closed update stream's follow leaves no watch, also one still starting, i
 watches in `tests/conversation-follow.test.ts`. Claude Code's and Codex's watch order is tested with their real
 `watch` and a recorded `fs.watch`, against the stand-ins only: Claude Code's in `tests/claude-conversations.test.ts`,
 Codex's in `tests/codex.test.ts`. Antigravity's watch is tested only for the changes it reports.
+What the app does with a missing, damaged or repaired file of its own, and that files as this version and earlier ones
+wrote them still read, is tested for every one of them in `tests/saved-record.test.ts`, which also starts the server with all of them
+damaged. The refusals that stop a second send, start or answer are in the tests of each agent, with the stand-ins only.
 `tests/session-cleanup.test.ts` uses synthetic transcripts and stand-ins for Finish, Restore,
 inactivity, and the return to Recent on a new message. `tests/browser/session-cleanup.test.ts`
 checks the sidebar controls in Chromium at desktop and phone widths. In a sandboxed Relay

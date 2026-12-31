@@ -120,15 +120,15 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const [newest, about, workspace] = await Promise.all([page(file, decode), agy.describe(file.path, file.size, acp.attachmentRoot),
         workspaceMode(summary.folder)]);
       const listed = rowOf(summary, file, about, newest, activity(summary, file, live, newest));
-      const next = acp.next(id, workspace), catalog = catalogOf(models.kept());
-      const parts = next.model === undefined ? undefined : catalog.parts(next.model);
+      const { unreadable } = acp, next = unreadable ? undefined : acp.next(id, workspace), catalog = catalogOf(models.kept());
+      const parts = next?.model === undefined ? undefined : catalog.parts(next.model);
       const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks,
         ...(live?.turnStartedAt ? { turnStartedAt: live.turnStartedAt } : {}),
-        ...(otherProgram(summary, file, live) ? { cannotSend: OTHER_PROGRAM } : {}),
-        model: parts?.model ?? next.model ?? null, effort: parts?.effort ?? null, permissionMode: next.mode,
+        ...(unreadable ? { cannotSend: `${unreadable}.` } : otherProgram(summary, file, live) ? { cannotSend: OTHER_PROGRAM } : {}),
+        model: parts?.model ?? next?.model ?? null, effort: parts?.effort ?? null, permissionMode: next?.mode ?? null,
         choices: { models: catalog.models.map(({ id, label }) => ({ id, label })),
           efforts: catalog.models.find((model) => model.id === parts?.model)?.efforts ?? [], permissionModes: MODE_CHOICES },
-        own: { ...(live?.messageQueue ? { messageQueue: live.messageQueue } : {}), settingsNote: SETTINGS_NOTE + (next.model === undefined ? OWN_MODEL_NOTE : "") } };
+        own: { ...(live?.messageQueue ? { messageQueue: live.messageQueue } : {}), settingsNote: SETTINGS_NOTE + (next && next.model === undefined ? OWN_MODEL_NOTE : "") } };
       return { listed, before: newest.before, page: shown };
     },
 

@@ -37,11 +37,12 @@ const WAITS = { answer: 25_000, again: 10_000, unsure: 5 * 60_000 }; // ms
 const HELD = "You held these messages, or this session was stopped. They wait until you choose Go on";
 const UNSURE = "It is not known whether the first message arrived. Look at the conversation. Go on looks for it once more and does not send it again";
 const NOT_THERE = "The first message did not arrive. Go on sends it";
+const FORGOTTEN = "This app lost its record of what it sent, so the first message may have arrived already. Look at the conversation. Go on sends it";
 const DROPPED = "Another program changed the model, effort or mode of this session after you chose here. Look at the settings. Go on sends with what the session has now";
 const STUCK = "OpenCode did not leave Ask first, as you chose. Look at the settings. Go on sends with what the session has now";
 
 /** `send` sends as the user's own message goes, and calls `yields` again right before the text goes out. */
-export function createOpencodeQueue({ store, drive, send, waits: given = {} }: { store: OpencodeQueued; drive: Pick<OpencodeDrive, "arrived" | "awake" | "live" | "next" | "choose" | "onChange">;
+export function createOpencodeQueue({ store, drive, send, waits: given = {} }: { store: OpencodeQueued; drive: Pick<OpencodeDrive, "arrived" | "recorded" | "awake" | "live" | "next" | "choose" | "onChange" | "unreadable">;
   send: (id: string, message: { text: string; requestId: string }, yields: () => void) => Promise<void>; waits?: Partial<typeof WAITS> }): OpencodeQueue {
   const waits = { ...WAITS, ...given };
   const going = new Map<string, Promise<void>>(), presses = new Map<string, number>(), unsureSince = new Map<string, number>();
@@ -50,6 +51,9 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
   const listeners = new Map<string, Set<() => void>>(), following = new Map<string, () => void>();
   const changed = (id: string) => { for (const listener of listeners.get(id) ?? []) listener(); };
   let timer: NodeJS.Timeout | undefined, begun = false;
+  /** While a file was damaged at the start: the first messages, which may have gone out before, and the sessions to hold
+      once the queue can be read. */
+  const doubted = new Set<string>(), toHold = new Set<string>();
 
   /** Saves what waits, and follows the session for as long as something does. Throws when it cannot be saved. */
   function keep(id: string, kept: OpencodeWaiting) {
@@ -118,7 +122,12 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
   }
   /** Tries the first message when nothing stands against it. One at a time in a conversation. */
   function go(id: string, look = false): Promise<void> {
+    // Not even a look: until the driver's records are readable again it says of no message that it did not arrive.
+    if (drive.unreadable) return going.get(id) ?? Promise.resolve();
     clear(id);
+    const head = store.get(id)?.queued[0]?.messageId;
+    // The record was removed, not repaired: it would have been saved before the message went out.
+    if (head && !store.get(id)!.stopped && doubted.delete(head) && !drive.recorded(id)) stop(id, FORGOTTEN, head);
     const under = going.get(id), kept = store.get(id);
     if (!begun || under || !kept || presses.has(id) || (!look && (kept.stopped || drive.live(id)))) return under ?? Promise.resolve();
     // The map has it before the driver says a word, which comes back here.
@@ -131,13 +140,27 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
     return work;
   }
 
+  function hold(id: string) {
+    if (store.unreadable) { toHold.add(id); throw new Error(store.unreadable); }
+    const kept = store.get(id);
+    if (kept && !kept.stopped) keep(id, { queued: kept.queued, stopped: { reason: HELD, at: Date.now() } });
+  }
+
   return {
     begin() {
       begun = true;
       // The user's own first send waits for this try, so it cannot hide a message that had arrived before this app could note it.
-      for (const id of store.ids()) { follow(id); void go(id); }
+      const unsure = !!drive.unreadable, goAll = () => {
+        if (unsure) for (const id of store.ids()) doubted.add(store.get(id)!.queued[0]!.messageId);
+        for (const id of toHold) try { hold(id); } catch { console.warn("That messages to an OpenCode session are held could not be saved."); }
+        toHold.clear();
+        for (const id of store.ids()) { follow(id); void go(id); }
+      };
+      if (!store.unreadable) return goAll();
+      const look = setInterval(() => { if (!store.unreadable) { clearInterval(look); goAll(); } }, waits.again).unref();
     },
     async take(id, { messageId, from, text, resume }) {
+      if (store.unreadable) throw new RpcUnavailable("The coding sessions app could not read the messages that already wait, so it did not take this one");
       const kept = store.get(id), queued = kept?.queued ?? [];
       if (kept?.stopped) throw new RpcUnavailable("Messages to this session are stopped until the user lets them go on");
       if (queued.length >= MOST) throw new RpcUnavailable(`${MOST} messages already wait for this session`);
@@ -168,10 +191,7 @@ export function createOpencodeQueue({ store, drive, send, waits: given = {} }: {
         void go(id); // clears first, also while another press waits
       }
     },
-    hold(id) {
-      const kept = store.get(id);
-      if (kept && !kept.stopped) keep(id, { queued: kept.queued, stopped: { reason: HELD, at: Date.now() } });
-    },
+    hold,
     goOn(id) {
       const { stopped, queued } = store.get(id) ?? {};
       if (!stopped || !queued) return;

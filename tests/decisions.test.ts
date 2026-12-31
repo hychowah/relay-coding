@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -44,4 +44,26 @@ test("a question a finish set aside comes back with its Undo, but not once its a
   assert.deepEqual(questions.setAside(["b"], one), { refused: "answering" });
   sent();
   await under;
+});
+
+test("while the record of answered questions is damaged no answer goes, because it may be the second one", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "questions-")), file = join(dir, "settled-questions.json");
+  t.after(() => rmSync(dir, { recursive: true }));
+  writeFileSync(file, "{");
+  const one = { agent: "claude" as const, id: randomUUID() }, send = async () => assert.fail("it went out");
+  const questions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
+    mailbox: { question: (id) => ({ id, session: `claude:${one.id}`, at: 1, text: "Which?", choices: [] }) } });
+  assert.deepEqual(await questions.answer("a", one, "r1", send), { refused: "unreadable" });
+  writeFileSync(file, '["a"]');
+  assert.deepEqual(await questions.answer("a", one, "r2", send), { refused: "settled" });
+  assert.deepEqual(await questions.answer("b", one, "r3", async () => "sent"), { sent: "sent" });
+});
+
+test("while that record is damaged a session without open questions can still be finished and restored", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "questions-")), one = { agent: "claude" as const, id: randomUUID() };
+  t.after(() => rmSync(dir, { recursive: true }));
+  writeFileSync(join(dir, "settled-questions.json"), "{");
+  const questions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false, mailbox: { question: () => undefined } });
+  assert.equal(questions.setAside([], one), undefined);
+  assert.doesNotThrow(() => questions.putBack([]));
 });

@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { agentNames, AGENTS, type Agent, type Target } from "./config.ts";
-import type { Draft, DraftStore } from "./store.ts";
+import { UnreadableRecord, type Draft, type DraftStore } from "./store.ts";
 
 export const MAX_REQUEST = 20_000;
 export const MAX_TITLE = 120;
@@ -107,6 +107,7 @@ export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pi
       return ndjson(c, { type: "result", result: { data: run(body.operation, body.arguments) } });
     } catch (error) {
       if (error instanceof InputError) return ndjson(c, { type: "error", message: error.message });
+      if (error instanceof UnreadableRecord) return ndjson(c, { type: "error", message: `${error.message}.` });
       throw error;
     }
   });

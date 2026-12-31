@@ -353,7 +353,7 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
 
   return {
     /** Why this app starts and stops no orchestrator, if so. */
-    unavailable: store.unreadable ? UNREADABLE.refused : undefined,
+    get unavailable() { return store.unreadable ? UNREADABLE.refused : undefined; },
 
     /** Moves on what can move by itself. A project whose last check still waits or runs gets no second one. Never throws. */
     async check() {

@@ -476,3 +476,23 @@ test("files, other agents, the coding mailbox and a stray executor setting never
   await waitFor(() => stand.appServer().filter((entry) => entry.method === "thread/start").length === 2);
   assert.equal(stand.appServer().filter((entry) => entry.method === "thread/start")[1].params.cwd, REMOTE_WORKSPACE);
 });
+
+test("while the record of the devices is damaged, a device's conversation takes no message and none starts there, and nothing runs on this computer instead", { skip }, async (t) => {
+  const { startOn, reply, post, request, restart, codex, dir } = await withCodexDevices(t, { a: {} }), file = join(dir, "data", "remote-conversations.json");
+  const { id } = await (await startOn("a", "run cat README.md")).json();
+  assert.equal(await reply(id), "robot A firmware");
+  const good = readFileSync(file, "utf8"), before = codex.calls.length;
+  const send = async (requestId: string) => post(`/api/conversations/codex/${id}/messages`, { text: "run cat README.md", requestId });
+  writeFileSync(file, "{");
+  restart();
+  for (const answer of [await send("019f0000-0000-7000-8000-0000000000a1"), await startOn("a", "run cat README.md")]) {
+    assert.equal(answer.status, 502);
+    assert.match((await answer.json()).error, /Repair or remove remote-conversations\.json in this app’s data folder/);
+  }
+  assert.equal((await request(`/api/conversations/codex/${id}`)).status, 200, "it can still be read");
+  assert.ok(!codex.calls.slice(before).some(({ method }: any) => ["thread/resume", "thread/start", "turn/start"].includes(method)));
+  assert.equal(readFileSync(file, "utf8"), "{");
+  writeFileSync(file, good);
+  assert.equal((await send("019f0000-0000-7000-8000-0000000000a2")).status, 200);
+  assert.equal(await reply(id, 1), "robot A firmware");
+});

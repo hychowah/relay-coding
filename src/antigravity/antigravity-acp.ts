@@ -180,6 +180,8 @@ export interface AntigravityAcp {
   answer(id: string, requestId: string, decision: "approve" | "deny"): "done" | "gone" | { unreadable: string };
   /** The user's reply to a held question (one of its options, else free text where agy offers it), or decline. */
   reply(id: string, requestId: string, answer: { text: string } | { decline: true }): "done" | "gone" | { refused: string };
+  /** Why this app starts and sends nothing in Antigravity now, a phrase: its record of each conversation's mode is damaged. */
+  readonly unreadable: string | undefined;
   /** The mode and model the conversation's next prompt runs with, the one rule for the page and for a send: the
       recorded mode, else `workspaceMode` when that is an agy mode other than Always proceed, else Default; and the
       recorded model, else none: this app sends no `set_model`, and agy keeps the conversation's current model, which
@@ -658,7 +660,9 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
 
   return {
     attachmentRoot,
+    get unreadable() { return runs.unreadable; },
     async start(folder, text, { mode, model, files }) {
+      if (runs.unreadable) return { kind: "refused", reason: runs.unreadable };
       let proc: Proc, id: unknown;
       try {
         proc = await launch(folder, mode);
@@ -699,6 +703,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     },
 
     async send(id, { text, requestId, files, onSent, onDelivered }, guard) {
+      if (runs.unreadable) throw new RpcUnavailable(`${runs.unreadable}. Nothing was sent`);
       // Only a fresh direct delivery reports work. Replaying an earlier receipt does not reopen the session.
       const submit = async (record: SendRecord) => {
         const result = await admit(id, record, requestId, guard, files);
@@ -798,6 +803,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
     next,
 
     setSettings(id, change) {
+      if (runs.unreadable) return { refused: runs.unreadable };
       if ("model" in change) {
         const { model } = change;
         // The check and the save run with no await between them.
@@ -825,7 +831,7 @@ export function createAntigravityAcp({ command, root, attachmentRoot, runs, wait
 
     live(id) {
       const known = conversations.get(id);
-      const ends = [known?.lastTurnEndedAt, runs.get(id)?.endedAt].filter((at) => at !== undefined);
+      const ends = [known?.lastTurnEndedAt, runs.endedAt(id)].filter((at) => at !== undefined);
       const queue = known?.messageQueue;
       if (!known?.proc && !known?.turn && !ends.length && !queue) return;
       return { ...(known?.turn?.startedAt ? { turnStartedAt: known.turn.startedAt } : {}),

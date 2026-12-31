@@ -1,7 +1,7 @@
 // Antigravity conversations driven through `agy acp`, against the stand-in `agy` (tests/agy-stand-in.ts) and the
 // synthetic agy store only (tests/fixture.ts `antigravityStore`); no real agy runs.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -803,4 +803,31 @@ test("a change to or from Always proceed is refused while a turn runs, a send st
   assert.equal(runs.get(ID)?.mode, "always-proceed");
   await pause(50);
   assert.equal(agy.spawns.length, spawns);
+});
+
+test("while the record of the modes is damaged no agy starts, nothing is sent and no mode is taken for another, until it is repaired", async (t) => {
+  const { data, root, folder, agy, existing, place, prompts, acp: first } = await setUp(t), file = join(data, "antigravity-runs.json");
+  existing(ID);
+  first.setSettings(ID, { mode: "plan" });
+  const good = JSON.stringify({ [ID]: { mode: "plan", processSince: 5 } });
+  writeFileSync(file, "{");
+  const acp = createAntigravityAcp({ command: agy.command, attachmentRoot: join(data, "antigravity-attachments"), root, runs: new AntigravityRuns(data), waits: WAITS });
+  t.after(() => acp.close());
+  const loaded = Date.now();
+  await pause(20);
+  const about = /permission mode could not be read\. Repair or remove antigravity-runs\.json/;
+  assert.match(acp.unreadable!, about);
+  await assert.rejects(acp.send(ID, { text: "Go", requestId: "r1", files: [] } as any, place("accept-edits")), (error: Error) => error instanceof RpcUnavailable && about.test(error.message));
+  const started = await acp.start(folder, "Hello", { mode: "default" });
+  assert.deepEqual([started.kind, about.test((started as { reason: string }).reason)], ["refused", true]);
+  assert.match((acp.setSettings(ID, { mode: "accept-edits" }) as { refused: string }).refused, about);
+  assert.throws(() => acp.next(ID, "accept-edits"), about);
+  assert.equal(acp.live(ID), undefined);
+  assert.deepEqual([agy.spawns.length, prompts(), readFileSync(file, "utf8")], [0, 0, "{"]);
+  writeFileSync(file, good);
+  assert.deepEqual([acp.unreadable, acp.next(ID, "accept-edits").mode, typeof acp.live(ID)?.ownEndedAt], [undefined, "plan", "number"]);
+  assert.ok(acp.live(ID)!.ownEndedAt! <= loaded, "what agy wrote since this app started is another program's");
+  assert.equal("processSince" in JSON.parse(readFileSync(file, "utf8"))[ID], false);
+  await acp.send(ID, { text: "Go", requestId: "r1", files: [] } as any, place("accept-edits"));
+  assert.equal(agy.sent("session/set_mode").at(-1).modeId ?? agy.sent("session/set_mode").at(-1).params?.modeId, "plan");
 });

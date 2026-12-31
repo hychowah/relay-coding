@@ -255,7 +255,8 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
   // Codex's shared app-server would run on this computer.
   async function placed(id: string) {
     const codex = recorded(id);
-    const own = codex === local ? await ranPrivately(id) : undefined;
+    const own = codex === local ? await ranPrivately(id) : undefined, unread = own === "assistant" ? sealed.unreadable : own && bindings.unreadable;
+    if (unread) throw new RpcUnavailable(`${unread}. Nothing was sent`);
     if (own) throw new RpcUnavailable(own === "assistant" ? "This is an assistant conversation this app has no record of, so it is not opened with tools" : UNBOUND);
     return codex;
   }
@@ -270,6 +271,7 @@ export function createCodexes({ local, codexPath, dataDir, remote, codexHome = p
       if (where.device === LOCAL_DEVICE) return local.start(folder, text, settings);
       const codex = deviceClient(where.device);
       if (!codex) return { kind: "refused", reason: "this device is not configured for Codex" };
+      if (bindings.unreadable) return { kind: "refused", reason: bindings.unreadable };
       return codex.start(where.folder, text, settings);
     },
     send: async (id, message, policy) => (await placed(id)).send(id, message, policy),

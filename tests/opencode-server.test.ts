@@ -400,3 +400,19 @@ test("a press for the models starts the server again only when nothing runs, wai
   await offer(); await opencode.put({ refuse: { "/global/dispose": [500, {}] } }); await rest();
   assert.deepEqual([(await server.models()).old, running()], [true, [false, true]]);
 });
+
+test("a damaged record of the server starts no second one, ends nothing, and counts again once it is repaired", async (t) => {
+  const { dataDir, folder, opencode, app } = world(t), file = join(dataDir, "opencode-server.json");
+  await app().use(folder, async () => {});
+  const good = readFileSync(file, "utf8"), key = readFileSync(passwordFile(dataDir), "utf8");
+  for (const damaged of ["", "{", "{}", "null"]) {
+    writeFileSync(file, damaged);
+    const next = app();
+    await assert.rejects(next.use(folder, async () => {}), (error: Error) => error instanceof RpcUnavailable && /starts no other\. Restart the computer, which ends it, then remove opencode-server\.json/.test(error.message));
+    assert.deepEqual([await next.found, await next.rest(), next.current()], [[], false, undefined]);
+    assert.deepEqual([opencode.starts().length, readFileSync(file, "utf8"), readFileSync(passwordFile(dataDir), "utf8")], [1, damaged, key]);
+    writeFileSync(file, good);
+    await next.use(folder, (api) => api.state(folder));
+    assert.equal(opencode.starts().length, 1, "it is found again");
+  }
+});

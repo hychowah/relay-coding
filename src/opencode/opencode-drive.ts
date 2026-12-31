@@ -40,7 +40,9 @@ export interface OpencodeDrive {
   /** Why a new session in `folder` with these choices could not start or take the orchestrator role, a phrase: OpenCode has no
       mailbox plugin there, its rules turn the role's tool off, it cannot start in this mode or model, or it does not say. Only for a start the user asked for: it may start the server, again when that rests, and makes no session. */
   cannotLead(folder: string, mode: OpencodeMode, model?: { model: string; effort?: string }): Promise<string | undefined>;
-  /** Undefined for a session OpenCode does not have. Throws when its database cannot be read. */
+  /** Why this app sends nothing in OpenCode now, a phrase: its record of what it sent, or of the choices that wait, is damaged. */
+  readonly unreadable: string | undefined;
+  /** Undefined for a session OpenCode does not have. Throws when its database cannot be read. While `unreadable`, what the session has. */
   next(id: string): OpencodeNext | undefined;
   /** Saves the user's choice for the next message, and starts nothing. A model comes with its effort, none for its default. */
   choose(id: string, change: { model: string; effort?: string } | { effort: string | undefined } | { mode: OpencodeMode }): "done" | { refused: string };
@@ -64,6 +66,8 @@ export interface OpencodeDrive {
   /** Whether OpenCode is known to have the message of this request: the last one, or one of the 50 before it.
       Asks no server. */
   arrived(id: string, requestId: string): boolean;
+  /** Whether this app has any record of a message to it. Throws while `unreadable`. */
+  recorded(id: string): boolean;
   /** Whether this app's server runs. */
   awake(): boolean;
   /** This app just started, and the server from before has not said yet what runs: `live` does not know either. It ends once
@@ -207,8 +211,10 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   /** Before the message goes out, a request without an answer means only that the message was not sent. */
   const before = <T>(asked: Promise<T>) => asked.catch((error) => { throw error instanceof RpcUnconfirmed ? new RpcUnavailable(error.message) : error; });
   const isThere = (id: string, { messageId }: { messageId: string }) => { try { return opencode.arrived(root, id, messageId); } catch { return undefined; } };
+  const unreadable = () => sends.unreadable ?? choices.unreadable;
   /** Also by an earlier try that counted as refused and was stored after all. */
   function hasArrived(id: string, requestId: string): boolean {
+    if (sends.unreadable) return false; // not known to have
     const last = sends.get(id);
     return !!last && [last, ...last.passed ?? []].some((one) => one.requestId === requestId && (one.state === "sent" || !!isThere(id, one)));
   }
@@ -231,7 +237,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     return there === false && record.server !== running ? settle(id, record, "nothing") : record.state;
   }
 
-  server.keepWhile(() => sends.open(Date.now() - waits.lost));
+  server.keepWhile(() => !!sends.unreadable || sends.open(Date.now() - waits.lost));
   /** The session as it is now, and whether a message of this app's may still change it. One that arrived late is settled first. */
   function settled(id: string) {
     const last = sends.get(id), open = last?.state === "open" && !(isThere(id, last) && settle(id, last, "sent"));
@@ -375,8 +381,11 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
   }
 
   return {
+    get unreadable() { return unreadable(); },
+
     async start(folder, text, mode, model) {
       try {
+        if (sends.unreadable) throw new RpcUnavailable(sends.unreadable);
         await needFolder(folder);
         // OpenCode names only real paths, so a link would stand for a second folder that nothing is ever heard of.
         const real = await realpath(folder);
@@ -404,6 +413,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     },
 
     async cannotLead(folder, mode, model) {
+      if (sends.unreadable) return sends.unreadable;
       const look = (real: string) => server.use(real, async (api) => {
         const { agents, tools } = await api.rules(real), own = agents.get(MODES[mode].agent);
         if (!tools.includes(CLAIM_ROLE)) return NO_PLUGIN;
@@ -426,6 +436,7 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     },
 
     next(id) {
+      if (unreadable()) { const session = opencode.stored(root, id); return session && settingsOf(session); }
       const { session, onWay } = settled(id), next = session && nextOf(id, session), choice = choices.get(id);
       // What another program did is kept, so that it still counts when it changes the session back.
       if (next && choice && !choice.stuck && !onWay) try {
@@ -437,6 +448,8 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
     },
 
     choose(id, change) {
+      const reason = unreadable();
+      if (reason) return { refused: reason };
       const { session, onWay } = settled(id);
       if (!session) return { refused: "This conversation is no longer in OpenCode" };
       if (onWay) return { refused: NOT_NOW };
@@ -450,17 +463,22 @@ export function createOpencodeDrive({ server, root, sends, choices, waits: given
 
     arrived: hasArrived,
 
+    recorded: (id) => !!sends.get(id),
+
     sent(id, message) {
+      if (sends.unreadable) return false;
       const { messageId, arrived, passed = [] } = sends.get(id) ?? {};
       return [messageId, arrived, ...passed.map((one) => one.messageId)].includes(message);
     },
 
     send: (id, { text, requestId }, free) => alone(id, requestId, async () => {
+      if (sends.unreadable) throw new NotNow(`${sends.unreadable}. Nothing was sent`);
       const earlier = sends.get(id), repeats = earlier?.requestId === requestId && earlier.state === "open";
       if (earlier?.requestId === requestId && (earlier.state === "sent" || isThere(id, earlier))) { settle(id, earlier, "sent"); return; }
       // One that later messages went past is never sent again either, unless it is certain that nothing arrived.
       if (hasArrived(id, requestId)) return;
       if (earlier?.passed?.some((one) => one.requestId === requestId && (one.state ?? "open") === "open")) throw new RpcUnconfirmed("OpenCode has not stored the message");
+      if (choices.unreadable) throw repeats ? new RpcUnconfirmed(choices.unreadable) : new NotNow(`${choices.unreadable}. Nothing was sent`);
       try {
         const read = () => {
           let session: opencode.Origin | undefined;

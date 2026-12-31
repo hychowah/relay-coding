@@ -114,6 +114,13 @@ test("Codex: one session without tools in its own process, a check with the sess
   const lost = await post(`/api/conversations/codex/${id}/messages`, { text: "Hello.", requestId: randomUUID() });
   assert.match((await lost.json()).error, /assistant conversation this app has no record of/);
   assert.ok(!codex.calls.some(({ params }: any) => JSON.stringify(params ?? "").includes(id)));
+  // Nor while the record is damaged, and then it says which file it is.
+  writeFileSync(kept, "{");
+  restart();
+  const unread = await post(`/api/conversations/codex/${id}/messages`, { text: "Hello.", requestId: randomUUID() });
+  assert.match((await unread.json()).error, /assistant-codex\.json in this app’s data folder\. Nothing was sent/);
+  assert.ok(!codex.calls.some(({ params }: any) => JSON.stringify(params ?? "").includes(id)));
+  assert.equal(readFileSync(kept, "utf8"), "{");
   writeFileSync(kept, record);
 
   // After a restart the same conversation is loaded again, with the same seal.

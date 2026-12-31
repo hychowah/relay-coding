@@ -37,7 +37,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -107,6 +107,8 @@ const whileUploading = bodyLimit({ maxSize: ATTACHMENT_LIMITS.fileBytes,
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 // A reason is a phrase without a final full stop, as StartOutcome's (config.ts) are; only what answers the screen adds it.
 const failure = (what: string, error: unknown) => `${what}: ${phraseOf(error)}`;
+/** Why a choice of the user's was not saved: `what`, a sentence, or the damaged file that is in the way. */
+const unsaved = (c: Context, what: string, error: unknown) => c.json({ error: error instanceof UnreadableRecord ? `${error.message}.` : what }, 500);
 const failed = (what: string, error: unknown) => ({ error: `${failure(what, error)}.` });
 // The agent may have taken the message (Codex keeps every copy; agy may yet type it), so the user checks before
 // sending it again.
@@ -258,6 +260,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       permissionMode: target ? modeOf(target, draft.agent) : "",
       ...(draft.conversationId ? { conversation: { agent: draft.agent, id: draft.conversationId } } : {}) };
   };
+  app.use("/api/drafts/*", async (c, next) => {
+    if (store.unreadable) return c.json({ error: `${store.unreadable}.` }, 502);
+    await next();
+  });
   app.get("/api/drafts/:id", (c) => {
     const draft = store.get(c.req.param("id"));
     return draft ? c.json(view(draft)) : c.json({ error: "This request no longer exists." }, 404);
@@ -428,6 +434,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       // Trust is the user's own approval on the screen; the title request belongs to the + form that shows it.
       if (input.trustDirectory !== undefined || input.titlePrompt !== undefined)
         return c.json({ error: "Only this app's own screen can trust a folder or ask for a title." }, 400);
+      if (appStarts.unreadable) return c.json({ error: `${appStarts.unreadable}. Nothing was started.` }, 500); // that app could not stop it
     }
     const choice = await asSent(agent, shown);
     if ("refused" in choice) return refusedChoice(c, choice);
@@ -502,14 +509,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!directory) return c.json({ error: "Not an existing folder." }, 400);
     const matches = realFolders.filter((entry) => entry.directory === directory);
     const target = (matches.find((entry) => !folders.visible(entry.target.id)) ?? matches.at(-1))?.target;
-    if (target) folders.setVisible(target.id, true);
-    return c.json({ workspace: entry(target ?? folders.add(directory, workspaces.all().map((target) => target.name))) });
+    try {
+      if (target) folders.setVisible(target.id, true);
+      return c.json({ workspace: entry(target ?? folders.add(directory, workspaces.all().map((target) => target.name))) });
+    } catch (error) { return unsaved(c, "The workspace could not be added.", error); }
   });
   app.post("/api/workspaces/:id/remove", (c) => {
     const target = workspaces.find(c.req.param("id"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
-    if (workspaces.isAdded(target)) folders.remove(target.id);
-    else folders.setVisible(target.id, false);
+    try {
+      if (workspaces.isAdded(target)) folders.remove(target.id);
+      else folders.setVisible(target.id, false);
+    } catch (error) { return unsaved(c, "The workspace could not be removed.", error); }
     return c.json({ ok: true });
   });
   app.post("/api/session-cleanup", async (c) => {
@@ -517,7 +528,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (days !== null && (typeof days !== "number" || !Number.isSafeInteger(days) || days < 1))
       return c.json({ error: "Enter a whole number of days greater than zero." }, 400);
     try { cleanup.setDays(days); }
-    catch { return c.json({ error: "The cleanup setting could not be saved." }, 500); }
+    catch (error) { return unsaved(c, "The cleanup setting could not be saved.", error); }
     return c.json({ ok: true });
   });
   app.get("/api/workspaces/:targetId", async (c) => {
@@ -698,7 +709,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
   };
   const oneReceiver = createOneReceiver(new MessageTries(dataDir));
-  const questions = createDecisions({ mailbox, settled: new SettledQuestions(dataDir), queued: inQueue });
+  const settled = new SettledQuestions(dataDir), questions = createDecisions({ mailbox, settled, queued: inQueue });
   // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.
   const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await workspaces.places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
     // Antigravity and OpenCode decide by the request whether its first try may still arrive.
@@ -731,7 +742,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { hours } = await body(c);
     if (!GraphHideAfter.valid(hours)) return c.json({ error: `Enter a whole number of hours from 1 to ${GraphHideAfter.MOST}.` }, 400);
     try { hideAfter.set(hours); }
-    catch { return c.json({ error: "The setting could not be saved." }, 500); }
+    catch (error) { return unsaved(c, "The setting could not be saved.", error); }
     return c.json({ ok: true });
   });
   // One project a call, so two screens or two quick presses never undo each other.
@@ -739,7 +750,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { project, hidden } = await body(c);
     if (!GraphHidden.valid(project) || typeof hidden !== "boolean") return c.json({ error: "Choose a workspace, and whether to hide it." }, 400);
     try { graphHidden.set(project, hidden); }
-    catch { return c.json({ error: graphHidden.unreadable ? `${graphHidden.unreadable}.` : "The setting could not be saved." }, 500); }
+    catch (error) { return unsaved(c, "The setting could not be saved.", error); }
     return c.json({ ok: true });
   });
   // The recap of an absence opens by itself on one page only, the first one that has room for it.
@@ -763,11 +774,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const notAnswered = (c: Context, how: Refusal | "moved") => c.json({ error: {
     moved: "Who can get this answer has changed. Look at the card again, then answer.",
     settled: "You already answered or dismissed this.", gone: "This no longer waits for you.",
-    answering: "Your answer to this is on its way.", unreadable: "The coding mailbox could not be read just now. Try again." }[how] }, how === "unreadable" ? 502 : 409);
+    answering: "Your answer to this is on its way.", unreadable: settled.unreadable ? `${settled.unreadable}. Nothing was sent.` : "The coding mailbox could not be read just now. Try again." }[how] }, how === "unreadable" ? 502 : 409);
   app.post("/api/for-you/tell", async (c) => {
     const { on } = await body(c);
     if (typeof on !== "boolean") return c.json({ error: "Choose whether new decisions show on the graph." }, 400);
-    try { choices.tell(on); } catch { return c.json({ error: "The setting could not be saved." }, 500); }
+    try { choices.tell(on); } catch (error) { return unsaved(c, "The setting could not be saved.", error); }
     return c.json({ ok: true });
   });
   // For you: the user puts a decision off, to the end of the list, or takes it off. Neither sends anything.
@@ -777,7 +788,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try {
       const refused = await (c.req.param("action") === "later" ? forYou.later(id) : forYou.dismiss(id));
       return !refused ? c.json({ ok: true }) : "ask" in refused ? askRefused(c, refused.ask) : notAnswered(c, refused.refused);
-    } catch { return c.json({ error: "The choice could not be saved." }, 500); }
+    } catch (error) { return unsaved(c, "The choice could not be saved.", error); }
   });
 
   // A file for the screen's viewer, which alone decides how the bytes are drawn: never an answer a browser would show as a
@@ -1107,6 +1118,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const meant = meantFor === undefined ? to : conversationOf(meantFor as Side);
     // An answer to a reply is the same decision here and on its card in For you (`reply`, for-you.ts).
     const decided = asked === undefined ? input.decision : `${sideOf(meant)}:${asked}`;
+    // Only this app's record says that another session got the answer to a session's question, so without it that could go twice.
+    if (meantFor !== undefined && decided !== undefined && dismissed.unreadable) return c.json({ error: `${dismissed.unreadable}. Nothing was sent.` }, 502);
     const words = { meant: sideOf(meant), to: sideOf(to), text, ...(isDecision(decided) ? { decision: decided } : {}) };
     let instead: Instead | undefined;
     const send = async (request: string, delivered: () => void = () => {}): Promise<Delivery> => {
@@ -1190,7 +1203,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if ((choice !== "later" && choice !== "closed") || !Number.isSafeInteger(replyRevision) || (replyRevision as number) < 0)
       return c.json({ error: "Expected later or closed, and the session’s last reply." }, 400);
     try { graphChoices.set(c.req.param("agent") as Agent, c.req.param("id")!, { choice, at: Date.now(), replyRevision: replyRevision as number }); }
-    catch { return c.json({ error: "The choice could not be saved." }, 500); }
+    catch (error) { return unsaved(c, "The choice could not be saved.", error); }
     return c.json({ ok: true });
   });
   // Not waiting: the user says what a conversation asked, as its sidebar row or header showed it (`asked`), no longer
@@ -1200,7 +1213,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const agent = c.req.param("agent") as Agent, id = c.req.param("id")!, { asked } = await body(c);
     if (typeof asked !== "string" || !asked || asked.length > QUESTION_LENGTH) return c.json({ error: "Invalid question." }, 400);
     try { dismissed.set(agent, id, asked); }
-    catch { return c.json({ error: "The choice could not be saved." }, 500); }
+    catch (error) { return unsaved(c, "The choice could not be saved.", error); }
     void orchestrators.check(); // a handover may have waited for the answer
     return c.json({ ok: true });
   });
@@ -1213,7 +1226,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!Array.isArray(about) || about.length > 100 || !about.every((question) => typeof question === "string" && UUID.test(question)))
       return c.json({ error: "Not the session’s questions." }, 400);
     // Taking a finish back starts with its questions, also when the session wrote since, which ended the finish by itself.
-    if (!finished) try { questions.putBack(about); } catch { return c.json({ error: "The questions could not be put back." }, 500); }
+    if (!finished) try { questions.putBack(about); } catch (error) { return unsaved(c, "The questions could not be put back.", error); }
     const { candidates, warning } = await agents[agent].candidates();
     if (warning) return c.json({ error: warning }, 502);
     const candidate = candidates.find((entry) => entry.id === id);
@@ -1227,21 +1240,21 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       if (kept) return notAnswered(c, kept.refused);
       try { cleanup.set(agent, id, finished ? current.messages.end : undefined); }
       catch (error) { if (finished) questions.putBack(about); throw error; }
-    } catch { return c.json({ error: "The session’s finish status could not be saved." }, 500); }
+    } catch (error) { return unsaved(c, "The session’s finish status could not be saved.", error); }
     return c.json({ ok: true });
   });
   app.post(`${CONVERSATION}/pin`, async (c) => {
     const { pinned } = await body(c);
     if (typeof pinned !== "boolean") return c.json({ error: "Expected a pin state." }, 400);
     try { pins.set(c.req.param("agent") as Agent, c.req.param("id")!, pinned); }
-    catch { return c.json({ error: "The conversation pin could not be saved." }, 500); }
+    catch (error) { return unsaved(c, "The conversation pin could not be saved.", error); }
     return c.json({ ok: true });
   });
   app.post(`${CONVERSATION}/rename`, async (c) => {
     const title = singleLineName((await body(c)).title);
     if (!title) return c.json({ error: nameRule }, 400);
     try { names.set(c.req.param("agent") as Agent, c.req.param("id")!, title); }
-    catch { return c.json({ error: "The conversation name could not be saved." }, 500); }
+    catch (error) { return unsaved(c, "The conversation name could not be saved.", error); }
     return c.json({ ok: true });
   });
   // Identifiers and this app's own phrases only: what became of the user's answer to a request agy holds open, since
@@ -1367,6 +1380,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (caller !== undefined) {
       if (typeof caller !== "string" || !targets.some((target) => target.startApps?.includes(caller)))
         return c.json({ error: "No workspace lists this app in startApps." }, 400);
+      if (appStarts.unreadable) return c.json({ error: `${appStarts.unreadable}. Nothing was stopped.` }, 500);
       if (appStarts.get(agent, id) !== caller) return c.json({ error: "This app did not start this session." }, 400);
     }
     try { await stopSession(agent, id); return c.json({ ok: true }); }
@@ -1414,6 +1428,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         if (typeof model === "string" || effort !== undefined) {
           const catalog = await agyCatalog();
           if ("refused" in catalog) return refusedChoice(c, catalog);
+          if (antigravity.unreadable) return c.json(failed("The setting was not changed", new Error(antigravity.unreadable)), 409);
           // agy's entry for the model or effort (`choose`), worked out from the entry the next prompt runs with now.
           const recorded = antigravity.next(id).model, pick = catalog.choose({ model: settings.model, effort }, recorded);
           if ("refused" in pick) return c.json({ error: `${pick.refused}.` }, 400);
@@ -1564,7 +1579,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       try {
         const kept = orchestrators.automatic(project, input.auto);
         return kept ? orchestratorRefused(c, kept) : c.json({ ok: true });
-      } catch { return c.json({ error: "The setting could not be saved." }, 500); }
+      } catch (error) { return unsaved(c, "The setting could not be saved.", error); }
     }
     const choices = orchestratorChoices(space!.target, input);
     if ("refused" in choices) return refusedChoice(c, choices);
@@ -1576,7 +1591,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       try {
         const kept = orchestrators.choose(project, choices);
         return kept ? orchestratorRefused(c, kept) : c.json({ ok: true });
-      } catch { return c.json({ error: "The choices could not be saved." }, 500); }
+      } catch (error) { return unsaved(c, "The choices could not be saved.", error); }
     }
     const started = await orchestrators.start(project, choices, trustDirectory);
     if ("refused" in started) return orchestratorRefused(c, started);

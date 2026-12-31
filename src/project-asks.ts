@@ -12,6 +12,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { oneLine } from "./agent-shared.ts";
 import type { AskedQuestion, MailboxLog, MailboxState, Report, Side } from "./mailbox-log.ts";
+import { UnreadableRecord } from "./saved-record.ts";
 import type { ProjectAsks } from "./store.ts";
 
 export const SENDS = ["ask", "tell", "keep"] as const;
@@ -188,7 +189,7 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
       // Another message, or the same to another session, is no retry: a late word about the first must not count for it.
       const again = step === found.record.step && (step === "ask" ? (found.record.to ?? to) === to : (found.record.toldTo ?? press.session) === to);
       const sending: AskRecord = { ...found.record, ...(again ? {} : { requestId: randomUUID() }), step, how: "sending", rev: press.rev + 1, reason: undefined, ...(step === "ask" ? { to } : { toldTo: to === press.session ? undefined : to }) };
-      try { store.set(sending); } catch { return { refused: "This could not be saved, so nothing was sent.", why: "unsaved" }; }
+      try { store.set(sending); } catch (error) { return { refused: error instanceof UnreadableRecord ? `${error.message}. Nothing was sent.` : "This could not be saved, so nothing was sent.", why: "unsaved" }; }
       // Only while the ask is still at this message, so a late word changes nothing after the user's own.
       const change = (next: (record: AskRecord) => AskRecord) => {
         const record = store.get(press.id)!;
@@ -212,7 +213,7 @@ export function createProjectAsks({ store, mailbox, projects, queued, sameReques
       try {
         store.set(action === "dismiss" ? { ...over(record), dismissed: true } : action === "arrived" ? moved(record)
           : { ...record, how: "refused", rev: record.rev + 1, reason: undefined, ...(sameRequest(recipientOf(record)) ? {} : { requestId: randomUUID() }) });
-      } catch { return { refused: "The choice could not be saved.", why: "unsaved" }; }
+      } catch (error) { return { refused: error instanceof UnreadableRecord ? `${error.message}.` : "The choice could not be saved.", why: "unsaved" }; }
     },
   };
 }

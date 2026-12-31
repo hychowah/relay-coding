@@ -135,11 +135,11 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
       const session = opencode.session(root, id);
       if (!session) return;
       const live = drive.live(id), elsewhere = otherProgram(session, live), { entries, before } = opencode.page(root, id), reply = replyOf(entries), next = drive.next(id), messageQueue = queueShown(id);
-      const shown: ConversationPage = { blocks: pageBlocks(entries, session.folder, live?.requests).blocks, ...(elsewhere ? { cannotSend: OTHER_PROGRAM } : {}),
+      const shown: ConversationPage = { blocks: pageBlocks(entries, session.folder, live?.requests).blocks, ...(drive.unreadable ? { cannotSend: `${drive.unreadable}.` } : elsewhere ? { cannotSend: OTHER_PROGRAM } : {}),
         model: next?.model ?? null, effort: next?.effort ?? null, permissionMode: next?.mode ?? null,
         // The list itself comes from /api/choices: it is long, and a page is read again at every change.
         choices: { models: [], efforts: models.kept()?.models.find((model) => model.id === next?.model)?.efforts ?? [], permissionModes: MODE_CHOICES.map(({ id, label }) => ({ id, label })) },
-        own: { ...(messageQueue ? { messageQueue } : {}), ...(works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : next?.state ? { settingsWarning: true } : {}) } };
+        own: { ...(messageQueue ? { messageQueue } : {}), ...(drive.unreadable ? { settingsUnavailable: `${drive.unreadable}.` } : works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : next?.state ? { settingsWarning: true } : {}) } };
       return { listed: rowOf(session, reply, activityOf(session, live, elsewhere, reply)), before, page: shown };
     },
 

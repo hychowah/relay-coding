@@ -1,7 +1,7 @@
 // Driving OpenCode conversations (opencode-drive.ts): no message goes out twice, one that is not known to have arrived is
 // said to be so, and only what a card shows whole is approved. The server is the stand-in, the database synthetic.
 import assert from "node:assert/strict";
-import { symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { RpcRefused, RpcUnavailable, RpcUnconfirmed } from "../src/json-rpc.ts";
@@ -682,4 +682,36 @@ test("an open approval shows again after a restart, and a stop takes it away wit
   assert.ok(changes > 0);
   assert.equal(await drive.stop(id), "stopped");
   assert.deepEqual([drive.live(id), await drive.answer(id, "per_1", "approve")], [undefined, "gone"]);
+});
+
+for (const [name, more] of [["opencode-sends.json", /messages sent to OpenCode/], ["opencode-choices.json", /you chose for the next message/]] as const) test(`while ${name} is damaged nothing is sent and no choice is lost, the session still shows, and a repaired file counts at once`, async (t) => {
+  const { dir, root, folder, app, drive, opencode, started, texts, sent } = world(t), id = await started(), file = join(dir, "data", name);
+  assert.equal(drive.choose(id, { mode: "plan" }), "done");
+  const good = readFileSync(file, "utf8"), before = sent();
+  writeFileSync(file, "{");
+  const next = app(), { read } = createOpencodeConversations(root, next, { kept: () => undefined }, { mayAsk: () => false, of: () => ({}) }, new OpencodeQueued(join(dir, "data")));
+  assert.match(next.unreadable!, more);
+  assert.ok(next.unreadable!.endsWith(`Repair or remove ${name} in this app’s data folder`));
+  await assert.rejects(next.send(id, { text: "Second", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && error.message.includes(name) && error.message.endsWith("Nothing was sent"));
+  assert.match((next.choose(id, { mode: "own-rules" }) as { refused: string }).refused, more);
+  assert.deepEqual([next.next(id)!.mode, next.next(id)!.state], ["own-rules", undefined], "what the session has");
+  const { page } = (await read(id))!;
+  assert.deepEqual([page.cannotSend, (page.own as any).settingsUnavailable, page.permissionMode, page.blocks.length > 0], [`${next.unreadable}.`, `${next.unreadable}.`, "own-rules", true]);
+  if (name === "opencode-sends.json") assert.deepEqual([(await next.start(folder, "Another", "plan")).kind, await next.cannotLead(folder, "plan")], ["refused", next.unreadable]);
+  assert.deepEqual([sent(), readFileSync(file, "utf8")], [before, "{"]);
+  writeFileSync(file, good);
+  assert.deepEqual([next.unreadable, next.next(id)?.state], [undefined, "waiting"]);
+  await next.send(id, { text: "Second", requestId: "2" });
+  assert.deepEqual([texts(id), next.next(id)!.mode, opencode.starts().length], [["First", "Second"], "plan", 1]);
+});
+
+test("while the choices are damaged, a message that may have arrived is not called unsent", async (t) => {
+  const { dir, app, opencode, started, prompts } = world(t), id = await started(), drive = app(100);
+  await until(() => drive.live(id) === undefined && opencode.requests().some(({ path }) => path === "/global/event"));
+  await opencode.put({ prompt: "never" });
+  await assert.rejects(drive.send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  writeFileSync(join(dir, "data", "opencode-choices.json"), "{");
+  await assert.rejects(app(100).send(id, { text: "Hello", requestId: "1" }), RpcUnconfirmed);
+  await assert.rejects(app(100).send(id, { text: "Other", requestId: "2" }), (error: Error) => error instanceof RpcUnavailable && /Nothing was sent/.test(error.message));
+  assert.equal(prompts().length, 2);
 });

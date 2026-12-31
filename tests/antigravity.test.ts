@@ -1008,3 +1008,20 @@ test("late confirmation clears the timed-out queue head but leaves later message
   assert.deepEqual(await (await send(id, "Late", key)).json(), {});
   assert.equal(agy.sent("session/prompt").length, 3);
 });
+
+test("while the record of the modes is damaged, each setting and a send is refused with the file's name, and the conversation still shows", async (t) => {
+  const { dir, store, repo, send, snapshot, post, path, agy } = await driven(t, (data) => writeFileSync(join(data, "antigravity-runs.json"), "{")), id = randomUUID(), file = join(dir, "data", "antigravity-runs.json");
+  store.conversation(id, { workspace: repo });
+  store.steps(id, agyLines());
+  const about = /Repair or remove antigravity-runs\.json in this app’s data folder/;
+  for (const body of [{ model: OSS }, { effort: "high" }, { model: null }, { permissionMode: "plan" }]) {
+    const answer = await post(`${path(id)}/settings`, body);
+    assert.equal(answer.status, 409, JSON.stringify(body));
+    assert.match((await answer.json()).error, about);
+  }
+  assert.match((await (await send(id, "Two")).json()).error, about);
+  const { session, blocks } = await snapshot(id);
+  assert.match(session.cannotSend, about);
+  assert.deepEqual([session.permissionMode, blocks.length > 0], [null, true]);
+  assert.deepEqual([readFileSync(file, "utf8"), agy.spawns.length], ["{", 0]);
+});

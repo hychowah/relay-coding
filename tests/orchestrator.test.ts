@@ -608,6 +608,9 @@ test("saved records that are no records count as unreadable, and a check never f
     await check();
     assert.match(app().unavailable!, /could not be read/, record);
   }
+  // Repaired, it counts without a restart, and the check goes on.
+  writeFileSync(join(dir, "orchestrators.json"), JSON.stringify({ [PROJECT]: { choices } }));
+  assert.equal(app().unavailable, undefined);
 });
 
 test("a start uses the choices as they are when it goes out", async (t) => {

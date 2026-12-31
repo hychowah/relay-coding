@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
@@ -9,7 +9,11 @@ import { USUAL, type AssistantRecord } from "./assistant.ts";
 import { NO_NOTES } from "./assistant-notes.ts";
 import type { Side } from "./mailbox-log.ts";
 import type { VisitRecord } from "./visits.ts";
+import { SavedRecord } from "./saved-record.ts";
 import { AGENTS, isAgent, type Agent, type SessionSettings, type Target } from "./config.ts";
+
+/** What the stores below throw while a file is damaged. */
+export { UnreadableRecord } from "./saved-record.ts";
 
 export type Status = "draft" | "starting" | "started" | "discarded" | "failed";
 
@@ -28,44 +32,44 @@ export interface Draft {
 
 export const unknownOutcome = "a session may or may not have been created. Check the sessions before asking for this again";
 
-/** Drafts in one small JSON file. Writes are synchronous so a status change is saved before any await. */
+// What the checks below are made of. Each asks only for what this app would misread or fail on, so that a file an earlier
+// version wrote, or a field that is new, never counts as damage.
+type Test = (value: any) => boolean;
+const isText = (value: unknown): value is string => typeof value === "string", isTime = (value: unknown) => Number.isFinite(value);
+const isTable = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const orNone = (test: Test): Test => (value) => value === undefined || test(value);
+/** A check that takes what passes `test` as it is. */
+const checked = <T>(test: Test) => (saved: unknown): T => { if (!test(saved)) throw new Error("Not this record."); return saved as T; };
+const tableOf = (test: Test): Test => (value) => isTable(value) && Object.values(value).every(test);
+const listOf = (test: Test): Test => (value) => Array.isArray(value) && value.every(test);
+
+/** Drafts in one small JSON file. Writes are synchronous so a status change is saved before any await. A lost draft is
+    written work, and may have started a session, so everything but the constructor throws while the file is damaged. */
 export class DraftStore {
-  private readonly file: string;
-  private readonly drafts = new Map<string, Draft>();
+  private readonly record: SavedRecord<Draft[]>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "drafts.json");
-    if (existsSync(this.file)) {
-      for (const draft of JSON.parse(readFileSync(this.file, "utf8")) as Draft[]) {
-        // A stop between the create call and its answer leaves the outcome unknown.
-        if (draft.status === "starting")
-          Object.assign(draft, { status: "failed", reason: `The coding app stopped while starting, so ${unknownOutcome}.` });
-        this.drafts.set(draft.id, draft);
-      }
-    }
+    const drafts = checked<Draft[]>(listOf((draft) => [draft?.id, draft?.targetId, draft?.agent, draft?.title, draft?.request, draft?.status].every(isText)));
+    this.record = new SavedRecord(dataDir, "drafts.json", { empty: [], what: "The saved requests",
+      // A stop between the create call and its answer leaves the outcome unknown.
+      check: (saved) => drafts(saved).map((draft) => draft.status !== "starting" ? draft
+        : { ...draft, status: "failed", reason: `The coding app stopped while starting, so ${unknownOutcome}.` }) });
   }
 
-  get(id: string) { return this.drafts.get(id); }
+  get unreadable() { return this.record.unreadable; }
+  get(id: string) { return this.record.value.find((draft) => draft.id === id); }
 
   create(fields: Pick<Draft, "targetId" | "agent" | "title" | "request">): Draft {
     const draft: Draft = { id: randomUUID(), ...fields, status: "draft", createdAt: new Date().toISOString() };
-    this.drafts.set(draft.id, draft);
-    this.save();
+    this.record.save([...this.record.value, draft]);
     return draft;
   }
 
   update(draft: Draft, fields: Partial<Draft>) {
+    const drafts = this.record.value;
     Object.assign(draft, fields);
-    this.save();
+    this.record.save(drafts);
   }
-
-  private save() { save(this.file, [...this.drafts.values()]); }
-}
-
-function save(file: string, value: unknown) {
-  writeFileSync(file + ".tmp", JSON.stringify(value, null, 1), { mode: 0o600 });
-  renameSync(file + ".tmp", file);
 }
 
 /** A conversation's device and its folder there (docs/remote-devices.md). */
@@ -75,19 +79,19 @@ export interface DeviceBinding { device: string; folder: string }
  * The device each Codex conversation this app started on another device runs on, and its folder there, by Codex's
  * thread id. Codex's rollouts record the folder but not the device, so this file is what keeps a conversation on its
  * device across reloads, restarts and resumes. A binding is written before the conversation's first message and never
- * changed or removed; a conversation without one is this computer's.
+ * changed or removed; a conversation without one is this computer's. While the file is damaged none is known, and
+ * codex-remote.ts refuses what may have run on a device.
  */
 export class DeviceBindings {
-  private readonly file: string;
-  private bindings: Record<string, DeviceBinding>;
+  private readonly record: SavedRecord<Record<string, DeviceBinding>>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "remote-conversations.json");
-    this.bindings = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    this.record = new SavedRecord(dataDir, "remote-conversations.json", { empty: {}, what: "The record of which device each conversation runs on",
+      check: checked(tableOf((binding) => isText(binding?.device) && isText(binding.folder))) });
   }
 
-  get(id: string): DeviceBinding | undefined { return Object.hasOwn(this.bindings, id) ? this.bindings[id] : undefined; }
+  get unreadable() { return this.record.unreadable; }
+  get(id: string): DeviceBinding | undefined { const bindings = this.record.shown; return Object.hasOwn(bindings, id) ? bindings[id] : undefined; }
 
   /** Binds a new conversation; a conversation already bound elsewhere is refused. Saved before it returns. */
   bind(id: string, binding: DeviceBinding) {
@@ -96,27 +100,24 @@ export class DeviceBindings {
       if (known.device === binding.device && known.folder === binding.folder) return;
       throw new Error("This conversation already runs on another device");
     }
-    const bindings = { ...this.bindings, [id]: { device: binding.device, folder: binding.folder } };
-    save(this.file, bindings);
-    this.bindings = bindings;
+    this.record.save({ ...this.record.value, [id]: { device: binding.device, folder: binding.folder } });
   }
 }
 
 /** The sidebar's app-wide inactivity period and the last explicit choice for each conversation.
-    A finish belongs to a particular message. A restore starts a fresh period of inactivity. */
+    A finish belongs to a particular message. A restore starts a fresh period of inactivity. While the file is damaged
+    nothing is finished and nothing can be. */
 type SessionChoice = { at: number; finishedAtByte?: number };
 export class SessionCleanup {
-  private readonly file: string;
-  private state: { days: number | null; choices: Record<string, SessionChoice> };
+  private readonly record: SavedRecord<{ days: number | null; choices: Record<string, SessionChoice> }>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "session-cleanup.json");
-    this.state = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : { days: null, choices: {} };
+    this.record = new SavedRecord(dataDir, "session-cleanup.json", { empty: { days: null, choices: {} }, what: "The record of finished sessions",
+      check: checked((saved) => isTable(saved) && (saved.days === null || isTime(saved.days)) && tableOf((choice) => isTime(choice?.at) && orNone(isTime)(choice.finishedAtByte))(saved.choices)) });
   }
 
-  get days() { return this.state.days; }
-  choice(agent: Agent, id: string): SessionChoice | undefined { return this.state.choices[`${agent}:${id}`]; }
+  get days() { return this.record.shown.days; }
+  choice(agent: Agent, id: string): SessionChoice | undefined { return this.record.shown.choices[`${agent}:${id}`]; }
 
   /** Since when the conversation counts as inactive: its last write, or the user's later choice about it. */
   restsSince(agent: Agent, id: string, lastWriteAt: number) { return Math.max(lastWriteAt, this.choice(agent, id)?.at ?? 0); }
@@ -127,60 +128,42 @@ export class SessionCleanup {
     return this.days === null || pinned ? Infinity : this.restsSince(agent, id, lastWriteAt) + this.days * 86_400_000;
   }
 
-  setDays(days: number | null) { this.update({ ...this.state, days }); }
+  setDays(days: number | null) { this.record.save({ ...this.record.value, days }); }
   set(agent: Agent, id: string, finishedAtByte?: number) {
-    const choices = { ...this.state.choices, [`${agent}:${id}`]: { at: Date.now(), finishedAtByte } };
-    this.update({ ...this.state, choices });
-  }
-
-  private update(state: typeof this.state) {
-    save(this.file, state);
-    this.state = state;
+    const state = this.record.value;
+    this.record.save({ ...state, choices: { ...state.choices, [`${agent}:${id}`]: { at: Date.now(), finishedAtByte } } });
   }
 }
 
 /** The sidebar's pins, by conversation. */
 export class ConversationPins {
-  private readonly file: string;
-  private keys: Set<string>;
+  private readonly record: SavedRecord<string[]>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "conversation-pins.json");
-    this.keys = new Set(existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : []);
+    this.record = new SavedRecord(dataDir, "conversation-pins.json", { empty: [], what: "The conversation pins", check: checked(listOf(isText)) });
   }
 
-  has(agent: Agent, id: string) { return this.keys.has(`${agent}:${id}`); }
+  has(agent: Agent, id: string) { return this.record.shown.includes(`${agent}:${id}`); }
 
   set(agent: Agent, id: string, pinned: boolean) {
-    const key = `${agent}:${id}`;
-    if (this.keys.has(key) === pinned) return;
-    const keys = new Set(this.keys);
-    if (pinned) keys.add(key);
-    else keys.delete(key);
-    save(this.file, [...keys]);
-    this.keys = keys;
+    const key = `${agent}:${id}`, keys = this.record.value;
+    if (keys.includes(key) === pinned) return;
+    this.record.save(pinned ? [...keys, key] : keys.filter((other) => other !== key));
   }
 }
 
-/** One text value per conversation, keyed by agent and transcript id, in one JSON file. */
+/** One text value per conversation, keyed by agent and transcript id, in one JSON file. `what`: the user would miss it
+    (saved-record.ts). While that file is damaged there is no value, and none can be set. */
 class ConversationValues {
-  private readonly file: string;
-  private values: Record<string, string>;
+  private readonly record: SavedRecord<Record<string, string>>;
 
-  constructor(dataDir: string, name: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, name);
-    this.values = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+  constructor(dataDir: string, name: string, what?: string) {
+    this.record = new SavedRecord(dataDir, name, { empty: {}, what, check: checked(tableOf(isText)) });
   }
 
-  get(agent: Agent, id: string): string | undefined { return this.values[`${agent}:${id}`]; }
-
-  set(agent: Agent, id: string, value: string) {
-    const values = { ...this.values, [`${agent}:${id}`]: value };
-    save(this.file, values);
-    this.values = values;
-  }
+  get unreadable() { return this.record.unreadable; }
+  get(agent: Agent, id: string): string | undefined { return this.record.shown[`${agent}:${id}`]; }
+  set(agent: Agent, id: string, value: string) { this.record.save({ ...this.record.value, [`${agent}:${id}`]: value }); }
 }
 
 /** Suggestions stay separate so neither a late result nor a restart can override a rename. */
@@ -190,13 +173,13 @@ export class CodexTitles extends ConversationValues {
 
 /** Screen names for conversations. */
 export class ConversationNames extends ConversationValues {
-  constructor(dataDir: string) { super(dataDir, "conversation-names.json"); }
+  constructor(dataDir: string) { super(dataDir, "conversation-names.json", "The names you gave sessions"); }
 }
 
 /** For a conversation, what it asked when the user chose Not waiting: the call id of a Codex question,
-    or the reply that asks (`replyQuestion`). */
+    or the reply that asks (`replyQuestion`). Also one whose answer went to the project's orchestrator, which nothing else shows. */
 export class DismissedQuestions extends ConversationValues {
-  constructor(dataDir: string) { super(dataDir, "dismissed-questions.json"); }
+  constructor(dataDir: string) { super(dataDir, "dismissed-questions.json", "The record of questions set aside"); }
 }
 
 /** For a Claude Code conversation, the reply Claude Code itself last said asks the user (`replyQuestion`), which its list
@@ -208,12 +191,12 @@ export class ClaudeAsked extends ConversationValues {
 /** The Codex conversations of the page assistant, each with its folder: they run without tools, in an app-server of their
     own only (codex-sealed.ts). */
 export class SealedCodexConversations extends ConversationValues {
-  constructor(dataDir: string) { super(dataDir, "assistant-codex.json"); }
+  constructor(dataDir: string) { super(dataDir, "assistant-codex.json", "The record of the assistant’s Codex sessions"); }
 }
 
 /** For a conversation another app of the user's started (`Target.startApps`), that app's name: what it may stop. */
 export class AppStarts extends ConversationValues {
-  constructor(dataDir: string) { super(dataDir, "app-starts.json"); }
+  constructor(dataDir: string) { super(dataDir, "app-starts.json", "The record of sessions that other apps started"); }
 }
 
 /** How far a change is, by the messages between it and its project's orchestrator (session-graph.ts). */
@@ -224,24 +207,16 @@ export type Stage = "building" | "handed-back" | "in-review" | "fixing-findings"
     file that cannot be read counts as empty: the messages of the last 30 days say most of it again. */
 export interface ChangeRecord { project?: string; stage?: Exclude<Stage, "in-review">; at?: number; resumedAt?: number; led?: true }
 export class ChangeRecords {
-  private readonly file: string;
-  private records: Record<string, ChangeRecord> = {};
+  private readonly record: SavedRecord<Record<string, ChangeRecord>>;
 
-  constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "graph-changes.json");
-    try { this.records = JSON.parse(readFileSync(this.file, "utf8")) ?? {}; } catch { /* No file, or one that cannot be read. */ }
-  }
+  constructor(dataDir: string) { this.record = new SavedRecord(dataDir, "graph-changes.json", { empty: {}, check: checked(tableOf(isTable)) }); }
 
-  get(session: string): ChangeRecord | undefined { return Object.hasOwn(this.records, session) ? this.records[session] : undefined; }
+  get(session: string): ChangeRecord | undefined { const records = this.record.value; return Object.hasOwn(records, session) ? records[session] : undefined; }
 
   /** Keeps what `records` say, by session, and writes only when that is new. */
   keep(records: Map<string, ChangeRecord>) {
     const fresh = [...records].filter(([session, record]) => !isDeepStrictEqual(this.get(session), record));
-    if (!fresh.length) return;
-    const next = { ...this.records, ...Object.fromEntries(fresh) };
-    save(this.file, next);
-    this.records = next;
+    if (fresh.length) this.record.save({ ...this.record.value, ...Object.fromEntries(fresh) });
   }
 }
 
@@ -251,59 +226,41 @@ export interface OrchestratorRecord { choices?: OrchestratorChoices; auto?: true
 /** The orchestrators' records by project path. A takeover under way may already have started a session, so a file that is
     there but cannot be read, or holds something else, is not taken for empty: `unreadable` is then set, and nothing is saved over it. */
 export class OrchestratorStore {
-  private readonly file: string;
-  private records: Record<string, OrchestratorRecord> = {};
-  readonly unreadable: boolean = false;
+  private readonly record: SavedRecord<Record<string, OrchestratorRecord>>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "orchestrators.json");
-    if (!existsSync(this.file)) return;
-    try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8"));
-      const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-      const text = (value: unknown) => typeof value === "string", textOrNone = (value: unknown) => value === undefined || text(value);
-      const takeover = (value: unknown) => value === undefined || (plain(value) && text(value.id) && Number.isSafeInteger(value.rev) && Number.isFinite(value.at)
-        && STEPS.includes(value.step as Step) && (value.by === "user" || value.by === "auto") && textOrNone(value.from) && textOrNone(value.session));
-      const choices = (value: unknown) => value === undefined || (plain(value) && isAgent(value.agent) && text(value.permissionMode) && text(value.message) && textOrNone(value.model) && textOrNone(value.effort));
-      if (!plain(saved) || !Object.values(saved).every((record) => plain(record) && takeover(record.takeover) && choices(record.choices))) throw new Error("Not the orchestrators' records.");
-      this.records = saved as Record<string, OrchestratorRecord>;
-    } catch { this.unreadable = true; }
+    const takeover: Test = (value) => isTable(value) && isText(value.id) && Number.isSafeInteger(value.rev) && isTime(value.at)
+      && STEPS.includes(value.step as Step) && (value.by === "user" || value.by === "auto") && orNone(isText)(value.from) && orNone(isText)(value.session);
+    const choices: Test = (value) => isTable(value) && isAgent(value.agent) && isText(value.permissionMode) && isText(value.message) && orNone(isText)(value.model) && orNone(isText)(value.effort);
+    this.record = new SavedRecord(dataDir, "orchestrators.json", { empty: {}, what: "The saved handovers",
+      check: checked(tableOf((record) => isTable(record) && orNone(takeover)(record.takeover) && orNone(choices)(record.choices))) });
   }
 
-  get projects(): string[] { return Object.keys(this.records); }
-  get(project: string): OrchestratorRecord { return Object.hasOwn(this.records, project) ? this.records[project] : {}; }
+  get unreadable(): boolean { return !!this.record.unreadable; }
+  get projects(): string[] { return Object.keys(this.record.shown); }
+  get(project: string): OrchestratorRecord { const records = this.record.shown; return Object.hasOwn(records, project) ? records[project]! : {}; }
 
   /** Changes some of a project's record; an undefined field goes. Saved before it returns, and with nothing changed when it throws. */
   set(project: string, fields: Partial<OrchestratorRecord>) {
-    if (this.unreadable) throw new Error("orchestrators.json could not be read");
-    const records = { ...this.records, [project]: { ...this.get(project), ...fields } };
-    save(this.file, records);
-    this.records = JSON.parse(JSON.stringify(records));
+    this.record.save(JSON.parse(JSON.stringify({ ...this.record.value, [project]: { ...this.get(project), ...fields } })));
   }
 }
 
 /** What the user chose for a session in the graph: `later`, off their list until the next day, or `closed`, no longer
     counted and gone from the graph at most 12 hours later. `replyRevision` is the
-    session's latest reply when they chose, so a newer one ends the choice (session-graph.ts). */
+    session's latest reply when they chose, so a newer one ends the choice (session-graph.ts). A damaged file counts as empty: the
+    session shows again, and the user can choose again. */
 export interface GraphChoice { choice: "later" | "closed"; at: number; replyRevision: number }
 export class GraphChoices {
-  private readonly file: string;
-  private choices: Record<string, GraphChoice>;
+  private readonly record: SavedRecord<Record<string, GraphChoice>>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "graph-choices.json");
-    this.choices = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    this.record = new SavedRecord(dataDir, "graph-choices.json", { empty: {},
+      check: checked(tableOf((one) => (one?.choice === "later" || one?.choice === "closed") && isTime(one.at) && isTime(one.replyRevision))) });
   }
 
-  get(agent: Agent, id: string): GraphChoice | undefined { return this.choices[`${agent}:${id}`]; }
-
-  set(agent: Agent, id: string, choice: GraphChoice) {
-    const choices = { ...this.choices, [`${agent}:${id}`]: choice };
-    save(this.file, choices);
-    this.choices = choices;
-  }
+  get(agent: Agent, id: string): GraphChoice | undefined { return this.record.value[`${agent}:${id}`]; }
+  set(agent: Agent, id: string, choice: GraphChoice) { this.record.save({ ...this.record.value, [`${agent}:${id}`]: choice }); }
 }
 
 /** After how many hours without a message a session at rest leaves the graph (session-graph.ts, by which an orchestrator alone can rest sooner). At most as long as the
@@ -311,48 +268,32 @@ export class GraphChoices {
 export class GraphHideAfter {
   static readonly MOST = 30 * 24;
   static valid(hours: unknown): hours is number { return Number.isSafeInteger(hours) && (hours as number) >= 1 && (hours as number) <= GraphHideAfter.MOST; }
-  private readonly file: string;
-  private saved = 24;
+  private readonly record: SavedRecord<{ hours: number }>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "graph-hide-after.json");
-    try {
-      const hours: unknown = JSON.parse(readFileSync(this.file, "utf8"))?.hours;
-      if (GraphHideAfter.valid(hours)) this.saved = hours;
-    } catch { /* No file, or one that cannot be read. */ }
+    this.record = new SavedRecord(dataDir, "graph-hide-after.json", { empty: { hours: 24 }, check: checked((saved) => GraphHideAfter.valid(saved?.hours)) });
   }
 
-  get hours() { return this.saved; }
+  get hours() { return this.record.value.hours; }
 
   /** Throws, with nothing changed, when it cannot be saved. */
-  set(hours: number) {
-    save(this.file, { hours });
-    this.saved = hours;
-  }
+  set(hours: number) { this.record.save({ hours }); }
 }
 
 /** When the user was last here and their latest absence (visits.ts). A file that cannot be read, or holds something else,
     counts as none: the next visit begins afresh. */
 export class VisitStore {
-  private readonly file: string;
+  private readonly record: SavedRecord<VisitRecord>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "visits.json");
+    const named = orNone((value) => isText(value?.conversation?.agent) && isText(value.conversation.id));
+    const happened: Test = (value) => listOf(named)(value?.changed) && named(value.left);
+    const absence: Test = (value) => isText(value?.id) && isTime(value.from) && isTime(value.to) && named(value.last) && orNone(happened)(value.happened);
+    this.record = new SavedRecord(dataDir, "visits.json", { empty: {}, check: checked((saved) => isTime(saved?.seenAt) && named(saved.last) && orNone(absence)(saved.absence)) });
   }
 
-  read(): VisitRecord {
-    try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8")), absence = saved?.absence;
-      const named = (value: any) => value === undefined || (typeof value?.conversation?.agent === "string" && typeof value.conversation.id === "string");
-      if (Number.isFinite(saved?.seenAt) && named(saved.last) && (absence === undefined || (typeof absence?.id === "string" && Number.isFinite(absence.from) && Number.isFinite(absence.to)
-        && named(absence.last) && (absence.happened === undefined || (Array.isArray(absence.happened?.changed) && absence.happened.changed.every(named) && named(absence.happened.left)))))) return saved;
-    } catch { /* No file, or one that cannot be read. */ }
-    return {};
-  }
-
-  save(record: VisitRecord) { save(this.file, record); }
+  read(): VisitRecord { return this.record.value; }
+  save(record: VisitRecord) { this.record.save(record); }
 }
 
 /** A record from before the assistant kept notes (2026-12): its choices, its session and what the user dismissed stay.
@@ -364,35 +305,26 @@ function fromFindings({ check: _, last: _last, covered: _covered, answer: _answe
 /** The page assistant's one record (assistant.ts). While its file exists and cannot be read, nobody knows whether a check
     or a start is under way, so nothing is written and nothing runs. */
 export class AssistantStore {
-  private readonly file: string;
-  private record: AssistantRecord = { notes: NO_NOTES };
-  readonly unreadable: boolean = false;
+  private readonly record: SavedRecord<AssistantRecord>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "assistant.json");
-    if (!existsSync(this.file)) return;
-    try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8")), { on, settings, session, check, notes, last, dismissed, turns } = saved;
-      const named = (value: any) => value === undefined || (typeof value?.agent === "string" && typeof value.id === "string"), table = (value: any) => !!value && typeof value === "object" && !Array.isArray(value);
-      if ((on !== undefined && typeof on !== "boolean") || (settings !== undefined && (typeof settings?.agent !== "string" || !Number.isSafeInteger(settings.minutes))) || !named(session)
-        || (check !== undefined && typeof check?.id !== "string") || (dismissed !== undefined && !Array.isArray(dismissed)) || (session?.told !== undefined && !Array.isArray(session.told))
-        || (turns !== undefined && !(Array.isArray(turns) && turns.every((turn) => typeof turn?.id === "string" && Array.isArray(turn.told))))) throw new Error("Not the assistant's record.");
-      if (notes === undefined) { this.record = fromFindings(saved); return; }
-      if (![notes?.projects, notes?.sessions, notes?.explained].every(table) || !Array.isArray(notes.found) || (last !== undefined && !Number.isFinite(last))
-        || (check !== undefined && !["sessions", "projects", "decisions", "sources"].every((part) => Array.isArray(check.carried?.[part])))) throw new Error("Not the assistant's record.");
-      this.record = saved;
-    } catch { this.unreadable = true; }
+    const named = orNone((value) => isText(value?.agent) && isText(value.id)), lists = orNone(Array.isArray);
+    const known: Test = (saved) => { const { on, settings, session, check, dismissed, turns } = saved ?? {}; return isTable(saved) && orNone((value) => typeof value === "boolean")(on)
+      && orNone((value) => isText(value?.agent) && Number.isSafeInteger(value.minutes))(settings) && named(session) && orNone((value) => isText(value?.id))(check)
+      && lists(dismissed) && lists(session?.told) && orNone(listOf((turn) => isText(turn?.id) && Array.isArray(turn.told)))(turns); };
+    const noted: Test = ({ check, notes, last }) => [notes?.projects, notes?.sessions, notes?.explained].every(isTable) && Array.isArray(notes.found) && orNone(isTime)(last)
+      && orNone((value) => ["sessions", "projects", "decisions", "sources"].every((part) => Array.isArray(value.carried?.[part])))(check);
+    this.record = new SavedRecord(dataDir, "assistant.json", { empty: { notes: NO_NOTES }, what: "The assistant’s record", check: (saved: any) => {
+      checked(known)(saved);
+      return saved.notes === undefined ? fromFindings(saved) : checked<AssistantRecord>(noted)(saved);
+    } });
   }
 
-  read(): AssistantRecord { return this.record; }
+  get unreadable(): boolean { return !!this.record.unreadable; }
+  read(): AssistantRecord { return this.record.shown; }
 
   /** Saved before it returns, and with nothing changed when it throws. */
-  save(record: AssistantRecord) {
-    if (this.unreadable) throw new Error("assistant.json could not be read");
-    save(this.file, record);
-    this.record = record;
-  }
+  save(record: AssistantRecord) { this.record.save(record); }
 }
 
 /** The projects the user hides from the graph (session-graph.ts), by main worktree's folder or place key: only what is
@@ -403,75 +335,54 @@ export class GraphHidden {
   static valid(project: unknown): project is string {
     return typeof project === "string" && project.length <= 4096 && !/[\x00-\x1f]/.test(project) && placeOf(project).folder.startsWith("/");
   }
-  private readonly file: string;
-  private saved: ReadonlySet<string> = new Set();
-  private damaged = false;
+  private readonly record: SavedRecord<string[]>;
+  private last?: { list: string[]; projects: ReadonlySet<string> };
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "graph-hidden.json");
-    this.load();
+    this.record = new SavedRecord(dataDir, "graph-hidden.json", { empty: [], what: "The list of hidden workspaces", check: checked(listOf(GraphHidden.valid)) });
   }
 
-  private load() {
-    this.damaged = false;
-    if (!existsSync(this.file)) return;
-    try {
-      const projects: unknown = JSON.parse(readFileSync(this.file, "utf8"));
-      if (!Array.isArray(projects) || !projects.every(GraphHidden.valid)) throw new Error("Not a list of projects.");
-      this.saved = new Set(projects);
-    } catch { this.damaged = true; }
-  }
+  /** Why nobody knows what is hidden, a phrase, or nothing. */
+  get unreadable(): string | undefined { return this.record.unreadable; }
 
-  /** Why nobody knows what is hidden, a phrase, or nothing. It looks again, so a repaired or removed file counts at once. */
-  get unreadable(): string | undefined {
-    if (this.damaged) this.load();
-    return this.damaged ? "The list of hidden workspaces could not be read. Repair or remove graph-hidden.json in this app’s data folder" : undefined;
+  /** The same set until the list changes. */
+  get projects(): ReadonlySet<string> {
+    const list = this.record.shown;
+    if (this.last?.list !== list) this.last = { list, projects: new Set(list) };
+    return this.last.projects;
   }
-
-  get projects() { return this.saved; }
 
   /** Throws, with nothing changed, when it cannot be saved. */
   set(project: string, hidden: boolean) {
-    if (this.unreadable) throw new Error(this.unreadable);
-    if (this.saved.has(project) === hidden) return;
-    const projects = new Set(this.saved);
-    if (hidden) projects.add(project);
-    else projects.delete(project);
-    save(this.file, [...projects]);
-    this.saved = projects;
+    const list = this.record.value;
+    if (list.includes(project) === hidden) return;
+    this.record.save(hidden ? [...list, project] : list.filter((other) => other !== project));
   }
 }
 
 /** The mailbox's questions to the user that they answered or dismissed here, by the mailbox's own question id. The
-    mailbox itself is never written, so only this says a question its session has not closed is dealt with. */
+    mailbox itself is never written, so only this says a question its session has not closed is dealt with. While the file
+    is damaged each may be answered already, so decisions.ts lets no answer go. */
 export class SettledQuestions {
-  private readonly file: string;
-  private ids: Set<string>;
+  private readonly record: SavedRecord<string[]>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "settled-questions.json");
-    this.ids = new Set(existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : []);
+    this.record = new SavedRecord(dataDir, "settled-questions.json", { empty: [], what: "The record of answered questions", check: checked(listOf(isText)) });
   }
 
-  has(id: string) { return this.ids.has(id); }
+  get unreadable() { return this.record.unreadable; }
+  has(id: string) { return this.record.shown.includes(id); }
 
   /** The user dismissed these. Throws, with nothing changed, when that cannot be saved. */
-  add(...ids: string[]) { this.change(new Set([...this.ids, ...ids])); }
+  add(...ids: string[]) { if (ids.length) this.change([...new Set([...this.record.value, ...ids])]); }
   /** The user took their dismissal back. Throws as `add` does. */
-  remove(...ids: string[]) { this.change(new Set([...this.ids].filter((id) => !ids.includes(id)))); }
-  private change(ids: Set<string>) {
-    if (ids.size === this.ids.size) return;
-    save(this.file, [...ids]);
-    this.ids = ids;
-  }
+  remove(...ids: string[]) { if (ids.length) this.change(this.record.value.filter((id) => !ids.includes(id))); }
+  private change(ids: string[]) { if (ids.length !== this.record.value.length) this.record.save(ids); }
 
   /** The session has the user's answer, which no failed save undoes: it counts from now on, else a second press would
       send it again. The next save writes it too. */
   addDelivered(id: string) {
-    this.ids = new Set([...this.ids, id]);
-    try { save(this.file, [...this.ids]); } catch { console.warn("A question was answered but that could not be saved."); }
+    if (!this.record.keep([...new Set([...this.record.shown, id])])) console.warn("A question was answered but that could not be saved.");
   }
 }
 
@@ -479,34 +390,24 @@ export class SettledQuestions {
     that cannot be read, or holds something else, counts as none: what was put off or dismissed shows again. */
 export class ForYouChoices {
   private static readonly KEPT = 500;
-  private readonly file: string;
-  /** When each was put off. */
-  later: ReadonlyMap<string, number> = new Map();
-  dismissed: ReadonlySet<string> = new Set();
-  /** Whether a new decision shows on the graph by itself. */
-  tells = true;
+  private readonly record: SavedRecord<{ later: Record<string, number>; dismissed: string[]; tells?: boolean }>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "for-you.json");
-    try {
-      const { later, dismissed, tells } = JSON.parse(readFileSync(this.file, "utf8"));
-      if (!Array.isArray(dismissed) || !dismissed.every((id) => typeof id === "string") || !Object.values(later).every(Number.isFinite)) return;
-      this.later = new Map(Object.entries(later as Record<string, number>));
-      this.dismissed = new Set(dismissed);
-      this.tells = tells !== false;
-    } catch { /* No file, or one that cannot be read. */ }
+    this.record = new SavedRecord(dataDir, "for-you.json", { empty: { later: {}, dismissed: [] }, check: checked((saved) => tableOf(isTime)(saved?.later) && listOf(isText)(saved.dismissed)) });
   }
+
+  /** When each was put off. */
+  get later(): ReadonlyMap<string, number> { return new Map(Object.entries(this.record.value.later)); }
+  get dismissed(): ReadonlySet<string> { return new Set(this.record.value.dismissed); }
+  /** Whether a new decision shows on the graph by itself. */
+  get tells() { return this.record.value.tells !== false; }
 
   /** Throws, with nothing changed, when it cannot be saved; so do the others. `listed`: what is in the list now, because what left it needs no place there. */
   putOff(id: string, listed: string[]) { this.save(new Map([...[...this.later].filter(([other]) => other !== id && listed.includes(other)), [id, Date.now()]]), this.dismissed); }
   dismiss(id: string) { this.save(this.later, new Set([...this.dismissed, id].slice(-ForYouChoices.KEPT))); }
   tell(tells: boolean) { this.save(this.later, this.dismissed, tells); }
   private save(later: ReadonlyMap<string, number>, dismissed: ReadonlySet<string>, tells = this.tells) {
-    save(this.file, { later: Object.fromEntries(later), dismissed: [...dismissed], tells });
-    this.tells = tells;
-    this.later = later;
-    this.dismissed = dismissed;
+    this.record.save({ later: Object.fromEntries(later), dismissed: [...dismissed], tells });
   }
 }
 
@@ -514,38 +415,28 @@ export class ForYouChoices {
     message of one may be out, so a file that is there but cannot be read, or holds something else, is not taken for empty:
     nothing is then saved, and so nothing sent. */
 export class ProjectAsks {
-  private readonly file: string;
-  private readonly records = new Map<string, AskRecord>();
-  private readonly unreadable: boolean = false;
+  private readonly record: SavedRecord<AskRecord[]>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "project-asks.json");
-    if (!existsSync(this.file)) return;
-    try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8")) as AskRecord[];
-      if (!Array.isArray(saved) || !saved.every((record) => [record?.id, record.session, record.named, record.why, record.requestId].every((value) => typeof value === "string")
-        && SENDS.includes(record.step) && HOWS.includes(record.how) && Number.isSafeInteger(record.rev))) throw new Error("Not the asks.");
+    const asks = checked<AskRecord[]>(listOf((record) => [record?.id, record?.session, record?.named, record?.why, record?.requestId].every(isText)
+      && SENDS.includes(record.step) && HOWS.includes(record.how) && Number.isSafeInteger(record.rev)));
+    this.record = new SavedRecord(dataDir, "project-asks.json", { empty: [], what: "The saved requests to other projects",
       // A stop of the app while a message was out, or in its queue, leaves the outcome unknown.
-      for (const record of saved) this.records.set(record.id, ["sending", "queued"].includes(record.how) ? { ...record, how: "unconfirmed", rev: record.rev + 1, reason: "The coding app stopped before it knew" } : record);
-    } catch { this.unreadable = true; }
+      check: (saved) => asks(saved).map((record) => ["sending", "queued"].includes(record.how) ? { ...record, how: "unconfirmed", rev: record.rev + 1, reason: "The coding app stopped before it knew" } : record) });
   }
 
-  all(): AskRecord[] { return [...this.records.values()]; }
-  get(id: string) { return this.records.get(id); }
+  all(): AskRecord[] { return this.record.shown; }
+  get(id: string) { return this.all().find((record) => record.id === id); }
+
+  private static with(record: AskRecord, records: AskRecord[]) { return [...new Map(records.map((one) => [one.id, one])).set(record.id, record).values()]; }
 
   /** Throws, with nothing changed, when it cannot be saved. */
-  set(record: AskRecord) {
-    if (this.unreadable) throw new Error("project-asks.json could not be read");
-    save(this.file, [...new Map(this.records).set(record.id, record).values()]);
-    this.records.set(record.id, record);
-  }
+  set(record: AskRecord) { this.record.save(ProjectAsks.with(record, this.record.value)); }
 
   /** What became of a message that went, which no failed save undoes: it counts from now on, else a press would send it
       again. The next save writes it too. */
   keep(record: AskRecord) {
-    this.records.set(record.id, record);
-    try { this.set(record); } catch { console.warn("How far an ask of another project is could not be saved."); }
+    if (!this.record.keep(ProjectAsks.with(record, this.all()))) console.warn("How far an ask of another project is could not be saved.");
   }
 }
 
@@ -555,68 +446,36 @@ export interface MessageTry { requestId: string; meant: Side; to: Side; at: numb
 /** The tries that may have arrived or did. A message may be out, so a file that is there but cannot be read, or holds
     something else, is not taken for empty: `unreadable` is then true, nothing is saved over it, and so nothing sent. */
 export class MessageTries {
-  private readonly file: string;
-  private tries: readonly MessageTry[] = [];
-  private damaged = false;
+  private readonly record: SavedRecord<readonly MessageTry[]>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "message-tries.json");
-    this.load();
+    this.record = new SavedRecord(dataDir, "message-tries.json", { empty: [], what: "The record of messages that may have arrived",
+      check: checked(listOf((one) => [one?.requestId, one?.meant, one?.to].every(isText) && isTime(one.at)
+        && orNone((words) => listOf(isText)(words) && words.length > 0)(one.words) && orNone(isText)(one.decision))) });
   }
 
-  private load() {
-    this.damaged = false;
-    if (!existsSync(this.file)) return;
-    try {
-      const saved = JSON.parse(readFileSync(this.file, "utf8")) as MessageTry[], text = (value: unknown) => typeof value === "string";
-      if (!Array.isArray(saved) || !saved.every((one) => [one?.requestId, one?.meant, one?.to].every(text) && Number.isFinite(one.at)
-        && (one.words === undefined || (Array.isArray(one.words) && one.words.length > 0 && one.words.every(text))) && (one.decision === undefined || text(one.decision)))) throw new Error("Not the tries.");
-      this.tries = saved;
-    } catch { this.damaged = true; }
-  }
+  get unreadable(): boolean { return !!this.record.unreadable; }
 
-  /** It looks again, so a repaired or removed file counts at once. */
-  get unreadable() {
-    if (this.damaged) this.load();
-    return this.damaged;
-  }
-
-  all() { return this.tries; }
+  all() { return this.record.shown; }
 
   /** Throws, with nothing changed, when it cannot be saved. */
-  set(tries: readonly MessageTry[]) {
-    if (this.damaged) throw new Error("message-tries.json could not be read"); // without a look, whose tries these would replace
-    save(this.file, tries);
-    this.tries = tries;
-  }
+  set(tries: readonly MessageTry[]) { this.record.save(tries); }
 
   /** What became of a try that went, which no failed save undoes. The next save writes it too. */
   keep(tries: readonly MessageTry[]) {
-    this.tries = tries;
-    try { this.set(tries); } catch { console.warn("What became of a message could not be saved."); }
+    if (!this.record.keep(tries)) console.warn("What became of a message could not be saved.");
   }
 }
 
-/** The optional Codex follow-up questions the user dismissed, by conversation and Codex's own question id. */
+/** The optional Codex follow-up questions the user dismissed, by conversation and Codex's own question id. A damaged file
+    counts as empty: they show again, and the user can dismiss them again. */
 export class DismissedFollowUps {
-  private readonly file: string;
-  private keys: Set<string>;
+  private readonly record: SavedRecord<string[]>;
 
-  constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "dismissed-follow-ups.json");
-    this.keys = new Set(existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : []);
-  }
+  constructor(dataDir: string) { this.record = new SavedRecord(dataDir, "dismissed-follow-ups.json", { empty: [], check: checked(listOf(isText)) }); }
 
-  has(id: string, question: string) { return this.keys.has(JSON.stringify([id, question])); }
-
-  add(id: string, question: string) {
-    const key = JSON.stringify([id, question]);
-    if (this.keys.has(key)) return;
-    save(this.file, [...this.keys, key]);
-    this.keys = new Set([...this.keys, key]);
-  }
+  has(id: string, question: string) { return this.record.value.includes(JSON.stringify([id, question])); }
+  add(id: string, question: string) { if (!this.has(id, question)) this.record.save([...this.record.value, JSON.stringify([id, question])]); }
 }
 
 type LastModel = Pick<SessionSettings, "model" | "effort">;
@@ -628,21 +487,12 @@ type LastModel = Pick<SessionSettings, "model" | "effort">;
  * and a failed save keeps the value in memory, so neither stops the server or a start.
  */
 export class LastModels {
-  private readonly file: string;
-  private last: Partial<Record<Agent, LastModel>> = {};
+  private readonly record: SavedRecord<Partial<Record<Agent, LastModel>>>;
 
-  constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "last-models.json");
-    try { this.last = JSON.parse(readFileSync(this.file, "utf8")) ?? {}; } catch { /* No file, or one that cannot be read. */ }
-  }
+  constructor(dataDir: string) { this.record = new SavedRecord(dataDir, "last-models.json", { empty: {}, check: checked(tableOf(isTable)) }); }
 
-  get(agent: Agent): LastModel { return this.last[agent] ?? {}; }
-
-  set(agent: Agent, { model, effort }: LastModel) {
-    this.last = { ...this.last, [agent]: { model, effort } };
-    try { save(this.file, this.last); } catch { /* The next start saves again. */ }
-  }
+  get(agent: Agent): LastModel { return this.record.value[agent] ?? {}; }
+  set(agent: Agent, { model, effort }: LastModel) { this.record.keep({ ...this.record.value, [agent]: { model, effort } }); }
 }
 
 /** The last message this app sent to an OpenCode conversation: the screen's request, the message's id in OpenCode, and the
@@ -651,28 +501,28 @@ export class LastModels {
     earlier one that did. */
 export interface OpencodeSend { requestId: string; messageId: string; server: string; at: number; state: "open" | "sent" | "nothing"; passed?: { requestId: string; messageId: string; state?: "open" | "sent" | "nothing" }[]; arrived?: string }
 
-/** The last send of each OpenCode conversation, saved before it goes out, so that no restart of this app sends it twice. */
+/** The last send of each OpenCode conversation, saved before it goes out, so that no restart of this app sends it twice.
+    While the file is damaged nobody knows what went out: the driver sends nothing, and everything here throws. */
 export class OpencodeSends {
   private static readonly KEPT = 64; // settled ones, for a second press
-  private readonly file: string;
-  private sends: Record<string, OpencodeSend>;
+  private readonly record: SavedRecord<Record<string, OpencodeSend>>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "opencode-sends.json");
-    this.sends = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    const states = ["open", "sent", "nothing"], sent: Test = (one) => isText(one?.requestId) && isText(one.messageId);
+    this.record = new SavedRecord(dataDir, "opencode-sends.json", { empty: {}, what: "The record of messages sent to OpenCode",
+      check: checked(tableOf((one) => sent(one) && isText(one.server) && states.includes(one.state)
+        && orNone(listOf((passed) => sent(passed) && orNone((state) => states.includes(state))(passed.state)))(one.passed))) });
   }
 
-  get(id: string): OpencodeSend | undefined { return this.sends[id]; }
+  get unreadable() { return this.record.unreadable; }
+  get(id: string): OpencodeSend | undefined { return this.record.value[id]; }
   /** Whether it is still open for a message sent after `since` (ms) what became of it. */
-  open(since: number): boolean { return Object.values(this.sends).some(({ state, at }) => state === "open" && at > since); }
+  open(since: number): boolean { return Object.values(this.record.value).some(({ state, at }) => state === "open" && at > since); }
 
   set(id: string, send: OpencodeSend) {
-    const { [id]: _, ...others } = this.sends, settled = Object.keys(others).filter((key) => others[key]!.state !== "open");
+    const { [id]: _, ...others } = this.record.value, settled = Object.keys(others).filter((key) => others[key]!.state !== "open");
     for (const key of settled.slice(0, Math.max(0, settled.length - OpencodeSends.KEPT))) delete others[key];
-    const sends = { ...others, [id]: send };
-    save(this.file, sends);
-    this.sends = sends;
+    this.record.save({ ...others, [id]: send });
   }
 }
 
@@ -683,26 +533,24 @@ export interface OpencodeSettings { model?: string; effort?: string; mode: "own-
     that should have left Ask first and did not. */
 export interface OpencodeChoice { at: number; over: OpencodeSettings; want: OpencodeSettings; dropped?: true; stuck?: true }
 
-/** The choices that still wait for their message, saved before the screen shows them, so that a restart loses no Ask first. */
+/** The choices that still wait for their message, saved before the screen shows them, so that a restart loses no Ask first.
+    While the file is damaged an Ask first may wait: the driver sends nothing, and everything here throws. */
 export class OpencodeChoices {
-  private readonly file: string;
-  private choices: Record<string, OpencodeChoice>;
+  private readonly record: SavedRecord<Record<string, OpencodeChoice>>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "opencode-choices.json");
-    this.choices = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    const settings: Test = (value) => ["own-rules", "plan", "ask-first"].includes(value?.mode) && orNone(isText)(value.model) && orNone(isText)(value.effort);
+    this.record = new SavedRecord(dataDir, "opencode-choices.json", { empty: {}, what: "The model, effort or mode you chose for the next message in OpenCode",
+      check: checked(tableOf((choice) => isTime(choice?.at) && settings(choice.over) && settings(choice.want))) });
   }
 
-  get(id: string): OpencodeChoice | undefined { return this.choices[id]; }
+  get unreadable() { return this.record.unreadable; }
+  get(id: string): OpencodeChoice | undefined { return this.record.value[id]; }
 
   /** Without a choice, forgets it. */
   set(id: string, choice?: OpencodeChoice) {
-    const { [id]: last, ...others } = this.choices;
-    if (!last && !choice) return;
-    const choices = choice ? { ...others, [id]: choice } : others;
-    save(this.file, choices);
-    this.choices = choices;
+    const { [id]: last, ...others } = this.record.value;
+    if (last || choice) this.record.save(choice ? { ...others, [id]: choice } : others);
   }
 }
 
@@ -711,25 +559,25 @@ export class OpencodeChoices {
     `about`: the message it is about, and with `look` that one may have arrived. */
 export interface OpencodeWaiting { queued: { messageId: string; from: string; text: string }[]; stopped?: { reason: string; at: number; about?: string; look?: true } }
 
-/** Those messages, saved before they go out and removed with their text once it is known what became of them. */
+/** Those messages, saved before they go out and removed with their text once it is known what became of them.
+    While the file is damaged none shows, and no other is taken. */
 export class OpencodeQueued {
-  private readonly file: string;
-  private queues: Record<string, OpencodeWaiting>;
+  private readonly record: SavedRecord<Record<string, OpencodeWaiting>>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "opencode-queued.json");
-    this.queues = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+    this.record = new SavedRecord(dataDir, "opencode-queued.json", { empty: {}, what: "The messages that wait for OpenCode sessions",
+      check: checked(tableOf((queue) => listOf((one) => [one?.messageId, one?.from, one?.text].every(isText))(queue?.queued)
+        && orNone((stopped) => isText(stopped?.reason) && isTime(stopped.at) && orNone(isText)(stopped.about))(queue.stopped))) });
   }
 
-  ids(): string[] { return Object.keys(this.queues); }
-  get(id: string): OpencodeWaiting | undefined { return this.queues[id]; }
+  get unreadable() { return this.record.unreadable; }
+  ids(): string[] { return Object.keys(this.record.shown); }
+  get(id: string): OpencodeWaiting | undefined { return this.record.shown[id]; }
 
   /** Without a queue, forgets the conversation. */
   set(id: string, queue?: OpencodeWaiting) {
-    const { [id]: _, ...others } = this.queues, queues = queue ? { ...others, [id]: queue } : others;
-    save(this.file, queues);
-    this.queues = queues;
+    const { [id]: _, ...others } = this.record.value;
+    this.record.save(queue ? { ...others, [id]: queue } : others);
   }
 }
 
@@ -741,23 +589,37 @@ export interface AntigravityRun { mode?: string; model?: string; processSince?: 
  * What this app records of each Antigravity conversation it runs: the mode and the model it runs in (agy keeps no
  * record of Always proceed; the model is the one the user chose on this screen), and since when a process of this
  * app's runs it (`processSince`, cleared when that process ends). On load, a mark left by a process that a service
- * restart ended becomes that conversation's `endedAt`. Writes are synchronous.
+ * restart ended becomes that conversation's `endedAt`. Writes are synchronous. While the file is damaged nobody knows a
+ * conversation's mode: the driver starts and sends nothing, and all but `endedAt` throws.
  */
 export class AntigravityRuns {
-  private readonly file: string;
-  private runs: Record<string, AntigravityRun>;
+  private readonly record: SavedRecord<Record<string, AntigravityRun>>;
+  private readonly loadedAt = Date.now();
+  private marksRead = false;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "antigravity-runs.json");
-    this.runs = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
-    const now = Date.now(), left = Object.entries(this.runs).filter(([, run]) => run.processSince !== undefined);
-    // The process ended at or before this load, so a status agy wrote while it ran predates `endedAt`.
-    if (left.length) this.save(Object.fromEntries(Object.entries(this.runs).map(([id, { processSince, ...run }]) =>
-      [id, processSince === undefined ? run : { ...run, endedAt: now }])));
+    this.record = new SavedRecord(dataDir, "antigravity-runs.json", { empty: {}, what: "The record of each Antigravity session’s permission mode",
+      check: checked(tableOf((run) => isTable(run) && orNone(isText)(run.mode) && orNone(isText)(run.model) && orNone(isTime)(run.processSince) && orNone(isTime)(run.endedAt))) });
+    this.clearMarks();
   }
 
+  /** Once, before anything runs here: when the file is first read, which for a damaged one is once it is repaired. */
+  private clearMarks() {
+    if (this.marksRead || this.record.unreadable) return;
+    this.marksRead = true;
+    const runs = this.record.value;
+    // The process ended at or before this load, so a status agy wrote while it ran predates `endedAt`. One written since
+    // is another program's, also when the file is repaired only later.
+    if (Object.values(runs).some((run) => run.processSince !== undefined)) this.record.keep(Object.fromEntries(Object.entries(runs).map(([id, { processSince, ...run }]) =>
+      [id, processSince === undefined ? run : { ...run, endedAt: this.loadedAt }])));
+  }
+
+  get unreadable() { return this.record.unreadable; }
+  private get runs() { this.clearMarks(); return this.record.value; }
+
   get(id: string): AntigravityRun | undefined { return this.runs[id]; }
+  /** When the last process ended, as far as this app knows. */
+  endedAt(id: string): number | undefined { this.clearMarks(); return this.record.shown[id]?.endedAt; }
 
   setMode(id: string, mode: string) { this.update(id, { mode }); }
 
@@ -766,7 +628,7 @@ export class AntigravityRuns {
   /** This app no longer chooses the conversation's model. */
   clearModel(id: string) {
     const { model, ...run } = this.runs[id] ?? {};
-    this.save({ ...this.runs, [id]: run });
+    this.record.save({ ...this.runs, [id]: run });
   }
 
   /** A process of this app's runs the conversation from `at`. */
@@ -775,15 +637,10 @@ export class AntigravityRuns {
   /** This app's process for the conversation ended at `at`. */
   ended(id: string, at: number) {
     const { processSince, ...run } = this.runs[id] ?? {};
-    this.save({ ...this.runs, [id]: { ...run, endedAt: at } });
+    this.record.save({ ...this.runs, [id]: { ...run, endedAt: at } });
   }
 
-  private update(id: string, fields: AntigravityRun) { this.save({ ...this.runs, [id]: { ...this.runs[id], ...fields } }); }
-
-  private save(runs: Record<string, AntigravityRun>) {
-    save(this.file, runs);
-    this.runs = runs;
-  }
+  private update(id: string, fields: AntigravityRun) { this.record.save({ ...this.runs, [id]: { ...this.runs[id], ...fields } }); }
 }
 
 /** One kept reading: when it was read (epoch ms) and what was read, unchecked. */
@@ -793,33 +650,31 @@ const KEPT_BYTES = 256 * 1024;
 /**
  * The last good model list agy gave (antigravity-models.ts checks what it saves and what it reads back), with when it
  * was read, in one small JSON file, so that after a restart the screen answers at once. It holds only what the screen
- * shows; nothing of any conversation. A file that is missing, over 256 KiB or cannot be parsed is ignored, as is an
+ * shows; nothing of any conversation. A file that is missing, whose JSON is over 256 Ki characters without its white space, or that cannot be parsed is ignored, as is an
  * entry without a time, and any other key (such as the `usage` reading files before the usage log held) is left out of
  * the next save; an entry its reader rejects is left out of the next save too. Writes are synchronous and atomic; one
  * that fails leaves the file as it was and keeps the new list in memory.
  */
 export class AntigravityKept {
-  private readonly file: string;
-  private kept: { models?: KeptReading } = {};
+  private readonly record: SavedRecord<{ models?: KeptReading }>;
+  private dropped = false;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.file = join(dataDir, "antigravity-kept.json");
-    try {
-      if (statSync(this.file).size > KEPT_BYTES) return;
-      const entry = JSON.parse(readFileSync(this.file, "utf8"))?.models;
-      if (typeof entry?.at === "number" && Number.isFinite(entry.at) && entry.value !== undefined) this.kept = { models: { at: entry.at, value: entry.value } };
-    } catch { /* No file, or one that cannot be read: nothing is kept. */ }
+    this.record = new SavedRecord(dataDir, "antigravity-kept.json", { empty: {}, check: (saved: any) => {
+      if (JSON.stringify(saved).length > KEPT_BYTES) throw new Error("Too large.");
+      const { at, value } = saved.models;
+      return isTime(at) && value !== undefined ? { models: { at, value } } : {};
+    } });
   }
 
-  get(): KeptReading | undefined { return this.kept.models; }
+  get(): KeptReading | undefined { return this.dropped ? undefined : this.record.value.models; }
 
   /** Forgets the list its reader would not use, so that the next save leaves it out. */
-  drop() { this.kept = {}; }
+  drop() { this.dropped = true; }
 
   set(value: unknown, at = Date.now()) {
-    this.kept = { models: { at, value } };
-    try { save(this.file, this.kept); } catch { /* The next good read saves again. */ }
+    this.record.keep({ models: { at, value } });
+    this.dropped = false;
   }
 }
 
@@ -886,54 +741,48 @@ export class UsageLog {
 /**
  * The folders the user added as workspaces on the screen, in one small JSON file. Each is a workspace like a target
  * that allows every agent this app drives (`AGENTS`), in Codex's `default` mode (codex.ts); Claude Code gets the + form's mode.
+ * While a file is damaged, nothing is added or nothing hidden, and neither can be changed.
  */
 export class FolderStore {
-  private readonly file: string;
-  private readonly hiddenFile: string;
-  private hidden: string[];
-  private readonly folders: { id: string; name: string; directory: string }[] = [];
+  private readonly record: SavedRecord<{ id: string; name: string; directory: string }[]>;
+  private readonly hidden: SavedRecord<string[]>;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    this.hiddenFile = join(dataDir, "hidden-targets.json");
-    this.hidden = existsSync(this.hiddenFile) ? JSON.parse(readFileSync(this.hiddenFile, "utf8")) : [];
-    this.file = join(dataDir, "folders.json");
-    if (existsSync(this.file)) this.folders.push(...JSON.parse(readFileSync(this.file, "utf8")));
+    this.hidden = new SavedRecord(dataDir, "hidden-targets.json", { empty: [], what: "The list of removed workspaces", check: checked(listOf(isText)) });
+    this.record = new SavedRecord(dataDir, "folders.json", { empty: [], what: "The list of added folders",
+      check: checked(listOf((folder) => [folder?.id, folder?.name, folder?.directory].every(isText))) });
   }
 
   /** Removing a configured target changes its menu visibility only. Its configuration still governs sends. */
-  visible(id: string) { return !this.hidden.includes(id); }
+  visible(id: string) { return !this.hidden.shown.includes(id); }
 
   setVisible(id: string, visible: boolean) {
     if (this.visible(id) === visible) return;
-    const hidden = visible ? this.hidden.filter((entry) => entry !== id) : [...this.hidden, id];
-    save(this.hiddenFile, hidden);
-    this.hidden = hidden;
+    const hidden = this.hidden.value;
+    this.hidden.save(visible ? hidden.filter((entry) => entry !== id) : [...hidden, id]);
   }
 
   list(): Target[] {
-    return this.folders.map((folder) => ({ ...folder, description: "", agents: [...AGENTS], permissionMode: "default" }));
+    return this.record.shown.map((folder) => ({ ...folder, description: "", agents: [...AGENTS], permissionMode: "default" }));
   }
 
   /** Adds a resolved folder, named by its last segment and made unique among `names`, or answers it if already added. */
   add(directory: string, names: string[]): Target {
-    const id = "folder-" + createHash("sha256").update(directory).digest("hex").slice(0, 16);
-    if (!this.folders.some((folder) => folder.id === id)) {
+    const id = "folder-" + createHash("sha256").update(directory).digest("hex").slice(0, 16), folders = this.record.value;
+    if (!folders.some((folder) => folder.id === id)) {
       const last = basename(directory) || directory;
       let name = last;
       for (let count = 2; names.includes(name); count++) name = `${last} (${count})`;
-      this.folders.push({ id, name, directory });
-      save(this.file, this.folders);
+      this.record.save([...folders, { id, name, directory }]);
     }
     return this.list().find((folder) => folder.id === id)!;
   }
 
   /** Forgets an added folder. Nothing on disk changes. */
   remove(id: string) {
-    const index = this.folders.findIndex((folder) => folder.id === id);
-    if (index < 0) return false;
-    this.folders.splice(index, 1);
-    save(this.file, this.folders);
+    const folders = this.record.value, left = folders.filter((folder) => folder.id !== id);
+    if (left.length === folders.length) return false;
+    this.record.save(left);
     return true;
   }
 }

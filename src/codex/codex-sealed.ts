@@ -28,6 +28,8 @@ export interface SealedCodex extends Pick<Codex, "send" | "answer" | "live" | "w
   // `wanted`, on a start and a send, is asked right before anything is written; false refuses it. Only these take it.
   /** Whether the conversation is one of these, by the record made before its first message. */
   has(id: string): boolean;
+  /** Why nobody knows which conversations are these, a phrase: the record is damaged. None is started then. */
+  readonly unreadable: string | undefined;
   start(text: string, choice: { model?: string; effort?: string; wanted: () => boolean }): Promise<StartOutcome>;
   /** Ends the conversation's turn, if it has one, and the app-server. */
   stop(id: string): Promise<void>;
@@ -113,7 +115,9 @@ export function createSealedCodex({ codexPath, folder, dataDir, codexHome }: { c
   }
   return {
     has: (id) => kept.get("codex", id) !== undefined,
+    get unreadable() { return kept.unreadable; },
     async start(text, { wanted, ...choice }) {
+      if (kept.unreadable) return { kind: "refused", reason: kept.unreadable };
       try { readyAssistantFolder(folder); } catch (error) { return { kind: "refused", reason: (error as Error).message }; }
       wanting.set("", wanted);
       try { return await codex.start(folder, text, { ...choice, permissionMode: "read-only" }); } finally { wanting.delete(""); }

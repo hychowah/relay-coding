@@ -10,7 +10,7 @@ type Conversation = { agent: Agent; id: string };
 /** `answering`: an answer is being sent, or waits in an Antigravity queue of this app's that still sends. */
 export type Standing = "open" | "answering" | "settled";
 /** Why nothing was done: how the question stands, or `gone` (its session closed it, it is another session's, or there is
-    no mailbox) or `unreadable` (the mailbox could not be read now, so nobody can say). */
+    no mailbox) or `unreadable` (the mailbox or `settled` could not be read now, so nobody can say). */
 export type Refusal = Exclude<Standing, "open"> | "gone" | "unreadable";
 
 interface Answer { conversation: Conversation; requestId: string; sending: boolean; arrivedAt?: number }
@@ -18,7 +18,7 @@ const PASSES = 2 * 60_000; // ms in which a session shows that it goes on after 
 
 /** `queued`: whether the conversation's queue in this app still holds the request and will send it. */
 export function createDecisions({ mailbox, settled, queued }: { mailbox: Pick<MailboxLog, "question">;
-  settled: Pick<SettledQuestions, "has" | "add" | "remove" | "addDelivered">; queued: (conversation: Conversation, requestId: string) => boolean }) {
+  settled: Pick<SettledQuestions, "has" | "add" | "remove" | "addDelivered" | "unreadable">; queued: (conversation: Conversation, requestId: string) => boolean }) {
   // The request that carries a question's answer. One no longer under way or queued has failed, been withdrawn or halted, or not
   // been confirmed, and the question is open again: the user checks the chat, as after any message.
   const answers = new Map<string, Answer>();
@@ -36,6 +36,7 @@ export function createDecisions({ mailbox, settled, queued }: { mailbox: Pick<Ma
   function refusal(id: string, conversation?: Conversation): Refusal | undefined {
     const standing = stands(id);
     if (standing === "settled") return standing;
+    if (settled.unreadable) return "unreadable"; // it may be answered already
     const found = mailbox.question(id);
     if (found && "unavailable" in found) return found.missing ? "gone" : "unreadable";
     if (!found || (conversation && found.session !== `${conversation.agent}:${conversation.id}`)) return "gone";

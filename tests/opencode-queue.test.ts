@@ -2,7 +2,7 @@
 // twice, the user goes first, and one that cannot go on stops in sight. The server is the stand-in, the database synthetic.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -322,4 +322,82 @@ test("a message that left Ask first and is found only later holds the next one b
   await opencode.put({ prompt: { after: 0 } });
   await drive.send(id, { text: "Third", requestId: "3" });
   assert.deepEqual([texts(id), prompts().at(-1)!.body.agent, drive.next(id)!.mode], [["First", "Second", "Third"], "plan", "plan"]);
+});
+
+for (const name of ["opencode-sends.json", "opencode-choices.json", "opencode-queued.json"]) test(`messages wait while ${name} is damaged, none counts as not arrived, and they go on by themselves once it is repaired`, async (t) => {
+  const { app, queue, started, texts, idle, dataDir, prompts } = queues(t), id = await started(), other = await started(), file = join(dataDir, name), arrived = mail("It arrived");
+  await idle();
+  const first = queue();
+  assert.equal(await first.take(other, arrived), "sent");
+  const kept = new OpencodeQueued(dataDir);
+  kept.set(id, { queued: [mail("Second"), mail("Third")] });
+  // One that had arrived before this app noted it, and that only a look is left for.
+  kept.set(other, { queued: [arrived], stopped: { reason: "It is not known", at: 1, about: arrived.messageId, look: true } });
+  const good = existsSync(file) ? readFileSync(file, "utf8") : "{}", before = prompts().length;
+  writeFileSync(file, "{");
+  const drive = app(), next = queue(drive);
+  next.goOn(other);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual([prompts().length, readFileSync(file, "utf8")], [before, "{"]);
+  if (name === "opencode-queued.json") {
+    assert.deepEqual([next.waiting(id), next.waiting(other)], [undefined, undefined]);
+    await assert.rejects(next.take(id, mail("New")), says(RpcUnavailable, /could not read the messages that already wait, so it did not take this one/));
+  } else {
+    assert.deepEqual([next.waiting(id)!.queued.length, next.waiting(id)!.stopped, next.waiting(other)!.stopped!.reason], [2, undefined, "It is not known"]);
+    assert.equal(await next.take(id, mail("New")), "queued");
+  }
+  writeFileSync(file, good);
+  await until(() => !next.waiting(id));
+  assert.deepEqual(texts(id), ["First", "Second", "Third", ...(name === "opencode-queued.json" ? [] : ["New"])]);
+  next.goOn(other);
+  await until(() => !next.waiting(other));
+  assert.deepEqual(texts(other), ["First", "It arrived"]);
+});
+
+test("when the record of the sends is removed instead of repaired, a message that may have arrived waits for the user", async (t) => {
+  const { app, queue, started, texts, idle, dataDir } = queues(t), id = await started(), file = join(dataDir, "opencode-sends.json"), arrived = mail("Once");
+  await idle();
+  assert.equal(await queue().take(id, arrived), "sent");
+  await idle();
+  new OpencodeQueued(dataDir).set(id, { queued: [arrived, mail("Next")] }); // the app ended before it took it out
+  writeFileSync(file, "{");
+  const next = queue(app());
+  rmSync(file);
+  await until(() => next.waiting(id)?.stopped);
+  assert.match(next.waiting(id)!.stopped!.reason, /may have arrived already/);
+  assert.deepEqual(texts(id), ["First", "Once"]);
+  assert.equal(next.remove(id, arrived.messageId), true);
+  await until(() => !next.waiting(id));
+  assert.deepEqual(texts(id), ["First", "Once", "Next"]);
+});
+
+test("one the user had held asks too before it goes out, once the record of the sends is gone", async (t) => {
+  const { app, queue, started, texts, idle, dataDir } = queues(t), id = await started(), file = join(dataDir, "opencode-sends.json"), arrived = mail("Once");
+  await idle();
+  assert.equal(await queue().take(id, arrived), "sent");
+  await idle();
+  new OpencodeQueued(dataDir).set(id, { queued: [arrived], stopped: { reason: "Held", at: 1 } });
+  writeFileSync(file, "{");
+  const next = queue(app());
+  rmSync(file);
+  next.goOn(id);
+  await until(() => next.waiting(id)!.stopped?.reason.includes("may have arrived already"));
+  assert.deepEqual(texts(id), ["First", "Once"]);
+});
+
+test("a Stop while the waiting messages cannot be read says so, and holds them once they can", async (t) => {
+  const { app, queue, started, texts, idle, dataDir } = queues(t), id = await started(), file = join(dataDir, "opencode-queued.json");
+  await idle();
+  new OpencodeQueued(dataDir).set(id, { queued: [mail("Later")] });
+  const good = readFileSync(file, "utf8");
+  writeFileSync(file, "{");
+  const next = queue(app());
+  assert.throws(() => next.hold(id), /opencode-queued\.json/);
+  writeFileSync(file, good);
+  await until(() => next.waiting(id)?.stopped);
+  await new Promise((done) => setTimeout(done, 60));
+  assert.deepEqual(texts(id), ["First"]);
+  next.goOn(id);
+  await until(() => !next.waiting(id));
+  assert.deepEqual(texts(id), ["First", "Later"]);
 });

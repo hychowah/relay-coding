@@ -7,9 +7,11 @@ import { open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { oneLine } from "./agent-shared.ts";
-import { agentNames, isConversationId, UUID, type Agent } from "./config.ts";
+import { agentNames, isConversationId, type Agent } from "./config.ts";
 import { watchTranscript } from "./transcripts.ts";
 import type { ViewerType } from "./viewer-file.ts";
+
+export { fromSession } from "./agent-shared.ts"; // for the graph, which knows the mailbox only through this file
 
 /**
  * One end of a message: a session as `<agent>:<conversation id>`, or `orchestrator:<project path>` when it was that
@@ -27,13 +29,6 @@ export const roleSide = (project: string): Side => ROLE + project;
 /** Whether text from the screen has the form of a side. */
 export const isSide = (value: unknown): value is Side => typeof value === "string" && value.length <= 4096
   && (isSession(value) || value.startsWith(`${ROLE}/`));
-
-/** Whether a prompt in a transcript is a message of another session, by the first line the mailbox gives each one
-    (`envelope` in packages/coding-mailbox/src/session-message.ts), and so not the user's own. */
-export const fromSession = (prompt: string) => {
-  const [, name, id] = /^\s*Sent by (Claude|Codex|Antigravity|OpenCode) session (\S+)\s*(?:\n|$)/.exec(prompt) ?? [];
-  return name === "OpenCode" ? isConversationId("opencode", id) : UUID.test(id ?? "");
-};
 
 export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
 

@@ -7,7 +7,7 @@ import { agentNames, type Agent } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
 import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.ts";
 import { SENDS, type AskRefusal } from "./project-asks.ts";
-import type { Sender } from "./senders.ts";
+import type { Sender } from "./writers.ts";
 import { asksIn, type SessionAsk } from "./session-asks.ts";
 import type { Graph, GraphAsk, GraphSession, GraphWaiting, GraphWorkspace, Instead } from "./session-graph.ts";
 import type { ForYouChoices } from "./store.ts";

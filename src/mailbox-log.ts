@@ -6,7 +6,7 @@ import { constants, lstatSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { oneLine } from "./agent-shared.ts";
+import { MESSAGE_KINDS, oneLine, type MessageKind } from "./agent-shared.ts";
 import { agentNames, isConversationId, type Agent } from "./config.ts";
 import { watchTranscript } from "./transcripts.ts";
 import type { ViewerType } from "./viewer-file.ts";
@@ -30,15 +30,13 @@ export const roleSide = (project: string): Side => ROLE + project;
 export const isSide = (value: unknown): value is Side => typeof value === "string" && value.length <= 4096
   && (isSession(value) || value.startsWith(`${ROLE}/`));
 
-export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
-
 export interface LoggedMessage {
   seq: number; // the order of the messages
   id: string;
   at: number; // ms
   from: Side;
   to?: Side; // none while the session it starts is not known
-  kind: typeof MESSAGE_KINDS[number];
+  kind: MessageKind;
   /** The recipient still has to deal with it: the mailbox's own answer, never worked out again here. */
   replyDue: boolean;
   /** `unconfirmed`: it may have arrived. `waiting`: for the project's next orchestrator. */

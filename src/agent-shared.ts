@@ -22,6 +22,10 @@ export function asks({ asking, question }: { asking: boolean; question?: string 
 /** Untrusted text as one line of at most `max` characters. */
 export const oneLine = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
 
+/** What a message of the mailbox can be, as its log and its last part name it. */
+export const MESSAGE_KINDS = ["request", "brief", "hand-back", "findings", "question", "answer", "wait", "merged", "note"] as const;
+export type MessageKind = typeof MESSAGE_KINDS[number];
+
 // What the mailbox puts around a message of another session: a first line, and a last part that tells the receiver how to
 // reply (`envelope` in packages/coding-mailbox/src/session-message.ts). This is the one place here that knows their form.
 const FIRST_LINE = /^\s*Sent by (Claude|Codex|Antigravity|OpenCode) session (\S+)\s*(?:\n|$)/;
@@ -53,7 +57,7 @@ export function scriptMessage(prompt: string): { from: string; body: string } | 
 }
 /** Whether a prompt in a transcript is a message of another session, and so not the user's own. */
 export const fromSession = (prompt: string) => !!sessionMessage(prompt);
-/** Whether a prompt begins with any form above by which another sender names itself, for who wrote it (senders.ts) and not for what
+/** Whether a prompt begins with any form above by which another sender names itself, for who wrote it (writers.ts) and not for what
     counts as another session's. A new form belongs here too. */
 export const namesSender = (prompt: string) => !!(sessionMessage(prompt) || peerMessage(prompt) || scriptMessage(prompt));
 

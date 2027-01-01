@@ -6,7 +6,8 @@ import { decoder as claudeDecoder } from "../src/claude/claude-transcript.ts";
 import { decoder as codexDecoder } from "../src/codex/codex-transcript.ts";
 import { roleSide } from "../src/mailbox-log.ts";
 import { TEXTS } from "../src/orchestrator.ts";
-import { askerOf, createSenders, writerOf } from "../src/senders.ts";
+import { createSenders } from "../src/senders.ts";
+import { askerOf, writerOf } from "../src/writers.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { codexItem, said } from "./fixture.ts";
 

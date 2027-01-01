@@ -11,7 +11,7 @@ export interface FollowUp { id: string; text: string; options: { label: string; 
  * What the agent's own record of a received message says against the user having written it, beyond the message's words.
  * Absent: nothing does. `unsigned`: a script started the conversation, and nothing shows that this message came another way.
  * `mixed`: more than one sender's text came as one, another sender's among it, whatever the words begin with. `program`: the
- * agent's own program wrote it. Who the sender is, is decided from this and the words in senders.ts.
+ * agent's own program wrote it. Who the sender is, is decided from this and the words in writers.ts.
  */
 export type Origin = "unsigned" | "mixed" | "program";
 

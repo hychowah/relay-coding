@@ -9,7 +9,7 @@ import { oneLine } from "./agent-shared.ts";
 import type { Entry } from "./blocks.ts";
 import { lineBatches, lines, WINDOW, type Line } from "./jsonl.ts";
 import { endsWithQuestion } from "./reply-questions.ts";
-import { askerOf, type Asker } from "./senders.ts";
+import { askerOf, type Asker } from "./writers.ts";
 
 const ENTRIES_SHOWN = 200;
 const LISTED_WINDOW = WINDOW / 8;

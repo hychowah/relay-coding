@@ -1,5 +1,5 @@
 // A message that a conversation received, in the one look for its sender: the user's own in green as "You", and any other
-// as a neutral card that names who wrote it. The server decided the sender (src/senders.ts), and here it is only drawn. A
+// as a neutral card that names who wrote it. The server decided the sender (src/writers.ts), and here it is only drawn. A
 // message that comes without one is never the user's.
 import { AgentMark, html, time, useState } from './ui.js';
 import { KIND_LABELS } from './messages.js';
